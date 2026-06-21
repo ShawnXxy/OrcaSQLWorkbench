@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OrcaSQL — UI Mockup (Connections)</title>
+<style>
+  :root {
+    --ocean: #103a5c;
+    --ocean-2: #0c2c47;
+    --accent: #0a7ea4;
+    --bg: #eef2f6;
+    --panel: #ffffff;
+    --panel-2: #f7f9fb;
+    --border: #d8dee6;
+    --text: #1f2d3d;
+    --muted: #6b7a8d;
+    --ok: #2e9e5b;
+    --ok-bg: #e7f6ec;
+    --select: #e6eef5;
+    --warn: #d9822b;
+    --err: #d64545;
+    --shadow: 0 12px 40px rgba(16, 58, 92, .18);
+    --radius: 10px;
+    font-family: -apple-system, "Segoe UI", "HarmonyOS Sans", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: linear-gradient(160deg, #dce6ef 0%, #eef2f6 40%, #e7eef4 100%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 18px 18px 48px;
+  }
+
+  /* ---- mockup control bar ---- */
+  .mock-bar {
+    max-width: 1200px;
+    margin: 0 auto 16px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ocean);
+    letter-spacing: .2px;
+  }
+  .brand span { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .screen-switch { display: flex; gap: 6px; background: #fff; padding: 4px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+  .screen-switch button {
+    border: 0; background: transparent; color: var(--muted);
+    padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .screen-switch button.active { background: var(--accent); color: #fff; }
+  .note { margin-left: auto; color: var(--muted); font-size: 12px; }
+
+  /* ---- app window ---- */
+  .app-window {
+    max-width: 1200px; height: 760px; margin: 0 auto;
+    background: var(--panel); border-radius: 14px; overflow: hidden;
+    box-shadow: var(--shadow); border: 1px solid rgba(16,58,92,.12);
+    display: flex; flex-direction: column;
+  }
+  .titlebar {
+    height: 40px; background: linear-gradient(180deg, var(--ocean), var(--ocean-2));
+    display: flex; align-items: center; padding: 0 14px; color: #cfe0ee; gap: 12px; flex: none;
+  }
+  .winbtns { display: flex; gap: 8px; }
+  .winbtns i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .winbtns .r { background: #ff5f57; } .winbtns .y { background: #febc2e; } .winbtns .g { background: #28c840; }
+  .titlebar .t { font-size: 13px; font-weight: 600; color: #eaf2f9; }
+  .titlebar .t small { color: #9db8cd; font-weight: 400; }
+
+  /* ---- screens ---- */
+  .screen { display: none; flex: 1; min-height: 0; }
+  .screen.active { display: flex; flex-direction: column; }
+
+  /* ---- toolbar ---- */
+  .toolbar {
+    height: 46px; flex: none; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--panel-2);
+  }
+  .tbtn {
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+    border: 1px solid var(--border); background: #fff; border-radius: 7px; font-size: 13px; color: var(--text); cursor: pointer; font-weight: 500;
+  }
+  .tbtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tbtn.ghost { background: transparent; }
+  .tbtn:disabled { opacity: .5; }
+  .spacer { flex: 1; }
+  .chip { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+
+  /* ================= CONNECTIONS SCREEN ================= */
+  .conn-wrap { padding: 26px 30px; overflow: auto; }
+  .conn-head { display: flex; align-items: center; margin-bottom: 18px; }
+  .conn-head h1 { font-size: 20px; margin: 0; color: var(--ocean); }
+  .conn-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .card {
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; background: #fff;
+    cursor: pointer; transition: .15s; position: relative;
+  }
+  .card:hover { border-color: var(--accent); box-shadow: 0 6px 18px rgba(10,126,164,.12); transform: translateY(-1px); }
+  .card.add { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--accent); border-style: dashed; min-height: 132px; font-weight: 600; }
+  .card .top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .badge-db { width: 38px; height: 38px; border-radius: 9px; background: linear-gradient(135deg, var(--accent), var(--ocean)); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 18px; flex: none; }
+  .card h3 { margin: 0; font-size: 15px; }
+  .card .host { color: var(--muted); font-size: 12px; }
+  .meta { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text); }
+  .meta .row { display: flex; justify-content: space-between; }
+  .meta .row span:first-child { color: var(--muted); }
+  .tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .tag.ssl { background: var(--ok-bg); color: var(--ok); }
+  .tag.maria { background: #fdeee0; color: var(--warn); }
+  .tag.plain { background: #eef1f4; color: var(--muted); }
+  .card .actions { position: absolute; top: 12px; right: 12px; color: var(--muted); font-size: 16px; }
+
+  /* ================= DIALOG ================= */
+  .overlay { position: absolute; inset: 0; background: rgba(12,28,44,.45); display: flex; align-items: center; justify-content: center; }
+  .dialog { width: 560px; max-height: 90%; background: #fff; border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+  .dialog header { padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .dialog header h2 { margin: 0; font-size: 16px; color: var(--ocean); }
+  .dialog header p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .tabs { display: flex; gap: 4px; padding: 10px 16px 0; border-bottom: 1px solid var(--border); }
+  .tab { padding: 8px 16px; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tabpane { display: none; padding: 18px 20px; overflow: auto; }
+  .tabpane.active { display: block; }
+  .field { margin-bottom: 14px; }
+  .field.row2 { display: flex; gap: 14px; }
+  .field.row2 > div { flex: 1; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+  input, select {
+    width: 100%; height: 36px; border: 1px solid var(--border); border-radius: 7px; padding: 0 10px; font-size: 13px; color: var(--text); background: #fff;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(10,126,164,.15); }
+  .file { display: flex; gap: 8px; }
+  .file input { flex: 1; }
+  .file .tbtn { height: 36px; }
+  .switch { display: flex; align-items: center; gap: 10px; }
+  .toggle { width: 40px; height: 22px; background: var(--accent); border-radius: 999px; position: relative; flex: none; }
+  .toggle::after { content: ""; position: absolute; width: 18px; height: 18px; background: #fff; border-radius: 50%; top: 2px; right: 2px; }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .test-result { margin: 0 20px; padding: 10px 14px; border-radius: 8px; background: var(--ok-bg); color: var(--ok); font-size: 13px; font-weight: 600; display: none; align-items: center; gap: 8px; }
+  .test-result.show { display: flex; }
+  .dialog footer { padding: 14px 20px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+  .dialog footer .spacer { flex: 1; }
+
+  /* layout utilities (mockup) */
+  .plus-big { font-size: 30px; line-height: 1; }
+  .dlg-stage { position: relative; flex: 1; min-height: 0; background: var(--panel-2); }
+  .f1 { flex: 1; }
+  .f3 { flex: 3; }
+  .opt { font-weight: 400; }
+  .sw-label { font-size: 13px; }
+
+  /* ================= ENGINE PICKER ================= */
+  .dialog.picker { height: 600px; }
+  .engine-scroll { flex: 1; overflow: auto; padding: 8px 16px 14px; }
+  .cat-label { font-size: 11px; font-weight: 700; color: var(--muted); margin: 12px 4px 6px; }
+  .engine-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .engine-card {
+    display: flex; align-items: center; gap: 10px; padding: 10px;
+    border: 1px solid var(--border); border-radius: var(--radius); background: #fff; cursor: pointer; transition: .15s;
+  }
+  .engine-card:hover { border-color: var(--accent); }
+  .engine-card.selected { border-color: var(--accent); background: var(--select); }
+  .engine-card.disabled { opacity: .55; cursor: not-allowed; }
+  .engine-card.disabled:hover { border-color: var(--border); }
+  .engine-card .etile { width: 34px; height: 34px; border-radius: 8px; background: var(--panel-2); display: flex; align-items: center; justify-content: center; font-size: 18px; flex: none; }
+  .engine-card .einfo { min-width: 0; }
+  .engine-card h4 { margin: 0; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .engine-card p { margin: 1px 0 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .coming { font-size: 10px; font-weight: 700; color: var(--warn); background: #fdeee0; padding: 1px 6px; border-radius: 999px; }
+  .dlg-head { display: flex; align-items: flex-start; gap: 10px; }
+  .dlg-head .hglyph { font-size: 20px; line-height: 1.2; }
+  .dlg-head .change { margin-left: auto; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <div class="mock-bar">
+    <div class="brand">🐳 OrcaSQL <span>· UI Mockup</span></div>
+    <nav class="screen-switch">
+      <button data-screen="connections" class="active">Connections</button>
+      <button data-screen="pickengine">Choose Engine</button>
+      <button data-screen="newconn">New Connection</button>
+    </nav>
+    <div class="note">Visual interface guidance · static mockup, not functional</div>
+  </div>
+
+  <div class="app-window">
+    <div class="titlebar">
+      <div class="winbtns"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+      <div class="t">OrcaSQL <small>— HarmonyOS Database Client</small></div>
+    </div>
+
+    <!-- ============ SCREEN 1: CONNECTIONS ============ -->
+    <section id="connections" class="screen active">
+      <div class="toolbar">
+        <button class="tbtn primary" onclick="show('pickengine')">＋ New Connection</button>
+        <button class="tbtn ghost">↻ Refresh</button>
+        <div class="spacer"></div>
+        <span class="chip">🔎 Search connections…</span>
+      </div>
+      <div class="conn-wrap">
+        <div class="conn-head">
+          <div>
+            <h1>Connections</h1>
+            <p>Saved database connections · passwords stored in the secure keystore</p>
+          </div>
+        </div>
+        <div class="grid">
+          <div class="card add" onclick="show('pickengine')">
+            <div class="plus-big">＋</div>
+            <div>New Connection</div>
+          </div>
+
+          <div class="card" onclick="show('newconn')">
+            <span class="actions">⋯</span>
+            <div class="top">
+              <div class="badge-db">🐬</div>
+              <div><h3>OrcaSQL Prod</h3><div class="host">10.0.0.12 : 3306</div></div>
+            </div>
+            <div class="meta">
+              <div class="row"><span>User</span><span>dba_admin</span></div>
+              <div class="row"><span>Server</span><span>MySQL 8.0.36</span></div>
+              <div class="row"><span>Security</span><span class="tag ssl">🔒 TLS Required</span></div>
+            </div>
+          </div>
+
+          <div class="card" onclick="show('newconn')">
+            <span class="actions">⋯</span>
+            <div class="top">
+              <div class="badge-db">🐬</div>
+              <div><h3>Staging Replica</h3><div class="host">staging.db.internal : 3306</div></div>
+            </div>
+            <div class="meta">
+              <div class="row"><span>User</span><span>readonly</span></div>
+              <div class="row"><span>Server</span><span>MySQL 5.7.44</span></div>
+              <div class="row"><span>Security</span><span class="tag plain">Preferred</span></div>
+            </div>
+          </div>
+
+          <div class="card" onclick="show('newconn')">
+            <span class="actions">⋯</span>
+            <div class="top">
+              <div class="badge-db">🦭</div>
+              <div><h3>Analytics MariaDB</h3><div class="host">192.168.7.40 : 3307</div></div>
+            </div>
+            <div class="meta">
+              <div class="row"><span>User</span><span>analyst</span></div>
+              <div class="row"><span>Server</span><span>MariaDB 10.11</span></div>
+              <div class="row"><span>Security</span><span class="tag maria">Verify CA</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SCREEN: CHOOSE ENGINE ============ -->
+    <section id="pickengine" class="screen">
+      <div class="dlg-stage">
+        <div class="overlay">
+          <div class="dialog picker">
+            <header>
+              <h2>New Database Connection</h2>
+              <p>Choose a database engine</p>
+            </header>
+            <div class="engine-scroll">
+              <div class="cat-label">Popular</div>
+              <div class="engine-grid">
+                <div class="engine-card selected" data-engine="mysql" data-name="MySQL" data-glyph="🐬" data-port="3306" data-ssl="true" data-available="true" onclick="selectEngine(this)">
+                  <div class="etile">🐬</div>
+                  <div class="einfo"><h4>MySQL</h4><p>Popular open-source relational database</p></div>
+                </div>
+                <div class="engine-card" data-engine="mariadb" data-name="MariaDB" data-glyph="🦭" data-port="3306" data-ssl="true" data-available="true" onclick="selectEngine(this)">
+                  <div class="etile">🦭</div>
+                  <div class="einfo"><h4>MariaDB</h4><p>Community-developed MySQL fork</p></div>
+                </div>
+                <div class="engine-card disabled" data-available="false">
+                  <div class="etile">🐘</div>
+                  <div class="einfo"><h4>PostgreSQL <span class="coming">Coming soon</span></h4><p>Advanced open-source relational database</p></div>
+                </div>
+              </div>
+
+              <div class="cat-label">SQL</div>
+              <div class="engine-grid">
+                <div class="engine-card disabled" data-available="false">
+                  <div class="etile">🟦</div>
+                  <div class="einfo"><h4>SQL Server <span class="coming">Coming soon</span></h4><p>Microsoft relational database</p></div>
+                </div>
+                <div class="engine-card disabled" data-available="false">
+                  <div class="etile">🔴</div>
+                  <div class="einfo"><h4>Oracle <span class="coming">Coming soon</span></h4><p>Enterprise relational database</p></div>
+                </div>
+              </div>
+
+              <div class="cat-label">NoSQL</div>
+              <div class="engine-grid">
+                <div class="engine-card disabled" data-available="false">
+                  <div class="etile">🍃</div>
+                  <div class="einfo"><h4>MongoDB <span class="coming">Coming soon</span></h4><p>Document-oriented NoSQL database</p></div>
+                </div>
+                <div class="engine-card disabled" data-available="false">
+                  <div class="etile">🟥</div>
+                  <div class="einfo"><h4>Redis <span class="coming">Coming soon</span></h4><p>In-memory key-value store</p></div>
+                </div>
+              </div>
+
+              <div class="cat-label">Embedded</div>
+              <div class="engine-grid">
+                <div class="engine-card disabled" data-available="false">
+                  <div class="etile">🪶</div>
+                  <div class="einfo"><h4>SQLite <span class="coming">Coming soon</span></h4><p>Self-contained file-based database</p></div>
+                </div>
+              </div>
+            </div>
+            <footer>
+              <span class="chip" id="pickerHint">MySQL · default port 3306</span>
+              <div class="spacer"></div>
+              <button class="tbtn ghost" onclick="show('connections')">Cancel</button>
+              <button class="tbtn primary" onclick="pickContinue()">Continue</button>
+            </footer>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SCREEN 2: NEW CONNECTION DIALOG ============ -->
+    <section id="newconn" class="screen">
+      <div class="dlg-stage">
+        <div class="overlay">
+          <div class="dialog">
+            <header>
+              <div class="dlg-head">
+                <span class="hglyph" id="dlgGlyph">🐬</span>
+                <div>
+                  <h2 id="dlgTitle">New MySQL Connection</h2>
+                  <p>Configure how OrcaSQL connects to the server</p>
+                </div>
+              </div>
+            </header>
+            <div class="tabs">
+              <div class="tab active" data-tab="general" onclick="dlgTab(this)">General</div>
+              <div class="tab" data-tab="ssl" onclick="dlgTab(this)">SSL / TLS</div>
+              <div class="tab" data-tab="advanced" onclick="dlgTab(this)">Advanced</div>
+            </div>
+
+            <div class="tabpane active" data-pane="general">
+              <div class="field"><label>Connection Name</label><input value="OrcaSQL Prod" /></div>
+              <div class="field row2">
+                <div class="f3"><label>Host</label><input value="10.0.0.12" /></div>
+                <div class="f1"><label>Port</label><input id="portInput" value="3306" /></div>
+              </div>
+              <div class="field row2">
+                <div><label>Username</label><input value="dba_admin" /></div>
+                <div><label>Password</label><input type="password" value="supersecret" /></div>
+              </div>
+              <div class="field"><label>Default Schema <span class="opt">(optional)</span></label><input placeholder="e.g. app_production" /></div>
+            </div>
+
+            <div class="tabpane" data-pane="ssl">
+              <div class="field">
+                <label>SSL Mode</label>
+                <select>
+                  <option>Disabled</option>
+                  <option>Preferred</option>
+                  <option selected>Required</option>
+                  <option>Verify CA</option>
+                  <option>Verify Identity</option>
+                </select>
+                <div class="hint">Required = encrypt the connection; Verify CA/Identity also validate the server certificate.</div>
+              </div>
+              <div class="field"><label>CA Certificate</label><div class="file"><input value="/sdcard/certs/ca.pem" /><button class="tbtn">Browse</button></div></div>
+              <div class="field"><label>Client Certificate <span class="opt">(optional)</span></label><div class="file"><input placeholder="client-cert.pem" /><button class="tbtn">Browse</button></div></div>
+              <div class="field"><label>Client Key <span class="opt">(optional)</span></label><div class="file"><input placeholder="client-key.pem" /><button class="tbtn">Browse</button></div></div>
+              <div class="field"><label>TLS Versions</label><input value="TLSv1.2, TLSv1.3" /></div>
+            </div>
+
+            <div class="tabpane" data-pane="advanced">
+              <div class="field row2">
+                <div><label>Connect Timeout (ms)</label><input value="10000" /></div>
+                <div><label>Charset</label><input value="utf8mb4" /></div>
+              </div>
+              <div class="field"><label>SQL Mode <span class="opt">(optional)</span></label><input placeholder="STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION" /></div>
+              <div class="field"><label>Autocommit</label><div class="switch"><div class="toggle"></div><span class="sw-label">Enabled</span></div></div>
+              <div class="field"><label>Connection Attributes <span class="opt">(optional)</span></label><input placeholder="program_name=OrcaSQL" /></div>
+            </div>
+
+            <div class="test-result" id="testRes">✓ Connection successful — MySQL · TLS (TLSv1.3) · 28 ms round-trip</div>
+
+            <footer>
+              <button class="tbtn ghost" onclick="show('pickengine')">‹ Back</button>
+              <button class="tbtn" onclick="runTest()">⚡ Test Connection</button>
+              <div class="spacer"></div>
+              <button class="tbtn ghost" onclick="show('connections')">Cancel</button>
+              <button class="tbtn">Save</button>
+              <button class="tbtn primary" onclick="show('connections')">Save &amp; Connect</button>
+            </footer>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    function show(id) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+      document.querySelectorAll('.screen-switch button').forEach(b => b.classList.toggle('active', b.dataset.screen === id));
+      document.querySelector('.app-window').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    document.querySelectorAll('.screen-switch button').forEach(b => b.addEventListener('click', () => show(b.dataset.screen)));
+
+    function dlgTab(el) {
+      const tab = el.dataset.tab;
+      el.parentElement.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === el));
+      document.querySelectorAll('.tabpane').forEach(p => p.classList.toggle('active', p.dataset.pane === tab));
+    }
+    function runTest() {
+      const r = document.getElementById('testRes');
+      r.classList.remove('show');
+      r.textContent = '⏳ Testing connection…';
+      r.style.background = '#eef4f8'; r.style.color = '#3b6079';
+      r.classList.add('show');
+      setTimeout(() => {
+        r.textContent = '✓ Connection successful — ' + currentEngine.name + ' · TLS (TLSv1.3) · 28 ms round-trip';
+        r.style.background = 'var(--ok-bg)'; r.style.color = 'var(--ok)';
+      }, 650);
+    }
+
+    let currentEngine = { id: 'mysql', name: 'MySQL', glyph: '🐬', port: '3306', ssl: true };
+
+    function selectEngine(el) {
+      if (el.dataset.available === 'false') return;
+      document.querySelectorAll('.engine-card').forEach(c => c.classList.toggle('selected', c === el));
+      currentEngine = {
+        id: el.dataset.engine, name: el.dataset.name, glyph: el.dataset.glyph,
+        port: el.dataset.port, ssl: el.dataset.ssl === 'true'
+      };
+      document.getElementById('pickerHint').textContent = currentEngine.name + ' · default port ' + currentEngine.port;
+    }
+
+    function pickContinue() {
+      document.getElementById('dlgTitle').textContent = 'New ' + currentEngine.name + ' Connection';
+      document.getElementById('dlgGlyph').textContent = currentEngine.glyph;
+      const portInput = document.getElementById('portInput');
+      if (portInput) portInput.value = currentEngine.port;
+      const sslTab = document.querySelector('.tab[data-tab="ssl"]');
+      if (sslTab) sslTab.style.display = currentEngine.ssl ? '' : 'none';
+      show('newconn');
+    }
+  </script>
+</body>
+</html>
