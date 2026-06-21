@@ -1,6 +1,9 @@
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../viewmodel/DbDrivers';
+import { SSL_MODE_ORDER } from '../model/ConnectionProfile';
+import { TestResult } from '../viewmodel/CoreClient';
+import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
 
 @Extend(TextInput) function inputBox() {
   .height(36)
@@ -36,6 +39,8 @@ export struct ConnectionDialog {
   controller: CustomDialogController;
   onCancel: () => void = () => {};
   onSaved: () => void = () => {};
+  onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
+    (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
   startAtForm: boolean = false;
 
@@ -49,7 +54,8 @@ export struct ConnectionDialog {
   @State private password: string = 'supersecret';
   @State private schema: string = '';
   @State private sslIndex: number = 2;
-  @State private testState: number = 0; // 0 idle · 1 testing · 2 success
+  @State private testState: number = 0; // 0 idle · 1 testing · 2 success · 3 failure
+  @State private testMessage: string = '';
 
   private sslOptions: SelectOption[] = [
     { value: 'Disabled' },
@@ -77,9 +83,41 @@ export struct ConnectionDialog {
     this.step = 1;
   }
 
+  buildConfig(): ConnectionConfig {
+    const cfg = new ConnectionConfig();
+    cfg.driverId = this.currentDriver().id;
+    cfg.name = this.connName;
+    cfg.host = this.host.trim();
+    const parsed = parseInt(this.port, 10);
+    cfg.port = parsed > 0 ? parsed : this.currentDriver().defaultPort;
+    cfg.user = this.user;
+    if (this.schema.length > 0) {
+      cfg.defaultSchema = this.schema;
+    }
+    const ssl = new SslConfig();
+    ssl.mode = SSL_MODE_ORDER[this.sslIndex];
+    cfg.ssl = ssl;
+    return cfg;
+  }
+
   runTest(): void {
     this.testState = 1;
-    setTimeout(() => { this.testState = 2; }, 700);
+    this.testMessage = '';
+    this.onTest(this.buildConfig(), this.password)
+      .then((r: TestResult): void => {
+        if (r.ok) {
+          this.testState = 2;
+          this.testMessage = 'Connected — ' + r.serverFamily + ' ' + r.serverVersion + (r.tlsActive ? ' · TLS' : '');
+        } else {
+          this.testState = 3;
+          this.testMessage = r.errorMessage.length > 0 ? r.errorMessage : 'Connection failed';
+        }
+      })
+      .catch((e: Object): void => {
+        this.testState = 3;
+        const ex = e as Error;
+        this.testMessage = ex !== null && ex !== undefined && ex.message !== undefined ? ex.message : 'Connection failed';
+      });
   }
 
   @Builder
@@ -344,19 +382,19 @@ export struct ConnectionDialog {
       if (this.testState > 0) {
         Column() {
           Row({ space: 8 }) {
-            Text(this.testState === 1 ? '⏳' : '✓')
+            Text(this.testState === 1 ? '⏳' : (this.testState === 2 ? '✓' : '✕'))
               .fontSize(14)
-              .fontColor(this.testState === 1 ? '#3B6079' : AppColors.ok)
-            Text(this.testState === 1
-              ? 'Testing connection…'
-              : 'Connection successful — ' + this.currentDriver().name + ' · TLS (TLSv1.3) · 28 ms round-trip')
+              .fontColor(this.testState === 1 ? '#3B6079' : (this.testState === 2 ? AppColors.ok : AppColors.warn))
+            Text(this.testState === 1 ? 'Testing connection…' : this.testMessage)
               .fontSize(AppFonts.md)
-              .fontColor(this.testState === 1 ? '#3B6079' : AppColors.ok)
+              .fontColor(this.testState === 1 ? '#3B6079' : (this.testState === 2 ? AppColors.ok : AppColors.warn))
               .layoutWeight(1)
+              .maxLines(3)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-          .backgroundColor(this.testState === 1 ? '#EEF4F8' : AppColors.okBg)
+          .backgroundColor(this.testState === 1 ? '#EEF4F8' : (this.testState === 2 ? AppColors.okBg : AppColors.warnBg))
           .borderRadius(8)
         }
         .width('100%')

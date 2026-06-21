@@ -8,6 +8,8 @@ import { ConnectionDialog } from '../dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../viewmodel/MockData';
 import { driverByKind } from '../viewmodel/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
+import { CoreClient, TestResult } from '../viewmodel/CoreClient';
+import { ConnectionConfig } from '@arkdb/mysql';
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 
 /**
@@ -23,13 +25,22 @@ struct Index {
   @State private sideBarShown: boolean = true;
   @State private dialogDriverId: string = 'mysql';
   @State private dialogStartAtForm: boolean = false;
+  private coreClient: CoreClient | null = null;
+
+  private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
+    if (this.coreClient === null) {
+      this.coreClient = new CoreClient();
+    }
+    return this.coreClient.testConnection(cfg, password);
+  }
 
   private dialogController: CustomDialogController = new CustomDialogController({
     builder: ConnectionDialog({
       initialDriverId: this.dialogDriverId,
       startAtForm: this.dialogStartAtForm,
       onSaved: (): void => {},
-      onCancel: (): void => {}
+      onCancel: (): void => {},
+      onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
     }),
     customStyle: true,
     autoCancel: true,

@@ -8,6 +8,8 @@ import { PacketWriter } from './protocol/PacketWriter';
 import { Command, PacketType } from './protocol/Constants';
 import { parseHandshake, HandshakePacket } from './auth/Handshake';
 import { nativeScramble } from './auth/NativePassword';
+import { cachingSha2Scramble, obfuscatePassword } from './auth/CachingSha2';
+import { rsaOaepEncrypt } from './auth/Crypto';
 import { buildHandshakeResponse, computeClientCapabilities, HandshakeResponseParams } from './auth/HandshakeResponse';
 import { parseErr } from './command/ResultPackets';
 import { buildComQuery, parseResultSet } from './command/Query';
@@ -23,6 +25,8 @@ export class MySqlConnection {
   private transport: TcpTransport = new TcpTransport();
   private channel: PacketChannel | null = null;
   private clientCaps: number = 0;
+  private authNonce: Uint8Array = new Uint8Array(0);
+  private tlsActive: boolean = false;
   private connState: ConnectionState = ConnectionState.Idle;
   private info: ServerInfo = new ServerInfo();
 
@@ -57,6 +61,7 @@ export class MySqlConnection {
       }
       const handshake = parseHandshake(handshakePkt.payload);
       this.applyServerInfo(handshake);
+      this.authNonce = handshake.salt;
 
       const withDb = this.config.defaultSchema !== undefined && this.config.defaultSchema.length > 0;
       this.clientCaps = computeClientCapabilities(handshake.capabilities, withDb, false);
@@ -143,8 +148,7 @@ export class MySqlConnection {
       return await nativeScramble(this.password, salt);
     }
     if (plugin === 'caching_sha2_password') {
-      throw new OrcaSqlError(OrcaSqlErrorKind.Auth,
-        'caching_sha2_password is not supported yet (planned in P3). Use MySQL 5.7 / MariaDB, or a mysql_native_password account.');
+      return await cachingSha2Scramble(this.password, salt);
     }
     throw new OrcaSqlError(OrcaSqlErrorKind.Auth, 'Unsupported authentication plugin: ' + plugin);
   }
@@ -168,17 +172,56 @@ export class MySqlConnection {
       if (newSalt.length > 0 && newSalt[newSalt.length - 1] === 0x00) {
         newSalt = newSalt.subarray(0, newSalt.length - 1);
       }
+      this.authNonce = newSalt;
       const response = await this.computeAuth(newPlugin, newSalt);
       await channel.writePacket(response);
       await this.readAuthResult(channel);
       return;
     }
     if (fb === 0x01) {
-      // AuthMoreData — caching_sha2 fast/full flow (P3)
-      throw new OrcaSqlError(OrcaSqlErrorKind.Auth,
-        'Server requires caching_sha2_password full auth (planned in P3).');
+      // AuthMoreData — caching_sha2_password flow.
+      const r = pkt.reader();
+      r.readUInt8(); // 0x01
+      const indicator = r.hasMore() ? r.peekUInt8() : -1;
+      if (indicator === 0x03) {
+        // fast-auth success — the OK packet follows.
+        await this.readAuthResult(channel);
+        return;
+      }
+      if (indicator === 0x04) {
+        // full authentication required.
+        await this.cachingSha2FullAuth(channel);
+        await this.readAuthResult(channel);
+        return;
+      }
+      throw OrcaSqlError.protocol('Unexpected AuthMoreData indicator 0x' + (indicator & 0xff).toString(16));
     }
     throw OrcaSqlError.protocol('Unexpected auth response byte 0x' + fb.toString(16));
+  }
+
+  /** caching_sha2 full auth: cleartext over TLS, else RSA-OAEP over the plaintext channel. */
+  private async cachingSha2FullAuth(channel: PacketChannel): Promise<void> {
+    if (this.tlsActive) {
+      const w = new PacketWriter();
+      w.writeString(this.password);
+      w.writeUInt8(0x00);
+      await channel.writePacket(w.toUint8Array());
+      return;
+    }
+    // Plaintext: request the server RSA public key, then send OAEP(password XOR nonce).
+    const request = new PacketWriter();
+    request.writeUInt8(0x02); // request_public_key
+    await channel.writePacket(request.toUint8Array());
+
+    const keyPkt = await channel.readPacket();
+    const kr = keyPkt.reader();
+    if (kr.readUInt8() !== 0x01) {
+      throw OrcaSqlError.protocol('Expected AuthMoreData carrying the RSA public key');
+    }
+    const pem = kr.readEofString();
+    const obfuscated = obfuscatePassword(this.password, this.authNonce);
+    const encrypted = await rsaOaepEncrypt(pem, obfuscated);
+    await channel.writePacket(encrypted);
   }
 
   private requireReady(): PacketChannel {
