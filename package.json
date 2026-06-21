@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@deveco-codegenie/mcp": "^0.2.6"
+  }
+}
