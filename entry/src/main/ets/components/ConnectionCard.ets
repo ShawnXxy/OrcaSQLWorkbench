@@ -1,5 +1,6 @@
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
-import { ConnectionProfile, SslMode } from '../model/ConnectionProfile';
+import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
+import { SslMode } from '@arkdb/mysql';
 
 /** A saved-connection card for the home launcher grid. */
 @Component
@@ -20,12 +21,12 @@ export struct ConnectionCard {
 
   @Builder
   securityTag() {
-    if (this.profile.ssl === SslMode.Required) {
-      this.tag('🔒 ' + this.profile.ssl, AppColors.ok, AppColors.okBg)
-    } else if (this.profile.ssl === SslMode.VerifyCa || this.profile.ssl === SslMode.VerifyIdentity) {
-      this.tag(this.profile.ssl, AppColors.warn, AppColors.warnBg)
+    if (this.profile.ssl === SslMode.REQUIRED) {
+      this.tag('🔒 ' + sslModeLabel(this.profile.ssl), AppColors.ok, AppColors.okBg)
+    } else if (this.profile.ssl === SslMode.VERIFY_CA || this.profile.ssl === SslMode.VERIFY_IDENTITY) {
+      this.tag(sslModeLabel(this.profile.ssl), AppColors.warn, AppColors.warnBg)
     } else {
-      this.tag(this.profile.ssl, AppColors.muted, '#EEF1F4')
+      this.tag(sslModeLabel(this.profile.ssl), AppColors.muted, '#EEF1F4')
     }
   }
 

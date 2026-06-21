@@ -1,0 +1,1 @@
+# Obfuscation rules for this HAR's own release build. Disabled in build-profile.json5.

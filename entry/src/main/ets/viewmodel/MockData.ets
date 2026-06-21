@@ -1,4 +1,5 @@
-import { ConnectionProfile, DbKind, SslMode } from '../model/ConnectionProfile';
+import { ConnectionProfile, DbKind } from '../model/ConnectionProfile';
+import { SslMode } from '@arkdb/mysql';
 
 /** Static sample connections so the shell is demoable without a backend. */
 export const MOCK_CONNECTIONS: ConnectionProfile[] = [
@@ -10,7 +11,7 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     user: 'dba_admin',
     serverVersion: 'MySQL 8.0.36',
     kind: DbKind.MySQL,
-    ssl: SslMode.Required,
+    ssl: SslMode.REQUIRED,
     lastUsed: '2 hours ago',
     glyph: '🐬'
   },
@@ -22,20 +23,8 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     user: 'readonly',
     serverVersion: 'MySQL 5.7.44',
     kind: DbKind.MySQL,
-    ssl: SslMode.Preferred,
+    ssl: SslMode.PREFERRED,
     lastUsed: 'yesterday',
     glyph: '🐬'
-  },
-  {
-    id: 'maria',
-    name: 'Analytics MariaDB',
-    host: '192.168.7.40',
-    port: 3307,
-    user: 'analyst',
-    serverVersion: 'MariaDB 10.11',
-    kind: DbKind.MariaDB,
-    ssl: SslMode.VerifyCa,
-    lastUsed: '3 days ago',
-    glyph: '🦭'
   }
 ];

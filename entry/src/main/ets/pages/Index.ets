@@ -7,7 +7,7 @@ import { ConnectionCard } from '../components/ConnectionCard';
 import { ConnectionDialog } from '../dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../viewmodel/MockData';
 import { driverByKind } from '../viewmodel/DbDrivers';
-import { ConnectionProfile } from '../model/ConnectionProfile';
+import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 
 /**
@@ -155,7 +155,7 @@ struct Index {
           Divider().color(AppColors.border)
           this.detailRow('Database type', p.kind)
           Divider().color(AppColors.border)
-          this.detailRow('Security', '🔒 ' + p.ssl)
+          this.detailRow('Security', '🔒 ' + sslModeLabel(p.ssl))
           Divider().color(AppColors.border)
           this.detailRow('Last used', p.lastUsed)
         }

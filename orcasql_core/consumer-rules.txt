@@ -1,0 +1,1 @@
+# Obfuscation rules applied to consumers of this HAR. Empty for now.

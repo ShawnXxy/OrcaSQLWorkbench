@@ -1,5 +1,5 @@
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
-import { ConnectionProfile } from '../model/ConnectionProfile';
+import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
 
 /** Bottom status bar — connection state, server version, SSL badge. */
 @Component
@@ -22,7 +22,7 @@ export struct StatusBar {
       if (this.active != null) {
         Row({ space: 12 }) {
           Text(this.active.serverVersion).fontSize(AppFonts.sm).fontColor(AppColors.muted)
-          Text('🔒 ' + this.active.ssl).fontSize(AppFonts.sm).fontColor(AppColors.ok)
+          Text('🔒 ' + sslModeLabel(this.active.ssl)).fontSize(AppFonts.sm).fontColor(AppColors.ok)
         }
       } else {
         Text('OrcaSQL · ready').fontSize(AppFonts.sm).fontColor(AppColors.muted)

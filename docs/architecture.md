@@ -154,9 +154,9 @@ Two HarmonyOS modules, aligned 1:1 with the doc folders ([docs/connector/](./con
 | Module | Type | Responsibility |
 |---|---|---|
 | `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, grid, metrics. |
-| `orcasql_core` | `har` (shared library) | Headless MySQL engine: transport, protocol, auth, commands, types, connection manager. **No UI imports** — independently testable and reusable. |
+| `orcasql_core` | `har` (shared library) | Headless MySQL engine: transport, protocol, auth, commands, types, connection manager. **No UI imports** — independently testable and reusable. Published as **`@arkdb/mysql`**. |
 
-> Keeping `orcasql_core` UI-free is what makes a future CLI/REPL or an ohpm-published library essentially free.
+> Keeping `orcasql_core` UI-free is what makes a future CLI/REPL or an ohpm-published library essentially free. It ships as the package **`@arkdb/mysql`** (build module/folder `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract) for the portability contract that guarantees zero-change extraction.
 
 **Target source layout** (built out across the phases in [roadmap.md](./roadmap.md)):
 
@@ -203,6 +203,35 @@ sequenceDiagram
   DB-->>W: result set
   W-->>UI: {id2, result:{columns, rows, stats}}
 ```
+
+### 4.4 Reusability & distribution (portability contract)
+
+The connector is developed **in-repo, alongside the app** (as designated), but it is a self-contained, **publishable HAR** — a standalone MySQL/MariaDB driver any other HarmonyOS project can reuse. It ships under the package name **`@arkdb/mysql`** (the build module/folder stays `orcasql_core` — folder name ≠ package name).
+
+**A driver family.** New data sources follow the same pattern under the `@arkdb` scope, so consumer code looks the same regardless of engine:
+
+| Package | Role |
+|---|---|
+| **`@arkdb/mysql`** | this driver (MySQL / MariaDB) |
+| `@arkdb/core` | shared base — transport, framing, Worker, the `DbConnection` contract + universal model types (extracted when the 2nd driver lands) |
+| `@arkdb/postgres`, `@arkdb/redis`, … | future drivers, same pattern |
+
+Every engine exposes the same shape — a `DbConnection` (`connect / query / close / state / serverInfo`) over the universal `ConnectionConfig` — so adding or swapping a source needs no change to the calling convention.
+
+**Portability contract.** The driver must be swappable from in-repo source to a published package **with zero changes to consumer code**. Four rules guarantee it:
+
+1. **Import only via the package name** — `import { MySqlConnection } from '@arkdb/mysql'` — and **never** deep-import internal paths (`.../src/main/ets/...`). Internals (`transport/`, `protocol/`, `auth/`, `command/`) are not exported.
+2. **The public API is the only contract:** the canonical model types (`ConnectionConfig`, `SslConfig`/`SslMode`, `QueryResult`/`ColumnDef`/`SqlValue`, `ServerInfo`, `ConnectionState`, `OrcaSqlError`) + the connection API (`MySqlConnection` and a small factory). Everything else is private and may change.
+3. **No reverse dependency:** the driver has **no UI imports** and no dependency on `entry`, so it lifts out untouched.
+4. **Stable package name.** The import specifier is the `name` field in the driver's `oh-package.json5`. Only the dependency *value* changes across channels; the `import` lines do not:
+
+   | Stage | `entry/oh-package.json5` dependency | App import |
+   |---|---|---|
+   | In-repo (now) | `"@arkdb/mysql": "file:../orcasql_core"` | `from '@arkdb/mysql'` |
+   | GitHub release | `"@arkdb/mysql": "<git or .har url>"` | `from '@arkdb/mysql'` (unchanged) |
+   | ohpm registry | `"@arkdb/mysql": "^1.0.0"` | `from '@arkdb/mysql'` (unchanged) |
+
+**Extraction path (later, optional).** Move the driver to its own repository, keep the package `name`, run `ohpm publish`; consumers `ohpm install @arkdb/mysql` and their `import` lines are identical. Ship the MIT attribution for the ported `mysql2`/`mysqljs` protocol logic (a `THIRD-PARTY-NOTICES`/`NOTICE` file) — required for redistribution. (Publishing under the `@arkdb` scope requires that scope to be available on ohpm.)
 
 ---
 

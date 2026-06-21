@@ -1,7 +1,8 @@
+import { SslMode } from '@arkdb/mysql';
+
 /**
- * Database engine family shown in the UI. MySQL and MariaDB are implemented;
- * the rest are reserved at the interface level (see DbDriver.available) so the
- * connection UI can list them as "coming soon" without engine support yet.
+ * Database engine family shown in the UI. Only MySQL is offered today; the rest
+ * are reserved at the driver level (see DbDriver.available) and hidden from the picker.
  */
 export enum DbKind {
   MySQL = 'MySQL',
@@ -14,19 +15,31 @@ export enum DbKind {
   Redis = 'Redis'
 }
 
-/** SSL/TLS mode for a connection (mirrors the connector's planned SslMode). */
-export enum SslMode {
-  Disabled = 'Disabled',
-  Preferred = 'Preferred',
-  Required = 'Required',
-  VerifyCa = 'Verify CA',
-  VerifyIdentity = 'Verify Identity'
+/** Picker/display order for SSL modes (drives the connection dialog's Select). */
+export const SSL_MODE_ORDER: SslMode[] = [
+  SslMode.DISABLED,
+  SslMode.PREFERRED,
+  SslMode.REQUIRED,
+  SslMode.VERIFY_CA,
+  SslMode.VERIFY_IDENTITY
+];
+
+/** Human-friendly label for a canonical SslMode value (e.g. verify_ca → "Verify CA"). */
+export function sslModeLabel(mode: SslMode): string {
+  switch (mode) {
+    case SslMode.DISABLED: return 'Disabled';
+    case SslMode.PREFERRED: return 'Preferred';
+    case SslMode.REQUIRED: return 'Required';
+    case SslMode.VERIFY_CA: return 'Verify CA';
+    case SslMode.VERIFY_IDENTITY: return 'Verify Identity';
+    default: return String(mode);
+  }
 }
 
 /**
- * UI-only view model for a saved connection. This is intentionally decoupled
- * from the backend engine types — the connector module binds real data into
- * this shape later (see docs/connector/plan.md P4).
+ * UI display view-model for a saved connection. One shape for every engine —
+ * glyph/kind come from the driver registry. P4 derives this from a ConnectionConfig
+ * + DbDriver + ServerInfo (see docs/connector/plan.md P4).
  */
 export interface ConnectionProfile {
   id: string;

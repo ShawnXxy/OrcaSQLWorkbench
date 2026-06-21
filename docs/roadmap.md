@@ -98,8 +98,8 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 - SSH tunnel / SOCKS5 jump-host (socket stack already exposes proxy primitives).
 - Result-grid inline editing / data write-back.
 - Query history, saved snippets, ER diagrams, import/export wizards.
-- PostgreSQL driver (reuse transport/worker/UI; swap protocol + auth).
-- Reusable `orcasql_core` published to ohpm; optional external CLI/REPL.
+- **`@arkdb/postgres`** driver — reuse `@arkdb/core` (transport / Worker / UI); swap protocol + auth.
+- **Package & publish the `@arkdb/*` driver family** — extract `@arkdb/mysql` (+ a shared `@arkdb/core`) to its own repo and publish to ohpm/GitHub, per the portability contract in [architecture.md](./architecture.md#44-reusability--distribution-portability-contract); optional external CLI/REPL on the same core.
 
 ---
 
