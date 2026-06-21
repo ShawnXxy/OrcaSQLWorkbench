@@ -10,3 +10,6 @@ export { SslMode, SslConfig, ConnectionConfig } from './src/main/ets/model/Conne
 export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/model/ServerInfo';
 export { ColumnDef, QueryResult } from './src/main/ets/model/QueryResult';
 export type { SqlValue } from './src/main/ets/model/QueryResult';
+
+// Connection API
+export { MySqlConnection, createMySqlConnection } from './src/main/ets/MySqlConnection';
