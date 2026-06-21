@@ -1,0 +1,72 @@
+import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
+
+@Extend(Text) function menuItemStyle() {
+  .fontColor(AppColors.menuText)
+  .fontSize(AppFonts.md)
+  .height('100%')
+  .padding({ left: 10, right: 10 })
+}
+
+/** Desktop-style menu bar with interactive dropdown menus. */
+@Component
+export struct MenuBar {
+  onNewConnection: () => void = () => {};
+  onToggleSidebar: () => void = () => {};
+  onRefresh: () => void = () => {};
+
+  build() {
+    Row() {
+      Text('File')
+        .menuItemStyle()
+        .bindMenu([
+          { value: 'New Connection…', action: (): void => this.onNewConnection() },
+          { value: 'Open Recent', action: (): void => {} },
+          { value: 'Import Connections…', action: (): void => {} },
+          { value: 'Exit', action: (): void => {} }
+        ])
+
+      Text('Edit')
+        .menuItemStyle()
+        .bindMenu([
+          { value: 'Copy', action: (): void => {} },
+          { value: 'Paste', action: (): void => {} },
+          { value: 'Preferences…', action: (): void => {} }
+        ])
+
+      Text('View')
+        .menuItemStyle()
+        .bindMenu([
+          { value: 'Toggle Sidebar', action: (): void => this.onToggleSidebar() },
+          { value: 'Refresh', action: (): void => this.onRefresh() }
+        ])
+
+      Text('Tools')
+        .menuItemStyle()
+        .bindMenu([
+          { value: 'Query Editor', action: (): void => {} },
+          { value: 'Server Status', action: (): void => {} },
+          { value: 'Users & Privileges', action: (): void => {} }
+        ])
+
+      Text('Help')
+        .menuItemStyle()
+        .bindMenu([
+          { value: 'Documentation', action: (): void => {} },
+          { value: 'About OrcaSQL', action: (): void => {} }
+        ])
+
+      Blank()
+
+      Text('shawn ▾')
+        .menuItemStyle()
+        .bindMenu([
+          { value: 'Profile', action: (): void => {} },
+          { value: 'Sign Out', action: (): void => {} }
+        ])
+    }
+    .width('100%')
+    .height(AppDimens.menuBarH)
+    .backgroundColor(AppColors.ocean2)
+    .padding({ left: 6, right: 10 })
+  }
+}

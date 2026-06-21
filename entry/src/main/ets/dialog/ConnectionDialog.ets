@@ -1,0 +1,419 @@
+import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
+import { DbDriver, DbCategory } from '../model/DbDriver';
+import { visibleCategories, availableDriversByCategory, driverById } from '../viewmodel/DbDrivers';
+
+@Extend(TextInput) function inputBox() {
+  .height(36)
+  .fontSize(AppFonts.md)
+  .borderRadius(AppDimens.radiusSm)
+  .backgroundColor('#FFFFFF')
+  .border({ width: 1, color: AppColors.border })
+  .padding({ left: 10, right: 10 })
+  .width('100%')
+}
+
+@Extend(Text) function fieldLabel() {
+  .fontSize(AppFonts.sm)
+  .fontColor(AppColors.muted)
+  .fontWeight(FontWeight.Medium)
+  .margin({ bottom: 5 })
+  .width('100%')
+}
+
+@Extend(Button) function dlgBtn() {
+  .height(34)
+  .fontSize(AppFonts.md)
+  .borderRadius(AppDimens.radiusSm)
+  .padding({ left: 14, right: 14 })
+}
+
+/**
+ * The "connection prompt window" — a tabbed dialog to create/edit a connection.
+ * Mock only: fields carry sample values and Test Connection fakes a success.
+ */
+@CustomDialog
+export struct ConnectionDialog {
+  controller: CustomDialogController;
+  onCancel: () => void = () => {};
+  onSaved: () => void = () => {};
+  initialDriverId: string = 'mysql';
+  startAtForm: boolean = false;
+
+  @State private step: number = 0; // 0 = choose engine · 1 = settings
+  @State private driverId: string = 'mysql';
+  @State private activeTab: string = 'general';
+  @State private connName: string = 'OrcaSQL Prod';
+  @State private host: string = '10.0.0.12';
+  @State private port: string = '3306';
+  @State private user: string = 'dba_admin';
+  @State private password: string = 'supersecret';
+  @State private schema: string = '';
+  @State private sslIndex: number = 2;
+  @State private testState: number = 0; // 0 idle · 1 testing · 2 success
+
+  private sslOptions: SelectOption[] = [
+    { value: 'Disabled' },
+    { value: 'Preferred' },
+    { value: 'Required' },
+    { value: 'Verify CA' },
+    { value: 'Verify Identity' }
+  ];
+  private sslLabels: string[] = ['Disabled', 'Preferred', 'Required', 'Verify CA', 'Verify Identity'];
+
+  aboutToAppear(): void {
+    this.driverId = this.initialDriverId;
+    this.step = this.startAtForm ? 1 : 0;
+    this.port = this.currentDriver().defaultPort.toString();
+    this.testState = 0;
+  }
+
+  currentDriver(): DbDriver {
+    return driverById(this.driverId);
+  }
+
+  goToForm(): void {
+    this.port = this.currentDriver().defaultPort.toString();
+    this.testState = 0;
+    this.step = 1;
+  }
+
+  runTest(): void {
+    this.testState = 1;
+    setTimeout(() => { this.testState = 2; }, 700);
+  }
+
+  @Builder
+  tabButton(label: string, key: string) {
+    Column() {
+      Text(label)
+        .fontSize(AppFonts.md)
+        .fontColor(this.activeTab === key ? AppColors.accent : AppColors.muted)
+        .fontWeight(this.activeTab === key ? FontWeight.Bold : FontWeight.Medium)
+        .padding({ left: 14, right: 14, top: 8, bottom: 10 })
+    }
+    .border({ width: { bottom: 2 }, color: this.activeTab === key ? AppColors.accent : Color.Transparent })
+    .onClick((): void => { this.activeTab = key; })
+  }
+
+  @Builder
+  generalPane() {
+    Column() {
+      Text('Connection Name').fieldLabel()
+      TextInput({ text: this.connName }).inputBox().onChange((v: string): void => { this.connName = v; }).margin({ bottom: 14 })
+
+      Row({ space: 14 }) {
+        Column() {
+          Text('Host').fieldLabel()
+          TextInput({ text: this.host }).inputBox().onChange((v: string): void => { this.host = v; })
+        }.layoutWeight(3).alignItems(HorizontalAlign.Start)
+        Column() {
+          Text('Port').fieldLabel()
+          TextInput({ text: this.port }).type(InputType.Number).inputBox().onChange((v: string): void => { this.port = v; })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').margin({ bottom: 14 })
+
+      Row({ space: 14 }) {
+        Column() {
+          Text('Username').fieldLabel()
+          TextInput({ text: this.user }).inputBox().onChange((v: string): void => { this.user = v; })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Column() {
+          Text('Password').fieldLabel()
+          TextInput({ text: this.password }).type(InputType.Password).inputBox().onChange((v: string): void => { this.password = v; })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').margin({ bottom: 14 })
+
+      Text('Default Schema (optional)').fieldLabel()
+      TextInput({ placeholder: 'e.g. app_production', text: this.schema }).inputBox().onChange((v: string): void => { this.schema = v; })
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+  }
+
+  @Builder
+  sslPane() {
+    Column() {
+      Text('SSL Mode').fieldLabel()
+      Select(this.sslOptions)
+        .selected(this.sslIndex)
+        .value(this.sslLabels[this.sslIndex])
+        .font({ size: AppFonts.md })
+        .width('100%')
+        .onSelect((index: number): void => { this.sslIndex = index; })
+      Text('Required = encrypt the connection; Verify CA/Identity also validate the server certificate.')
+        .fontSize(AppFonts.xs)
+        .fontColor(AppColors.muted)
+        .margin({ top: 6, bottom: 14 })
+
+      Text('CA Certificate').fieldLabel()
+      Row({ space: 8 }) {
+        TextInput({ text: '/sdcard/certs/ca.pem' }).inputBox().layoutWeight(1)
+        Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border })
+      }.width('100%').margin({ bottom: 14 })
+
+      Text('Client Certificate (optional)').fieldLabel()
+      Row({ space: 8 }) {
+        TextInput({ placeholder: 'client-cert.pem' }).inputBox().layoutWeight(1)
+        Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border })
+      }.width('100%').margin({ bottom: 14 })
+
+      Text('TLS Versions').fieldLabel()
+      TextInput({ text: 'TLSv1.2, TLSv1.3' }).inputBox()
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+  }
+
+  @Builder
+  advancedPane() {
+    Column() {
+      Row({ space: 14 }) {
+        Column() {
+          Text('Connect Timeout (ms)').fieldLabel()
+          TextInput({ text: '10000' }).type(InputType.Number).inputBox()
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        Column() {
+          Text('Charset').fieldLabel()
+          TextInput({ text: 'utf8mb4' }).inputBox()
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').margin({ bottom: 14 })
+
+      Text('SQL Mode (optional)').fieldLabel()
+      TextInput({ placeholder: 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION' }).inputBox().margin({ bottom: 14 })
+
+      Text('Autocommit').fieldLabel()
+      Row({ space: 10 }) {
+        Toggle({ type: ToggleType.Switch, isOn: true }).selectedColor(AppColors.accent)
+        Text('Enabled').fontSize(AppFonts.md).fontColor(AppColors.text)
+      }.width('100%').margin({ bottom: 14 })
+
+      Text('Connection Attributes (optional)').fieldLabel()
+      TextInput({ placeholder: 'program_name=OrcaSQL' }).inputBox()
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+  }
+
+  @Builder
+  engineCard(driver: DbDriver) {
+    Row({ space: 10 }) {
+      Text(driver.glyph)
+        .width(34).height(34).borderRadius(8).textAlign(TextAlign.Center).fontSize(18)
+        .backgroundColor(AppColors.panel2)
+      Column() {
+        Row({ space: 6 }) {
+          Text(driver.name)
+            .fontSize(AppFonts.md)
+            .fontColor(driver.available ? AppColors.text : AppColors.muted)
+            .fontWeight(FontWeight.Medium)
+          if (!driver.available) {
+            Text('Coming soon')
+              .fontSize(AppFonts.xs).fontColor(AppColors.warn).backgroundColor(AppColors.warnBg)
+              .padding({ left: 6, right: 6, top: 1, bottom: 1 }).borderRadius(999)
+          }
+        }
+        Text(driver.tagline)
+          .fontSize(AppFonts.xs).fontColor(AppColors.muted)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).margin({ top: 1 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(10)
+    .backgroundColor(this.driverId === driver.id ? AppColors.select : AppColors.panel)
+    .borderRadius(AppDimens.radiusMd)
+    .border({ width: 1, color: this.driverId === driver.id ? AppColors.accent : AppColors.border })
+    .opacity(driver.available ? 1 : 0.55)
+    .enabled(driver.available)
+    .onClick((): void => { this.driverId = driver.id; })
+  }
+
+  @Builder
+  pickerStep() {
+    Column() {
+      Column() {
+        Text('New Database Connection').fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+        Text('Choose a database engine').fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 18, bottom: 14 })
+
+      Divider().color(AppColors.border)
+
+      Scroll() {
+        Column() {
+          ForEach(visibleCategories(), (cat: DbCategory) => {
+            Column() {
+              Text(cat)
+                .fontSize(AppFonts.xs).fontColor(AppColors.muted).fontWeight(FontWeight.Bold)
+                .width('100%').margin({ top: 8, bottom: 4 })
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start }) {
+                ForEach(availableDriversByCategory(cat), (driver: DbDriver) => {
+                  Column() {
+                    this.engineCard(driver)
+                  }.width('50%').padding(5)
+                }, (driver: DbDriver): string => driver.id)
+              }
+              .width('100%')
+            }
+            .width('100%')
+          }, (cat: DbCategory): string => cat)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 6, bottom: 12 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+
+      Divider().color(AppColors.border)
+
+      Row({ space: 10 }) {
+        Text(this.currentDriver().available
+          ? this.currentDriver().name + ' · default port ' + this.currentDriver().defaultPort
+          : 'This engine is not available yet')
+          .fontSize(AppFonts.sm).fontColor(AppColors.muted).layoutWeight(1)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Button('Cancel')
+          .dlgBtn().backgroundColor(Color.Transparent).fontColor(AppColors.muted)
+          .onClick((): void => { this.controller.close(); this.onCancel(); })
+        Button('Continue')
+          .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
+          .enabled(this.currentDriver().available)
+          .opacity(this.currentDriver().available ? 1 : 0.5)
+          .onClick((): void => { this.goToForm(); })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 14, bottom: 16 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  settingsStep() {
+    Column() {
+      Row({ space: 10 }) {
+        Text(this.currentDriver().glyph).fontSize(20)
+        Column() {
+          Text('New ' + this.currentDriver().name + ' Connection')
+            .fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+          Text('Configure how OrcaSQL connects to the server')
+            .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 18, bottom: 14 })
+
+      Divider().color(AppColors.border)
+
+      Row({ space: 4 }) {
+        this.tabButton('General', 'general')
+        if (this.currentDriver().supportsSsl) {
+          this.tabButton('SSL / TLS', 'ssl')
+        }
+        this.tabButton('Advanced', 'advanced')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8 })
+      .alignItems(VerticalAlign.Bottom)
+
+      Divider().color(AppColors.border)
+
+      Scroll() {
+        Column() {
+          if (this.activeTab === 'ssl' && this.currentDriver().supportsSsl) {
+            this.sslPane()
+          } else if (this.activeTab === 'advanced') {
+            this.advancedPane()
+          } else {
+            this.generalPane()
+          }
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 18, bottom: 10 })
+      }
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .width('100%')
+
+      if (this.testState > 0) {
+        Column() {
+          Row({ space: 8 }) {
+            Text(this.testState === 1 ? '⏳' : '✓')
+              .fontSize(14)
+              .fontColor(this.testState === 1 ? '#3B6079' : AppColors.ok)
+            Text(this.testState === 1
+              ? 'Testing connection…'
+              : 'Connection successful — ' + this.currentDriver().name + ' · TLS (TLSv1.3) · 28 ms round-trip')
+              .fontSize(AppFonts.md)
+              .fontColor(this.testState === 1 ? '#3B6079' : AppColors.ok)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .backgroundColor(this.testState === 1 ? '#EEF4F8' : AppColors.okBg)
+          .borderRadius(8)
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, bottom: 6 })
+      }
+
+      Divider().color(AppColors.border)
+
+      Row({ space: 10 }) {
+        Button('‹ Back')
+          .dlgBtn()
+          .backgroundColor(Color.Transparent)
+          .fontColor(AppColors.muted)
+          .onClick((): void => { this.step = 0; })
+        Button('⚡ Test Connection')
+          .dlgBtn()
+          .backgroundColor(AppColors.panel)
+          .fontColor(AppColors.text)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => { this.runTest(); })
+        Blank()
+        Button('Cancel')
+          .dlgBtn()
+          .backgroundColor(Color.Transparent)
+          .fontColor(AppColors.muted)
+          .onClick((): void => { this.controller.close(); this.onCancel(); })
+        Button('Save')
+          .dlgBtn()
+          .backgroundColor(AppColors.panel)
+          .fontColor(AppColors.text)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => { this.controller.close(); this.onSaved(); })
+        Button('Save & Connect')
+          .dlgBtn()
+          .backgroundColor(AppColors.accent)
+          .fontColor(Color.White)
+          .onClick((): void => { this.controller.close(); this.onSaved(); })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 14, bottom: 16 })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  build() {
+    Column() {
+      if (this.step === 0) {
+        this.pickerStep()
+      } else {
+        this.settingsStep()
+      }
+    }
+    .width(560)
+    .height(600)
+    .backgroundColor(AppColors.panel)
+    .borderRadius(12)
+    .clip(true)
+  }
+}
