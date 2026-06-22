@@ -1,6 +1,6 @@
 # OrcaSQL — Documentation
 
-OrcaSQL is a native **HarmonyOS** database client (like MySQL Workbench / DBeaver / Navicat) for **PC/2in1 and tablet**, starting with **MySQL/MariaDB**. It targets DBAs and developers who manage remote database servers.
+OrcaSQL is a native **HarmonyOS** database client (like MySQL Workbench / DBeaver / Navicat) for **PC/2in1 and tablet**, starting with **MySQL**. It targets DBAs and developers who manage remote database servers.
 
 ## The one-paragraph summary
 
@@ -29,7 +29,7 @@ The documentation **mirrors the code**, with three kinds of document:
 
 | Module | Docs | Code (when built) | Status |
 |---|---|---|---|
-| **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) | Design complete · not implemented |
+| **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done, P3 partial (TLS paused), P4 GUI mostly done |
 | **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Design complete · *no separate plan* |
 
 Future modules (added under `docs/` following the same pattern as they are built): **SQL editor**, **object browser**, **server metrics** — see [roadmap.md](./roadmap.md).
@@ -48,4 +48,4 @@ Future modules (added under `docs/` following the same pattern as they are built
 
 **Milestone 1 — Successful MySQL Connection:** scaffold the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect**. Delivered by the standalone [connector plan](./connector/plan.md) (**P1–P4**); see the [roadmap](./roadmap.md) for milestone context.
 
-> **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections** and **New Connection**. It is a static visual reference, not a functional app.
+> **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections**, **Choose Engine**, and **New Connection**. It is a static visual reference, not a functional app.

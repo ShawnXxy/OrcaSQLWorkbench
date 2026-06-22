@@ -118,6 +118,28 @@
   .tag.plain { background: #eef1f4; color: var(--muted); }
   .card .actions { position: absolute; top: 12px; right: 12px; color: var(--muted); font-size: 16px; }
 
+  /* ================= CONNECTION DETAIL (inspector) ================= */
+  #detail { position: relative; }
+  .detail-wrap { padding: 26px 30px; overflow: auto; flex: 1; }
+  .back-link { font-size: 13px; color: var(--accent); cursor: pointer; margin-bottom: 16px; display: inline-block; }
+  .detail-head { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .badge-db.lg { width: 56px; height: 56px; border-radius: 12px; font-size: 26px; }
+  .dh-info { flex: 1; min-width: 0; }
+  .dh-info h1 { margin: 0; font-size: 22px; color: var(--text); }
+  .dh-info p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+  .dh-actions { display: flex; gap: 8px; }
+  .tbtn.danger { color: var(--warn); }
+  .detail-table { border: 1px solid var(--border); border-radius: var(--radius); background: #fff; overflow: hidden; max-width: 640px; }
+  .drow { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; font-size: 13px; }
+  .drow + .drow { border-top: 1px solid var(--border); }
+  .drow span:first-child { color: var(--muted); }
+  .confirm-overlay { z-index: 5; }
+  .confirm { width: 380px; background: #fff; border-radius: 12px; box-shadow: var(--shadow); padding: 20px 22px; }
+  .confirm h3 { margin: 0 0 8px; font-size: 16px; color: var(--ocean); }
+  .confirm p { margin: 0 0 18px; font-size: 13px; color: var(--text); line-height: 1.5; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .tbtn.danger-solid { background: var(--warn); border-color: var(--warn); color: #fff; }
+
   /* ================= DIALOG ================= */
   .overlay { position: absolute; inset: 0; background: rgba(12,28,44,.45); display: flex; align-items: center; justify-content: center; }
   .dialog { width: 560px; max-height: 90%; background: #fff; border-radius: 12px; box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
@@ -185,6 +207,7 @@
     <div class="brand">🐳 OrcaSQL <span>· UI Mockup</span></div>
     <nav class="screen-switch">
       <button data-screen="connections" class="active">Connections</button>
+      <button data-screen="detail">Connection Detail</button>
       <button data-screen="pickengine">Choose Engine</button>
       <button data-screen="newconn">New Connection</button>
     </nav>
@@ -218,7 +241,7 @@
             <div>New Connection</div>
           </div>
 
-          <div class="card" onclick="show('newconn')">
+          <div class="card" onclick="show('detail')">
             <span class="actions">⋯</span>
             <div class="top">
               <div class="badge-db">🐬</div>
@@ -231,7 +254,7 @@
             </div>
           </div>
 
-          <div class="card" onclick="show('newconn')">
+          <div class="card" onclick="show('detail')">
             <span class="actions">⋯</span>
             <div class="top">
               <div class="badge-db">🐬</div>
@@ -243,18 +266,49 @@
               <div class="row"><span>Security</span><span class="tag plain">Preferred</span></div>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
 
-          <div class="card" onclick="show('newconn')">
-            <span class="actions">⋯</span>
-            <div class="top">
-              <div class="badge-db">🦭</div>
-              <div><h3>Analytics MariaDB</h3><div class="host">192.168.7.40 : 3307</div></div>
-            </div>
-            <div class="meta">
-              <div class="row"><span>User</span><span>analyst</span></div>
-              <div class="row"><span>Server</span><span>MariaDB 10.11</span></div>
-              <div class="row"><span>Security</span><span class="tag maria">Verify CA</span></div>
-            </div>
+    <!-- ============ SCREEN: CONNECTION DETAIL (inspector) ============ -->
+    <section id="detail" class="screen">
+      <div class="toolbar">
+        <button class="tbtn primary" onclick="show('pickengine')">＋ New Connection</button>
+        <button class="tbtn ghost">↻ Refresh</button>
+        <div class="spacer"></div>
+        <span class="chip">🔎 Search connections…</span>
+      </div>
+      <div class="detail-wrap">
+        <div class="back-link" onclick="show('connections')">← Connections</div>
+        <div class="detail-head">
+          <div class="badge-db lg">🐬</div>
+          <div class="dh-info">
+            <h1>OrcaSQL Prod</h1>
+            <p>10.0.0.12 : 3306</p>
+          </div>
+          <div class="dh-actions">
+            <button class="tbtn primary">Connect</button>
+            <button class="tbtn" onclick="openEdit()">Edit</button>
+            <button class="tbtn danger" onclick="askDelete()">Delete</button>
+          </div>
+        </div>
+        <div class="detail-table">
+          <div class="drow"><span>Server</span><span>MySQL 8.0.36</span></div>
+          <div class="drow"><span>Username</span><span>dba_admin</span></div>
+          <div class="drow"><span>Database type</span><span>MySQL</span></div>
+          <div class="drow"><span>Security</span><span class="tag ssl">🔒 TLS Required</span></div>
+          <div class="drow"><span>Last used</span><span>2 hours ago</span></div>
+        </div>
+      </div>
+
+      <!-- delete confirmation (AlertDialog) -->
+      <div class="overlay confirm-overlay" id="delConfirm" style="display:none;">
+        <div class="confirm">
+          <h3>Delete connection</h3>
+          <p>Remove “OrcaSQL Prod”? Its saved password will also be deleted.</p>
+          <div class="confirm-actions">
+            <button class="tbtn ghost" onclick="closeDelete()">Cancel</button>
+            <button class="tbtn danger-solid" onclick="closeDelete()">Delete</button>
           </div>
         </div>
       </div>
@@ -275,10 +329,6 @@
                 <div class="engine-card selected" data-engine="mysql" data-name="MySQL" data-glyph="🐬" data-port="3306" data-ssl="true" data-available="true" onclick="selectEngine(this)">
                   <div class="etile">🐬</div>
                   <div class="einfo"><h4>MySQL</h4><p>Popular open-source relational database</p></div>
-                </div>
-                <div class="engine-card" data-engine="mariadb" data-name="MariaDB" data-glyph="🦭" data-port="3306" data-ssl="true" data-available="true" onclick="selectEngine(this)">
-                  <div class="etile">🦭</div>
-                  <div class="einfo"><h4>MariaDB</h4><p>Community-developed MySQL fork</p></div>
                 </div>
                 <div class="engine-card disabled" data-available="false">
                   <div class="etile">🐘</div>
@@ -408,6 +458,8 @@
 
   <script>
     function show(id) {
+      const dc = document.getElementById('delConfirm');
+      if (dc) dc.style.display = 'none';
       document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
       document.querySelectorAll('.screen-switch button').forEach(b => b.classList.toggle('active', b.dataset.screen === id));
       document.querySelector('.app-window').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -451,6 +503,25 @@
       const sslTab = document.querySelector('.tab[data-tab="ssl"]');
       if (sslTab) sslTab.style.display = currentEngine.ssl ? '' : 'none';
       show('newconn');
+    }
+
+    // Edit reopens the same dialog pre-filled (the General fields already hold the saved values).
+    function openEdit() {
+      document.getElementById('dlgTitle').textContent = 'Edit ' + currentEngine.name + ' Connection';
+      document.getElementById('dlgGlyph').textContent = currentEngine.glyph;
+      const sslTab = document.querySelector('.tab[data-tab="ssl"]');
+      if (sslTab) sslTab.style.display = '';
+      show('newconn');
+    }
+
+    // Delete confirmation overlay (mirrors the app's AlertDialog).
+    function askDelete() {
+      const dc = document.getElementById('delConfirm');
+      if (dc) dc.style.display = 'flex';
+    }
+    function closeDelete() {
+      const dc = document.getElementById('delConfirm');
+      if (dc) dc.style.display = 'none';
     }
   </script>
 </body>

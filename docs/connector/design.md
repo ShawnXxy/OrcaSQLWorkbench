@@ -5,7 +5,7 @@
 | **Module** | `connector` — the headless MySQL/MariaDB engine |
 | **Code (when built)** | `orcasql_core/` (HAR, UI-free) |
 | **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) |
-| **Last updated** | 2026-06-21 |
+| **Last updated** | 2026-06-22 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable (future CLI/REPL, ohpm release).
 
@@ -133,6 +133,8 @@ export interface QueryResult {
 export type SqlValue = string | number | bigint | Uint8Array | null;
 ```
 
+> **Shape vs implementation.** The interface above is the *contract*; `MySqlConnection` ships as a **concrete class** instantiated through a `createMySqlConnection(config): MySqlConnection` **factory** (so construction stays internal and swappable). Consumers depend on the shape, not the constructor.
+
 This public barrel **is the package's entire contract** — consumers (the app today, any other HarmonyOS project later) import only from the package name (`@arkdb/mysql`), never internal paths, so the driver swaps from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub package with **no change to connection code**. See the portability contract in [../architecture.md](../architecture.md#44-reusability--distribution-portability-contract).
 
 ---
@@ -143,7 +145,7 @@ Consumed by the UI's connection manager ([../ui/design.md](../ui/design.md#2-con
 
 **One universal type for every engine.** A single `ConnectionConfig` (and a single UI `ConnectionProfile`) holds the *superset* of fields any engine could need; each engine uses only the fields relevant to it, gated by the driver's capability flags (`DbDriver` — `supportsSsl` / `supportsSchema` / `usesFile` / …). Adding an engine therefore needs **no new config/profile type** — at most one extra optional field for a genuinely new knob. These are **classes** (not interfaces) so defaults, validation, and `clone()` live in one reusable place.
 
-> **Worker boundary.** `ConnectionConfig`/`SslConfig` and the result types cross the UI↔Worker bridge via `postMessage`, which structured-clones data and drops class methods. They are therefore either declared `@Sendable` (preferred — keeps type + behaviour across the worker) or passed as plain data and re-hydrated with a static `from()` — decided by a P1 spike. Under `@Sendable`, map-like fields use `@arkts.collections` (`collections.Map`), since ArkTS restricts `Record`/index signatures.
+> **Worker boundary (decided).** The model types (`ConnectionConfig`, `SslConfig`, `QueryResult`, …) are **plain classes** — they keep their defaults/`validate()`/`clone()` and are **not** `@Sendable`, so they never have to satisfy ArkTS's `@Sendable` field restrictions (e.g. `collections.Map`). Instead, only small **flat `@Sendable` DTOs of primitives** cross the UI↔Worker bridge: a `TestRequest` (config fields + password) in, and an `RpcResponse` (ok / server version / family / TLS flag / typed error) out. The Worker re-creates the model classes from the DTO on its side. This keeps the canonical model ergonomic while satisfying `postMessage` structured-clone rules.
 
 ```typescript
 export enum SslMode {
@@ -154,7 +156,6 @@ export enum SslMode {
   VERIFY_IDENTITY = 'verify_identity', // verify_ca + hostname match
 }
 
-@Sendable
 export class SslConfig {
   mode: SslMode = SslMode.PREFERRED;
   caCertPath?: string;
@@ -169,7 +170,6 @@ export class SslConfig {
  * Common core = used by every engine; the optional blocks are used only by
  * engines whose DbDriver capability flags enable them. No per-engine subtypes.
  */
-@Sendable
 export class ConnectionConfig {
   id: string = '';               // uuid
   name: string = '';             // display name
@@ -209,7 +209,7 @@ The UI's **`ConnectionProfile`** is the matching single display projection for a
 
 ## 10. Error handling
 
-- All protocol/transport failures map to a typed `OrcaSqlError { kind, code?, sqlState?, message }` where `kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled }`.
+- All protocol/transport failures map to a typed `OrcaSqlError { kind, code?, sqlState?, message }` where `kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`.
 - Server `ERR` packets carry the MySQL error code + 5-char SQLSTATE + message, surfaced verbatim to the user.
 - Connection state transitions to `Error` on fatal faults; the UI offers reconnect.
 

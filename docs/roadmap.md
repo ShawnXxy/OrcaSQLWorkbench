@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Companion docs** | [architecture.md](./architecture.md) (system design), per-module `design.md` / `plan.md` |
-| **Last updated** | 2026-06-21 |
+| **Last updated** | 2026-06-22 |
 | **Near-term goal** | A GUI that can **configure, test, save, and establish a successful MySQL connection.** |
 
 This roadmap is a **living, additive** document: as functionality is planned it is sketched here, then the detail **graduates** into the relevant module's own `plan.md` when work begins. Milestones are user-visible outcomes; each **functional module owns a standalone phase plan** numbered from **P1** with no cross-module phase dependencies. The **UI has no separate plan** — it grows adaptively, and each module's plan includes the UI work to surface that module.
@@ -12,7 +12,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 
 | Module | Docs | Status | Phases |
 |---|---|---|---|
-| **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | Building — **Milestone 1** | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
+| **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | Building — **Milestone 1** (P1–P2 done, P3 partial — TLS paused, P4 GUI mostly done) | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
 | **Object browser** | staged below | Planned | graduates to `object-browser/` (own P1…) |
 | **SQL editor + result grid** | staged below | Planned | graduates to `sql-editor/` (own P1…) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |

@@ -6,10 +6,14 @@ import { StatusBar } from '../components/StatusBar';
 import { ConnectionCard } from '../components/ConnectionCard';
 import { ConnectionDialog } from '../dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../viewmodel/MockData';
-import { driverByKind } from '../viewmodel/DbDrivers';
+import { driverById } from '../viewmodel/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
 import { CoreClient, TestResult } from '../viewmodel/CoreClient';
+import { ConnectionStore } from '../store/ConnectionStore';
+import { SecretStore } from '../store/SecretStore';
 import { ConnectionConfig } from '@arkdb/mysql';
+import { common } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 
 /**
@@ -25,6 +29,8 @@ struct Index {
   @State private sideBarShown: boolean = true;
   @State private dialogDriverId: string = 'mysql';
   @State private dialogStartAtForm: boolean = false;
+  @State private dialogEditTarget: ConnectionProfile | null = null;
+  @State private dialogInitialPassword: string = '';
   private coreClient: CoreClient | null = null;
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -34,11 +40,107 @@ struct Index {
     return this.coreClient.testConnection(cfg, password);
   }
 
+  // Load any persisted connections; fall back to the mock seed on first run.
+  aboutToAppear(): void {
+    const ctx = getContext(this) as common.Context;
+    const stored = ConnectionStore.load(ctx);
+    if (stored.length > 0) {
+      this.connections = stored;
+    }
+  }
+
+  // Build a display + reconnect profile from a dialog ConnectionConfig.
+  private deriveProfile(cfg: ConnectionConfig): ConnectionProfile {
+    const drv = driverById(cfg.driverId);
+    let id = cfg.id;
+    if (id.length === 0) {
+      id = util.generateRandomUUID(true);
+    }
+    const profile: ConnectionProfile = {
+      id: id,
+      name: cfg.name.length > 0 ? cfg.name : drv.name + ' connection',
+      host: cfg.host,
+      port: cfg.port,
+      user: cfg.user,
+      serverVersion: drv.name,
+      kind: drv.kind,
+      ssl: cfg.ssl.mode,
+      lastUsed: 'Just now',
+      glyph: drv.glyph,
+      driverId: cfg.driverId,
+      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : ''
+    };
+    return profile;
+  }
+
+  // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
+  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): void {
+    const ctx = getContext(this) as common.Context;
+    const profile = this.deriveProfile(cfg);
+    const next: ConnectionProfile[] = [];
+    let replaced = false;
+    for (const c of this.connections) {
+      if (c.id === profile.id) {
+        profile.serverVersion = c.serverVersion; // keep discovered info when editing
+        profile.lastUsed = c.lastUsed;
+        next.push(profile);
+        replaced = true;
+      } else {
+        next.push(c);
+      }
+    }
+    if (!replaced) {
+      next.push(profile);
+    }
+    this.connections = next;
+    ConnectionStore.saveAll(ctx, next);
+    SecretStore.savePassword(profile.id, password).catch((e: Object): void => {
+      console.error('SecretStore.savePassword failed: ' + (e as Error).message);
+    });
+    if (connect) {
+      this.selectedId = profile.id;
+    }
+  }
+
+  // Confirm before deleting (destructive: also removes the saved password).
+  private confirmDelete(p: ConnectionProfile): void {
+    AlertDialog.show({
+      title: 'Delete connection',
+      message: 'Remove "' + p.name + '"? Its saved password will also be deleted.',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: 'Cancel',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: 'Delete',
+        fontColor: AppColors.warn,
+        action: (): void => { this.deleteConn(p); }
+      }
+    });
+  }
+
+  private deleteConn(p: ConnectionProfile): void {
+    const ctx = getContext(this) as common.Context;
+    const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
+    this.connections = next;
+    ConnectionStore.saveAll(ctx, next);
+    SecretStore.deletePassword(p.id).catch((e: Object): void => {
+      console.error('SecretStore.deletePassword failed: ' + (e as Error).message);
+    });
+    if (this.selectedId === p.id) {
+      this.selectedId = '';
+    }
+  }
+
   private dialogController: CustomDialogController = new CustomDialogController({
     builder: ConnectionDialog({
       initialDriverId: this.dialogDriverId,
       startAtForm: this.dialogStartAtForm,
-      onSaved: (): void => {},
+      editTarget: this.dialogEditTarget,
+      initialPassword: this.dialogInitialPassword,
+      onSaved: (cfg: ConnectionConfig, password: string, connect: boolean): void => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
     }),
@@ -51,14 +153,25 @@ struct Index {
   private openNewDialog(): void {
     this.dialogDriverId = 'mysql';
     this.dialogStartAtForm = false;
+    this.dialogEditTarget = null;
+    this.dialogInitialPassword = '';
     this.dialogController.open();
   }
 
-  // Edit -> jump straight to the settings form for that connection's engine.
+  // Edit -> load the saved password, then open the pre-filled settings form.
   private openEditDialog(p: ConnectionProfile): void {
-    this.dialogDriverId = driverByKind(p.kind).id;
+    this.dialogDriverId = p.driverId;
     this.dialogStartAtForm = true;
-    this.dialogController.open();
+    this.dialogEditTarget = p;
+    this.dialogInitialPassword = '';
+    SecretStore.getPassword(p.id)
+      .then((pwd: string): void => {
+        this.dialogInitialPassword = pwd;
+        this.dialogController.open();
+      })
+      .catch((e: Object): void => {
+        this.dialogController.open();
+      });
   }
 
   private currentProfile(): ConnectionProfile | null {
@@ -155,6 +268,10 @@ struct Index {
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
             .border({ width: 1, color: AppColors.border })
             .onClick((): void => { this.openEditDialog(p); })
+          Button('Delete')
+            .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.warn)
+            .border({ width: 1, color: AppColors.border })
+            .onClick((): void => { this.confirmDelete(p); })
         }
         .width('100%')
         .margin({ bottom: 22 })

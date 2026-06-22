@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
 | **Status** | Draft v1 (foundation + MySQL connectivity) |
-| **Last updated** | 2026-06-21 |
+| **Last updated** | 2026-06-22 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
@@ -18,7 +18,7 @@
 OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **MySQL Workbench, DBeaver, and Navicat** — built for HarmonyOS tablets and PC/2in1 devices. It lets a DBA or developer connect to remote database servers, browse schema objects, run SQL, inspect results, and review server health.
 
 - **Audience:** DBAs and developers who manage/maintain MySQL servers.
-- **v1 engine:** MySQL (8.x/9.x, 5.7) and MariaDB. PostgreSQL is a later driver that reuses the same architecture.
+- **v1 engine:** MySQL (8.x/9.x, 5.7). MariaDB and PostgreSQL are later drivers that reuse the same architecture (the engine already speaks the MariaDB-compatible wire protocol, but MariaDB is not offered as a selectable engine yet).
 - **v1 immediate milestone:** a working GUI that can **configure, test, save, and establish a successful MySQL connection**. Browsing, the SQL editor, and metrics build on top of that foundation.
 
 ### 1.1 What we learned from existing clients
@@ -39,7 +39,7 @@ The three reference clients (Workbench / DBeaver / Navicat) converge on the same
 
 ### 2.1 Goals (v1)
 
-- Connect to MySQL/MariaDB over TCP, with **SSL/TLS** support and configurable connection variables.
+- Connect to MySQL over TCP, with **SSL/TLS** support and configurable connection variables.
 - **Test**, **make**, and **save** connections securely.
 - Browse databases, tables, and other objects like a normal DB client.
 - A SQL editor with syntax highlighting and syntax checking, run queries, and view results.
@@ -237,7 +237,7 @@ Every engine exposes the same shape — a `DbConnection` (`connect / query / clo
 
 ## 5. Security
 
-- **Network permission:** declare `ohos.permission.INTERNET` under `requestPermissions` in `entry/src/main/module.json5` (currently absent).
+- **Network permission:** `ohos.permission.INTERNET` is declared under `requestPermissions` in `entry/src/main/module.json5`.
 - **Credential storage:** passwords and key files are stored via the **Asset Store Kit (HUKS-backed)** — never in plaintext preferences and never embedded in the saved `ConnectionConfig`.
 - **TLS verification:** honor `SslMode` strictly — `VERIFY_CA` validates the server certificate chain against the supplied CA; `VERIFY_IDENTITY` additionally checks the hostname. `DISABLED`/`PREFERRED`/`REQUIRED` follow MySQL semantics.
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
@@ -270,7 +270,7 @@ Each module's plan carries its own detailed test checklist (e.g. [connector/plan
   - length-encoded int/string codec round-trips;
   - packet framing across arbitrary chunk splits/coalescing;
   - auth scramble against **known test vectors** for `mysql_native_password` and `caching_sha2_password`.
-- **Integration (real servers):** MySQL 8 over TLS (caching_sha2 fast + full), MySQL 8 plaintext (RSA path), MySQL 5.7 (native), MariaDB (native). Exercise: `SELECT` with NULLs, utf8mb4, large TEXT/BLOB, 64-bit ints/decimals, multi-statement, ERR packet, `USE db`, and 10k+ row result sets.
+- **Integration (real servers):** MySQL 8 over TLS (caching_sha2 fast + full), MySQL 8 plaintext (RSA path), MySQL 5.7 (native). *(MariaDB native is deferred with the MariaDB engine; the wire protocol is already compatible.)* Exercise: `SELECT` with NULLs, utf8mb4, large TEXT/BLOB, 64-bit ints/decimals, multi-statement, ERR packet, `USE db`, and 10k+ row result sets.
 - **UI:** Test Connection state machine; tree population; editor highlight/lint/run-selection; grid paging/sort; verify **no plaintext credentials** persist in preferences.
 - **Threading:** confirm the UI stays responsive during a large query (Worker offload).
 

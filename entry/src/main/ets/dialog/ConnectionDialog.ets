@@ -1,7 +1,7 @@
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../viewmodel/DbDrivers';
-import { SSL_MODE_ORDER } from '../model/ConnectionProfile';
+import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
 import { TestResult } from '../viewmodel/CoreClient';
 import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
 
@@ -38,14 +38,18 @@ import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
 export struct ConnectionDialog {
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: () => void = () => {};
+  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => void =
+    (cfg: ConnectionConfig, password: string, connect: boolean): void => {};
   onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
     (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
   startAtForm: boolean = false;
+  editTarget: ConnectionProfile | null = null;
+  initialPassword: string = '';
 
   @State private step: number = 0; // 0 = choose engine · 1 = settings
   @State private driverId: string = 'mysql';
+  @State private editingId: string = '';
   @State private activeTab: string = 'general';
   @State private connName: string = 'OrcaSQL Prod';
   @State private host: string = '10.0.0.12';
@@ -53,7 +57,7 @@ export struct ConnectionDialog {
   @State private user: string = 'dba_admin';
   @State private password: string = 'supersecret';
   @State private schema: string = '';
-  @State private sslIndex: number = 2;
+  @State private sslIndex: number = 0; // locked to Disabled while TLS is pending
   @State private testState: number = 0; // 0 idle · 1 testing · 2 success · 3 failure
   @State private testMessage: string = '';
 
@@ -67,10 +71,23 @@ export struct ConnectionDialog {
   private sslLabels: string[] = ['Disabled', 'Preferred', 'Required', 'Verify CA', 'Verify Identity'];
 
   aboutToAppear(): void {
-    this.driverId = this.initialDriverId;
     this.step = this.startAtForm ? 1 : 0;
-    this.port = this.currentDriver().defaultPort.toString();
     this.testState = 0;
+    const target = this.editTarget;
+    if (target !== null) {
+      this.editingId = target.id;
+      this.driverId = target.driverId;
+      this.connName = target.name;
+      this.host = target.host;
+      this.port = target.port.toString();
+      this.user = target.user;
+      this.schema = target.schema;
+      this.password = this.initialPassword;
+    } else {
+      this.editingId = '';
+      this.driverId = this.initialDriverId;
+      this.port = this.currentDriver().defaultPort.toString();
+    }
   }
 
   currentDriver(): DbDriver {
@@ -85,6 +102,7 @@ export struct ConnectionDialog {
 
   buildConfig(): ConnectionConfig {
     const cfg = new ConnectionConfig();
+    cfg.id = this.editingId;
     cfg.driverId = this.currentDriver().id;
     cfg.name = this.connName;
     cfg.host = this.host.trim();
@@ -171,32 +189,48 @@ export struct ConnectionDialog {
   @Builder
   sslPane() {
     Column() {
-      Text('SSL Mode').fieldLabel()
-      Select(this.sslOptions)
-        .selected(this.sslIndex)
-        .value(this.sslLabels[this.sslIndex])
-        .font({ size: AppFonts.md })
-        .width('100%')
-        .onSelect((index: number): void => { this.sslIndex = index; })
-      Text('Required = encrypt the connection; Verify CA/Identity also validate the server certificate.')
-        .fontSize(AppFonts.xs)
-        .fontColor(AppColors.muted)
-        .margin({ top: 6, bottom: 14 })
-
-      Text('CA Certificate').fieldLabel()
       Row({ space: 8 }) {
-        TextInput({ text: '/sdcard/certs/ca.pem' }).inputBox().layoutWeight(1)
-        Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border })
-      }.width('100%').margin({ bottom: 14 })
+        Text('🔒').fontSize(14)
+        Text('TLS / SSL is coming soon — connections currently use a plain TCP channel, so these settings are read-only for now.')
+          .fontSize(AppFonts.xs).fontColor(AppColors.warn).layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .backgroundColor(AppColors.warnBg)
+      .borderRadius(8)
+      .margin({ bottom: 14 })
 
-      Text('Client Certificate (optional)').fieldLabel()
-      Row({ space: 8 }) {
-        TextInput({ placeholder: 'client-cert.pem' }).inputBox().layoutWeight(1)
-        Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border })
-      }.width('100%').margin({ bottom: 14 })
+      Column() {
+        Text('SSL Mode').fieldLabel()
+        Select(this.sslOptions)
+          .selected(this.sslIndex)
+          .value(this.sslLabels[this.sslIndex])
+          .font({ size: AppFonts.md })
+          .width('100%')
+          .enabled(false)
+        Text('Required = encrypt the connection; Verify CA/Identity also validate the server certificate.')
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .margin({ top: 6, bottom: 14 })
 
-      Text('TLS Versions').fieldLabel()
-      TextInput({ text: 'TLSv1.2, TLSv1.3' }).inputBox()
+        Text('CA Certificate').fieldLabel()
+        Row({ space: 8 }) {
+          TextInput({ text: '/sdcard/certs/ca.pem' }).inputBox().layoutWeight(1).enabled(false)
+          Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border }).enabled(false)
+        }.width('100%').margin({ bottom: 14 })
+
+        Text('Client Certificate (optional)').fieldLabel()
+        Row({ space: 8 }) {
+          TextInput({ placeholder: 'client-cert.pem' }).inputBox().layoutWeight(1).enabled(false)
+          Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border }).enabled(false)
+        }.width('100%').margin({ bottom: 14 })
+
+        Text('TLS Versions').fieldLabel()
+        TextInput({ text: 'TLSv1.2, TLSv1.3' }).inputBox().enabled(false)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .opacity(0.45)
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -336,7 +370,7 @@ export struct ConnectionDialog {
       Row({ space: 10 }) {
         Text(this.currentDriver().glyph).fontSize(20)
         Column() {
-          Text('New ' + this.currentDriver().name + ' Connection')
+          Text((this.editingId.length > 0 ? 'Edit ' : 'New ') + this.currentDriver().name + ' Connection')
             .fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
           Text('Configure how OrcaSQL connects to the server')
             .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
@@ -426,12 +460,12 @@ export struct ConnectionDialog {
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .border({ width: 1, color: AppColors.border })
-          .onClick((): void => { this.controller.close(); this.onSaved(); })
+          .onClick((): void => { this.onSaved(this.buildConfig(), this.password, false); this.controller.close(); })
         Button('Save & Connect')
           .dlgBtn()
           .backgroundColor(AppColors.accent)
           .fontColor(Color.White)
-          .onClick((): void => { this.controller.close(); this.onSaved(); })
+          .onClick((): void => { this.onSaved(this.buildConfig(), this.password, true); this.controller.close(); })
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 14, bottom: 16 })

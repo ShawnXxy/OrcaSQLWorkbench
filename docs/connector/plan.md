@@ -5,9 +5,16 @@
 | **Module** | `connector` → `orcasql_core/` (HAR, headless engine) + the connection-management GUI in `entry/` (HAP) |
 | **Design** | [design.md](./design.md) · [../ui/design.md](../ui/design.md) (GUI surface) · [../ui/mockup.html](../ui/mockup.html) (visual reference) |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 1 |
-| **Last updated** | 2026-06-21 |
+| **Last updated** | 2026-06-22 |
 
 This is the **standalone plan for Milestone 1**: the MySQL connector engine plus the connection-management GUI that surfaces it. Phases are numbered **within this module** (P1, P2, …) and carry **no dependency on any other module's plan**. The engine (P1–P3) is **headless and UI-free**; the user-facing work is folded into **P4**. Check items off as you go.
+
+> **Current status (2026-06-22).**
+> - **P1 — Foundations: ✅ complete.** HAR module, universal model, UI reconciliation, and network permission are all in place. Worker-boundary representation **decided** (see P1 note below).
+> - **P2 — Headless connect (plain TCP + native auth): ✅ complete** except the **unit-test suite** (codec/framing/auth vectors still to write).
+> - **P3 — TLS + MySQL 8 auth: 🟡 partial.** `caching_sha2_password` (fast path + RSA full path) and `AuthSwitch` are implemented and pass code review. **TLS is paused** — the TLS-upgrade spike, `TlsTransport.ets`, and in-handshake SSL negotiation are deferred to a device spike. Until then the SSL pane is **greyed out** in the UI and every connection runs over **plain TCP**.
+> - **P4 — Connection-management GUI: 🟡 mostly complete.** Worker + RPC bridge, app shell, connection dialog (General / SSL / Advanced), **Test Connection** state machine, secure persistence (Preferences + Asset Store), **Save / Save & Connect**, and **edit / delete** all work. Open: full input validation, a live SQL session/query surface, and the connection list living in a dedicated page (today it is inlined in `Index.ets`).
+> - **Not yet runtime-verified.** Nothing has been exercised against a real MySQL server (no test device); persistence, keystore, RSA-OAEP, and the wire protocol are compile-validated only.
 
 > **Decoupling.** The only contract other modules depend on is the connector's **public API + model types** (see [design.md](./design.md#9-configuration-model)). Everything else here is private to the module.
 
@@ -18,11 +25,11 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 **Objective:** create the module and its core types so the engine and GUI can build on them.
 
 **Tasks**
-- [ ] Create the `orcasql_core` HAR module; register it in the root `build-profile.json5` `modules` array and add it as a dependency in `entry/oh-package.json5`.
-- [ ] Define the **universal model classes** in `orcasql_core/.../model/`: one `ConnectionConfig` for **all** engines (common core + `driverId` tag + optional engine-specific fields + defaults / `validate()` / `clone()`), plus `SslConfig`, `SslMode`, `QueryResult`, `ColumnDef`, `ServerInfo`, `OrcaSqlError`, `ConnectionState` (shapes in [design.md](./design.md#9-configuration-model)). **No per-engine config types.**
-- [ ] Resolve the **worker-boundary** representation for types crossing the RPC bridge — `@Sendable` classes (preferred) vs plain DTO + static `from()` — with a quick spike; record the result.
-- [ ] **Reconcile the UI to the canonical types:** delete the duplicate `SslMode` in `entry/.../model/ConnectionProfile.ets` (import it from `orcasql_core`, add a `sslModeLabel()` display map); make the UI `ConnectionProfile` a single display projection derived from `ConnectionConfig` + the `DbDriver` registry + `ServerInfo`.
-- [ ] Add `ohos.permission.INTERNET` to `requestPermissions` in `entry/src/main/module.json5` (so the engine can reach the network from P2 onward).
+- [x] Create the `orcasql_core` HAR module; register it in the root `build-profile.json5` `modules` array and add it as a dependency in `entry/oh-package.json5`.
+- [x] Define the **universal model classes** in `orcasql_core/.../model/`: one `ConnectionConfig` for **all** engines (common core + `driverId` tag + optional engine-specific fields + defaults / `validate()` / `clone()`), plus `SslConfig`, `SslMode`, `QueryResult`, `ColumnDef`, `ServerInfo`, `OrcaSqlError`, `ConnectionState` (shapes in [design.md](./design.md#9-configuration-model)). **No per-engine config types.**
+- [x] Resolve the **worker-boundary** representation for types crossing the RPC bridge — `@Sendable` classes vs plain DTO + static `from()` — with a quick spike; record the result. **Decided:** model types (`ConnectionConfig`, `SslConfig`, …) stay **plain classes**; the only things crossing the Worker boundary are dedicated flat **`@Sendable` DTOs** (`TestRequest` / `RpcResponse` of primitives), keeping the model free of `@Sendable` constraints.
+- [x] **Reconcile the UI to the canonical types:** delete the duplicate `SslMode` in `entry/.../model/ConnectionProfile.ets` (import it from `orcasql_core`, add a `sslModeLabel()` display map); make the UI `ConnectionProfile` a single display projection derived from `ConnectionConfig` + the `DbDriver` registry + `ServerInfo`.
+- [x] Add `ohos.permission.INTERNET` to `requestPermissions` in `entry/src/main/module.json5` (so the engine can reach the network from P2 onward).
 
 **Touches:** `build-profile.json5`, `entry/oh-package.json5`, `entry/src/main/module.json5`, `entry/src/main/ets/model/ConnectionProfile.ets` (+ `viewmodel/MockData.ets`), new `orcasql_core/**`.
 
@@ -41,16 +48,16 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 **Objective:** connect to MySQL over **plain TCP**, authenticate with `mysql_native_password`, run a `COM_QUERY`, and parse a text result set — **no UI required**.
 
 **Tasks**
-- [ ] `transport/TcpTransport.ets`: connect, send `ArrayBuffer`, buffered receive via `on('message')`, close, timeout, error propagation.
-- [ ] `protocol/PacketReader.ets` / `PacketWriter.ets`: 3-byte length + 1-byte sequence framing; length-encoded int/string codecs; fixed LE ints; null-terminated strings; `0xfb` NULL.
-- [ ] Packet **reassembler**: turn the TCP byte stream into discrete packets across chunk boundaries.
-- [ ] `auth/handshake.ets`: parse Handshake v10 (salt, capabilities, default plugin, charset); detect MySQL vs MariaDB (`5.5.5-` prefix).
-- [ ] `auth/nativePassword.ets`: SHA-1 scramble via `cryptoFramework`.
-- [ ] Build & send the Handshake Response; handle the OK/ERR result.
-- [ ] `command/Query.ets`: send `COM_QUERY`; parse OK / ERR / column-count → column defs → text rows → EOF/OK.
-- [ ] `command/` also: `COM_PING`, `COM_QUIT`, `COM_INIT_DB`.
-- [ ] `types/TypeMapper.ets`: map column type codes to `SqlValue` (utf8mb4 decoding).
-- [ ] `MySqlConnection.ets`: orchestrate `connect()/ping()/query()/useDatabase()/close()`, expose `state` + `serverInfo`.
+- [x] `transport/TcpTransport.ets`: connect, send `ArrayBuffer`, buffered receive via `on('message')`, close, timeout, error propagation.
+- [x] `protocol/PacketReader.ets` / `PacketWriter.ets`: 3-byte length + 1-byte sequence framing; length-encoded int/string codecs; fixed LE ints; null-terminated strings; `0xfb` NULL.
+- [x] Packet **reassembler**: turn the TCP byte stream into discrete packets across chunk boundaries.
+- [x] `auth/handshake.ets`: parse Handshake v10 (salt, capabilities, default plugin, charset); detect MySQL vs MariaDB (`5.5.5-` prefix).
+- [x] `auth/nativePassword.ets`: SHA-1 scramble via `cryptoFramework`.
+- [x] Build & send the Handshake Response; handle the OK/ERR result.
+- [x] `command/Query.ets`: send `COM_QUERY`; parse OK / ERR / column-count → column defs → text rows → EOF/OK.
+- [x] `command/` also: `COM_PING`, `COM_QUIT`, `COM_INIT_DB`.
+- [x] `types/TypeMapper.ets`: map column type codes to `SqlValue` (utf8mb4 decoding).
+- [x] `MySqlConnection.ets`: orchestrate `connect()/ping()/query()/useDatabase()/close()`, expose `state` + `serverInfo` (class + `createMySqlConnection()` factory).
 - [ ] Unit tests: codec round-trips, framing splits, native-auth known vectors.
 
 **Touches:** `orcasql_core/**`, tests.
@@ -70,12 +77,12 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 **Objective:** support SSL/TLS connections and the MySQL 8.x/9.x default `caching_sha2_password`.
 
 **Tasks**
-- [ ] **Spike (do first):** verify `socket.constructTLSSocketInstance(tcpSocket)` upgrades a connected `TCPSocket` to TLS mid-stream. Record the result; if unsupported, switch to the fallback in [../architecture.md](../architecture.md#8-risks--open-questions).
-- [ ] `transport/TlsTransport.ets`: wrap/upgrade to TLS; apply `SslConfig` (CA, client cert/key, TLS versions, cipher); implement verify modes (`VERIFY_CA`, `VERIFY_IDENTITY`).
-- [ ] SSL negotiation in the handshake: send the SSL Request packet, upgrade, then send credentials over TLS, per `SslMode`.
-- [ ] `auth/cachingSha2.ets`: fast path (SHA-256 scramble); full path — cleartext over TLS, or request RSA public key + `RSA-OAEP(pwd XOR salt)` over plaintext.
-- [ ] `auth/authSwitch.ets`: handle `AuthSwitchRequest` (recompute with new plugin + salt).
-- [ ] Verify MariaDB native auth + version-string handling end to end.
+- [ ] **Spike (do first):** verify `socket.constructTLSSocketInstance(tcpSocket)` upgrades a connected `TCPSocket` to TLS mid-stream. Record the result; if unsupported, switch to the fallback in [../architecture.md](../architecture.md#8-risks--open-questions). *(Paused — deferred to a device spike.)*
+- [ ] `transport/TlsTransport.ets`: wrap/upgrade to TLS; apply `SslConfig` (CA, client cert/key, TLS versions, cipher); implement verify modes (`VERIFY_CA`, `VERIFY_IDENTITY`). *(Paused with the TLS spike.)*
+- [ ] SSL negotiation in the handshake: send the SSL Request packet, upgrade, then send credentials over TLS, per `SslMode`. *(Paused with the TLS spike.)*
+- [x] `auth/cachingSha2.ets`: fast path (SHA-256 scramble); full path — cleartext over TLS, or request RSA public key + `RSA-OAEP(pwd XOR salt)` over plaintext.
+- [x] `auth/authSwitch.ets`: handle `AuthSwitchRequest` (recompute with new plugin + salt).
+- [ ] Verify MariaDB native auth + version-string handling end to end. *(Runtime verification — pending a test device. The engine already detects the MariaDB family via the `5.5.5-` prefix.)*
 
 **Touches:** `orcasql_core/transport/**`, `orcasql_core/auth/**`.
 
@@ -93,13 +100,13 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 **Objective:** the visible feature set that completes Milestone 1 — create/edit, **Test Connection**, save securely, list, and connect. This is the UI grown for the connector; it mirrors [../ui/mockup.html](../ui/mockup.html) and follows [../ui/design.md](../ui/design.md). Later modules grow the same UI further.
 
 **Tasks**
-- [ ] **App shell & threading (shared infra, built once here):** stand up the **Worker + RPC bridge** (`entry/.../workers/core.worker.ets` + a Promise-based `viewmodel/CoreClient.ets`, message-correlated by `id`); replace the `Index.ets` template with the app shell (`SideBarContainer` + toolbar + content + status bar, per [../ui/design.md](../ui/design.md#1-layout-pc2in1-first)); add a secure-storage helper over the Asset Store Kit (`saveSecret`/`loadSecret`/`deleteSecret`). *Reused by every later module.*
-- [ ] `pages/ConnectionList.ets`: list/cards of saved connections (name, host, user, last-used) + **New Connection**; row actions Connect / Edit / Duplicate / Delete.
-- [ ] `view/ConnectionDialog.ets`: `CustomDialog` with `Tabs` — **General / SSL / Advanced** (fields per [../ui/design.md](../ui/design.md#2-connection-manager--dialog)), bound to a `ConnectionConfig` view-model.
-- [ ] **Test Connection** button → `CoreClient.testConnection(cfg)` → state machine: idle → testing → success (server version + TLS badge) | failure (typed error message).
-- [ ] Persist connection metadata via `@ohos.data.preferences`; store the password via the Asset Store Kit helper. **Never** write the password into the saved config.
-- [ ] **Save** / **Save & Connect**; on connect, show the connection as the navigator root in the shell.
-- [ ] Input validation (host required, port range, etc.) and inline error display.
+- [x] **App shell & threading (shared infra, built once here):** stand up the **Worker + RPC bridge** (`entry/.../workers/core.worker.ets` + a Promise-based `viewmodel/CoreClient.ets`, message-correlated by `id`); replace the `Index.ets` template with the app shell (`SideBarContainer` + toolbar + content + status bar, per [../ui/design.md](../ui/design.md#1-layout-pc2in1-first)); add a secure-storage helper over the Asset Store Kit (`SecretStore` — save/get/delete). *Reused by every later module.*
+- [x] Saved-connection list (name, host, user, last-used) + **New Connection**; row actions Connect / Edit / Delete. *(Implemented inline in `Index.ets` rather than a separate `pages/ConnectionList.ets`; Duplicate not yet added.)*
+- [x] `dialog/ConnectionDialog.ets`: `CustomDialog` with `Tabs` — **General / SSL / Advanced** (fields per [../ui/design.md](../ui/design.md#2-connection-manager--dialog)), bound to a `ConnectionConfig` view-model. *(SSL tab greyed out while TLS is paused.)*
+- [x] **Test Connection** button → `CoreClient.testConnection(cfg)` → state machine: idle → testing → success (server version + TLS badge) | failure (typed error message).
+- [x] Persist connection metadata via `@ohos.data.preferences` (`ConnectionStore`); store the password via the Asset Store Kit helper (`SecretStore`). **Never** write the password into the saved config.
+- [x] **Save** / **Save & Connect**; on connect, select the connection in the shell. *(A full SQL session/navigator surface is a later module.)*
+- [ ] Input validation (host required, port range, etc.) and inline error display. *(Partial — `ConnectionConfig.validate()` exists; full inline UI validation pending.)*
 
 **Touches:** `entry/.../workers/`, `entry/.../viewmodel/`, `entry/.../pages/`, `entry/.../view/`, `entry/src/main/ets/pages/Index.ets`.
 

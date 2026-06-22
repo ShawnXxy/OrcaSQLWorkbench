@@ -14,11 +14,6 @@ export const DB_DRIVERS: DbDriver[] = [
     usesFile: false, tagline: 'Popular open-source relational database'
   },
   {
-    id: 'mariadb', name: 'MariaDB', kind: DbKind.MariaDB, glyph: '🦭', defaultPort: 3306,
-    category: DbCategory.Popular, available: false, supportsSsl: true, supportsSchema: true,
-    usesFile: false, tagline: 'Community-developed MySQL fork'
-  },
-  {
     id: 'postgresql', name: 'PostgreSQL', kind: DbKind.PostgreSQL, glyph: '🐘', defaultPort: 5432,
     category: DbCategory.Popular, available: false, supportsSsl: true, supportsSchema: true,
     usesFile: false, tagline: 'Advanced open-source relational database'

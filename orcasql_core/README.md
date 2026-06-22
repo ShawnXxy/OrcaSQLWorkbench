@@ -1,0 +1,194 @@
+# `@arkdb/mysql` — OrcaSQL MySQL Connector (`orcasql_core`)
+
+A **pure-ArkTS MySQL driver for HarmonyOS**, packaged as a **headless, UI-free HAR**.
+It implements the MySQL client/server wire protocol directly on HarmonyOS sockets and
+crypto — no Node.js, no native C — so any HarmonyOS project can open a MySQL connection,
+authenticate, run SQL, and read typed result sets.
+
+| | |
+|---|---|
+| **Package** | `@arkdb/mysql` (part of the `@arkdb/*` driver family) |
+| **Build module / folder** | `orcasql_core` *(folder name ≠ package name)* |
+| **Kind** | HAR (Harmony Archive), headless — **no UI imports** |
+| **Status** | Engine functional over **plain TCP**; **TLS paused**. See [status](#current-status). |
+| **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/connector/plan.md](../docs/connector/plan.md) · [../docs/architecture.md](../docs/architecture.md) |
+
+> **Why pure ArkTS?** HarmonyOS isn't Node.js and ships no network MySQL driver, but it
+> exposes raw TCP/TLS sockets (`@ohos.net.socket`) and a crypto framework
+> (`@kit.CryptoArchitectureKit`). This module ports the protocol layer of the MIT-licensed
+> `mysql2`/`mysqljs` onto those Kits. Full rationale in
+> [../docs/architecture.md](../docs/architecture.md#3-connecting-to-mysql-from-harmonyos).
+
+---
+
+## Public API
+
+Everything is re-exported from the package barrel ([`Index.ets`](./Index.ets)). Consumers
+import **only** from the package name — never internal paths — so the driver can later move
+from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub release with no consumer change.
+
+```typescript
+import {
+  createMySqlConnection, MySqlConnection,
+  ConnectionConfig, SslConfig, SslMode,
+  ServerInfo, ServerFamily, ConnectionState,
+  QueryResult, ColumnDef, SqlValue,
+  OrcaSqlError, OrcaSqlErrorKind,
+} from '@arkdb/mysql';
+```
+
+### Connection
+
+`MySqlConnection` is a concrete class created through a factory (construction stays internal
+and swappable). It is **not thread-safe** — run one instance per Worker connection and keep
+requests serialized.
+
+```typescript
+function createMySqlConnection(config: ConnectionConfig, password: string): MySqlConnection;
+
+class MySqlConnection {
+  connect(): Promise<void>;             // TCP connect → handshake → authenticate
+  ping(): Promise<void>;                // COM_PING
+  query(sql: string): Promise<QueryResult>;   // COM_QUERY → text result set
+  useDatabase(name: string): Promise<void>;   // COM_INIT_DB
+  close(): Promise<void>;               // COM_QUIT + socket close
+  readonly state: ConnectionState;      // Idle | Connecting | Authenticating | Ready | Querying | Closed | Error
+  readonly serverInfo: ServerInfo;      // version, family (MySQL|MariaDB), capabilities, charset
+}
+```
+
+The **password is never part of `ConnectionConfig`** — it is passed separately to the factory.
+The host app stores it in the Asset Store Kit, keyed by `ConnectionConfig.id`.
+
+### Configuration model
+
+`ConnectionConfig` is **one universal type for every engine** (common core + `driverId` tag +
+optional engine-specific fields), with defaults, `validate()`, and `clone()`. It is a **plain
+class** (not `@Sendable`) — only small flat `@Sendable` DTOs cross the UI↔Worker bridge. Field
+shapes are documented in [../docs/connector/design.md](../docs/connector/design.md#9-configuration-model).
+
+### Errors
+
+All failures surface as a typed `OrcaSqlError { kind, code?, sqlState?, message }`, where
+`kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`. Server
+`ERR` packets carry the MySQL error code + 5-char SQLSTATE + message verbatim.
+
+---
+
+## Architecture
+
+The engine is a thin **layered stack**; each layer depends only on the one below it.
+
+```
+MySqlConnection.ets            orchestrator: connect → handshake → auth → commands; owns state + serverInfo
+        │
+   ┌────┴─────────────────────────────────────────────────────────────┐
+auth/        command/        types/         protocol/         transport/
+Handshake    Query           TypeMapper     PacketChannel     TcpTransport
+HandshakeResponse  ResultPackets            PacketReader/Writer
+NativePassword     ColumnDefinition         Constants / Charsets
+CachingSha2
+Crypto (RSA-OAEP, digests)
+        │
+   model/  ConnectionConfig · SslConfig · ServerInfo · QueryResult · OrcaSqlError
+```
+
+| Layer | Folder | Responsibility |
+|---|---|---|
+| **Transport** | `transport/` | `TcpTransport` — connect, send `ArrayBuffer`, buffered receive, timeout, close. *(TLS transport is P3, paused.)* |
+| **Protocol** | `protocol/` | Packet framing (3-byte length + sequence), length-encoded int/string codecs (`PacketReader`/`PacketWriter`), stream→packet reassembly (`PacketChannel`), constants & charsets. |
+| **Auth** | `auth/` | Handshake v10 parse + server-family detection; `mysql_native_password`; `caching_sha2_password` (fast + RSA full path); auth-switch; crypto primitives. |
+| **Command** | `command/` | `COM_QUERY` build + result-set parse (column defs → text rows → EOF/OK), ERR/OK packets, column definitions. |
+| **Types** | `types/` | `TypeMapper` — MySQL column type codes → `SqlValue` (utf8mb4 decoding). |
+| **Model** | `model/` | Universal, UI-free data types shared with consumers via the barrel. |
+
+---
+
+## How it works (current state)
+
+A `connect()` call runs this sequence:
+
+1. **TCP connect** to `host:port` with `connectTimeoutMs` (`TcpTransport`).
+2. **Read Handshake v10** — salt, capability flags, default auth plugin, charset. The server
+   **family** (MySQL vs MariaDB) is detected from the version string (`5.5.5-` prefix → MariaDB,
+   prefix stripped).
+3. **Compute client capabilities** and the auth response for the server's plugin:
+   - `mysql_native_password` — SHA-1 scramble.
+   - `caching_sha2_password` — fast path (SHA-256 scramble); full path requests the server's
+     RSA public key and sends `RSA-OAEP(pwd ⊕ salt)`. *(The cleartext-over-TLS variant waits on TLS.)*
+   - `AuthSwitchRequest` is handled by recomputing with the new plugin + salt.
+4. **Send the Handshake Response** and read OK / ERR.
+
+After authentication, `query(sql)` sends `COM_QUERY` and parses the text protocol result set into
+a `QueryResult` (`columns`, `rows`, `executionTimeMs`, …). `ping()`, `useDatabase()`, and `close()`
+map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
+
+### Current status
+
+- ✅ **Plain-TCP connect**, `mysql_native_password`, `caching_sha2_password` (fast + RSA full),
+  `COM_QUERY` text result sets, `PING`/`INIT_DB`/`QUIT`, utf8mb4 typed values.
+- ⏸️ **TLS is paused.** `TlsTransport`, in-handshake SSL negotiation, and the cleartext-over-TLS
+  caching_sha2 path are deferred to a device spike. Until then connections run over plain TCP and
+  the host app greys out its SSL settings.
+- ⚠️ **Not yet runtime-verified.** The engine is compile-validated only; it has not been run
+  against a real MySQL server (no test device). RSA-OAEP and the wire protocol need device validation.
+- ☐ Unit tests (codec round-trips, framing splits, native-auth vectors) are still to be written.
+
+See [../docs/connector/plan.md](../docs/connector/plan.md) for the full phase breakdown (P1–P4).
+
+---
+
+## Usage
+
+```typescript
+import { createMySqlConnection, ConnectionConfig, QueryResult } from '@arkdb/mysql';
+
+const cfg = new ConnectionConfig();
+cfg.host = '10.0.0.5';
+cfg.port = 3306;
+cfg.user = 'app';
+cfg.defaultSchema = 'shop';
+
+const conn = createMySqlConnection(cfg, password);   // password kept out of the config
+try {
+  await conn.connect();
+  const r: QueryResult = await conn.query("SELECT id, name FROM users WHERE id = 1");
+  // r.columns, r.rows, r.executionTimeMs …
+} finally {
+  await conn.close();
+}
+```
+
+> **Threading.** In OrcaSQL the connection lives on a Worker thread; the UI talks to it through a
+> Promise-based RPC bridge (`CoreClient` ↔ `core.worker.ets`). The driver itself is transport-agnostic
+> about that — it just needs `ohos.permission.INTERNET` declared by the host app.
+
+---
+
+## Build
+
+This module has no project-local wrappers; use the DevEco-bundled toolchain:
+
+```powershell
+$env:DEVECO_SDK_HOME = "C:\Program Files\Huawei\DevEco Studio\sdk"
+$env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
+& "C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" `
+  --mode module -p module=orcasql_core@default -p product=default assembleHar --no-daemon
+```
+
+To consume it from the app, `entry/oh-package.json5` references it by path and imports by package name:
+
+```json5
+"dependencies": { "@arkdb/mysql": "file:../orcasql_core" }
+```
+
+---
+
+## Conventions
+
+- **Headless:** no UI / ArkUI imports in this module — keeps it independently testable and reusable.
+- **Import by package name only** (`@arkdb/mysql`), never internal paths — preserves the portability
+  contract ([../docs/architecture.md](../docs/architecture.md#44-reusability--distribution-portability-contract)).
+- **One universal `ConnectionConfig`** for all engines; no per-engine config subtypes.
+- The wire protocol is shared between MySQL and MariaDB; the engine detects the server family, but
+  MariaDB is **not offered as a separate UI engine** in the current build.

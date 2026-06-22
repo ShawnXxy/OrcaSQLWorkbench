@@ -6,7 +6,6 @@ import { SslMode } from '@arkdb/mysql';
  */
 export enum DbKind {
   MySQL = 'MySQL',
-  MariaDB = 'MariaDB',
   PostgreSQL = 'PostgreSQL',
   SQLite = 'SQLite',
   SqlServer = 'SQL Server',
@@ -39,7 +38,9 @@ export function sslModeLabel(mode: SslMode): string {
 /**
  * UI display view-model for a saved connection. One shape for every engine —
  * glyph/kind come from the driver registry. P4 derives this from a ConnectionConfig
- * + DbDriver + ServerInfo (see docs/connector/plan.md P4).
+ * + DbDriver + ServerInfo (see docs/connector/plan.md P4). It also carries the
+ * persistable settings (driverId, schema) needed to rebuild a ConnectionConfig
+ * when reconnecting; the password is never stored here (it lives in the keystore).
  */
 export interface ConnectionProfile {
   id: string;
@@ -52,4 +53,6 @@ export interface ConnectionProfile {
   ssl: SslMode;
   lastUsed: string;
   glyph: string;
+  driverId: string;
+  schema: string;
 }

@@ -13,7 +13,9 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     kind: DbKind.MySQL,
     ssl: SslMode.REQUIRED,
     lastUsed: '2 hours ago',
-    glyph: '🐬'
+    glyph: '🐬',
+    driverId: 'mysql',
+    schema: ''
   },
   {
     id: 'staging',
@@ -25,6 +27,8 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     kind: DbKind.MySQL,
     ssl: SslMode.PREFERRED,
     lastUsed: 'yesterday',
-    glyph: '🐬'
+    glyph: '🐬',
+    driverId: 'mysql',
+    schema: ''
   }
 ];
