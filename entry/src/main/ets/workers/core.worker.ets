@@ -1,5 +1,5 @@
-import { worker, ThreadWorkerGlobalScope, MessageEvents } from '@kit.ArkTS';
-import { ConnectionConfig, SslConfig, SslMode, MySqlConnection, OrcaSqlError } from '@arkdb/mysql';
+import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit.ArkTS';
+import { ConnectionConfig, SslConfig, SslMode, MySqlConnection, OrcaSqlError, Logger, LogLevel, LogTag } from '@arkdb/mysql';
 import { RpcRequest, RpcResponse } from '../viewmodel/RpcMessages';
 
 /**
@@ -17,7 +17,11 @@ class ObjRow {
 
 workerPort.onmessage = (e: MessageEvents): void => {
   const req = e.data as RpcRequest;
-  console.info('[OrcaSQL][worker] op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
+  if (req.op === 'init') {
+    handleInit(req);
+    return;
+  }
+  Logger.d(LogTag.Worker, 'op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
   if (req.op === 'connect') {
     handleConnect(req);
   } else if (req.op === 'listDatabases') {
@@ -30,6 +34,41 @@ workerPort.onmessage = (e: MessageEvents): void => {
     handleTest(req);
   }
 };
+
+// Last-resort safety nets: surface anything that escapes a handler's try/catch.
+workerPort.onerror = (e: ErrorEvent): void => {
+  Logger.e(LogTag.Worker, 'uncaught worker error: ' + e.message);
+};
+workerPort.onmessageerror = (e: MessageEvents): void => {
+  Logger.e(LogTag.Worker, 'message deserialization error');
+};
+
+function levelFromNumber(n: number): LogLevel {
+  switch (n) {
+    case 0:
+      return LogLevel.DEBUG;
+    case 1:
+      return LogLevel.INFO;
+    case 2:
+      return LogLevel.WARN;
+    case 3:
+      return LogLevel.ERROR;
+    case 4:
+      return LogLevel.FATAL;
+    default:
+      return LogLevel.OFF;
+  }
+}
+
+/** Bootstrap worker-thread logging from the UI thread's config (level + log dir). */
+function handleInit(req: RpcRequest): void {
+  const level = levelFromNumber(req.logLevel);
+  Logger.setLevel(level);
+  if (req.logDir.length > 0) {
+    Logger.enableFileSink(req.logDir, 'engine', level);
+  }
+  Logger.i(LogTag.Worker, 'engine logging ready level=' + req.logLevel);
+}
 
 function sslModeFromString(s: string): SslMode {
   if (s === 'disabled') {
@@ -130,7 +169,7 @@ async function handleTest(req: RpcRequest): Promise<void> {
   try {
     await conn.close();
   } catch (e) {
-    // ignore — best-effort close
+    Logger.d(LogTag.Worker, 'close after test: ' + (e as Error).message);
   }
   workerPort.postMessage(resp);
 }
@@ -143,7 +182,7 @@ async function handleConnect(req: RpcRequest): Promise<void> {
     try {
       await existing.close();
     } catch (e) {
-      // replacing a stale session
+      Logger.d(LogTag.Worker, 'closing stale session connId=' + req.connId + ': ' + (e as Error).message);
     }
   }
   const conn = new MySqlConnection(buildConfig(req), req.password);
@@ -154,14 +193,14 @@ async function handleConnect(req: RpcRequest): Promise<void> {
     resp.serverVersion = conn.serverInfo.version;
     resp.serverFamily = String(conn.serverInfo.family);
     resp.tlsActive = conn.serverInfo.tlsActive;
-    console.info('[OrcaSQL][worker] connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
+    Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
   } catch (err) {
     applyError(resp, err);
-    console.error('[OrcaSQL][worker] connect FAILED connId=' + req.connId + ' err=' + resp.errorMessage);
+    Logger.e(LogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind + ' err=' + resp.errorMessage);
     try {
       await conn.close();
     } catch (e) {
-      // ignore
+      Logger.d(LogTag.Worker, 'close after failed connect: ' + (e as Error).message);
     }
   }
   workerPort.postMessage(resp);
@@ -176,7 +215,7 @@ async function handleListDatabases(req: RpcRequest): Promise<void> {
     return;
   }
   try {
-    console.info('[OrcaSQL][worker] running SHOW DATABASES connId=' + req.connId);
+    Logger.d(LogTag.Worker, 'listDatabases connId=' + req.connId);
     const result = await conn.query('SHOW DATABASES');
     const names: string[] = [];
     for (const row of result.rows) {
@@ -185,10 +224,10 @@ async function handleListDatabases(req: RpcRequest): Promise<void> {
     }
     resp.ok = true;
     resp.dataJson = JSON.stringify(names);
-    console.info('[OrcaSQL][worker] SHOW DATABASES OK rows=' + names.length);
+    Logger.d(LogTag.Worker, 'listDatabases OK rows=' + names.length);
   } catch (err) {
     applyError(resp, err);
-    console.error('[OrcaSQL][worker] SHOW DATABASES FAILED: ' + resp.errorMessage);
+    Logger.e(LogTag.Worker, 'listDatabases FAILED kind=' + resp.errorKind + ' err=' + resp.errorMessage);
   }
   workerPort.postMessage(resp);
 }
@@ -231,7 +270,7 @@ async function handleDisconnect(req: RpcRequest): Promise<void> {
     try {
       await conn.close();
     } catch (e) {
-      // ignore
+      Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId + ': ' + (e as Error).message);
     }
   }
   resp.ok = true;

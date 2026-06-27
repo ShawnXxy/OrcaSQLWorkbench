@@ -40,6 +40,7 @@ Future modules (added under `docs/` following the same pattern as they are built
 |---|---|
 | `docs/connector/` | `orcasql_core/` (HAR — headless engine) |
 | `docs/ui/` | `entry/` (HAP — ArkUI app) |
+| `docs/logging/` | `orcasql_core/.../diag/` (Logger + sinks, exported) · wired across `entry/` |
 | `docs/sql-editor/` *(future)* | `entry/.../pages/` editor + `entry/.../resources/rawfile/editor/` |
 | `docs/object-browser/` *(future)* | `entry/.../pages/` browser |
 | `docs/server-metrics/` *(future)* | `entry/.../pages/` metrics |

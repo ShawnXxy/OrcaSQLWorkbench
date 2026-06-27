@@ -7,6 +7,8 @@ import { OrcaSqlError, OrcaSqlErrorKind } from '../model/OrcaSqlError';
 import { parseOk, parseErr } from './ResultPackets';
 import { parseColumnDef } from './ColumnDefinition';
 import { mapTextValue } from '../types/TypeMapper';
+import { Logger } from '../diag/Logger';
+import { LogTag } from '../diag/LogSink';
 
 /** Build a COM_QUERY command packet for a text SQL statement. */
 export function buildComQuery(sql: string): Uint8Array {
@@ -30,6 +32,7 @@ export async function parseResultSet(channel: PacketChannel, capabilities: numbe
     result.affectedRows = Number(ok.affectedRows);
     result.lastInsertId = ok.lastInsertId;
     result.warningCount = ok.warnings;
+    Logger.d(LogTag.Query, 'ok affectedRows=' + result.affectedRows + ' warnings=' + result.warningCount);
     return result;
   }
   if (fb === PacketType.ERR) {
@@ -37,6 +40,7 @@ export async function parseResultSet(channel: PacketChannel, capabilities: numbe
     throw OrcaSqlError.server(err.message, err.code, err.sqlState);
   }
   if (fb === PacketType.LOCAL_INFILE) {
+    Logger.w(LogTag.Query, 'LOCAL INFILE requested by server — rejected (security)');
     throw new OrcaSqlError(OrcaSqlErrorKind.Server,
       'LOCAL INFILE requested by the server is rejected for security.');
   }
@@ -45,6 +49,7 @@ export async function parseResultSet(channel: PacketChannel, capabilities: numbe
   const head = first.reader();
   const cntVal = head.readLenEncInt();
   const columnCount = cntVal === null ? 0 : Number(cntVal);
+  Logger.d(LogTag.Query, 'result-set cols=' + columnCount);
   const deprecateEof = (capabilities & Capabilities.DEPRECATE_EOF) !== 0;
 
   const columns: ColumnDef[] = [];

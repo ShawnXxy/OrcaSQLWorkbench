@@ -13,6 +13,8 @@ import { rsaOaepEncrypt } from './auth/Crypto';
 import { buildHandshakeResponse, computeClientCapabilities, HandshakeResponseParams } from './auth/HandshakeResponse';
 import { parseErr } from './command/ResultPackets';
 import { buildComQuery, parseResultSet } from './command/Query';
+import { Logger } from './diag/Logger';
+import { LogTag } from './diag/LogSink';
 
 /**
  * A single MySQL/MariaDB connection over plain TCP (TLS lands in P3).
@@ -50,6 +52,7 @@ export class MySqlConnection {
     }
     try {
       this.connState = ConnectionState.Connecting;
+      Logger.i(LogTag.Conn, 'connecting host=' + Logger.mask(this.config.host) + ' port=' + this.config.port);
       await this.transport.connect(this.config.host, this.config.port, this.config.connectTimeoutMs);
       const channel = new PacketChannel(this.transport);
       this.channel = channel;
@@ -62,6 +65,7 @@ export class MySqlConnection {
       const handshake = parseHandshake(handshakePkt.payload);
       this.applyServerInfo(handshake);
       this.authNonce = handshake.salt;
+      Logger.i(LogTag.Conn, 'handshake server=' + handshake.serverVersion + ' family=' + String(handshake.family) + ' plugin=' + handshake.authPluginName);
 
       const withDb = this.config.defaultSchema !== undefined && this.config.defaultSchema.length > 0;
       this.clientCaps = computeClientCapabilities(handshake.capabilities, withDb, false);
@@ -81,10 +85,13 @@ export class MySqlConnection {
 
       await this.readAuthResult(channel);
       this.connState = ConnectionState.Ready;
+      Logger.i(LogTag.Conn, 'ready host=' + Logger.mask(this.config.host) + ' user=' + Logger.mask(this.config.user));
     } catch (e) {
       this.connState = ConnectionState.Error;
+      const oe = toOrcaError(e);
+      Logger.e(LogTag.Conn, 'connect failed host=' + Logger.mask(this.config.host) + ' kind=' + String(oe.kind) + ': ' + oe.message);
       await this.safeClose();
-      throw toOrcaError(e);
+      throw oe;
     }
   }
 
@@ -99,10 +106,13 @@ export class MySqlConnection {
       const result = await parseResultSet(channel, this.clientCaps);
       result.executionTimeMs = Date.now() - started;
       this.connState = ConnectionState.Ready;
+      Logger.d(LogTag.Query, 'query ok rows=' + result.rows.length + ' cols=' + result.columns.length + ' dur=' + result.executionTimeMs + 'ms');
       return result;
     } catch (e) {
       this.connState = ConnectionState.Error;
-      throw toOrcaError(e);
+      const oe = toOrcaError(e);
+      Logger.e(LogTag.Query, 'query failed kind=' + String(oe.kind) + (oe.code !== undefined ? ' code=' + oe.code : '') + ': ' + oe.message);
+      throw oe;
     }
   }
 
@@ -119,6 +129,7 @@ export class MySqlConnection {
   /** Switch the default database (COM_INIT_DB / USE). */
   async useDatabase(name: string): Promise<void> {
     const channel = this.requireReady();
+    Logger.d(LogTag.Conn, 'useDatabase ' + Logger.mask(name));
     channel.resetSequence();
     const w = new PacketWriter();
     w.writeUInt8(Command.INIT_DB);
@@ -141,15 +152,19 @@ export class MySqlConnection {
     }
     await this.safeClose();
     this.connState = ConnectionState.Closed;
+    Logger.d(LogTag.Conn, 'closed');
   }
 
   private async computeAuth(plugin: string, salt: Uint8Array): Promise<Uint8Array> {
     if (plugin === 'mysql_native_password' || plugin.length === 0) {
+      Logger.d(LogTag.Auth, 'scramble plugin=mysql_native_password');
       return await nativeScramble(this.password, salt);
     }
     if (plugin === 'caching_sha2_password') {
+      Logger.d(LogTag.Auth, 'scramble plugin=caching_sha2_password (fast)');
       return await cachingSha2Scramble(this.password, salt);
     }
+    Logger.e(LogTag.Auth, 'unsupported auth plugin=' + plugin);
     throw new OrcaSqlError(OrcaSqlErrorKind.Auth, 'Unsupported authentication plugin: ' + plugin);
   }
 
@@ -173,6 +188,7 @@ export class MySqlConnection {
         newSalt = newSalt.subarray(0, newSalt.length - 1);
       }
       this.authNonce = newSalt;
+      Logger.d(LogTag.Auth, 'auth-switch -> ' + newPlugin);
       const response = await this.computeAuth(newPlugin, newSalt);
       await channel.writePacket(response);
       await this.readAuthResult(channel);
@@ -185,11 +201,13 @@ export class MySqlConnection {
       const indicator = r.hasMore() ? r.peekUInt8() : -1;
       if (indicator === 0x03) {
         // fast-auth success — the OK packet follows.
+        Logger.d(LogTag.Auth, 'caching_sha2 fast-auth ok');
         await this.readAuthResult(channel);
         return;
       }
       if (indicator === 0x04) {
         // full authentication required.
+        Logger.d(LogTag.Auth, 'caching_sha2 full-auth required');
         await this.cachingSha2FullAuth(channel);
         await this.readAuthResult(channel);
         return;
@@ -202,12 +220,14 @@ export class MySqlConnection {
   /** caching_sha2 full auth: cleartext over TLS, else RSA-OAEP over the plaintext channel. */
   private async cachingSha2FullAuth(channel: PacketChannel): Promise<void> {
     if (this.tlsActive) {
+      Logger.d(LogTag.Auth, 'full-auth via TLS cleartext');
       const w = new PacketWriter();
       w.writeString(this.password);
       w.writeUInt8(0x00);
       await channel.writePacket(w.toUint8Array());
       return;
     }
+    Logger.d(LogTag.Auth, 'full-auth via RSA public key');
     // Plaintext: request the server RSA public key, then send OAEP(password XOR nonce).
     const request = new PacketWriter();
     request.writeUInt8(0x02); // request_public_key

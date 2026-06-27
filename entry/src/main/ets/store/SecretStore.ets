@@ -1,6 +1,7 @@
 import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { Logger, LogTag } from '@arkdb/mysql';
 
 /**
  * Secure password storage backed by the Asset Store Kit (the system keystore).
@@ -49,6 +50,7 @@ export class SecretStore {
       if (err.code === asset.ErrorCode.NOT_FOUND) {
         return '';
       }
+      Logger.e(LogTag.Store, 'getPassword keystore error code=' + err.code + ' conn=' + id);
       throw e as Error;
     }
   }
@@ -64,6 +66,7 @@ export class SecretStore {
       if (err.code === asset.ErrorCode.NOT_FOUND) {
         return;
       }
+      Logger.e(LogTag.Store, 'deletePassword keystore error code=' + err.code + ' conn=' + id);
       throw e as Error;
     }
   }

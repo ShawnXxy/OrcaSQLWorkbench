@@ -9,7 +9,7 @@
 @Sendable
 export class RpcRequest {
   id: number = 0;
-  op: string = 'test';               // 'test' | 'connect' | 'listDatabases' | 'listObjects' | 'disconnect'
+  op: string = 'test';               // 'init' | 'test' | 'connect' | 'listDatabases' | 'listObjects' | 'disconnect'
   connId: string = '';               // session key ('' for a transient test)
 
   // connect / test config
@@ -26,6 +26,10 @@ export class RpcRequest {
   // listObjects
   schema: string = '';               // target database
   objectType: string = '';           // tables | views | routines | triggers | events
+
+  // init (logging bootstrap pushed to the worker thread)
+  logDir: string = '';               // app sandbox logs dir ('' = hilog only)
+  logLevel: number = 0;              // LogLevel numeric (DEBUG=0 … OFF=5)
 }
 
 @Sendable
