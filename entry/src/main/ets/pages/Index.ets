@@ -8,8 +8,9 @@ import { ConnectionDialog } from '../dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../viewmodel/MockData';
 import { driverById } from '../viewmodel/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
-import { CoreClient, TestResult } from '../viewmodel/CoreClient';
+import { CoreClient, TestResult, ObjectRow } from '../viewmodel/CoreClient';
 import { ConnectionStore } from '../store/ConnectionStore';
+import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes, configFromProfile } from '../viewmodel/ObjectTree';
 import { SecretStore } from '../store/SecretStore';
 import { ConnectionConfig } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
@@ -26,18 +27,30 @@ import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 struct Index {
   @State private connections: ConnectionProfile[] = MOCK_CONNECTIONS;
   @State private selectedId: string = '';
+  @State private selectedKey: string = '';
+  @State private selectedConnState: string = 'disconnected';
+  @State private activeConnId: string = '';
+  @State private activeConnState: string = 'disconnected';
+  @State private visibleRows: TreeRow[] = [];
+  private forest: TreeNode[] = [];
   @State private sideBarShown: boolean = true;
   @State private dialogDriverId: string = 'mysql';
   @State private dialogStartAtForm: boolean = false;
   @State private dialogEditTarget: ConnectionProfile | null = null;
   @State private dialogInitialPassword: string = '';
   private coreClient: CoreClient | null = null;
+  private lastTapKey: string = '';
+  private lastTapTime: number = 0;
 
-  private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  private coreClientInstance(): CoreClient {
     if (this.coreClient === null) {
       this.coreClient = new CoreClient();
     }
-    return this.coreClient.testConnection(cfg, password);
+    return this.coreClient;
+  }
+
+  private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
+    return this.coreClientInstance().testConnection(cfg, password);
   }
 
   // Load any persisted connections; fall back to the mock seed on first run.
@@ -46,6 +59,343 @@ struct Index {
     const stored = ConnectionStore.load(ctx);
     if (stored.length > 0) {
       this.connections = stored;
+    }
+    this.rebuildForest();
+  }
+
+  // Rebuild the tree forest from the current connections, preserving live nodes by id.
+  private rebuildForest(): void {
+    const old = this.forest;
+    const next: TreeNode[] = [];
+    for (const p of this.connections) {
+      let existing: TreeNode | null = null;
+      for (const n of old) {
+        if (n.key === p.id) {
+          existing = n;
+          break;
+        }
+      }
+      if (existing !== null) {
+        existing.label = p.name;
+        if (p.glyph.length > 0) {
+          existing.glyph = p.glyph;
+        }
+        next.push(existing);
+      } else {
+        next.push(connectionNode(p));
+      }
+    }
+    this.forest = next;
+    this.refreshRows();
+  }
+
+  private refreshRows(): void {
+    this.visibleRows = flatten(this.forest);
+    this.selectedConnState = this.connStateOf(this.selectedId);
+    this.activeConnState = this.activeConnId.length > 0 ? this.connStateOf(this.activeConnId) : 'disconnected';
+    console.info('[OrcaSQL] refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
+  }
+
+  private activeProfile(): ConnectionProfile | null {
+    if (this.activeConnId.length === 0) {
+      return null;
+    }
+    return this.profileById(this.activeConnId);
+  }
+
+  // The connection reflected in the status bar: the live workspace one, else the selection.
+  private statusActive(): ConnectionProfile | null {
+    if (this.activeConnState === 'connected') {
+      const ap = this.activeProfile();
+      if (ap !== null) {
+        return ap;
+      }
+    }
+    return this.currentProfile();
+  }
+
+  private statusConnState(): string {
+    if (this.activeConnState === 'connected' && this.activeProfile() !== null) {
+      return this.activeConnState;
+    }
+    return this.selectedConnState;
+  }
+
+  private statusName(): string {
+    const p = this.statusActive();
+    return p !== null ? p.name : '';
+  }
+
+  private statusServer(): string {
+    const p = this.statusActive();
+    return p !== null ? p.serverVersion : '';
+  }
+
+  private statusSsl(): string {
+    const p = this.statusActive();
+    return p !== null ? sslModeLabel(p.ssl) : '';
+  }
+
+  // Double-click handler: connect a connection (other nodes just toggle).
+  private onActivate(key: string): void {
+    const node = findNode(this.forest, key);
+    if (node === null) {
+      return;
+    }
+    if (node.kind === TreeKind.Connection) {
+      this.selectedId = node.connId;
+      this.selectedKey = key;
+      const p = this.profileById(node.connId);
+      if (p !== null) {
+        this.connectProfile(p);
+      }
+    } else {
+      this.onTreeToggle(key);
+    }
+  }
+
+  // Tree tap dispatcher: single click selects (and toggles where apt); a second
+  // click within the double-click window on a connection connects it.
+  private onRowTap(key: string): void {
+    const node = findNode(this.forest, key);
+    if (node === null) {
+      return;
+    }
+    if (node.kind === TreeKind.Connection) {
+      const now = Date.now();
+      if (key === this.lastTapKey && (now - this.lastTapTime) < 350) {
+        this.lastTapTime = 0;
+        this.onActivate(key);
+        return;
+      }
+      this.lastTapKey = key;
+      this.lastTapTime = now;
+      this.onTreeSelect(key);
+      if (node.connState === 'connected') {
+        this.onTreeToggle(key);
+      }
+    } else {
+      this.onTreeSelect(key);
+      if (node.expandable) {
+        this.onTreeToggle(key);
+      }
+    }
+  }
+
+  // Card tap: single click opens the detail pane; double click connects.
+  private onCardTap(id: string): void {
+    const now = Date.now();
+    if (id === this.lastTapKey && (now - this.lastTapTime) < 350) {
+      this.lastTapTime = 0;
+      this.selectedId = id;
+      this.selectedKey = id;
+      const p = this.profileById(id);
+      if (p !== null) {
+        this.connectProfile(p);
+      }
+      return;
+    }
+    this.lastTapKey = id;
+    this.lastTapTime = now;
+    this.selectedId = id;
+    this.selectedKey = id;
+    this.selectedConnState = this.connStateOf(id);
+  }
+
+  private profileById(id: string): ConnectionProfile | null {
+    for (const c of this.connections) {
+      if (c.id === id) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  private connStateOf(id: string): string {
+    if (id.length === 0) {
+      return 'disconnected';
+    }
+    const node = findNode(this.forest, id);
+    return node !== null ? node.connState : 'disconnected';
+  }
+
+  // Selecting a row highlights it; selecting a connection also opens its detail pane.
+  private onTreeSelect(key: string): void {
+    this.selectedKey = key;
+    const node = findNode(this.forest, key);
+    if (node !== null && node.kind === TreeKind.Connection) {
+      this.selectedId = node.connId;
+    }
+    this.selectedConnState = this.connStateOf(this.selectedId);
+  }
+
+  // Expand/collapse a node, lazily loading its children the first time.
+  private onTreeToggle(key: string): void {
+    const node = findNode(this.forest, key);
+    if (node === null || !node.expandable) {
+      return;
+    }
+    node.expanded = !node.expanded;
+    if (node.expanded && !node.loaded && !node.loading) {
+      this.loadChildren(node);
+    } else {
+      this.refreshRows();
+    }
+  }
+
+  private loadChildren(node: TreeNode): void {
+    if (node.kind === TreeKind.Connection) {
+      this.connectAndLoad(node);
+    } else if (node.kind === TreeKind.Database) {
+      node.children = objectGroupNodes(node.connId, node.schema);
+      node.loaded = true;
+      this.refreshRows();
+    } else if (node.kind === TreeKind.ObjectGroup) {
+      this.loadLeaves(node);
+    } else {
+      node.loaded = true;
+      this.refreshRows();
+    }
+  }
+
+  // Connect button / connection expand: open a session then load databases.
+  private connectProfile(p: ConnectionProfile): void {
+    const node = findNode(this.forest, p.id);
+    if (node === null) {
+      return;
+    }
+    node.expanded = true;
+    this.connectAndLoad(node);
+  }
+
+  private connectAndLoad(node: TreeNode): void {
+    const profile = this.profileById(node.connId);
+    if (profile === null) {
+      return;
+    }
+    if (node.connState === 'connected') {
+      this.activeConnId = node.connId;
+      if (!node.loaded) {
+        this.loadDatabases(node);
+      } else {
+        this.refreshRows();
+      }
+      return;
+    }
+    if (node.connState === 'connecting') {
+      return;
+    }
+    const client = this.coreClientInstance();
+    node.connState = 'connecting';
+    node.loading = true;
+    node.error = '';
+    this.selectedId = node.connId;
+    this.refreshRows();
+    const pwdPromise: Promise<string> = SecretStore.getPassword(profile.id)
+      .then((pwd: string): string => pwd)
+      .catch((e: Object): string => '');
+    pwdPromise
+      .then((pwd: string): Promise<TestResult> => client.openSession(profile.id, configFromProfile(profile), pwd))
+      .then((res: TestResult): void => {
+        console.info('[OrcaSQL] openSession result ok=' + res.ok + ' server=' + res.serverVersion + ' err=' + res.errorMessage);
+        node.loading = false;
+        if (res.ok) {
+          node.connState = 'connected';
+          this.activeConnId = node.connId;
+          this.refreshRows();
+          this.loadDatabases(node);
+        } else {
+          node.connState = 'error';
+          node.error = res.errorMessage.length > 0 ? res.errorMessage : 'Connection failed';
+          this.refreshRows();
+        }
+      })
+      .catch((e: Object): void => {
+        node.loading = false;
+        node.connState = 'error';
+        node.error = (e as Error).message;
+        this.refreshRows();
+      });
+  }
+
+  private loadDatabases(node: TreeNode): void {
+    const client = this.coreClientInstance();
+    node.loading = true;
+    node.error = '';
+    this.refreshRows();
+    console.info('[OrcaSQL] loadDatabases START connId=' + node.connId);
+    client.listDatabases(node.connId)
+      .then((names: string[]): void => {
+        console.info('[OrcaSQL] loadDatabases OK count=' + names.length + ' names=[' + names.join(', ') + ']');
+        node.loading = false;
+        node.loaded = true;
+        node.children = buildDatabaseChildren(node.connId, names);
+        node.expanded = true;
+        this.refreshRows();
+      })
+      .catch((e: Object): void => {
+        console.error('[OrcaSQL] loadDatabases ERROR: ' + (e as Error).message);
+        node.loading = false;
+        node.error = (e as Error).message;
+        this.refreshRows();
+      });
+  }
+
+  private loadLeaves(node: TreeNode): void {
+    const client = this.coreClientInstance();
+    node.loading = true;
+    node.error = '';
+    this.refreshRows();
+    client.listObjects(node.connId, node.schema, node.group)
+      .then((rows: ObjectRow[]): void => {
+        node.loading = false;
+        node.loaded = true;
+        node.children = leafNodes(node.connId, node.schema, node.group, rows);
+        this.refreshRows();
+      })
+      .catch((e: Object): void => {
+        node.loading = false;
+        node.error = (e as Error).message;
+        this.refreshRows();
+      });
+  }
+
+  private disconnectProfile(p: ConnectionProfile): void {
+    const node = findNode(this.forest, p.id);
+    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {});
+    if (this.activeConnId === p.id) {
+      this.activeConnId = '';
+    }
+    if (node !== null) {
+      node.connState = 'disconnected';
+      node.loaded = false;
+      node.expanded = false;
+      node.error = '';
+      node.children = [];
+    }
+    this.refreshRows();
+  }
+
+  private refreshSelected(): void {
+    if (this.selectedKey.length === 0) {
+      return;
+    }
+    const node = findNode(this.forest, this.selectedKey);
+    if (node === null) {
+      return;
+    }
+    if (node.kind === TreeKind.ObjectGroup && node.connState !== 'connecting') {
+      node.loaded = false;
+      node.children = [];
+      this.loadLeaves(node);
+    } else if (node.kind === TreeKind.Connection && node.connState === 'connected') {
+      node.loaded = false;
+      node.children = [];
+      this.loadDatabases(node);
+    } else if (node.kind === TreeKind.Database) {
+      node.children = objectGroupNodes(node.connId, node.schema);
+      node.loaded = true;
+      this.refreshRows();
     }
   }
 
@@ -94,11 +444,22 @@ struct Index {
     }
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
-    SecretStore.savePassword(profile.id, password).catch((e: Object): void => {
-      console.error('SecretStore.savePassword failed: ' + (e as Error).message);
-    });
+    this.rebuildForest();
+    SecretStore.savePassword(profile.id, password)
+      .then((): void => {
+        if (connect) {
+          this.connectProfile(profile);
+        }
+      })
+      .catch((e: Object): void => {
+        console.error('SecretStore.savePassword failed: ' + (e as Error).message);
+        if (connect) {
+          this.connectProfile(profile);
+        }
+      });
     if (connect) {
       this.selectedId = profile.id;
+      this.selectedKey = profile.id;
     }
   }
 
@@ -124,13 +485,16 @@ struct Index {
   private deleteConn(p: ConnectionProfile): void {
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
+    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {});
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
+    this.rebuildForest();
     SecretStore.deletePassword(p.id).catch((e: Object): void => {
       console.error('SecretStore.deletePassword failed: ' + (e as Error).message);
     });
     if (this.selectedId === p.id) {
       this.selectedId = '';
+      this.selectedKey = '';
     }
   }
 
@@ -216,7 +580,7 @@ struct Index {
           Column() { this.addCard() }.width('33.33%').padding(8)
           ForEach(this.connections, (item: ConnectionProfile) => {
             Column() {
-              ConnectionCard({ profile: item, onOpen: (id: string): void => { this.selectedId = id; } })
+              ConnectionCard({ profile: item, onOpen: (id: string): void => { this.onCardTap(id); } })
             }.width('33.33%').padding(8)
           }, (item: ConnectionProfile): string => item.id)
         }
@@ -263,7 +627,17 @@ struct Index {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
-          Button('Connect').height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(Color.White)
+          if (this.selectedConnState === 'connected') {
+            Button('Disconnect')
+              .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
+              .border({ width: 1, color: AppColors.border })
+              .onClick((): void => { this.disconnectProfile(p); })
+          } else {
+            Button(this.selectedConnState === 'connecting' ? 'Connecting…' : 'Connect')
+              .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(Color.White)
+              .enabled(this.selectedConnState !== 'connecting')
+              .onClick((): void => { this.connectProfile(p); })
+          }
           Button('Edit')
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
             .border({ width: 1, color: AppColors.border })
@@ -304,9 +678,54 @@ struct Index {
   }
 
   @Builder
+  workspacePane(p: ConnectionProfile) {
+    Column() {
+      Row({ space: 12 }) {
+        Text(p.glyph)
+          .width(36).height(36).borderRadius(9).textAlign(TextAlign.Center).fontSize(20)
+          .linearGradient({ angle: 135, colors: [[AppColors.accent, 0.0], [AppColors.ocean, 1.0]] })
+        Column() {
+          Text(p.name).fontSize(AppFonts.lg).fontColor(AppColors.text).fontWeight(FontWeight.Bold)
+          Text('Connected · ' + p.serverVersion + ' · ' + p.host)
+            .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Button('Disconnect')
+          .height(34).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => { this.disconnectProfile(p); })
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 14, bottom: 14 })
+      .backgroundColor(AppColors.panel)
+      .border({ width: { bottom: 1 }, color: AppColors.border })
+
+      Column({ space: 10 }) {
+        Text('🧮').fontSize(46)
+        Text('SQL Editor').fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+        Text('The query editor and result grid arrive in the next module.')
+          .fontSize(AppFonts.md).fontColor(AppColors.muted).textAlign(TextAlign.Center)
+        Text('Expand this connection in the navigator to browse its databases and tables.')
+          .fontSize(AppFonts.sm).fontColor(AppColors.muted).textAlign(TextAlign.Center)
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .padding(24)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.bg)
+  }
+
+  @Builder
   contentArea() {
     Column() {
-      if (this.currentProfile() != null) {
+      if (this.activeConnState === 'connected' && this.activeProfile() != null) {
+        this.workspacePane(this.activeProfile()!)
+      } else if (this.currentProfile() != null) {
         this.detailPane(this.currentProfile()!)
       } else {
         this.homePane()
@@ -323,18 +742,18 @@ struct Index {
       MenuBar({
         onNewConnection: (): void => { this.openNewDialog(); },
         onToggleSidebar: (): void => { this.sideBarShown = !this.sideBarShown; },
-        onRefresh: (): void => {}
+        onRefresh: (): void => { this.refreshSelected(); }
       })
       Toolbar({
         onNewConnection: (): void => { this.openNewDialog(); },
-        onRefresh: (): void => {}
+        onRefresh: (): void => { this.refreshSelected(); }
       })
 
       SideBarContainer(SideBarContainerType.Embed) {
         SideNav({
-          connections: this.connections,
-          selectedId: this.selectedId,
-          onSelect: (id: string): void => { this.selectedId = id; },
+          rows: this.visibleRows,
+          selectedKey: this.selectedKey,
+          onTap: (key: string): void => { this.onRowTap(key); },
           onAdd: (): void => { this.openNewDialog(); }
         })
         this.contentArea()
@@ -347,7 +766,13 @@ struct Index {
       .layoutWeight(1)
       .width('100%')
 
-      StatusBar({ active: this.currentProfile() })
+      StatusBar({
+        connState: this.statusConnState(),
+        name: this.statusName(),
+        serverVersion: this.statusServer(),
+        sslLabel: this.statusSsl(),
+        hasActive: this.statusActive() !== null
+      })
     }
     .width('100%')
     .height('100%')
