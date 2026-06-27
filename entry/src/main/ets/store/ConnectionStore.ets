@@ -1,6 +1,7 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { ConnectionProfile } from '../model/ConnectionProfile';
+import { Logger, LogTag } from '@arkdb/mysql';
 
 const STORE_NAME: string = 'orcasql_connections';
 const KEY: string = 'profiles';
@@ -26,6 +27,7 @@ export class ConnectionStore {
       }
       return JSON.parse(json) as ConnectionProfile[];
     } catch (e) {
+      Logger.w(LogTag.Store, 'connection load failed (returning empty): ' + (e as Error).message);
       return [];
     }
   }

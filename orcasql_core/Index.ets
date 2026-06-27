@@ -13,3 +13,8 @@ export type { SqlValue } from './src/main/ets/model/QueryResult';
 
 // Connection API
 export { MySqlConnection, createMySqlConnection } from './src/main/ets/MySqlConnection';
+
+// Logging & diagnostics
+export { LogLevel, LOG_DOMAIN, LogTag } from './src/main/ets/diag/LogSink';
+export type { LogSink } from './src/main/ets/diag/LogSink';
+export { Logger } from './src/main/ets/diag/Logger';

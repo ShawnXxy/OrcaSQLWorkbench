@@ -1,5 +1,5 @@
 import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
-import { ConnectionConfig } from '@arkdb/mysql';
+import { ConnectionConfig, OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
 import { RpcRequest, RpcResponse } from './RpcMessages';
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
@@ -20,6 +20,7 @@ export interface ObjectRow {
 interface Pending {
   resolve: (r: RpcResponse) => void;
   reject: (e: Object) => void;
+  started: number;
 }
 
 /**
@@ -32,22 +33,31 @@ export class CoreClient {
   private pending: Map<number, Pending> = new Map();
   private nextId: number = 1;
 
-  constructor() {
+  constructor(logDir: string, logLevel: number) {
     this.w = new worker.ThreadWorker('entry/ets/workers/core.worker.ets');
     this.w.onmessage = (e: MessageEvents): void => {
       const resp = e.data as RpcResponse;
-      console.info('[OrcaSQL][rpc] <- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dataLen=' + resp.dataJson.length + ' err=' + resp.errorMessage);
       const p = this.pending.get(resp.id);
       if (p !== undefined) {
         this.pending.delete(resp.id);
+        const dur = Date.now() - p.started;
+        Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
+          'ms dataLen=' + resp.dataJson.length + (resp.ok ? '' : ' err=' + resp.errorMessage));
         p.resolve(resp);
       } else {
-        console.warn('[OrcaSQL][rpc] no pending for id=' + resp.id);
+        Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
       }
     };
     this.w.onerror = (e: ErrorEvent): void => {
+      Logger.e(LogTag.Rpc, 'worker error: ' + e.message);
       this.rejectAll(new Error('Worker error: ' + e.message));
     };
+    // Push logging config to the worker thread (fire-and-forget; no response expected).
+    const init = new RpcRequest();
+    init.op = 'init';
+    init.logDir = logDir;
+    init.logLevel = logLevel;
+    this.w.postMessage(init);
   }
 
   testConnection(cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -71,7 +81,7 @@ export class CoreClient {
     req.connId = connId;
     return this.send(req).then((r: RpcResponse): string[] => {
       if (!r.ok) {
-        throw new Error(r.errorMessage.length > 0 ? r.errorMessage : 'Failed to list databases');
+        throw rpcError(r, 'Failed to list databases');
       }
       return JSON.parse(r.dataJson) as string[];
     });
@@ -85,7 +95,7 @@ export class CoreClient {
     req.objectType = objectType;
     return this.send(req).then((r: RpcResponse): ObjectRow[] => {
       if (!r.ok) {
-        throw new Error(r.errorMessage.length > 0 ? r.errorMessage : 'Failed to list objects');
+        throw rpcError(r, 'Failed to list objects');
       }
       return JSON.parse(r.dataJson) as ObjectRow[];
     });
@@ -118,10 +128,11 @@ export class CoreClient {
     const id = this.nextId;
     this.nextId = this.nextId + 1;
     req.id = id;
-    console.info('[OrcaSQL][rpc] -> ' + req.op + ' id=' + id + ' connId=' + req.connId);
+    Logger.d(LogTag.Rpc, '-> ' + req.op + ' id=' + id + ' connId=' + req.connId);
+    const started = Date.now();
     return new Promise<RpcResponse>(
       (resolve: (r: RpcResponse) => void, reject: (e: Object) => void): void => {
-        this.pending.set(id, { resolve: resolve, reject: reject });
+        this.pending.set(id, { resolve: resolve, reject: reject, started: started });
         this.w.postMessage(req);
       });
   }
@@ -142,4 +153,33 @@ function toTestResult(r: RpcResponse): TestResult {
   out.tlsActive = r.tlsActive;
   out.errorMessage = r.errorMessage;
   return out;
+}
+
+function kindFromString(s: string): OrcaSqlErrorKind {
+  switch (s) {
+    case 'network':
+      return OrcaSqlErrorKind.Network;
+    case 'tls':
+      return OrcaSqlErrorKind.Tls;
+    case 'auth':
+      return OrcaSqlErrorKind.Auth;
+    case 'server':
+      return OrcaSqlErrorKind.Server;
+    case 'timeout':
+      return OrcaSqlErrorKind.Timeout;
+    case 'cancelled':
+      return OrcaSqlErrorKind.Cancelled;
+    case 'validation':
+      return OrcaSqlErrorKind.Validation;
+    default:
+      return OrcaSqlErrorKind.Protocol;
+  }
+}
+
+/** Rebuild a typed OrcaSqlError from an RpcResponse so kind/code/sqlState survive the bridge. */
+function rpcError(r: RpcResponse, fallback: string): OrcaSqlError {
+  const msg = r.errorMessage.length > 0 ? r.errorMessage : fallback;
+  const code = r.errorCode !== 0 ? r.errorCode : undefined;
+  const sqlState = r.errorSqlState.length > 0 ? r.errorSqlState : undefined;
+  return new OrcaSqlError(kindFromString(r.errorKind), msg, code, sqlState);
 }

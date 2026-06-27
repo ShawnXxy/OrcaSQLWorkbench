@@ -17,6 +17,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 | **SQL editor + result grid** | staged below | Planned | graduates to `sql-editor/` (own P1…) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |
 | **UI** (shell + mockup) | [design](./ui/design.md) · [mockup](./ui/mockup.html) | Grows with each module | *no separate plan* — folded into each module's phases |
+| **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | ✅ **Implemented** — hilog + rotating PII-free file sink, both threads (builds green) | P1–P6, standalone in [logging/plan.md](./logging/plan.md) |
 
 > **Module convention.** The modules below the current one are summarized here for now. When work on one begins, create its `docs/<module>/` folder (with `design.md` and a standalone `plan.md` numbered from **P1**, including the UI work that surfaces it), move the detailed tasks there, grow [ui/design.md](./ui/design.md) + [ui/mockup.html](./ui/mockup.html) accordingly, and add a `README.md` inside the corresponding **code** module once it is implemented.
 

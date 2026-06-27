@@ -1,5 +1,7 @@
 import { TcpTransport } from '../transport/TcpTransport';
 import { PacketReader } from './PacketReader';
+import { Logger } from '../diag/Logger';
+import { LogTag } from '../diag/LogSink';
 
 /** One logical protocol packet: 1-byte sequence id + payload. */
 export class MysqlPacket {
@@ -49,6 +51,9 @@ export class PacketChannel {
     this.seq = (firstSeq + 1) & 0xff;
 
     // A payload of exactly 0xFFFFFF means more chunks follow; reassemble them.
+    if (len === 0xffffff) {
+      Logger.d(LogTag.Proto, 'reassembling multi-packet payload seq=' + firstSeq);
+    }
     while (len === 0xffffff) {
       const moreHeader = await this.transport.read(4);
       const moreLen = moreHeader[0] | (moreHeader[1] << 8) | (moreHeader[2] << 16);

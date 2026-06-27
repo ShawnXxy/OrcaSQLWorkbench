@@ -12,7 +12,7 @@ import { CoreClient, TestResult, ObjectRow } from '../viewmodel/CoreClient';
 import { ConnectionStore } from '../store/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes, configFromProfile } from '../viewmodel/ObjectTree';
 import { SecretStore } from '../store/SecretStore';
-import { ConnectionConfig } from '@arkdb/mysql';
+import { ConnectionConfig, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
@@ -39,12 +39,13 @@ struct Index {
   @State private dialogEditTarget: ConnectionProfile | null = null;
   @State private dialogInitialPassword: string = '';
   private coreClient: CoreClient | null = null;
+  private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
 
   private coreClientInstance(): CoreClient {
     if (this.coreClient === null) {
-      this.coreClient = new CoreClient();
+      this.coreClient = new CoreClient(this.logDir, Logger.level);
     }
     return this.coreClient;
   }
@@ -56,6 +57,7 @@ struct Index {
   // Load any persisted connections; fall back to the mock seed on first run.
   aboutToAppear(): void {
     const ctx = getContext(this) as common.Context;
+    this.logDir = ctx.filesDir + '/logs';
     const stored = ConnectionStore.load(ctx);
     if (stored.length > 0) {
       this.connections = stored;
@@ -93,7 +95,7 @@ struct Index {
     this.visibleRows = flatten(this.forest);
     this.selectedConnState = this.connStateOf(this.selectedId);
     this.activeConnState = this.activeConnId.length > 0 ? this.connStateOf(this.activeConnId) : 'disconnected';
-    console.info('[OrcaSQL] refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
+    Logger.d(LogTag.App, 'refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
   }
 
   private activeProfile(): ConnectionProfile | null {
@@ -293,11 +295,14 @@ struct Index {
     this.refreshRows();
     const pwdPromise: Promise<string> = SecretStore.getPassword(profile.id)
       .then((pwd: string): string => pwd)
-      .catch((e: Object): string => '');
+      .catch((e: Object): string => {
+        Logger.w(LogTag.App, 'password fetch failed conn=' + profile.id + ': ' + (e as Error).message);
+        return '';
+      });
     pwdPromise
       .then((pwd: string): Promise<TestResult> => client.openSession(profile.id, configFromProfile(profile), pwd))
       .then((res: TestResult): void => {
-        console.info('[OrcaSQL] openSession result ok=' + res.ok + ' server=' + res.serverVersion + ' err=' + res.errorMessage);
+        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId + ' server=' + res.serverVersion + (res.ok ? '' : ' err=' + res.errorMessage));
         node.loading = false;
         if (res.ok) {
           node.connState = 'connected';
@@ -323,10 +328,10 @@ struct Index {
     node.loading = true;
     node.error = '';
     this.refreshRows();
-    console.info('[OrcaSQL] loadDatabases START connId=' + node.connId);
+    Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
     client.listDatabases(node.connId)
       .then((names: string[]): void => {
-        console.info('[OrcaSQL] loadDatabases OK count=' + names.length + ' names=[' + names.join(', ') + ']');
+        Logger.d(LogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
         node.loading = false;
         node.loaded = true;
         node.children = buildDatabaseChildren(node.connId, names);
@@ -334,7 +339,7 @@ struct Index {
         this.refreshRows();
       })
       .catch((e: Object): void => {
-        console.error('[OrcaSQL] loadDatabases ERROR: ' + (e as Error).message);
+        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId + ': ' + (e as Error).message);
         node.loading = false;
         node.error = (e as Error).message;
         this.refreshRows();
@@ -362,7 +367,9 @@ struct Index {
 
   private disconnectProfile(p: ConnectionProfile): void {
     const node = findNode(this.forest, p.id);
-    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {});
+    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {
+      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
+    });
     if (this.activeConnId === p.id) {
       this.activeConnId = '';
     }
@@ -452,7 +459,7 @@ struct Index {
         }
       })
       .catch((e: Object): void => {
-        console.error('SecretStore.savePassword failed: ' + (e as Error).message);
+        Logger.e(LogTag.Store, 'savePassword failed conn=' + profile.id + ': ' + (e as Error).message);
         if (connect) {
           this.connectProfile(profile);
         }
@@ -485,12 +492,14 @@ struct Index {
   private deleteConn(p: ConnectionProfile): void {
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
-    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {});
+    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {
+      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
+    });
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
     SecretStore.deletePassword(p.id).catch((e: Object): void => {
-      console.error('SecretStore.deletePassword failed: ' + (e as Error).message);
+      Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id + ': ' + (e as Error).message);
     });
     if (this.selectedId === p.id) {
       this.selectedId = '';

@@ -1,6 +1,8 @@
 import { socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { OrcaSqlError } from '../model/OrcaSqlError';
+import { Logger } from '../diag/Logger';
+import { LogTag } from '../diag/LogSink';
 
 interface PendingRead {
   need: number;
@@ -36,7 +38,9 @@ export class TcpTransport {
     const options: socket.TCPConnectOptions = { address: address, timeout: timeoutMs };
     try {
       await tcp.connect(options);
+      Logger.d(LogTag.Net, 'tcp connected host=' + Logger.mask(host) + ' port=' + port);
     } catch (e) {
+      Logger.w(LogTag.Net, 'tcp connect failed host=' + Logger.mask(host) + ' port=' + port + ': ' + asMessage(e));
       throw OrcaSqlError.network('TCP connect to ' + host + ':' + port + ' failed: ' + asMessage(e));
     }
   }
@@ -97,11 +101,13 @@ export class TcpTransport {
     if (this.fatal === null) {
       this.fatal = OrcaSqlError.network('Connection closed by server');
     }
+    Logger.d(LogTag.Net, 'socket closed');
     this.failPending();
   }
 
   private onError(err: BusinessError): void {
     this.fatal = OrcaSqlError.network('Socket error: ' + asMessage(err));
+    Logger.w(LogTag.Net, 'socket error: ' + asMessage(err));
     this.failPending();
   }
 
