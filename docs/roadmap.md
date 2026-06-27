@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Companion docs** | [architecture.md](./architecture.md) (system design), per-module `design.md` / `plan.md` |
-| **Last updated** | 2026-06-22 |
+| **Last updated** | 2026-06-27 |
 | **Near-term goal** | A GUI that can **configure, test, save, and establish a successful MySQL connection.** |
 
 This roadmap is a **living, additive** document: as functionality is planned it is sketched here, then the detail **graduates** into the relevant module's own `plan.md` when work begins. Milestones are user-visible outcomes; each **functional module owns a standalone phase plan** numbered from **P1** with no cross-module phase dependencies. The **UI has no separate plan** — it grows adaptively, and each module's plan includes the UI work to surface that module.
@@ -13,7 +13,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 | Module | Docs | Status | Phases |
 |---|---|---|---|
 | **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | Building — **Milestone 1** (P1–P2 done, P3 partial — TLS paused, P4 GUI mostly done) | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
-| **Object browser** | staged below | Planned | graduates to `object-browser/` (own P1…) |
+| **Object browser** | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | **Milestone 2 — P1–P4 ✅ implemented & runtime-verified** (browse vs MySQL 8 over plain TCP) | P1–P4, standalone in [object-browser/plan.md](./object-browser/plan.md) |
 | **SQL editor + result grid** | staged below | Planned | graduates to `sql-editor/` (own P1…) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |
 | **UI** (shell + mockup) | [design](./ui/design.md) · [mockup](./ui/mockup.html) | Grows with each module | *no separate plan* — folded into each module's phases |
@@ -39,9 +39,9 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 
 # Milestone 2 — Browse & Query
 
-## Object browser *(future module: `object-browser/`)*
+## Object browser *(module: [`object-browser/`](./object-browser/design.md))*
 
-> Staged detail — graduates to `docs/object-browser/plan.md` (own **P1…**, including its UI phase) when work begins.
+> ✅ **Graduated.** Full detail now lives in [object-browser/design.md](./object-browser/design.md) + [object-browser/plan.md](./object-browser/plan.md) (standalone **P1–P4**, including its UI phase). The summary below is retained for context.
 
 **Objective:** populate the navigator tree from server metadata.
 
