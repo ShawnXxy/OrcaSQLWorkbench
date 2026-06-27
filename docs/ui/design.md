@@ -5,9 +5,9 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code (when built)** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../connector/plan.md](../connector/plan.md) (build phases — incl. this UI's P4) · [../architecture.md](../architecture.md) (system context) |
-| **Last updated** | 2026-06-21 |
+| **Last updated** | 2026-06-27 |
 
-The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). For the current milestone it covers the **app shell** and **connection management**; the SQL editor, object browser, and result grid are future modules (see [../roadmap.md](../roadmap.md)).
+The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). For the current milestone it covers the **app shell** and **connection management**; the SQL editor and result grid are future modules (see [../roadmap.md](../roadmap.md)). The **object browser** (the post-login navigator tree of databases & objects) has its own design — see [../object-browser/design.md](../object-browser/design.md).
 
 > **The UI has no standalone build plan.** It grows *adaptively* as modules are added: each module's plan includes the UI work that surfaces it (e.g. the connection-management screens are built in [../connector/plan.md](../connector/plan.md) **P4**). This document and [mockup.html](./mockup.html) are the cumulative design those phases build toward.
 
@@ -36,7 +36,7 @@ A classic three-pane desktop layout, implemented with ArkUI. The editor/grid pan
 | Region | ArkUI building block |
 |---|---|
 | Top bar / toolbar | `Row` + `Button`/`SymbolGlyph` |
-| Left navigator | `SideBarContainer` + custom expandable tree over `List`/`LazyForEach` |
+| Left navigator | `SideBarContainer` + custom expandable tree over `List`/`LazyForEach` — see [object browser](../object-browser/design.md#8-navigator-tree-ui) |
 | Tabbed work area | `Tabs` / `TabContent` |
 | SQL editor | `Web` component hosting CodeMirror 6 |
 | Result grid | virtualized `Grid`/`List` with `LazyForEach` |

@@ -200,6 +200,36 @@
   .dlg-head { display: flex; align-items: flex-start; gap: 10px; }
   .dlg-head .hglyph { font-size: 20px; line-height: 1.2; }
   .dlg-head .change { margin-left: auto; font-size: 12px; color: var(--accent); cursor: pointer; white-space: nowrap; }
+
+  /* ================= OBJECT BROWSER (navigator tree) ================= */
+  .browser-body { flex: 1; display: flex; min-height: 0; }
+  .nav-tree { width: 300px; flex: none; background: var(--panel-2); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .nav-tree-head { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 14px; border-bottom: 1px solid var(--border); }
+  .nav-tree-head .lbl { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .4px; }
+  .nav-tree-head .add { margin-left: auto; color: var(--accent); cursor: pointer; font-size: 16px; }
+  .tree { flex: 1; overflow: auto; padding: 6px; }
+  .tchildren { padding-left: 14px; }
+  .tchildren.collapsed { display: none; }
+  .tnode { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--text); white-space: nowrap; }
+  .tnode:hover { background: var(--select); }
+  .tnode.selected { background: var(--select); box-shadow: inset 2px 0 0 var(--accent); }
+  .tnode > .caret { width: 12px; flex: none; text-align: center; color: var(--muted); font-size: 10px; transition: transform .12s; }
+  .tnode.collapsed > .caret { transform: rotate(-90deg); }
+  .tnode .nocaret { width: 12px; flex: none; }
+  .tnode .tglyph { width: 18px; flex: none; text-align: center; }
+  .tnode .tlabel { overflow: hidden; text-overflow: ellipsis; }
+  .tnode .tcount { color: var(--muted); font-size: 11px; }
+  .tnode .st { font-size: 9px; }
+  .tnode.conn .tlabel { font-weight: 600; }
+  .tnode.off { opacity: .5; }
+  .tmuted { color: var(--muted); font-style: italic; }
+  .tnode.loading, .tnode.empty { cursor: default; }
+  .tnode.loading:hover, .tnode.empty:hover { background: transparent; }
+  .browser-main { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+  .empty-state { text-align: center; color: var(--muted); max-width: 360px; padding: 20px; }
+  .empty-state .big { font-size: 44px; margin-bottom: 12px; }
+  .empty-state h3 { margin: 0 0 6px; color: var(--ocean); font-size: 16px; }
+  .empty-state p { margin: 0; font-size: 13px; line-height: 1.5; }
 </style>
 </head>
 <body>
@@ -207,6 +237,7 @@
     <div class="brand">🐳 OrcaSQL <span>· UI Mockup</span></div>
     <nav class="screen-switch">
       <button data-screen="connections" class="active">Connections</button>
+      <button data-screen="browser">Object Browser</button>
       <button data-screen="detail">Connection Detail</button>
       <button data-screen="pickengine">Choose Engine</button>
       <button data-screen="newconn">New Connection</button>
@@ -265,6 +296,130 @@
               <div class="row"><span>Server</span><span>MySQL 5.7.44</span></div>
               <div class="row"><span>Security</span><span class="tag plain">Preferred</span></div>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SCREEN: OBJECT BROWSER (navigator tree) ============ -->
+    <section id="browser" class="screen">
+      <div class="toolbar">
+        <button class="tbtn primary" onclick="show('pickengine')">＋ New Connection</button>
+        <button class="tbtn ghost">↻ Refresh</button>
+        <button class="tbtn ghost">⏏ Disconnect</button>
+        <div class="spacer"></div>
+        <span class="chip">🐬 OrcaSQL Prod · MySQL 8.0.36 · 🔓 plain TCP</span>
+      </div>
+      <div class="browser-body">
+        <!-- left navigator tree -->
+        <aside class="nav-tree">
+          <div class="nav-tree-head">
+            <span class="lbl">CONNECTIONS</span>
+            <span class="add" onclick="show('pickengine')">＋</span>
+          </div>
+          <div class="tree">
+
+            <!-- connection: OrcaSQL Prod (connected) -->
+            <div class="tnode conn selected" onclick="treeClick(this)">
+              <span class="caret">▾</span><span class="tglyph">🐬</span><span class="tlabel">OrcaSQL Prod</span><span class="st" style="color:var(--ok)">●</span>
+            </div>
+            <div class="tchildren">
+
+              <!-- database: sales -->
+              <div class="tnode" onclick="treeClick(this)">
+                <span class="caret">▾</span><span class="tglyph">🗄</span><span class="tlabel">sales</span>
+              </div>
+              <div class="tchildren">
+
+                <!-- group: Tables (expanded) -->
+                <div class="tnode" onclick="treeClick(this)">
+                  <span class="caret">▾</span><span class="tglyph">📋</span><span class="tlabel">Tables</span><span class="tcount">4</span>
+                </div>
+                <div class="tchildren">
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">▦</span><span class="tlabel">customers</span></div>
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">▦</span><span class="tlabel">orders</span></div>
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">▦</span><span class="tlabel">order_items</span></div>
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">▦</span><span class="tlabel">products</span></div>
+                </div>
+
+                <!-- group: Views (collapsed) -->
+                <div class="tnode collapsed" onclick="treeClick(this)">
+                  <span class="caret">▾</span><span class="tglyph">👁</span><span class="tlabel">Views</span><span class="tcount">2</span>
+                </div>
+                <div class="tchildren collapsed">
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">◳</span><span class="tlabel">v_active_customers</span></div>
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">◳</span><span class="tlabel">v_monthly_sales</span></div>
+                </div>
+
+                <!-- group: Routines (expanded — procedure + function) -->
+                <div class="tnode" onclick="treeClick(this)">
+                  <span class="caret">▾</span><span class="tglyph">⚙</span><span class="tlabel">Routines</span><span class="tcount">2</span>
+                </div>
+                <div class="tchildren">
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">⚙</span><span class="tlabel">sp_rebuild_index</span></div>
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">ƒ</span><span class="tlabel">fn_tax_rate</span></div>
+                </div>
+
+                <!-- group: Triggers (collapsed) -->
+                <div class="tnode collapsed" onclick="treeClick(this)">
+                  <span class="caret">▾</span><span class="tglyph">⚡</span><span class="tlabel">Triggers</span><span class="tcount">1</span>
+                </div>
+                <div class="tchildren collapsed">
+                  <div class="tnode" onclick="treeClick(this)"><span class="nocaret"></span><span class="tglyph">⚡</span><span class="tlabel">trg_orders_audit</span></div>
+                </div>
+
+                <!-- group: Events (collapsed → empty) -->
+                <div class="tnode collapsed" onclick="treeClick(this)">
+                  <span class="caret">▾</span><span class="tglyph">⏰</span><span class="tlabel">Events</span>
+                </div>
+                <div class="tchildren collapsed">
+                  <div class="tnode empty"><span class="nocaret"></span><span class="tlabel tmuted">(empty)</span></div>
+                </div>
+
+              </div>
+
+              <!-- database: analytics (collapsed → loading) -->
+              <div class="tnode collapsed" onclick="treeClick(this)">
+                <span class="caret">▾</span><span class="tglyph">🗄</span><span class="tlabel">analytics</span>
+              </div>
+              <div class="tchildren collapsed">
+                <div class="tnode loading"><span class="nocaret"></span><span class="tlabel tmuted">Loading…</span></div>
+              </div>
+
+              <!-- System Databases folder (collapsed) -->
+              <div class="tnode collapsed" onclick="treeClick(this)">
+                <span class="caret">▾</span><span class="tglyph">📁</span><span class="tlabel">System Databases</span><span class="tcount">4</span>
+              </div>
+              <div class="tchildren collapsed">
+                <div class="tnode collapsed" onclick="treeClick(this)"><span class="caret">▾</span><span class="tglyph">🗄</span><span class="tlabel">information_schema</span></div>
+                <div class="tchildren collapsed"><div class="tnode loading"><span class="nocaret"></span><span class="tlabel tmuted">Loading…</span></div></div>
+                <div class="tnode collapsed" onclick="treeClick(this)"><span class="caret">▾</span><span class="tglyph">🗄</span><span class="tlabel">mysql</span></div>
+                <div class="tchildren collapsed"><div class="tnode loading"><span class="nocaret"></span><span class="tlabel tmuted">Loading…</span></div></div>
+                <div class="tnode collapsed" onclick="treeClick(this)"><span class="caret">▾</span><span class="tglyph">🗄</span><span class="tlabel">performance_schema</span></div>
+                <div class="tchildren collapsed"><div class="tnode loading"><span class="nocaret"></span><span class="tlabel tmuted">Loading…</span></div></div>
+                <div class="tnode collapsed" onclick="treeClick(this)"><span class="caret">▾</span><span class="tglyph">🗄</span><span class="tlabel">sys</span></div>
+                <div class="tchildren collapsed"><div class="tnode loading"><span class="nocaret"></span><span class="tlabel tmuted">Loading…</span></div></div>
+              </div>
+
+            </div>
+
+            <!-- connection: Staging Replica (disconnected) -->
+            <div class="tnode conn off collapsed" onclick="treeClick(this)">
+              <span class="caret">▾</span><span class="tglyph">🐬</span><span class="tlabel">Staging Replica</span>
+            </div>
+            <div class="tchildren collapsed">
+              <div class="tnode empty"><span class="nocaret"></span><span class="tlabel tmuted">expand to connect…</span></div>
+            </div>
+
+          </div>
+        </aside>
+
+        <!-- content placeholder (editor + result grid arrive with the SQL-editor module) -->
+        <div class="browser-main">
+          <div class="empty-state">
+            <div class="big">🗂️</div>
+            <h3>sales · 4 tables</h3>
+            <p>Pick a table to preview its rows. The SQL editor and result grid arrive with the next module.</p>
           </div>
         </div>
       </div>
@@ -522,6 +677,17 @@
     function closeDelete() {
       const dc = document.getElementById('delConfirm');
       if (dc) dc.style.display = 'none';
+    }
+
+    // Object Browser — select a tree node and (if it has children) expand/collapse it.
+    function treeClick(el) {
+      document.querySelectorAll('#browser .tnode').forEach(n => n.classList.remove('selected'));
+      el.classList.add('selected');
+      const kids = el.nextElementSibling;
+      if (kids && kids.classList.contains('tchildren')) {
+        el.classList.toggle('collapsed');
+        kids.classList.toggle('collapsed');
+      }
     }
   </script>
 </body>

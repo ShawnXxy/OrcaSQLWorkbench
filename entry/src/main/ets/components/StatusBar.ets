@@ -1,28 +1,57 @@
 import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
-import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
 
-/** Bottom status bar — connection state, server version, SSL badge. */
+/** Bottom status bar — live connection state, server version, SSL badge. */
 @Component
 export struct StatusBar {
-  active: ConnectionProfile | null = null;
+  @Prop connState: string;
+  @Prop name: string;
+  @Prop serverVersion: string;
+  @Prop sslLabel: string;
+  @Prop hasActive: boolean;
+
+  private dotColor(): string {
+    if (this.connState === 'connected') {
+      return AppColors.ok;
+    }
+    if (this.connState === 'connecting') {
+      return AppColors.warn;
+    }
+    return AppColors.muted;
+  }
+
+  private statusText(): string {
+    if (!this.hasActive) {
+      return 'Not connected';
+    }
+    if (this.connState === 'connected') {
+      return 'Connected · ' + this.name;
+    }
+    if (this.connState === 'connecting') {
+      return 'Connecting · ' + this.name;
+    }
+    if (this.connState === 'error') {
+      return 'Error · ' + this.name;
+    }
+    return this.name;
+  }
 
   build() {
     Row() {
       Row({ space: 6 }) {
         Text('●')
           .fontSize(10)
-          .fontColor(this.active != null ? AppColors.ok : AppColors.muted)
-        Text(this.active != null ? 'Connected · ' + this.active.name : 'Not connected')
+          .fontColor(this.dotColor())
+        Text(this.statusText())
           .fontSize(AppFonts.sm)
           .fontColor(AppColors.muted)
       }
 
       Blank()
 
-      if (this.active != null) {
+      if (this.hasActive) {
         Row({ space: 12 }) {
-          Text(this.active.serverVersion).fontSize(AppFonts.sm).fontColor(AppColors.muted)
-          Text('🔒 ' + sslModeLabel(this.active.ssl)).fontSize(AppFonts.sm).fontColor(AppColors.ok)
+          Text(this.serverVersion).fontSize(AppFonts.sm).fontColor(AppColors.muted)
+          Text('🔒 ' + this.sslLabel).fontSize(AppFonts.sm).fontColor(AppColors.ok)
         }
       } else {
         Text('OrcaSQL · ready').fontSize(AppFonts.sm).fontColor(AppColors.muted)
