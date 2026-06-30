@@ -12,7 +12,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 
 | Module | Docs | Status | Phases |
 |---|---|---|---|
-| **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | Building — **Milestone 1** (P1–P2 done, P3 partial — TLS paused, P4 GUI mostly done) | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
+| **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | **Milestone 1 — core achieved** (P1–P2 done · engine unit tests pending; P3 auth done, **TLS paused**; P4 GUI mostly done) · runtime-verified vs MySQL 8.0.44 plain TCP | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
 | **Object browser** | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | **Milestone 2 — P1–P4 ✅ implemented & runtime-verified** (browse vs MySQL 8 over plain TCP) | P1–P4, standalone in [object-browser/plan.md](./object-browser/plan.md) |
 | **SQL editor + result grid** | staged below | Planned | graduates to `sql-editor/` (own P1…) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |
@@ -34,7 +34,7 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 - **Connector P3 — TLS + MySQL 8 authentication** — SSL/TLS transport and `caching_sha2_password` (fast + full). Begins with the TLS-upgrade spike (risk #1 in [architecture.md](./architecture.md#8-risks--open-questions)).
 - **Connector P4 — Connection-management GUI ⭐** — the visible surface: app shell + Worker bridge, create/edit, **Test Connection**, save securely, list, and connect. Mirrors [ui/mockup.html](./ui/mockup.html).
 
-✅ **Milestone 1 complete** when a successful MySQL connection is achievable entirely from the GUI.
+🟢 **Milestone 1 — core outcome achieved.** A successful MySQL connection is achievable entirely from the GUI (configure → Test → Save → Connect), **runtime-verified against MySQL 8.0.44 (Azure) over plain TCP**. **Remaining to fully close:** TLS/SSL (P3, paused), the engine unit-test suite (P2), and connection-form input validation (P4) — see [connector/plan.md](./connector/plan.md).
 
 ---
 
@@ -46,10 +46,10 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 
 **Objective:** populate the navigator tree from server metadata.
 
-**Tasks**
-- [ ] Worker ops: list databases (`SHOW DATABASES` / `information_schema.SCHEMATA`); per DB list tables/views/routines/triggers/events; per table list columns/indexes/foreign keys.
-- [ ] `view/ObjectTree.ets`: lazy-expanding tree (`LazyForEach`) with type icons; loading and error states per node.
-- [ ] Context actions (open data preview, copy name, refresh).
+**Tasks** — ✅ P1–P4 implemented & runtime-verified; detail in [object-browser/plan.md](./object-browser/plan.md).
+- [x] Worker ops: list databases (`SHOW DATABASES` / `information_schema`); per DB list tables · views · routines · triggers · events.
+- [x] `viewmodel/ObjectTree.ets` + `components/SideNav.ets`: lazy-expanding tree with type icons and per-node loading/error states; Refresh re-queries.
+- [ ] Per-table drill-down (columns / indexes / foreign keys) and context actions (data preview, copy name) — not yet built.
 
 **Deliverable:** expandable Connection → Databases → Tables/Views/Routines tree.
 **Acceptance:** large schemas expand lazily without blocking the UI; refresh works.

@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | Draft v1 (foundation + MySQL connectivity) |
-| **Last updated** | 2026-06-22 |
+| **Status** | v1 in progress — MySQL connectivity + object browser implemented (plain TCP); TLS paused |
+| **Last updated** | 2026-06-30 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
@@ -158,7 +158,7 @@ Two HarmonyOS modules, aligned 1:1 with the doc folders ([docs/connector/](./con
 
 > Keeping `orcasql_core` UI-free is what makes a future CLI/REPL or an ohpm-published library essentially free. It ships as the package **`@arkdb/mysql`** (build module/folder `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract) for the portability contract that guarantees zero-change extraction.
 
-**Target source layout** (built out across the phases in [roadmap.md](./roadmap.md)):
+**Source layout** (current; `*` marks planned items, built out across the phases in [roadmap.md](./roadmap.md)):
 
 ```
 OrcaSQL/
@@ -166,20 +166,25 @@ OrcaSQL/
 ├─ entry/                       # ArkUI app (HAP)  ── docs/ui/
 │  └─ src/main/
 │     ├─ ets/
-│     │  ├─ pages/              # Index, ConnectionList, Workspace
-│     │  ├─ view/               # UI components (dialogs, tree, grid, toolbar)
-│     │  ├─ viewmodel/          # UI state / RPC client to the worker
+│     │  ├─ pages/              # Index (app shell + connection list + browser)
+│     │  ├─ components/         # TitleBar, MenuBar, Toolbar, SideNav (tree), StatusBar, ConnectionCard
+│     │  ├─ dialog/             # ConnectionDialog (General / SSL / Advanced)
+│     │  ├─ store/              # ConnectionStore (Preferences), SecretStore (Asset Store)
+│     │  ├─ model/              # ConnectionProfile (display projection)
+│     │  ├─ viewmodel/          # CoreClient (RPC), ObjectTree, DbDrivers, RpcMessages
+│     │  ├─ common/             # theme tokens
 │     │  └─ workers/            # core.worker.ets (hosts orcasql_core)
-│     ├─ resources/rawfile/editor/   # CodeMirror bundle (later phase)
+│     ├─ resources/rawfile/editor/   # CodeMirror bundle  *(SQL-editor phase)
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
    └─ src/main/ets/
-      ├─ transport/             # TcpTransport, TlsTransport
-      ├─ protocol/              # PacketReader/Writer, framing, codecs
-      ├─ auth/                  # native + caching_sha2 + auth-switch
+      ├─ transport/             # TcpTransport   (TlsTransport *paused)
+      ├─ protocol/              # PacketReader/Writer, PacketChannel, framing, codecs
+      ├─ auth/                  # native + caching_sha2 + auth-switch (inline)
       ├─ command/               # COM_* + result-set parser
       ├─ types/                 # type mapping
-      ├─ model/                 # ConnectionConfig, QueryResult, errors
+      ├─ model/                 # ConnectionConfig, QueryResult, ServerInfo, errors
+      ├─ diag/                  # Logger + hilog/file sinks (exported)
       └─ MySqlConnection.ets    # public API
 ```
 
@@ -280,8 +285,8 @@ Each module's plan carries its own detailed test checklist (e.g. [connector/plan
 
 | # | Risk / question | Mitigation |
 |---|---|---|
-| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | Connector P3 spike against `constructTLSSocketInstance(tcpSocket)`; if it can't upgrade mid-stream, evaluate connecting `TLSSocket` directly where the server supports TLS-from-start, or a native fallback. |
-| 2 | `caching_sha2_password` full-auth RSA path correctness. | Validate against MySQL 8 on a plaintext channel; verify OAEP parameters in `cryptoFramework`. |
+| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | Connector P3 spike against `constructTLSSocketInstance(tcpSocket)`; if it can't upgrade mid-stream, evaluate connecting `TLSSocket` directly where the server supports TLS-from-start, or a native fallback. *(Status: **deferred — TLS paused**; all connections run over plain TCP until the device spike.)* |
+| 2 | `caching_sha2_password` full-auth RSA path correctness. | Validate against MySQL 8 on a plaintext channel; verify OAEP parameters in `cryptoFramework`. *(Status: implemented but **runtime-unverified** — fast-auth sufficed against MySQL 8.0.44.)* |
 | 3 | `Web`-component ↔ ArkTS bridge latency for the editor. | Keep heavy work in ArkTS; the Web layer only edits/highlights text. |
 | 4 | Large result sets in a `LazyForEach` grid. | Page/stream rows; cap in-memory rows; virtualize. |
 | 5 | Character-set decoding beyond utf8mb4 (latin1, gbk…). | utf8mb4 first; add a decoding table as needed. |

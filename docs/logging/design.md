@@ -5,9 +5,11 @@
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code (when built)** | `orcasql_core/src/main/ets/diag/` (Logger + sinks, exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#10-error-handling) (typed error model) |
-| **Last updated** | 2026-06-27 |
+| **Last updated** | 2026-06-30 |
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Today the logging is **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logs **nothing**. This module replaces that with a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating, PII-free file** in the app sandbox (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#10-error-handling) rather than inventing a new transport.
+
+> **Status (2026-06-30): ✅ implemented.** The “current state / today” descriptions below are the **pre-implementation baseline** that motivated this design — all of it is now remediated (unified `Logger` + `hilog`/rotating file sinks across both threads, typed errors preserved over the bridge, silent `catch` blocks closed). See [plan.md](./plan.md) for the build status.
 
 > **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): a `design.md` (this file) plus a standalone [plan.md](./plan.md) numbered from **P1**.
 
@@ -34,7 +36,7 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 
 ---
 
-## 2. Current state — what we replace
+## 2. Baseline we replaced *(historical — pre-implementation state; now remediated, see [plan.md](./plan.md))*
 
 Two disjoint mechanisms, split by layer, plus silent swallowing. No abstraction exists.
 

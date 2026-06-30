@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code (when built)** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../connector/plan.md](../connector/plan.md) (build phases — incl. this UI's P4) · [../architecture.md](../architecture.md) (system context) |
-| **Last updated** | 2026-06-27 |
+| **Last updated** | 2026-06-30 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). For the current milestone it covers the **app shell** and **connection management**; the SQL editor and result grid are future modules (see [../roadmap.md](../roadmap.md)). The **object browser** (the post-login navigator tree of databases & objects) has its own design — see [../object-browser/design.md](../object-browser/design.md).
 
@@ -15,7 +15,7 @@ The UI module is the ArkUI front end. It runs on the **UI thread** and talks to 
 
 ## 1. Layout (PC/2in1 first)
 
-A classic three-pane desktop layout, implemented with ArkUI. The editor/grid panes below are the **target** workspace shape; they are delivered by the future SQL-editor and object-browser modules — the current milestone builds the shell frame and the connection surface.
+A classic three-pane desktop layout, implemented with ArkUI. The **object browser** (left navigator tree) is now built ([../object-browser/design.md](../object-browser/design.md)); the editor/grid panes below remain the **target** workspace shape, delivered by the future SQL-editor module — the current milestone builds the shell frame, the connection surface, and the navigator.
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
@@ -49,7 +49,7 @@ Tablet adaptation collapses the sidebar into a drawer and uses breakpoint-driven
 
 This is the **v1 milestone surface** the current milestone delivers — rendered visually in [mockup.html](./mockup.html).
 
-- **Home / connection list:** cards or rows of saved connections (name, host, user, last-used), plus **+ New Connection**. Row actions: Connect, Edit, Duplicate, Delete.
+- **Home / connection list:** cards or rows of saved connections (name, host, user, last-used), plus **+ New Connection**. Row actions: Connect, Edit, Delete *(Duplicate is planned, not yet built)*.
 - **New / Edit Connection dialog** — tabbed:
   - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
   - **SSL:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), CA Cert, Client Cert, Client Key, TLS versions/cipher.

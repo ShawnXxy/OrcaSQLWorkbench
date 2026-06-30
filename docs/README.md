@@ -29,10 +29,12 @@ The documentation **mirrors the code**, with three kinds of document:
 
 | Module | Docs | Code (when built) | Status |
 |---|---|---|---|
-| **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done, P3 partial (TLS paused), P4 GUI mostly done |
-| **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Design complete · *no separate plan* |
+| **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done (engine unit tests pending), P3 partial (auth done, **TLS paused**), P4 GUI mostly done · **runtime-verified vs MySQL 8.0.44 over plain TCP** |
+| **Object browser** — navigator tree | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | `entry/` (HAP) | ✅ Implemented — P1–P4, runtime-verified (browse over plain TCP) |
+| **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | `orcasql_core/.../diag/` · wired across `entry/` | ✅ Implemented — P1–P6 (hilog + rotating PII-free file sink) |
+| **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Shell + connection + browser built · *no separate plan* |
 
-Future modules (added under `docs/` following the same pattern as they are built): **SQL editor**, **object browser**, **server metrics** — see [roadmap.md](./roadmap.md).
+Future modules (added under `docs/` following the same pattern as they are built): **SQL editor + result grid**, **server metrics** — see [roadmap.md](./roadmap.md).
 
 ## Doc ↔ code map
 
@@ -41,12 +43,16 @@ Future modules (added under `docs/` following the same pattern as they are built
 | `docs/connector/` | `orcasql_core/` (HAR — headless engine) |
 | `docs/ui/` | `entry/` (HAP — ArkUI app) |
 | `docs/logging/` | `orcasql_core/.../diag/` (Logger + sinks, exported) · wired across `entry/` |
+| `docs/object-browser/` | `entry/.../components/SideNav.ets` (tree) + `entry/.../viewmodel/ObjectTree.ets` |
 | `docs/sql-editor/` *(future)* | `entry/.../pages/` editor + `entry/.../resources/rawfile/editor/` |
-| `docs/object-browser/` *(future)* | `entry/.../pages/` browser |
 | `docs/server-metrics/` *(future)* | `entry/.../pages/` metrics |
 
-## Current milestone
+## Current status
 
-**Milestone 1 — Successful MySQL Connection:** scaffold the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect**. Delivered by the standalone [connector plan](./connector/plan.md) (**P1–P4**); see the [roadmap](./roadmap.md) for milestone context.
+**Milestone 1 — Successful MySQL Connection:** the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect** are built and **runtime-verified against MySQL 8.0.44 over plain TCP**. Outstanding to fully close: **TLS/SSL** (paused — see [connector/plan.md](./connector/plan.md) P3), engine **unit tests**, and connection-form input validation.
+
+**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented (navigator tree, lazy-loaded over a live session). The **SQL editor + result grid** is the next build — today you can browse schema but cannot yet run ad-hoc SQL from the GUI.
+
+See the [roadmap](./roadmap.md) for full milestone context.
 
 > **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections**, **Choose Engine**, and **New Connection**. It is a static visual reference, not a functional app.
