@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Companion docs** | [architecture.md](./architecture.md) (system design), per-module `design.md` / `plan.md` |
-| **Last updated** | 2026-06-27 |
-| **Near-term goal** | A GUI that can **configure, test, save, and establish a successful MySQL connection.** |
+| **Last updated** | 2026-07-16 |
+| **Near-term goal** | Build the specified **SQL editor + bounded result workspace** on the runtime-verified MySQL connection/browser foundation. |
 
 This roadmap is a **living, additive** document: as functionality is planned it is sketched here, then the detail **graduates** into the relevant module's own `plan.md` when work begins. Milestones are user-visible outcomes; each **functional module owns a standalone phase plan** numbered from **P1** with no cross-module phase dependencies. The **UI has no separate plan** — it grows adaptively, and each module's plan includes the UI work to surface that module.
 
@@ -14,7 +14,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 |---|---|---|---|
 | **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | **Milestone 1 — core achieved** (P1–P2 done · engine unit tests pending; P3 auth done, **TLS paused**; P4 GUI mostly done) · runtime-verified vs MySQL 8.0.44 plain TCP | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
 | **Object browser** | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | **Milestone 2 — P1–P4 ✅ implemented & runtime-verified** (browse vs MySQL 8 over plain TCP) | P1–P4, standalone in [object-browser/plan.md](./object-browser/plan.md) |
-| **SQL editor + result grid** | staged below | Planned | graduates to `sql-editor/` (own P1…) |
+| **SQL editor + result grid** | [design/spec](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | **Design complete; implementation planned** | P1–P7, standalone in [sql-editor/plan.md](./sql-editor/plan.md) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |
 | **UI** (shell + mockup) | [design](./ui/design.md) · [mockup](./ui/mockup.html) | Grows with each module | *no separate plan* — folded into each module's phases |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | ✅ **Implemented** — hilog + rotating PII-free file sink, both threads (builds green) | P1–P6, standalone in [logging/plan.md](./logging/plan.md) |
@@ -54,23 +54,33 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 **Deliverable:** expandable Connection → Databases → Tables/Views/Routines tree.
 **Acceptance:** large schemas expand lazily without blocking the UI; refresh works.
 
-## SQL editor + result grid *(future module: `sql-editor/`)*
+## SQL editor + result grid *(module: [`sql-editor/`](./sql-editor/design.md))*
 
-> Staged detail — graduates to `docs/sql-editor/plan.md` (own **P1…**, including its UI phase) when work begins. The full three-pane **workspace** mockup is (re)introduced in [ui/mockup.html](./ui/mockup.html) with this module.
+> **Graduated.** The authoritative product/technical specification is [sql-editor/design.md](./sql-editor/design.md); its standalone P1–P7 build sequence is [sql-editor/plan.md](./sql-editor/plan.md). The interactive **SQL Workspace** is in [ui/mockup.html](./ui/mockup.html).
 
-**Objective:** write SQL with highlighting + syntax checking, execute, and view results.
+**Objective:** author/recover SQL documents, execute current/selected/script statements on isolated tab sessions, inspect bounded streamed results, and safely control cancellation and transactions.
 
-**Tasks**
-- [ ] Vendor CodeMirror 6 + `@codemirror/lang-sql` into `entry/src/main/resources/rawfile/editor/`; host in a `Web` component.
-- [ ] ArkTS ↔ Web bridge (`javaScriptProxy`/`runJavaScript`): get selection/current statement, set content/theme, receive lint diagnostics.
-- [ ] Schema-aware autocomplete fed by the object browser; SQL highlighting + linting; optional server-side `EXPLAIN`/prepare validation.
-- [ ] `view/ResultGrid.ets`: virtualized grid (`Grid`/`LazyForEach`) with paging, column sort, single-row form view, copy/CSV export, execution stats.
-- [ ] Multi-tab editors; run / run-selection / stop; surface ERR packets in an output pane.
+**Approved v1 profile**
 
-**Deliverable:** type a query, run it, see a paginated result grid with stats.
-**Acceptance:** highlighting + lint work; selection execution works; 10k+ row results stay responsive; errors are clearly surfaced.
+- One lazy execution session per query tab; one shared metadata/browser and control session per saved profile.
+- CodeMirror 6 with MySQL parsing/highlighting/schema completion; `sql-formatter` is a separate formatter. Parser hints never pretend to be authoritative MySQL validation.
+- Client-side MySQL statement planning (including `DELIMITER`), one `COM_QUERY` per statement, and multiple result-set consumption.
+- Acknowledged bounded result chunks, a default 1,000-row limit, exact BIGINT/BLOB/NULL transport, and a read-only virtualized grid.
+- Graceful Stop through `KILL QUERY`, manual transaction controls, messages, private capped history, document open/save/recovery, and loaded-row CSV/JSON export.
 
-> The SQL editor's design is already fixed (CodeMirror 6 in a `Web` component) — see the design note in [ui/design.md](./ui/design.md) and the rationale in [architecture.md](./architecture.md).
+**Plan summary**
+
+- [ ] **P1** — platform/Web/file/no-backup feasibility spikes and reproducible editor bundle.
+- [ ] **P2** — recoverable/streaming MySQL query path with status and multiple results.
+- [ ] **P3** — queued session registry, isolated editor/control sessions, stream RPC, exact codec, cancellation/transactions.
+- [ ] **P4** — statement planner, CodeMirror states/bridge, completion, parser hints, and formatting.
+- [ ] **P5** — workspace orchestration, recovery/history stores, document files, and shared metadata catalog.
+- [ ] **P6** — adaptive ArkUI tabs/toolbars/result/messages/history/transaction workspace.
+- [ ] **P7** — packet/browser/unit/live-MySQL/device/privacy/performance release gates.
+
+**Deliverable:** open or write SQL, choose the destination, run it, stop it safely, and inspect/copy/filter/export bounded results without blocking the UI or confusing transaction ownership.
+
+**Acceptance:** all criteria in [sql-editor/design.md §21](./sql-editor/design.md#21-acceptance-criteria) and [sql-editor/plan.md P7](./sql-editor/plan.md#p7--integration-hardening-and-release-gate) pass. TLS remains a separate connector production-readiness gate.
 
 ---
 
@@ -98,7 +108,7 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 - Protocol compression (`@ohos.zlib`); connection pooling.
 - SSH tunnel / SOCKS5 jump-host (socket stack already exposes proxy primitives).
 - Result-grid inline editing / data write-back.
-- Query history, saved snippets, ER diagrams, import/export wizards.
+- Saved snippets, ER diagrams, import/export wizards.
 - **`@arkdb/postgres`** driver — reuse `@arkdb/core` (transport / Worker / UI); swap protocol + auth.
 - **Package & publish the `@arkdb/*` driver family** — extract `@arkdb/mysql` (+ a shared `@arkdb/core`) to its own repo and publish to ohpm/GitHub, per the portability contract in [architecture.md](./architecture.md#44-reusability--distribution-portability-contract); optional external CLI/REPL on the same core.
 
@@ -106,6 +116,6 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 
 ## Suggested working order
 
-1. **Connector P1** scaffolding → 2. **P2** headless connect (native) → 3. **P3** TLS + caching_sha2 → 4. **P4** connection GUI → **🎉 Milestone 1**. Then the **object browser** and **SQL editor** modules (browse + query), then **server metrics**.
+1. **Connector P1** scaffolding → 2. **P2** headless connect (native) → 3. **P3** TLS + caching_sha2 → 4. **P4** connection GUI → **Milestone 1 core** → 5. **Object browser P1–P4** ✅ → 6. **SQL editor P1–P7** → 7. **Server metrics**.
 
 > Tip: keep `orcasql_core` strictly UI-free and unit-tested at each phase — it is the asset that makes future drivers, a CLI, and an ohpm release cheap.

@@ -31,10 +31,11 @@ The documentation **mirrors the code**, with three kinds of document:
 |---|---|---|---|
 | **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done (engine unit tests pending), P3 partial (auth done, **TLS paused**), P4 GUI mostly done · **runtime-verified vs MySQL 8.0.44 over plain TCP** |
 | **Object browser** — navigator tree | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | `entry/` (HAP) | ✅ Implemented — P1–P4, runtime-verified (browse over plain TCP) |
+| **SQL editor + result workspace** — documents, execution, results, output/history | [design/spec](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/` + streaming support in `orcasql_core/` | Design complete; implementation planned (P1–P7) |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | `orcasql_core/.../diag/` · wired across `entry/` | ✅ Implemented — P1–P6 (hilog + rotating PII-free file sink) |
 | **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Shell + connection + browser built · *no separate plan* |
 
-Future modules (added under `docs/` following the same pattern as they are built): **SQL editor + result grid**, **server metrics** — see [roadmap.md](./roadmap.md).
+Future module staged in the roadmap: **server metrics**. The SQL editor has graduated into its own design and plan above.
 
 ## Doc ↔ code map
 
@@ -44,15 +45,15 @@ Future modules (added under `docs/` following the same pattern as they are built
 | `docs/ui/` | `entry/` (HAP — ArkUI app) |
 | `docs/logging/` | `orcasql_core/.../diag/` (Logger + sinks, exported) · wired across `entry/` |
 | `docs/object-browser/` | `entry/.../components/SideNav.ets` (tree) + `entry/.../viewmodel/ObjectTree.ets` |
-| `docs/sql-editor/` *(future)* | `entry/.../pages/` editor + `entry/.../resources/rawfile/editor/` |
+| `docs/sql-editor/` | `entry/.../components/` workspace/grid + `entry/.../resources/rawfile/editor/` + Worker/RPC and `orcasql_core` query streaming |
 | `docs/server-metrics/` *(future)* | `entry/.../pages/` metrics |
 
 ## Current status
 
 **Milestone 1 — Successful MySQL Connection:** the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect** are built and **runtime-verified against MySQL 8.0.44 over plain TCP**. Outstanding to fully close: **TLS/SSL** (paused — see [connector/plan.md](./connector/plan.md) P3), engine **unit tests**, and connection-form input validation.
 
-**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented (navigator tree, lazy-loaded over a live session). The **SQL editor + result grid** is the next build — today you can browse schema but cannot yet run ad-hoc SQL from the GUI.
+**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented (navigator tree, lazy-loaded over a live session). The **SQL editor + result workspace** now has an implementation-ready [design/specification](./sql-editor/design.md), [P1–P7 plan](./sql-editor/plan.md), and interactive mockup; production code is not built yet, so ad-hoc SQL is still unavailable in the GUI.
 
 See the [roadmap](./roadmap.md) for full milestone context.
 
-> **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections**, **Choose Engine**, and **New Connection**. It is a static visual reference, not a functional app.
+> **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections**, the interactive **SQL Workspace**, **Connection Detail**, **Choose Engine**, and **New Connection**. Workspace controls simulate tabs, Run/Stop, transactions, result panes, pinning, and loaded-row filtering; they do not contact a database.

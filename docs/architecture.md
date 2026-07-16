@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — MySQL connectivity + object browser implemented (plain TCP); TLS paused |
-| **Last updated** | 2026-06-30 |
+| **Status** | v1 in progress — MySQL connectivity + object browser implemented (plain TCP); SQL editor specified; TLS paused |
+| **Last updated** | 2026-07-16 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
@@ -19,7 +19,7 @@ OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **M
 
 - **Audience:** DBAs and developers who manage/maintain MySQL servers.
 - **v1 engine:** MySQL (8.x/9.x, 5.7). MariaDB and PostgreSQL are later drivers that reuse the same architecture (the engine already speaks the MariaDB-compatible wire protocol, but MariaDB is not offered as a selectable engine yet).
-- **v1 immediate milestone:** a working GUI that can **configure, test, save, and establish a successful MySQL connection**. Browsing, the SQL editor, and metrics build on top of that foundation.
+- **Current next milestone:** implement the [SQL editor + bounded result workspace](./sql-editor/design.md) on the working connection/object-browser foundation. Server metrics follow it.
 
 ### 1.1 What we learned from existing clients
 
@@ -42,7 +42,7 @@ The three reference clients (Workbench / DBeaver / Navicat) converge on the same
 - Connect to MySQL over TCP, with **SSL/TLS** support and configurable connection variables.
 - **Test**, **make**, and **save** connections securely.
 - Browse databases, tables, and other objects like a normal DB client.
-- A SQL editor with syntax highlighting and syntax checking, run queries, and view results.
+- A SQL editor with MySQL highlighting, parser hints, metadata completion, safe statement/script execution, and bounded result inspection.
 - Adaptive UI that targets PC/2in1 first and degrades gracefully to tablet.
 
 ### 2.2 Non-goals (deferred)
@@ -174,7 +174,7 @@ OrcaSQL/
 │     │  ├─ viewmodel/          # CoreClient (RPC), ObjectTree, DbDrivers, RpcMessages
 │     │  ├─ common/             # theme tokens
 │     │  └─ workers/            # core.worker.ets (hosts orcasql_core)
-│     ├─ resources/rawfile/editor/   # CodeMirror bundle  *(SQL-editor phase)
+│     ├─ resources/rawfile/editor/   # generated local CodeMirror/formatter bundle  *(SQL-editor phase)
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
    └─ src/main/ets/
@@ -261,6 +261,7 @@ Every engine exposes the same shape — a `DbConnection` (`connect / query / clo
 | Asset Store Kit (`@ohos.security.asset`) | secure credential storage | system |
 | `@ohos.data.preferences` | connection metadata persistence | system |
 | CodeMirror 6 (+ `@codemirror/lang-sql`) | SQL editor (bundled assets) | MIT, vendored into `rawfile` |
+| `sql-formatter` | MySQL-aware editor formatting (bundled with CodeMirror assets) | MIT; stored programs/custom delimiters are explicitly unsupported |
 | Ported `mysql2`/`mysqljs` protocol logic | basis of the ArkTS connector | MIT — adapted, not run as-is |
 
 No third-party **runtime** ArkTS packages are required for the connector itself.
@@ -287,8 +288,8 @@ Each module's plan carries its own detailed test checklist (e.g. [connector/plan
 |---|---|---|
 | 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | Connector P3 spike against `constructTLSSocketInstance(tcpSocket)`; if it can't upgrade mid-stream, evaluate connecting `TLSSocket` directly where the server supports TLS-from-start, or a native fallback. *(Status: **deferred — TLS paused**; all connections run over plain TCP until the device spike.)* |
 | 2 | `caching_sha2_password` full-auth RSA path correctness. | Validate against MySQL 8 on a plaintext channel; verify OAEP parameters in `cryptoFramework`. *(Status: implemented but **runtime-unverified** — fast-auth sufficed against MySQL 8.0.44.)* |
-| 3 | `Web`-component ↔ ArkTS bridge latency for the editor. | Keep heavy work in ArkTS; the Web layer only edits/highlights text. |
-| 4 | Large result sets in a `LazyForEach` grid. | Page/stream rows; cap in-memory rows; virtualize. |
+| 3 | `Web`-component ↔ ArkTS bridge correctness/latency for the editor, especially IME, focus, and retained tab states. | SQL-editor P1 target-device spike; structured versioned messages; debounce full snapshots; one Web view with per-tab `EditorState`. |
+| 4 | A virtualized grid still exhausts memory if the engine/Worker buffers every row. | Stream acknowledged bounded chunks end-to-end; default 1,000 rows; explicit row/byte/workspace budgets; no unbounded All option. |
 | 5 | Character-set decoding beyond utf8mb4 (latin1, gbk…). | utf8mb4 first; add a decoding table as needed. |
 
 ---

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>OrcaSQL — UI Mockup (Connections)</title>
+<title>OrcaSQL — UI Mockup</title>
 <style>
   :root {
     --ocean: #103a5c;
@@ -90,8 +90,27 @@
   .tbtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .tbtn.ghost { background: transparent; }
   .tbtn:disabled { opacity: .5; }
+  .tbtn.run { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tbtn.stop:not(:disabled) { background: var(--err); border-color: var(--err); color: #fff; }
+  .tbtn.icon-only { width: 30px; padding: 0; justify-content: center; }
   .spacer { flex: 1; }
   .chip { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+  .tool-sep { width: 1px; height: 22px; background: var(--border); flex: none; }
+  .context-select {
+    height: 30px; min-width: 118px; max-width: 150px; padding: 0 9px;
+    border: 1px solid var(--border); border-radius: 7px; background: #fff;
+    display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12px;
+    white-space: nowrap; cursor: pointer;
+  }
+  .context-select.schema { min-width: 92px; max-width: 120px; }
+  .context-select .ctx-label { overflow: hidden; text-overflow: ellipsis; }
+  .conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
+  .mini-select { width: 92px; height: 30px; padding: 0 7px; font-size: 12px; }
+  .txn-chip {
+    height: 30px; padding: 0 9px; border: 1px solid #9bc7a9; border-radius: 7px;
+    color: #257b48; background: var(--ok-bg); font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .txn-chip.manual { color: #9a5b18; border-color: #e7bd8c; background: #fff3e7; }
 
   /* ================= CONNECTIONS SCREEN ================= */
   .conn-wrap { padding: 26px 30px; overflow: auto; }
@@ -133,7 +152,7 @@
   .drow { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; font-size: 13px; }
   .drow + .drow { border-top: 1px solid var(--border); }
   .drow span:first-child { color: var(--muted); }
-  .confirm-overlay { z-index: 5; }
+  .confirm-overlay { z-index: 5; display: none; }
   .confirm { width: 380px; background: #fff; border-radius: 12px; box-shadow: var(--shadow); padding: 20px 22px; }
   .confirm h3 { margin: 0 0 8px; font-size: 16px; color: var(--ocean); }
   .confirm p { margin: 0 0 18px; font-size: 13px; color: var(--text); line-height: 1.5; }
@@ -220,16 +239,154 @@
   .tnode .tlabel { overflow: hidden; text-overflow: ellipsis; }
   .tnode .tcount { color: var(--muted); font-size: 11px; }
   .tnode .st { font-size: 9px; }
+  .tnode .st.ok { color: var(--ok); }
   .tnode.conn .tlabel { font-weight: 600; }
   .tnode.off { opacity: .5; }
   .tmuted { color: var(--muted); font-style: italic; }
   .tnode.loading, .tnode.empty { cursor: default; }
   .tnode.loading:hover, .tnode.empty:hover { background: transparent; }
-  .browser-main { flex: 1; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+  .browser-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); }
   .empty-state { text-align: center; color: var(--muted); max-width: 360px; padding: 20px; }
   .empty-state .big { font-size: 44px; margin-bottom: 12px; }
   .empty-state h3 { margin: 0 0 6px; color: var(--ocean); font-size: 16px; }
   .empty-state p { margin: 0; font-size: 13px; line-height: 1.5; }
+
+  /* ================= SQL WORKSPACE ================= */
+  .toolbar.sql-tools { gap: 6px; overflow-x: auto; }
+  .toolbar.sql-tools::-webkit-scrollbar { display: none; }
+  .workspace-main { position: relative; overflow: hidden; }
+  .editor-tabs {
+    height: 36px; flex: none; display: flex; align-items: end; gap: 2px; padding: 5px 8px 0;
+    border-bottom: 1px solid var(--border); background: var(--panel-2); overflow-x: auto;
+  }
+  .editor-tab {
+    height: 30px; min-width: 142px; max-width: 210px; padding: 0 8px 0 10px;
+    display: inline-flex; align-items: center; gap: 7px; border: 1px solid transparent;
+    border-bottom: 0; border-radius: 7px 7px 0 0; background: transparent;
+    color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .editor-tab.active { color: var(--text); background: #fff; border-color: var(--border); }
+  .editor-tab .tab-name { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+  .editor-tab .dirty { color: var(--warn); font-size: 9px; }
+  .editor-tab .close { color: var(--muted); font-size: 15px; line-height: 1; }
+  .add-tab { width: 28px; height: 28px; border: 0; background: transparent; color: var(--accent); font-size: 18px; cursor: pointer; }
+  .dialect-badge { margin-left: auto; padding: 0 8px 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .editor-area { height: 292px; min-height: 180px; flex: none; display: flex; flex-direction: column; }
+  .editor-info {
+    height: 28px; flex: none; padding: 0 10px; display: flex; align-items: center; gap: 10px;
+    border-bottom: 1px solid #e8edf2; color: var(--muted); font-size: 11px; background: #fff;
+  }
+  .parser-ok { color: var(--ok); }
+  .formatter-off { color: var(--warn); }
+  .editor-surface {
+    position: relative; flex: 1; overflow: auto; background: #fbfcfe;
+    font-family: "Cascadia Code", "HarmonyOS Sans Mono", Consolas, monospace;
+  }
+  .editor-document { min-width: 760px; padding: 8px 0 18px; }
+  .editor-document.hidden { display: none; }
+  .code-line {
+    min-height: 22px; display: grid; grid-template-columns: 46px minmax(max-content, 1fr);
+    font-size: 12.5px; line-height: 22px;
+  }
+  .code-line.active-statement { background: #eaf5f9; box-shadow: inset 3px 0 0 var(--accent); }
+  .ln { padding-right: 12px; color: #9aa7b4; text-align: right; -webkit-user-select: none; user-select: none; border-right: 1px solid #edf0f3; }
+  .code { padding-left: 12px; white-space: pre; color: var(--text); }
+  .sql-kw { color: #076b96; font-weight: 700; }
+  .sql-fn { color: #9a5b18; }
+  .sql-str { color: #8d4a35; }
+  .sql-num { color: #9b3f57; }
+  .sql-comment { color: #788694; font-style: italic; }
+  .sql-object { color: #2b526f; }
+  .execution-banner {
+    display: none; position: absolute; right: 14px; bottom: 12px; z-index: 2;
+    align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid #a9cedd;
+    border-radius: 7px; background: #f3fbfe; color: #27647d; font: 600 11px -apple-system, "Segoe UI", sans-serif;
+    box-shadow: 0 4px 14px rgba(16,58,92,.12);
+  }
+  .execution-banner.show { display: flex; }
+  .spin { width: 12px; height: 12px; border: 2px solid #b8dbe7; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .splitter {
+    height: 23px; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--panel-2); cursor: row-resize;
+  }
+  .splitter::before, .splitter::after { content: ""; width: 36px; height: 1px; background: #bcc6d0; }
+  .splitter button { width: 24px; height: 18px; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+  .lower-pane { flex: 1; min-height: 190px; display: flex; flex-direction: column; background: #fff; }
+  .lower-pane.collapsed { flex: none; min-height: 34px; height: 34px; }
+  .lower-pane.collapsed .pane-content { display: none; }
+  .pane-tabs {
+    height: 34px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px;
+    border-bottom: 1px solid var(--border); background: #fff;
+  }
+  .pane-tab {
+    height: 34px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent;
+    background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .pane-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .pane-tab .count { margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: #edf2f5; color: var(--muted); font-size: 10px; }
+  .pane-tools { margin-left: auto; display: flex; align-items: center; gap: 5px; }
+  .pane-icon { width: 27px; height: 25px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
+  .pane-icon:hover, .pane-icon.active { border-color: var(--border); background: var(--panel-2); color: var(--accent); }
+  .pane-content { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+  .pane-view { display: none; width: 100%; height: 100%; }
+  .pane-view.active { display: flex; flex-direction: column; }
+  .result-tools {
+    height: 34px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 9px;
+    border-bottom: 1px solid #e8edf2; background: var(--panel-2); font-size: 11px; color: var(--muted);
+  }
+  .result-set-tab { padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: #fff; color: var(--text); font-weight: 600; }
+  .filter-box { width: 170px; height: 25px; margin-left: auto; font-size: 11px; }
+  .results-grid-wrap { flex: 1; overflow: auto; }
+  .result-grid { min-width: 800px; width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11.5px; }
+  .result-grid th {
+    position: sticky; top: 0; z-index: 1; height: 29px; padding: 0 9px; text-align: left;
+    color: #38546a; background: #eef3f6; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  .result-grid th small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .result-grid td { height: 27px; padding: 0 9px; border-right: 1px solid #edf0f3; border-bottom: 1px solid #edf0f3; white-space: nowrap; }
+  .result-grid tbody tr:hover td { background: #f2f8fb; }
+  .result-grid .rownum { width: 38px; color: var(--muted); text-align: right; background: #f7f9fb; -webkit-user-select: none; user-select: none; }
+  .result-grid .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .null { color: #8b97a4; font-style: italic; }
+  .result-summary { height: 25px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10.5px; }
+  .limit-note { color: var(--warn); }
+  .message-list, .history-list { overflow: auto; padding: 6px 8px; }
+  .message-row {
+    display: grid; grid-template-columns: 70px 72px 1fr 100px; gap: 8px; align-items: center;
+    min-height: 34px; padding: 5px 8px; border-bottom: 1px solid #edf0f3; font-size: 11.5px;
+  }
+  .message-row .time, .message-row .metric { color: var(--muted); }
+  .message-row .success { color: var(--ok); font-weight: 700; }
+  .message-row .cancelled { color: var(--warn); font-weight: 700; }
+  .message-row.cancel-message { display: none; }
+  .history-row {
+    display: grid; grid-template-columns: 110px 130px 1fr 90px; gap: 10px; align-items: center;
+    min-height: 43px; padding: 6px 9px; border-bottom: 1px solid #edf0f3; font-size: 11.5px; cursor: pointer;
+  }
+  .history-row:hover { background: #f2f8fb; }
+  .history-row .hmeta, .history-row .houtcome { color: var(--muted); }
+  .history-row .houtcome.error { color: var(--err); }
+  .history-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Cascadia Code", Consolas, monospace; }
+  .workspace-status {
+    height: 27px; flex: none; padding: 0 10px; display: flex; align-items: center; gap: 9px;
+    border-top: 1px solid var(--border); background: #f5f8fa; color: var(--muted); font-size: 10.5px;
+  }
+  .workspace-status .status-ok { color: var(--ok); }
+  .workspace-status .transport-warn { margin-left: auto; color: var(--warn); font-weight: 600; }
+  .workspace-main.result-max .editor-area, .workspace-main.result-max .splitter { display: none; }
+  .workspace-main.result-max .lower-pane { flex: 1; }
+
+  @media (max-width: 900px) {
+    body { padding: 8px; }
+    .app-window { height: 760px; }
+    .note { display: none; }
+    .nav-tree { width: 230px; }
+    .toolbar.sql-tools .optional { display: none; }
+    .context-select { min-width: 105px; }
+    .message-row { grid-template-columns: 62px 66px 1fr; }
+    .message-row .metric { display: none; }
+  }
 </style>
 </head>
 <body>
@@ -237,12 +394,12 @@
     <div class="brand">🐳 OrcaSQL <span>· UI Mockup</span></div>
     <nav class="screen-switch">
       <button data-screen="connections" class="active">Connections</button>
-      <button data-screen="browser">Object Browser</button>
+      <button data-screen="browser">SQL Workspace</button>
       <button data-screen="detail">Connection Detail</button>
       <button data-screen="pickengine">Choose Engine</button>
       <button data-screen="newconn">New Connection</button>
     </nav>
-    <div class="note">Visual interface guidance · static mockup, not functional</div>
+    <div class="note">Interactive visual reference · controls simulate local states</div>
   </div>
 
   <div class="app-window">
@@ -301,14 +458,27 @@
       </div>
     </section>
 
-    <!-- ============ SCREEN: OBJECT BROWSER (navigator tree) ============ -->
+    <!-- ============ SCREEN: SQL WORKSPACE + OBJECT BROWSER ============ -->
     <section id="browser" class="screen">
-      <div class="toolbar">
-        <button class="tbtn primary" onclick="show('pickengine')">＋ New Connection</button>
-        <button class="tbtn ghost">↻ Refresh</button>
-        <button class="tbtn ghost">⏏ Disconnect</button>
-        <div class="spacer"></div>
-        <span class="chip">🐬 OrcaSQL Prod · MySQL 8.0.36 · 🔓 plain TCP</span>
+      <div class="toolbar sql-tools">
+        <button class="tbtn" title="New query tab">＋ Query</button>
+        <button class="tbtn optional" title="Open SQL file">⌘ Open</button>
+        <button class="tbtn optional" title="Save SQL file">▣ Save</button>
+        <span class="tool-sep"></span>
+        <button class="context-select" title="Active connection"><span class="conn-dot"></span><span class="ctx-label">OrcaSQL Prod</span><span>⌄</span></button>
+        <button class="context-select schema" title="Active schema"><span>🗄</span><span class="ctx-label">sales</span><span>⌄</span></button>
+        <span class="tool-sep"></span>
+        <button class="tbtn run" id="runBtn" onclick="runQuery()" title="Execute selection or current statement (Ctrl+Enter)">▶ Run</button>
+        <button class="tbtn optional" id="scriptBtn" onclick="runScript()" title="Execute selected or full script (Alt+X)">▷ Script</button>
+        <button class="tbtn stop" id="stopBtn" onclick="stopQuery()" title="Stop the running statement" disabled>■ Stop</button>
+        <button class="tbtn optional" title="Format selection or current statement (Ctrl+Shift+F)">≡ Format</button>
+        <span class="tool-sep"></span>
+        <select class="mini-select" title="Maximum rows returned">
+          <option>100 rows</option><option>500 rows</option><option selected>1,000 rows</option><option>5,000 rows</option><option>10,000 rows</option>
+        </select>
+        <button class="txn-chip" id="autoBtn" onclick="toggleAutocommit()" title="Toggle autocommit">AUTO</button>
+        <button class="tbtn icon-only" id="commitBtn" onclick="finishTransaction('Committed')" title="Commit transaction" disabled>✓</button>
+        <button class="tbtn icon-only" id="rollbackBtn" onclick="finishTransaction('Rolled back')" title="Roll back transaction" disabled>↶</button>
       </div>
       <div class="browser-body">
         <!-- left navigator tree -->
@@ -321,7 +491,7 @@
 
             <!-- connection: OrcaSQL Prod (connected) -->
             <div class="tnode conn selected" onclick="treeClick(this)">
-              <span class="caret">▾</span><span class="tglyph">🐬</span><span class="tlabel">OrcaSQL Prod</span><span class="st" style="color:var(--ok)">●</span>
+              <span class="caret">▾</span><span class="tglyph">🐬</span><span class="tlabel">OrcaSQL Prod</span><span class="st ok">●</span>
             </div>
             <div class="tchildren">
 
@@ -414,14 +584,125 @@
           </div>
         </aside>
 
-        <!-- content placeholder (editor + result grid arrive with the SQL-editor module) -->
-        <div class="browser-main">
-          <div class="empty-state">
-            <div class="big">🗂️</div>
-            <h3>sales · 4 tables</h3>
-            <p>Pick a table to preview its rows. The SQL editor and result grid arrive with the next module.</p>
+        <!-- SQL workspace: one Web editor with retained state per tab + native lower panes -->
+        <main class="browser-main workspace-main" id="workspaceMain">
+          <div class="editor-tabs">
+            <button class="editor-tab active" data-doc="queryDoc" data-hint="MySQL parser · sales metadata ready" onclick="switchEditorTab(this)">
+              <span class="conn-dot"></span><span class="tab-name">Query 1</span><span class="dirty">●</span><span class="close">×</span>
+            </button>
+            <button class="editor-tab" data-doc="procedureDoc" data-hint="Custom delimiter · formatter unavailable for stored programs" onclick="switchEditorTab(this)">
+              <span class="conn-dot"></span><span class="tab-name">rebuild_summary.sql</span><span class="close">×</span>
+            </button>
+            <button class="add-tab" title="New query tab">＋</button>
+            <span class="dialect-badge">MySQL 8.0 · UTF-8</span>
           </div>
-        </div>
+
+          <section class="editor-area">
+            <div class="editor-info">
+              <span>OrcaSQL Prod / sales</span>
+              <span class="parser-ok" id="parserState">✓ MySQL parser · sales metadata ready</span>
+              <span class="spacer"></span>
+              <span>Ln 11, Col 28</span>
+            </div>
+            <div class="editor-surface">
+              <div class="editor-document" id="queryDoc">
+                <div class="code-line"><span class="ln">1</span><span class="code sql-comment">-- Highest-value orders with customer context</span></div>
+                <div class="code-line"><span class="ln">2</span><span class="code"></span></div>
+                <div class="code-line active-statement"><span class="ln">3</span><span class="code"><span class="sql-kw">WITH</span> ranked_orders <span class="sql-kw">AS</span> (</span></div>
+                <div class="code-line active-statement"><span class="ln">4</span><span class="code">  <span class="sql-kw">SELECT</span> o.id, o.customer_id, o.created_at, o.total,</span></div>
+                <div class="code-line active-statement"><span class="ln">5</span><span class="code">         <span class="sql-fn">ROW_NUMBER</span>() <span class="sql-kw">OVER</span> (<span class="sql-kw">ORDER BY</span> o.total <span class="sql-kw">DESC</span>) <span class="sql-kw">AS</span> value_rank</span></div>
+                <div class="code-line active-statement"><span class="ln">6</span><span class="code">  <span class="sql-kw">FROM</span> <span class="sql-object">orders</span> o</span></div>
+                <div class="code-line active-statement"><span class="ln">7</span><span class="code">  <span class="sql-kw">WHERE</span> o.status = <span class="sql-str">'paid'</span></span></div>
+                <div class="code-line active-statement"><span class="ln">8</span><span class="code">)</span></div>
+                <div class="code-line active-statement"><span class="ln">9</span><span class="code"><span class="sql-kw">SELECT</span> ro.id, c.name <span class="sql-kw">AS</span> customer, ro.created_at, ro.total, ro.value_rank</span></div>
+                <div class="code-line active-statement"><span class="ln">10</span><span class="code"><span class="sql-kw">FROM</span> ranked_orders ro</span></div>
+                <div class="code-line active-statement"><span class="ln">11</span><span class="code"><span class="sql-kw">JOIN</span> <span class="sql-object">customers</span> c <span class="sql-kw">ON</span> c.id = ro.customer_id</span></div>
+                <div class="code-line active-statement"><span class="ln">12</span><span class="code"><span class="sql-kw">WHERE</span> ro.value_rank &lt;= <span class="sql-num">1000</span></span></div>
+                <div class="code-line active-statement"><span class="ln">13</span><span class="code"><span class="sql-kw">ORDER BY</span> ro.value_rank;</span></div>
+              </div>
+
+              <div class="editor-document hidden" id="procedureDoc">
+                <div class="code-line"><span class="ln">1</span><span class="code"><span class="sql-kw">DELIMITER</span> //</span></div>
+                <div class="code-line"><span class="ln">2</span><span class="code"><span class="sql-kw">CREATE PROCEDURE</span> rebuild_daily_summary()</span></div>
+                <div class="code-line"><span class="ln">3</span><span class="code"><span class="sql-kw">BEGIN</span></span></div>
+                <div class="code-line"><span class="ln">4</span><span class="code">  <span class="sql-kw">DELETE FROM</span> daily_sales_summary</span></div>
+                <div class="code-line"><span class="ln">5</span><span class="code">  <span class="sql-kw">WHERE</span> summary_date &lt; <span class="sql-fn">CURRENT_DATE</span> - <span class="sql-kw">INTERVAL</span> <span class="sql-num">90</span> <span class="sql-kw">DAY</span>;</span></div>
+                <div class="code-line"><span class="ln">6</span><span class="code"></span></div>
+                <div class="code-line"><span class="ln">7</span><span class="code">  <span class="sql-kw">INSERT INTO</span> daily_sales_summary</span></div>
+                <div class="code-line"><span class="ln">8</span><span class="code">  <span class="sql-kw">SELECT</span> <span class="sql-fn">DATE</span>(created_at), <span class="sql-fn">COUNT</span>(*), <span class="sql-fn">SUM</span>(total)</span></div>
+                <div class="code-line"><span class="ln">9</span><span class="code">  <span class="sql-kw">FROM</span> orders <span class="sql-kw">GROUP BY</span> <span class="sql-fn">DATE</span>(created_at);</span></div>
+                <div class="code-line"><span class="ln">10</span><span class="code"><span class="sql-kw">END</span>//</span></div>
+                <div class="code-line"><span class="ln">11</span><span class="code"><span class="sql-kw">DELIMITER</span> ;</span></div>
+              </div>
+
+              <div class="execution-banner" id="executionBanner"><span class="spin"></span><span id="executionText">Running statement 1 of 1 · 0.4 s</span></div>
+            </div>
+          </section>
+
+          <div class="splitter" title="Drag to resize panes">
+            <button onclick="toggleLowerPane()" title="Hide or restore lower pane">⌄</button>
+            <button onclick="toggleResultMax()" title="Maximize or restore lower pane">□</button>
+          </div>
+
+          <section class="lower-pane" id="lowerPane">
+            <div class="pane-tabs">
+              <button class="pane-tab active" data-workpane="resultsPane" onclick="switchWorkspacePane(this)">Results <span class="count">248</span></button>
+              <button class="pane-tab" data-workpane="messagesPane" onclick="switchWorkspacePane(this)">Messages <span class="count" id="messageCount">1</span></button>
+              <button class="pane-tab" data-workpane="historyPane" onclick="switchWorkspacePane(this)">History</button>
+              <div class="pane-tools">
+                <button class="pane-icon" id="pinResult" onclick="toggleResultPin()" title="Pin result">◇</button>
+                <button class="pane-icon" title="Copy selected cells">⧉</button>
+                <button class="pane-icon" title="Export loaded rows">⇩</button>
+                <button class="pane-icon" onclick="toggleResultMax()" title="Maximize results">□</button>
+              </div>
+            </div>
+
+            <div class="pane-content">
+              <div class="pane-view active" id="resultsPane">
+                <div class="result-tools">
+                  <span class="result-set-tab">Result 1.1 · ranked_orders</span>
+                  <span>Read-only · loaded rows only</span>
+                  <input class="filter-box" id="resultFilter" placeholder="Filter loaded rows…" oninput="filterResultRows()" />
+                </div>
+                <div class="results-grid-wrap">
+                  <table class="result-grid">
+                    <thead><tr><th class="rownum">#</th><th>id <small>BIGINT</small></th><th>customer <small>VARCHAR</small></th><th>created_at <small>DATETIME</small></th><th class="num">total <small>DECIMAL</small></th><th class="num">value_rank <small>BIGINT</small></th></tr></thead>
+                    <tbody id="resultRows">
+                      <tr><td class="rownum">1</td><td class="num">901842</td><td>Northwind Medical</td><td>2026-07-16 09:42:18</td><td class="num">18,440.75</td><td class="num">1</td></tr>
+                      <tr><td class="rownum">2</td><td class="num">901735</td><td>Brightline Foods</td><td>2026-07-15 16:08:44</td><td class="num">16,992.00</td><td class="num">2</td></tr>
+                      <tr><td class="rownum">3</td><td class="num">901504</td><td>Atlas Components</td><td>2026-07-15 11:27:03</td><td class="num">14,301.20</td><td class="num">3</td></tr>
+                      <tr><td class="rownum">4</td><td class="num">901221</td><td>Harbor &amp; Finch</td><td>2026-07-14 14:55:31</td><td class="num">11,805.90</td><td class="num">4</td></tr>
+                      <tr><td class="rownum">5</td><td class="num">900998</td><td class="null">NULL</td><td>2026-07-14 08:12:06</td><td class="num">9,760.00</td><td class="num">5</td></tr>
+                      <tr><td class="rownum">6</td><td class="num">900744</td><td>Mariner Labs</td><td>2026-07-13 18:44:20</td><td class="num">8,442.18</td><td class="num">6</td></tr>
+                      <tr><td class="rownum">7</td><td class="num">900319</td><td>Redwood Supply</td><td>2026-07-13 10:01:52</td><td class="num">7,108.42</td><td class="num">7</td></tr>
+                      <tr><td class="rownum">8</td><td class="num">900101</td><td>Solace Retail</td><td>2026-07-12 15:36:10</td><td class="num">6,887.00</td><td class="num">8</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="result-summary"><span>248 rows loaded</span><span>First row 18 ms</span><span>Total 42 ms</span><span class="limit-note">Limit 1,000 · result complete</span></div>
+              </div>
+
+              <div class="pane-view" id="messagesPane">
+                <div class="message-list">
+                  <div class="message-row"><span class="time">10:04:22</span><span class="success">SUCCESS</span><span>Statement 1 · lines 3–13 · 248 rows loaded · 0 warnings</span><span class="metric">18 / 42 ms</span></div>
+                  <div class="message-row cancel-message" id="cancelMessage"><span class="time">10:05:09</span><span class="cancelled">CANCELLED</span><span>Statement stopped with KILL QUERY · editor session preserved</span><span class="metric">1.4 s</span></div>
+                </div>
+              </div>
+
+              <div class="pane-view" id="historyPane">
+                <div class="history-list">
+                  <div class="history-row"><span class="hmeta">Today · 10:04</span><span>OrcaSQL Prod / sales</span><code>WITH ranked_orders AS (SELECT o.id, o.total…</code><span class="houtcome">✓ 248 rows</span></div>
+                  <div class="history-row"><span class="hmeta">Today · 09:37</span><span>OrcaSQL Prod / sales</span><code>SHOW INDEX FROM orders;</code><span class="houtcome">✓ 5 rows</span></div>
+                  <div class="history-row"><span class="hmeta">Yesterday · 17:12</span><span>Staging / analytics</span><code>SELECT event_name, occurred_at FROM audit_events…</code><span class="houtcome">✓ 1,000 rows</span></div>
+                  <div class="history-row"><span class="hmeta">Yesterday · 15:44</span><span>OrcaSQL Prod / sales</span><code>SELECT * FROM missing_table;</code><span class="houtcome error">✕ 1146 / 42S02</span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+      <div class="workspace-status">
+        <span class="status-ok">● Ready</span><span>OrcaSQL Prod</span><span>sales</span><span id="txnStatus">Autocommit</span><span id="queryStatus">248 rows · 42 ms</span><span class="transport-warn">⚠ plain TCP</span>
       </div>
     </section>
 
@@ -442,7 +723,7 @@
             <p>10.0.0.12 : 3306</p>
           </div>
           <div class="dh-actions">
-            <button class="tbtn primary">Connect</button>
+            <button class="tbtn primary" onclick="show('browser')">Connect</button>
             <button class="tbtn" onclick="openEdit()">Edit</button>
             <button class="tbtn danger" onclick="askDelete()">Delete</button>
           </div>
@@ -457,7 +738,7 @@
       </div>
 
       <!-- delete confirmation (AlertDialog) -->
-      <div class="overlay confirm-overlay" id="delConfirm" style="display:none;">
+      <div class="overlay confirm-overlay" id="delConfirm">
         <div class="confirm">
           <h3>Delete connection</h3>
           <p>Remove “OrcaSQL Prod”? Its saved password will also be deleted.</p>
@@ -688,6 +969,112 @@
         el.classList.toggle('collapsed');
         kids.classList.toggle('collapsed');
       }
+    }
+
+    // SQL Workspace — local interactions demonstrate states; no database is contacted.
+    let runningTimer = 0;
+    let queryRunning = false;
+
+    function switchEditorTab(el) {
+      document.querySelectorAll('#browser .editor-tab').forEach(t => t.classList.toggle('active', t === el));
+      document.querySelectorAll('#browser .editor-document').forEach(d => d.classList.toggle('hidden', d.id !== el.dataset.doc));
+      const parser = document.getElementById('parserState');
+      parser.textContent = el.dataset.doc === 'procedureDoc' ? '⚠ ' + el.dataset.hint : '✓ ' + el.dataset.hint;
+      parser.className = el.dataset.doc === 'procedureDoc' ? 'formatter-off' : 'parser-ok';
+    }
+
+    function switchWorkspacePane(el) {
+      document.querySelectorAll('#browser .pane-tab').forEach(t => t.classList.toggle('active', t === el));
+      document.querySelectorAll('#browser .pane-view').forEach(p => p.classList.toggle('active', p.id === el.dataset.workpane));
+      document.getElementById('lowerPane').classList.remove('collapsed');
+    }
+
+    function activateWorkspacePane(id) {
+      const tab = document.querySelector('#browser .pane-tab[data-workpane="' + id + '"]');
+      if (tab) switchWorkspacePane(tab);
+    }
+
+    function beginRun(label, duration) {
+      if (queryRunning) return;
+      queryRunning = true;
+      document.getElementById('runBtn').disabled = true;
+      document.getElementById('scriptBtn').disabled = true;
+      document.getElementById('stopBtn').disabled = false;
+      document.getElementById('executionText').textContent = label;
+      document.getElementById('executionBanner').classList.add('show');
+      document.getElementById('queryStatus').textContent = 'Running…';
+      runningTimer = window.setTimeout(finishRun, duration);
+    }
+
+    function runQuery() {
+      beginRun('Running current statement · receiving rows…', 5000);
+    }
+
+    function runScript() {
+      beginRun('Running script · statement 1 of 3…', 6500);
+    }
+
+    function finishRun() {
+      queryRunning = false;
+      document.getElementById('runBtn').disabled = false;
+      document.getElementById('scriptBtn').disabled = false;
+      document.getElementById('stopBtn').disabled = true;
+      document.getElementById('executionBanner').classList.remove('show');
+      document.getElementById('queryStatus').textContent = '248 rows · 42 ms';
+      activateWorkspacePane('resultsPane');
+    }
+
+    function stopQuery() {
+      if (!queryRunning) return;
+      window.clearTimeout(runningTimer);
+      queryRunning = false;
+      document.getElementById('runBtn').disabled = false;
+      document.getElementById('scriptBtn').disabled = false;
+      document.getElementById('stopBtn').disabled = true;
+      document.getElementById('executionBanner').classList.remove('show');
+      document.getElementById('queryStatus').textContent = 'Cancelled · session ready';
+      document.getElementById('cancelMessage').style.display = 'grid';
+      document.getElementById('messageCount').textContent = '2';
+      activateWorkspacePane('messagesPane');
+    }
+
+    function toggleAutocommit() {
+      const auto = document.getElementById('autoBtn');
+      const manual = auto.classList.toggle('manual');
+      auto.textContent = manual ? 'MANUAL' : 'AUTO';
+      document.getElementById('txnStatus').textContent = manual ? 'Manual · transaction open' : 'Autocommit';
+      document.getElementById('commitBtn').disabled = !manual;
+      document.getElementById('rollbackBtn').disabled = !manual;
+    }
+
+    function finishTransaction(action) {
+      document.getElementById('queryStatus').textContent = action + ' · session ready';
+      document.getElementById('txnStatus').textContent = 'Manual · no open transaction';
+      document.getElementById('commitBtn').disabled = true;
+      document.getElementById('rollbackBtn').disabled = true;
+    }
+
+    function toggleResultPin() {
+      const pin = document.getElementById('pinResult');
+      const active = pin.classList.toggle('active');
+      pin.textContent = active ? '◆' : '◇';
+      pin.title = active ? 'Unpin result' : 'Pin result';
+    }
+
+    function toggleLowerPane() {
+      document.getElementById('lowerPane').classList.toggle('collapsed');
+    }
+
+    function toggleResultMax() {
+      document.getElementById('workspaceMain').classList.toggle('result-max');
+      document.getElementById('lowerPane').classList.remove('collapsed');
+    }
+
+    function filterResultRows() {
+      const value = document.getElementById('resultFilter').value.toLowerCase();
+      document.querySelectorAll('#resultRows tr').forEach(row => {
+        row.style.display = row.textContent.toLowerCase().includes(value) ? '' : 'none';
+      });
     }
   </script>
 </body>

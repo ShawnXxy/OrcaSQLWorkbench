@@ -5,9 +5,9 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code (when built)** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../connector/plan.md](../connector/plan.md) (build phases — incl. this UI's P4) · [../architecture.md](../architecture.md) (system context) |
-| **Last updated** | 2026-06-30 |
+| **Last updated** | 2026-07-16 |
 
-The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). For the current milestone it covers the **app shell** and **connection management**; the SQL editor and result grid are future modules (see [../roadmap.md](../roadmap.md)). The **object browser** (the post-login navigator tree of databases & objects) has its own design — see [../object-browser/design.md](../object-browser/design.md).
+The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, and object browser are built; the SQL workspace is now specified in [../sql-editor/design.md](../sql-editor/design.md) and planned in [../sql-editor/plan.md](../sql-editor/plan.md). The **object browser** (the post-login navigator tree of databases & objects) has its own design — see [../object-browser/design.md](../object-browser/design.md).
 
 > **The UI has no standalone build plan.** It grows *adaptively* as modules are added: each module's plan includes the UI work that surfaces it (e.g. the connection-management screens are built in [../connector/plan.md](../connector/plan.md) **P4**). This document and [mockup.html](./mockup.html) are the cumulative design those phases build toward.
 
@@ -15,7 +15,7 @@ The UI module is the ArkUI front end. It runs on the **UI thread** and talks to 
 
 ## 1. Layout (PC/2in1 first)
 
-A classic three-pane desktop layout, implemented with ArkUI. The **object browser** (left navigator tree) is now built ([../object-browser/design.md](../object-browser/design.md)); the editor/grid panes below remain the **target** workspace shape, delivered by the future SQL-editor module — the current milestone builds the shell frame, the connection surface, and the navigator.
+A classic three-pane desktop layout, implemented with ArkUI. The **object browser** (left navigator tree) is built ([../object-browser/design.md](../object-browser/design.md)); the editor/result/output panes below are the specified SQL workspace target ([../sql-editor/design.md](../sql-editor/design.md)).
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
@@ -38,8 +38,8 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 | Top bar / toolbar | `Row` + `Button`/`SymbolGlyph` |
 | Left navigator | `SideBarContainer` + custom expandable tree over `List`/`LazyForEach` — see [object browser](../object-browser/design.md#8-navigator-tree-ui) |
 | Tabbed work area | `Tabs` / `TabContent` |
-| SQL editor | `Web` component hosting CodeMirror 6 |
-| Result grid | virtualized `Grid`/`List` with `LazyForEach` |
+| SQL editor | one local `Web`/CodeMirror 6 view with a retained `EditorState` per tab |
+| Result grid | native read-only virtualized `Grid`/`List` with a bounded row data source |
 | Connection dialog | `CustomDialog` with internal `Tabs` |
 | Status bar | `Row` with text + an SSL/state badge |
 
@@ -59,13 +59,17 @@ This is the **v1 milestone surface** the current milestone delivers — rendered
 
 The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
-## 3. SQL editor (design fixed now, built later)
+## 3. SQL workspace (specified, built next)
 
-The SQL editor is a future module ([SQL editor in roadmap.md](../roadmap.md#sql-editor--result-grid-future-module-sql-editor)), but its approach is already decided so the shell can host it cleanly:
+The authoritative behavior, state, security, performance budgets, and module decomposition live in [SQL Editor — Design & Product Specification](../sql-editor/design.md). The shell-level decisions are:
 
-- **CodeMirror 6** bundled as static assets under `entry/src/main/resources/rawfile/editor/`, loaded into a `Web` component.
-- Bridge ArkTS ↔ Web via `javaScriptProxy` / `runJavaScript`: read selection/current-statement, set content/theme.
-- `@codemirror/lang-sql` (MySQL dialect) provides highlighting, bracket matching, and **schema-aware autocomplete** (fed table/column names from the object browser).
-- **Syntax checking:** CodeMirror's SQL linter for client-side checks, optionally augmented by server-side `EXPLAIN`/prepare validation.
+- Bundle **CodeMirror 6** and `@codemirror/lang-sql` as local assets under `entry/src/main/resources/rawfile/editor/`; one Web view swaps retained per-tab `EditorState`s.
+- Use a versioned structured ArkTS ↔ Web bridge for snapshots, selection/source ranges, execution requests, diagnostics, metadata completion, and theme/context changes. SQL is data, never interpolated JavaScript.
+- Configure the MySQL dialect for parsing, highlighting, keyword/schema completion, comments, and bracket behavior. A shared `MetadataCatalog` feeds both the object browser and editor; the editor does not scrape the rendered tree.
+- Treat Lezer parse errors as non-blocking **parser hints**. `@codemirror/lang-sql` does not include an authoritative MySQL linter or formatter.
+- Bundle `sql-formatter` separately and disable it for unsupported stored-program/custom-`DELIMITER` regions.
+- Give every query tab an isolated lazy execution session; stream exact, acknowledged, memory-bounded results into a native read-only virtualized grid.
+- Place **Results · Messages · History** in a resizable lower pane. Keep connection, schema, row limit, transaction, and insecure-transport state visible.
+- Adapt the embedded navigator into a drawer and stack/switch panes at tablet portrait or narrow split-screen widths.
 
-> The full three-pane **workspace** mockup (editor + result grid + object tree) will be (re)introduced with the SQL-editor module. The current [mockup.html](./mockup.html) intentionally shows only the **Connections** and **New Connection** screens.
+The **SQL Workspace** screen in [mockup.html](./mockup.html) now demonstrates query tabs, current-statement highlighting, Run/Script/Stop, result pin/filter/export affordances, Messages/History, manual transaction controls, and the plain-TCP warning. Its controls simulate local states and do not contact a database.
