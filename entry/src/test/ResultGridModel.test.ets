@@ -1,0 +1,88 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { ColumnDef, DbValueKind } from '@arkdb/mysql';
+import { ResultSetState } from '../main/ets/features/sql-editor/model/QueryExecution';
+import { buildResultView, nextSortDirection, ResultSortDirection, ResultViewOptions,
+  resultRowsToTsv } from '../main/ets/features/sql-editor/services/ResultGridModel';
+
+export default function resultGridModelTest() {
+  describe('ResultGridModel', () => {
+    it('filtersDisplayedValuesAndRestoresServerOrder', 0, () => {
+      const result = fixtureResult();
+      const options = new ResultViewOptions();
+      options.filterText = 'north';
+      let rows = buildResultView(result, options);
+      expect(rows.length).assertEqual(1);
+      expect(rows[0].sourceIndex).assertEqual(1);
+
+      options.filterText = '';
+      options.sortColumn = 0;
+      options.sortDirection = ResultSortDirection.Ascending;
+      rows = buildResultView(result, options);
+      expect(rows[0].sourceIndex).assertEqual(1);
+      expect(rows[1].sourceIndex).assertEqual(2);
+      expect(rows[2].sourceIndex).assertEqual(0);
+
+      options.sortDirection = ResultSortDirection.None;
+      rows = buildResultView(result, options);
+      expect(rows[0].sourceIndex).assertEqual(0);
+      expect(rows[1].sourceIndex).assertEqual(1);
+      expect(rows[2].sourceIndex).assertEqual(2);
+    });
+
+    it('sortsDecimalTextWithoutPrecisionLossAndKeepsNullLast', 0, () => {
+      const result = fixtureResult();
+      const options = new ResultViewOptions();
+      options.sortColumn = 2;
+      options.sortDirection = ResultSortDirection.Ascending;
+      const rows = buildResultView(result, options);
+      expect(rows[0].values[2] === null).assertTrue();
+      expect(rows[1].values[2] as string).assertEqual('2.05');
+      expect(rows[2].values[2] as string).assertEqual('9007199254740993.01');
+      options.sortDirection = ResultSortDirection.Descending;
+      const descending = buildResultView(result, options);
+      expect(descending[0].values[2] as string).assertEqual('9007199254740993.01');
+      expect(descending[2].values[2] === null).assertTrue();
+    });
+
+    it('cyclesSortDirectionsAndQuotesTsvFields', 0, () => {
+      expect(nextSortDirection(-1, 0, ResultSortDirection.None)).assertEqual(ResultSortDirection.Ascending);
+      expect(nextSortDirection(0, 0, ResultSortDirection.Ascending)).assertEqual(ResultSortDirection.Descending);
+      expect(nextSortDirection(0, 0, ResultSortDirection.Descending)).assertEqual(ResultSortDirection.None);
+      const result = fixtureResult();
+      const rows = buildResultView(result, new ResultViewOptions()).slice(0, 1);
+      const tsv = resultRowsToTsv(result, rows);
+      expect(tsv).assertContain('id\tname\ttotal');
+      expect(tsv).assertContain('"Line 1\nLine 2"');
+      expect(tsv).assertContain('NULL');
+    });
+
+    it('neutralizesSpreadsheetFormulasOnlyForTextValues', 0, () => {
+      const result = fixtureResult();
+      result.rows = [[-1n, '=HYPERLINK("https://example.invalid")', '-2']];
+      const tsv = resultRowsToTsv(result, buildResultView(result, new ResultViewOptions()));
+      expect(tsv).assertContain('-1');
+      expect(tsv).assertContain("'=HYPERLINK");
+      expect(tsv).assertContain("'-2");
+    });
+  });
+}
+
+function fixtureResult(): ResultSetState {
+  const id = new ColumnDef();
+  id.name = 'id';
+  id.valueKind = DbValueKind.BigInteger;
+  const name = new ColumnDef();
+  name.name = 'name';
+  name.valueKind = DbValueKind.Text;
+  const total = new ColumnDef();
+  total.name = 'total';
+  total.valueKind = DbValueKind.Decimal;
+  const result = new ResultSetState();
+  result.columns = [id, name, total];
+  result.rows = [
+    [3n, 'Line 1\nLine 2', null],
+    [1n, 'Northwind', '9007199254740993.01'],
+    [2n, 'Atlas', '2.05']
+  ];
+  return result;
+}

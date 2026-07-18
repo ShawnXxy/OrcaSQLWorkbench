@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations, initial P3 execution, P4 intelligence, shared P5 metadata, and retained-result models/initial P6 pane implemented; live cancel, persistence, and full result workspace pending |
+| **Status** | P1/P2 foundations, initial P3 execution, P4 intelligence, shared P5 metadata, and interactive retained-result P6 pane implemented; live cancel, persistence, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The app now includes the editor intelligence described below, neutral stream/status/control contracts, bounded multi-result parsing, queued sessions, versioned one-chunk-ACK events, exact tagged values, strict result-event decoding, run/statement/result state, shared decoded-byte accounting, a 64-MiB retention store that blocks before ACK, pin/replacement/release semantics, and an initial native exact-value result preview. Live graceful-cancel tests, persistence, remaining workspace orchestration, and the production virtualized grid remain planned.
+> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime foundations described below plus strict result state, 64-MiB pre-ACK retention, result-set tabs, selected-run pinning, exact bounded value previews, loaded-row filtering, stable client sorting, row selection, and scope-labeled spreadsheet-safe TSV copy through the system pasteboard. Live graceful-cancel tests, persistence, remaining workspace orchestration, cell/rectangular selection, and the production virtualized/resizable grid remain planned.
 
 ---
 

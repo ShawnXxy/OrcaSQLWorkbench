@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + initial P3 execution + P4 intelligence + shared P5 metadata + retained-result models/initial P6 pane implemented; live cancellation, persistence, and full grid remain |
+| **Status** | P1/P2 foundations + initial P3 execution + P4 intelligence + shared P5 metadata + interactive retained-result P6 pane implemented; live cancellation, persistence, and virtual grid remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -25,7 +25,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** editor planning/formatting/completion/hints, acknowledged exact stream RPC, shared metadata, queued sessions, strict result-event decoding, run/statement/result state, shared decoded-byte accounting, 64-MiB pre-ACK retention budgeting, pin/replacement/release semantics, an initial native result preview, and packet/queue/codec/planner/result fixtures.
+- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, strict result state/decoding, 64-MiB pre-ACK retention, pin/replacement/release semantics, result-set tabs, loaded-row filtering/stable sorting/row selection, spreadsheet-safe TSV pasteboard copy, and packet/queue/codec/planner/result/grid fixtures.
 - **Known remaining gaps:** live cancellation/timeout validation, force disconnect, remaining bridge commands/compartments, open-tab metadata refresh, full virtualized grid/sort/filter/export, document/history storage, and target-device verification.
 
 ### Phase dependencies
@@ -327,10 +327,10 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Embed `CodeEditorHost` in a stable, non-recreating layout.
 - [ ] Add resizable editor/lower split with horizontal/vertical orientation, hide/restore/maximize, and per-orientation persistence.
 - [ ] Add lower-pane tabs: Results, Messages, History. An initial fixed Results band is implemented; tabbed/resizable composition remains.
-- [ ] Implement result-set/group tab strip and pin/close behavior under memory budgets. Run pinning, automatic unpinned replacement, explicit all-older release, and result tombstones are implemented; tab strips and individual close controls remain.
+- [ ] Implement result-set/group tab strip and pin/close behavior under memory budgets. Result-set tabs, selected-run pinning, automatic unpinned replacement, explicit all-older release, and result tombstones are implemented; grouped run labels and individual close controls remain.
 - [ ] Implement virtualized read-only `ResultGrid` with sticky header, synchronized horizontal scroll, stable/resizable columns, row ordinals, and compact/comfortable density. The initial pane previews at most 200 rows and six columns; production virtualization/resizing remains.
 - [ ] Add exact value renderers and a full-value detail pane for long text/JSON/BLOB.
-- [ ] Add loaded-row sorting, filtering, selection, and TSV copy with clear scope labeling.
+- [x] Add loaded-row filtering, stable three-state sorting with MySQL NULL order, row selection, and selected/filtered/loaded TSV pasteboard copy with spreadsheet-formula neutralization, 10k-row/8-MiB guards, and clear scope labels. Cell/rectangular selection remains part of the production virtual grid.
 - [ ] Add loaded-row CSV/JSON export via document picker, including truncation warning and CSV quoting/options.
 - [ ] Add Messages entries and navigation back to source ranges.
 - [ ] Add searchable History view and explicit open/rerun actions.

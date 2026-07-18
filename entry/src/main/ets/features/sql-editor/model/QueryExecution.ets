@@ -12,6 +12,9 @@ export enum QueryExecutionState {
 }
 
 export class ResultSetState {
+  runId: string = '';
+  statementId: string = '';
+  statementOrdinal: number = 0;
   resultSetId: string = '';
   resultIndex: number = 0;
   hasRows: boolean = false;

@@ -60,6 +60,9 @@ export class WorkspaceResultStore {
       throw new Error('Invalid result-set identity.');
     }
     const result = new ResultSetState();
+    result.runId = runId;
+    result.statementId = statementId;
+    result.statementOrdinal = statement.ordinal;
     result.resultSetId = resultSetId;
     result.resultIndex = resultIndex;
     result.hasRows = payload.hasRows;
@@ -202,6 +205,27 @@ export class WorkspaceResultStore {
     if (run === null || run.statements.length === 0) return null;
     const statement = run.statements[run.statements.length - 1];
     return statement.results.length > 0 ? statement.results[statement.results.length - 1] : null;
+  }
+
+  allResults(): ResultSetState[] {
+    const results: ResultSetState[] = [];
+    for (const run of this.runs) {
+      for (const statement of run.statements) {
+        for (const result of statement.results) results.push(result);
+      }
+    }
+    return results;
+  }
+
+  resultById(resultSetId: string): ResultSetState | null {
+    for (const result of this.allResults()) {
+      if (result.resultSetId === resultSetId) return result;
+    }
+    return null;
+  }
+
+  runById(runId: string): RunResultState | null {
+    return this.findRun(runId);
   }
 
   private findRun(runId: string): RunResultState | null {

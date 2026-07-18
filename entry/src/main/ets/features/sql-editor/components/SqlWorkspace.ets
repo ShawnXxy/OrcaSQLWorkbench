@@ -245,8 +245,8 @@ export struct SqlWorkspace {
     }
   }
 
-  private toggleActiveRunPin(): void {
-    const run = this.resultStore.activeRun();
+  private toggleRunPin(runId: string): void {
+    const run = this.resultStore.runById(runId);
     if (run === null) return;
     this.resultStore.setPinned(run.runId, !run.pinned);
     this.bumpResultRevision();
@@ -392,7 +392,7 @@ export struct SqlWorkspace {
           revision: this.resultRevision,
           retentionBlocked: this.retentionBlocked,
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
-          onTogglePin: (): void => { this.toggleActiveRunPin(); }
+          onTogglePin: (runId: string): void => { this.toggleRunPin(runId); }
         })
       }
     }
