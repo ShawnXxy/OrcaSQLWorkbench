@@ -1,6 +1,7 @@
 import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
-import { ConnectionConfig, OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
-import { RpcRequest, RpcResponse } from './RpcMessages';
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions,
+  OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
+import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
 export class TestResult {
@@ -8,6 +9,11 @@ export class TestResult {
   serverVersion: string = '';
   serverFamily: string = '';
   tlsActive: boolean = false;
+  supportsTransactions: boolean = false;
+  supportsStreamingResults: boolean = false;
+  supportsMultipleResults: boolean = false;
+  supportsGracefulCancel: boolean = false;
+  supportsExplain: boolean = false;
   errorMessage: string = '';
 }
 
@@ -20,7 +26,31 @@ export interface ObjectRow {
 interface Pending {
   resolve: (r: RpcResponse) => void;
   reject: (e: Object) => void;
+  onEvent?: (event: RpcEvent) => void;
   started: number;
+}
+
+export class StatementExecutionHandle {
+  readonly requestId: number;
+  readonly finalResponse: Promise<RpcResponse>;
+  private acknowledgeChunk: (sequence: number) => void;
+  private active: boolean = true;
+
+  constructor(requestId: number, finalResponse: Promise<RpcResponse>, acknowledgeChunk: (sequence: number) => void) {
+    this.requestId = requestId;
+    this.finalResponse = finalResponse;
+    this.acknowledgeChunk = acknowledgeChunk;
+    finalResponse.then(
+      (response: RpcResponse): void => { this.active = false; },
+      (error: Object): void => { this.active = false; }
+    );
+  }
+
+  acknowledge(sequence: number): void {
+    if (this.active && Number.isSafeInteger(sequence) && sequence >= 0) {
+      this.acknowledgeChunk(sequence);
+    }
+  }
 }
 
 /**
@@ -36,10 +66,19 @@ export class EngineRpcClient {
   constructor(logDir: string, logLevel: number) {
     this.w = new worker.ThreadWorker('entry/ets/workers/engine.worker.ets');
     this.w.onmessage = (e: MessageEvents): void => {
+      const event = e.data as RpcEvent;
+      if (event.messageType === 'event') {
+        this.receiveEvent(event);
+        return;
+      }
       const resp = e.data as RpcResponse;
       const p = this.pending.get(resp.id);
       if (p !== undefined) {
         this.pending.delete(resp.id);
+        if (resp.version !== RPC_PROTOCOL_VERSION) {
+          p.reject(new Error('Unsupported RPC response version: ' + resp.version));
+          return;
+        }
         const dur = Date.now() - p.started;
         Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
           'ms dataLen=' + resp.dataJson.length + (resp.ok ? '' : ' err=' + resp.errorMessage));
@@ -51,6 +90,10 @@ export class EngineRpcClient {
     this.w.onerror = (e: ErrorEvent): void => {
       Logger.e(LogTag.Rpc, 'worker error: ' + e.message);
       this.rejectAll(new Error('Worker error: ' + e.message));
+    };
+    this.w.onmessageerror = (e: MessageEvents): void => {
+      Logger.e(LogTag.Rpc, 'worker message deserialization error');
+      this.rejectAll(new Error('Worker message deserialization error.'));
     };
     // Push logging config to the worker thread (fire-and-forget; no response expected).
     const init = new RpcRequest();
@@ -71,14 +114,55 @@ export class EngineRpcClient {
     const req = new RpcRequest();
     req.op = 'connect';
     req.connId = connId;
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
     this.fillConn(req, cfg, password);
     return this.send(req).then((r: RpcResponse): TestResult => toTestResult(r));
+  }
+
+  openEditorSession(profileId: string, sessionId: string, tabId: string,
+    cfg: ConnectionConfig, password: string): Promise<TestResult> {
+    const req = new RpcRequest();
+    req.op = 'openEditorSession';
+    req.connId = sessionId;
+    req.profileId = profileId;
+    req.sessionId = sessionId;
+    req.sessionKind = 'editor';
+    req.tabId = tabId;
+    this.fillConn(req, cfg, password);
+    return this.send(req).then((r: RpcResponse): TestResult => toTestResult(r));
+  }
+
+  executeStatement(profileId: string, sessionId: string, runId: string, statementId: string,
+    sql: string, options: QueryOptions, onEvent: (event: RpcEvent) => void): StatementExecutionHandle {
+    const req = new RpcRequest();
+    req.op = 'executeStatement';
+    req.profileId = profileId;
+    req.sessionId = sessionId;
+    req.sessionKind = 'editor';
+    req.runId = runId;
+    req.statementId = statementId;
+    req.sql = sql;
+    req.maxRows = options.maxRows;
+    req.maxChunkRows = options.maxChunkRows;
+    req.maxChunkBytes = options.maxChunkBytes;
+    req.maxResultBytes = options.maxResultBytes;
+    req.maxResultSets = options.maxResultSets;
+    req.maxDrainBytes = options.maxDrainBytes;
+    const finalResponse = this.send(req, onEvent);
+    return new StatementExecutionHandle(req.id, finalResponse, (sequence: number): void => {
+      this.acknowledgeStatementChunk(req, sequence);
+    });
   }
 
   listDatabases(connId: string): Promise<string[]> {
     const req = new RpcRequest();
     req.op = 'listDatabases';
     req.connId = connId;
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
     return this.send(req).then((r: RpcResponse): string[] => {
       if (!r.ok) {
         throw rpcError(r, 'Failed to list databases');
@@ -91,6 +175,9 @@ export class EngineRpcClient {
     const req = new RpcRequest();
     req.op = 'listObjects';
     req.connId = connId;
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
     req.schema = schema;
     req.objectType = objectType;
     return this.send(req).then((r: RpcResponse): ObjectRow[] => {
@@ -105,11 +192,65 @@ export class EngineRpcClient {
     const req = new RpcRequest();
     req.op = 'disconnect';
     req.connId = connId;
-    return this.send(req).then((r: RpcResponse): void => {});
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
+    return this.send(req).then((r: RpcResponse): void => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to close profile sessions');
+      }
+    });
+  }
+
+  closeEditorSession(profileId: string, sessionId: string): Promise<void> {
+    const req = this.editorSessionRequest('closeEditorSession', profileId, sessionId);
+    return this.send(req).then((r: RpcResponse): void => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to close editor session');
+      }
+    });
+  }
+
+  changeSchema(profileId: string, sessionId: string, schema: string): Promise<DatabaseSessionStatus> {
+    const req = this.editorSessionRequest('changeSchema', profileId, sessionId);
+    req.schema = schema;
+    return this.sendStatusCommand(req, 'Failed to change schema');
+  }
+
+  setAutocommit(profileId: string, sessionId: string, enabled: boolean): Promise<DatabaseSessionStatus> {
+    const req = this.editorSessionRequest('setAutocommit', profileId, sessionId);
+    req.autocommit = enabled;
+    return this.sendStatusCommand(req, 'Failed to change autocommit');
+  }
+
+  commit(profileId: string, sessionId: string): Promise<DatabaseSessionStatus> {
+    return this.sendStatusCommand(this.editorSessionRequest('commit', profileId, sessionId),
+      'Commit failed');
+  }
+
+  rollback(profileId: string, sessionId: string): Promise<DatabaseSessionStatus> {
+    return this.sendStatusCommand(this.editorSessionRequest('rollback', profileId, sessionId),
+      'Rollback failed');
+  }
+
+  pingSession(profileId: string, sessionId: string): Promise<DatabaseSessionStatus> {
+    return this.sendStatusCommand(this.editorSessionRequest('pingSession', profileId, sessionId),
+      'Session ping failed');
+  }
+
+  cancelStatement(profileId: string, sessionId: string, statementId: string): Promise<void> {
+    const req = this.editorSessionRequest('cancelStatement', profileId, sessionId);
+    req.statementId = statementId;
+    return this.send(req).then((r: RpcResponse): void => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to cancel statement');
+      }
+    });
   }
 
   terminate(): void {
     this.w.terminate();
+    this.rejectAll(new Error('Engine Worker terminated.'));
   }
 
   private fillConn(req: RpcRequest, cfg: ConnectionConfig, password: string): void {
@@ -125,7 +266,28 @@ export class EngineRpcClient {
     req.driverId = cfg.driverId;
   }
 
-  private send(req: RpcRequest): Promise<RpcResponse> {
+  private editorSessionRequest(op: string, profileId: string, sessionId: string): RpcRequest {
+    const req = new RpcRequest();
+    req.op = op;
+    req.profileId = profileId;
+    req.sessionId = sessionId;
+    req.sessionKind = 'editor';
+    return req;
+  }
+
+  private sendStatusCommand(req: RpcRequest, fallback: string): Promise<DatabaseSessionStatus> {
+    return this.send(req).then((r: RpcResponse): DatabaseSessionStatus => {
+      if (!r.ok) {
+        throw rpcError(r, fallback);
+      }
+      const status = new DatabaseSessionStatus();
+      status.autocommit = r.autocommit;
+      status.inTransaction = r.inTransaction;
+      return status;
+    });
+  }
+
+  private send(req: RpcRequest, onEvent?: (event: RpcEvent) => void): Promise<RpcResponse> {
     const id = this.nextId;
     this.nextId = this.nextId + 1;
     req.id = id;
@@ -133,9 +295,38 @@ export class EngineRpcClient {
     const started = Date.now();
     return new Promise<RpcResponse>(
       (resolve: (r: RpcResponse) => void, reject: (e: Object) => void): void => {
-        this.pending.set(id, { resolve: resolve, reject: reject, started: started });
+        this.pending.set(id, { resolve: resolve, reject: reject, onEvent: onEvent, started: started });
         this.w.postMessage(req);
       });
+  }
+
+  private acknowledgeStatementChunk(execution: RpcRequest, sequence: number): void {
+    const ack = new RpcRequest();
+    ack.op = 'chunkAck';
+    ack.profileId = execution.profileId;
+    ack.sessionId = execution.sessionId;
+    ack.sessionKind = execution.sessionKind;
+    ack.runId = execution.runId;
+    ack.statementId = execution.statementId;
+    ack.sequence = sequence;
+    ack.targetRequestId = execution.id;
+    this.w.postMessage(ack);
+  }
+
+  private receiveEvent(event: RpcEvent): void {
+    const pending = this.pending.get(event.requestId);
+    if (pending === undefined) {
+      Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
+      return;
+    }
+    if (event.version !== RPC_PROTOCOL_VERSION) {
+      this.pending.delete(event.requestId);
+      pending.reject(new Error('Unsupported RPC event version: ' + event.version));
+      return;
+    }
+    if (pending.onEvent !== undefined) {
+      pending.onEvent(event);
+    }
   }
 
   private rejectAll(err: Object): void {
@@ -152,6 +343,11 @@ function toTestResult(r: RpcResponse): TestResult {
   out.serverVersion = r.serverVersion;
   out.serverFamily = r.serverFamily;
   out.tlsActive = r.tlsActive;
+  out.supportsTransactions = r.supportsTransactions;
+  out.supportsStreamingResults = r.supportsStreamingResults;
+  out.supportsMultipleResults = r.supportsMultipleResults;
+  out.supportsGracefulCancel = r.supportsGracefulCancel;
+  out.supportsExplain = r.supportsExplain;
   out.errorMessage = r.errorMessage;
   return out;
 }

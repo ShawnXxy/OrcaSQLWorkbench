@@ -9,12 +9,13 @@ import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
-import { EngineRpcClient, TestResult, ObjectRow } from '../../infrastructure/rpc/EngineRpcClient';
+import { EngineRpcClient, StatementExecutionHandle, TestResult, ObjectRow } from '../../infrastructure/rpc/EngineRpcClient';
+import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes } from '../../features/object-browser/model/ObjectTree';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
-import { ConnectionConfig, Logger, LogTag } from '@arkdb/mysql';
+import { ConnectionConfig, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
@@ -54,6 +55,14 @@ struct Index {
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
     return this.engineClientInstance().testConnection(cfg, password);
+  }
+
+  private openSqlEditorSession(profile: ConnectionProfile,
+    sessionId: string, tabId: string): Promise<TestResult> {
+    return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
+      return this.engineClientInstance().openEditorSession(
+        profile.id, sessionId, tabId, configFromProfile(profile), password);
+    });
   }
 
   // Load any persisted connections; fall back to the mock seed on first run.
@@ -716,7 +725,18 @@ struct Index {
       SqlWorkspace({
         profileId: p.id,
         profileName: p.name,
-        schema: p.schema
+        schema: p.schema,
+        openEditorSession: (sessionId: string, tabId: string): Promise<TestResult> => {
+          return this.openSqlEditorSession(p, sessionId, tabId);
+        },
+        executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
+          options: QueryOptions, onEvent: (event: RpcEvent) => void): StatementExecutionHandle => {
+          return this.engineClientInstance().executeStatement(
+            p.id, sessionId, runId, statementId, sql, options, onEvent);
+        },
+        closeEditorSession: (sessionId: string): Promise<void> => {
+          return this.engineClientInstance().closeEditorSession(p.id, sessionId);
+        }
       })
         .layoutWeight(1)
         .width('100%')

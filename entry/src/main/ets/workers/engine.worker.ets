@@ -1,10 +1,14 @@
 import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit.ArkTS';
-import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind,
-  OrcaSqlError, Logger, LogLevel, LogTag } from '@arkdb/mysql';
-import type { DbConnection, MetadataProvider, DbDriverFactory } from '@arkdb/mysql';
-import { RpcRequest, RpcResponse } from '../infrastructure/rpc/RpcMessages';
+import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
+  OrcaSqlError, Logger, LogLevel, LogTag, QueryOptions, QueryResultMeta,
+  QueryRowChunk, QueryResultSummary, QueryExecutionSummary, ColumnDef,
+  DriverCapabilities } from '@arkdb/mysql';
+import type { DbConnection, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
+import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from '../infrastructure/rpc/RpcMessages';
+import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
 import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
 import { SessionRegistry } from './SessionRegistry';
+import { StreamAckRegistry } from './StreamAckRegistry';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -13,29 +17,161 @@ import { SessionRegistry } from './SessionRegistry';
  */
 const workerPort: ThreadWorkerGlobalScope = worker.workerPort;
 const sessions: SessionRegistry = new SessionRegistry();
+const streamAcks: StreamAckRegistry = new StreamAckRegistry();
+const activeStatements: Map<string, ActiveStatement> = new Map();
 
 class ObjRow {
   name: string = '';
   sub: string = '';
 }
 
+class ResultStartData {
+  version: number = 1;
+  hasRows: boolean = false;
+  columns: ColumnDef[] = [];
+}
+
+class ResultEndData {
+  version: number = 1;
+  rowCount: number = 0;
+  loadedRowCount: number = 0;
+  loadedBytes: number = 0;
+  affectedRows: number = 0;
+  lastInsertId: string = '0';
+  warningCount: number = 0;
+  truncated: boolean = false;
+  truncationReason: string = '';
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+}
+
+class ExecutionSummaryData {
+  version: number = 1;
+  resultSetCount: number = 0;
+  rowCount: number = 0;
+  loadedRowCount: number = 0;
+  loadedBytes: number = 0;
+  executionTimeMs: number = 0;
+}
+
+class ActiveStatement {
+  requestId: number;
+  profileId: string;
+  sessionId: string;
+  statementId: string;
+  cancelRequested: boolean = false;
+
+  constructor(requestId: number, profileId: string, sessionId: string, statementId: string) {
+    this.requestId = requestId;
+    this.profileId = profileId;
+    this.sessionId = sessionId;
+    this.statementId = statementId;
+  }
+}
+
+class WorkerQuerySink implements QueryResultSink {
+  private request: RpcRequest;
+  private acknowledgements: StreamAckRegistry;
+  private nextSequence: number = 1;
+
+  constructor(request: RpcRequest, acknowledgements: StreamAckRegistry) {
+    this.request = request;
+    this.acknowledgements = acknowledgements;
+  }
+
+  async onResultStart(meta: QueryResultMeta): Promise<void> {
+    const data = new ResultStartData();
+    data.hasRows = meta.hasRows;
+    data.columns = meta.columns;
+    const event = this.event('resultStart', meta.resultIndex);
+    event.dataJson = JSON.stringify(data);
+    workerPort.postMessage(event);
+  }
+
+  async onRows(chunk: QueryRowChunk): Promise<void> {
+    const sequence = this.nextSequence++;
+    const event = this.event('rowChunk', chunk.resultIndex);
+    event.sequence = sequence;
+    event.rowOffset = chunk.rowOffset;
+    event.encodedBytes = chunk.encodedBytes;
+    event.dataJson = ResultCodec.encodeRows(chunk.rows);
+    const acknowledged = this.acknowledgements.wait(
+      this.request.id, this.request.sessionId, sequence);
+    workerPort.postMessage(event);
+    await acknowledged;
+  }
+
+  async onResultEnd(summary: QueryResultSummary): Promise<void> {
+    const data = new ResultEndData();
+    data.rowCount = summary.rowCount;
+    data.loadedRowCount = summary.loadedRowCount;
+    data.loadedBytes = summary.loadedBytes;
+    data.affectedRows = summary.affectedRows;
+    data.lastInsertId = ResultCodec.encodeInt64(summary.lastInsertId);
+    data.warningCount = summary.warningCount;
+    data.truncated = summary.truncated;
+    data.truncationReason = summary.truncationReason;
+    data.autocommit = summary.status.autocommit;
+    data.inTransaction = summary.status.inTransaction;
+    const event = this.event('resultEnd', summary.resultIndex);
+    event.dataJson = JSON.stringify(data);
+    workerPort.postMessage(event);
+  }
+
+  private event(name: string, resultIndex: number): RpcEvent {
+    const event = new RpcEvent();
+    event.requestId = this.request.id;
+    event.op = this.request.op;
+    event.event = name;
+    event.profileId = this.request.profileId;
+    event.sessionId = this.request.sessionId;
+    event.sessionKind = this.request.sessionKind;
+    event.runId = this.request.runId;
+    event.statementId = this.request.statementId;
+    event.resultIndex = resultIndex;
+    event.resultSetId = this.request.statementId + ':' + resultIndex;
+    return event;
+  }
+}
+
 workerPort.onmessage = (e: MessageEvents): void => {
   const req = e.data as RpcRequest;
+  if (req.version !== RPC_PROTOCOL_VERSION) {
+    handleUnsupportedVersion(req);
+    return;
+  }
   if (req.op === 'init') {
     handleInit(req);
+    return;
+  }
+  if (req.op === 'chunkAck') {
+    streamAcks.acknowledge(req.targetRequestId, req.sequence);
     return;
   }
   Logger.d(LogTag.Worker, 'op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
   if (req.op === 'connect') {
     handleConnect(req);
+  } else if (req.op === 'openEditorSession') {
+    handleOpenEditorSession(req);
+  } else if (req.op === 'executeStatement') {
+    handleExecuteStatement(req);
+  } else if (req.op === 'cancelStatement') {
+    handleCancelStatement(req);
+  } else if (req.op === 'closeEditorSession') {
+    handleCloseEditorSession(req);
+  } else if (req.op === 'changeSchema' || req.op === 'setAutocommit' ||
+    req.op === 'commit' || req.op === 'rollback' || req.op === 'pingSession') {
+    handleSessionOperation(req);
   } else if (req.op === 'listDatabases') {
     handleListDatabases(req);
   } else if (req.op === 'listObjects') {
     handleListObjects(req);
   } else if (req.op === 'disconnect') {
     handleDisconnect(req);
-  } else {
+  } else if (req.op === 'test') {
     handleTest(req);
+  } else {
+    handleUnknownOperation(req);
   }
 };
 
@@ -93,7 +229,7 @@ function sslModeFromString(s: string): SslMode {
 function buildConfig(req: RpcRequest): ConnectionConfig {
   const cfg = new ConnectionConfig();
   cfg.driverId = req.driverId;
-  cfg.name = req.connId.length > 0 ? req.connId : 'session';
+  cfg.name = sessionIdFor(req).length > 0 ? sessionIdFor(req) : 'session';
   cfg.host = req.host;
   cfg.port = req.port;
   cfg.user = req.user;
@@ -127,7 +263,54 @@ function newResponse(req: RpcRequest): RpcResponse {
   const resp = new RpcResponse();
   resp.id = req.id;
   resp.op = req.op;
+  resp.profileId = profileIdFor(req);
+  resp.sessionId = sessionIdFor(req);
+  resp.sessionKind = req.sessionKind;
+  resp.runId = req.runId;
+  resp.statementId = req.statementId;
   return resp;
+}
+
+function sessionIdFor(req: RpcRequest): string {
+  return req.sessionId.length > 0 ? req.sessionId : req.connId;
+}
+
+function profileIdFor(req: RpcRequest): string {
+  return req.profileId.length > 0 ? req.profileId : req.connId;
+}
+
+function fillCapabilities(resp: RpcResponse, capabilities: DriverCapabilities): void {
+  resp.supportsTransactions = capabilities.supportsTransactions;
+  resp.supportsStreamingResults = capabilities.supportsStreamingResults;
+  resp.supportsMultipleResults = capabilities.supportsMultipleResults;
+  resp.supportsGracefulCancel = capabilities.supportsGracefulCancel;
+  resp.supportsExplain = capabilities.supportsExplain;
+}
+
+function fillConnectionDetails(resp: RpcResponse, connection: DbConnection,
+  capabilities: DriverCapabilities): void {
+  resp.serverVersion = connection.serverInfo.version;
+  resp.serverFamily = String(connection.serverInfo.family);
+  resp.tlsActive = connection.serverInfo.tlsActive;
+  resp.autocommit = connection.sessionStatus.autocommit;
+  resp.inTransaction = connection.sessionStatus.inTransaction;
+  fillCapabilities(resp, capabilities);
+}
+
+function handleUnsupportedVersion(req: RpcRequest): void {
+  if (req.id === 0) {
+    Logger.e(LogTag.Worker, 'ignored unsupported RPC version=' + req.version);
+    return;
+  }
+  const resp = newResponse(req);
+  applyError(resp, OrcaSqlError.protocol('Unsupported RPC version: ' + req.version));
+  workerPort.postMessage(resp);
+}
+
+function handleUnknownOperation(req: RpcRequest): void {
+  const resp = newResponse(req);
+  applyError(resp, OrcaSqlError.protocol('Unknown RPC operation: ' + req.op));
+  workerPort.postMessage(resp);
 }
 
 async function handleTest(req: RpcRequest): Promise<void> {
@@ -138,9 +321,7 @@ async function handleTest(req: RpcRequest): Promise<void> {
     await conn.connect();
     await conn.ping();
     resp.ok = true;
-    resp.serverVersion = conn.serverInfo.version;
-    resp.serverFamily = String(conn.serverInfo.family);
-    resp.tlsActive = conn.serverInfo.tlsActive;
+    fillConnectionDetails(resp, conn, factory.capabilities);
   } catch (err) {
     applyError(resp, err);
   }
@@ -157,11 +338,9 @@ async function handleConnect(req: RpcRequest): Promise<void> {
   const factory: DbDriverFactory = driverFactoryById(req.driverId);
   const conn = factory.createConnection(buildConfig(req), req.password);
   try {
-    await sessions.open(req.connId, conn, factory.createMetadataProvider(conn));
+    await sessions.openBrowser(sessionIdFor(req), profileIdFor(req), conn, factory.createMetadataProvider(conn));
     resp.ok = true;
-    resp.serverVersion = conn.serverInfo.version;
-    resp.serverFamily = String(conn.serverInfo.family);
-    resp.tlsActive = conn.serverInfo.tlsActive;
+    fillConnectionDetails(resp, conn, factory.capabilities);
     Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
   } catch (err) {
     applyError(resp, err);
@@ -175,11 +354,155 @@ async function handleConnect(req: RpcRequest): Promise<void> {
   workerPort.postMessage(resp);
 }
 
+async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  const factory: DbDriverFactory = driverFactoryById(req.driverId);
+  const conn = factory.createConnection(buildConfig(req), req.password);
+  let controlRetained = false;
+  try {
+    if (factory.capabilities.supportsGracefulCancel) {
+      const controlConnection = factory.createConnection(buildConfig(req), req.password);
+      await sessions.retainControl(profileIdFor(req), controlConnection,
+        factory.createExecutionController(controlConnection));
+      controlRetained = true;
+    }
+    await sessions.openEditor(sessionIdFor(req), profileIdFor(req), conn);
+    resp.ok = true;
+    fillConnectionDetails(resp, conn, factory.capabilities);
+    Logger.i(LogTag.Worker, 'editor session open sessionId=' + sessionIdFor(req) +
+      ' profileId=' + profileIdFor(req));
+  } catch (err) {
+    applyError(resp, err);
+    if (controlRetained) {
+      try {
+        await sessions.releaseControl(profileIdFor(req));
+      } catch (releaseError) {
+        Logger.d(LogTag.Worker, 'release control after failed editor open: ' +
+          (releaseError as Error).message);
+      }
+    }
+    try {
+      await conn.close();
+    } catch (error) {
+      Logger.d(LogTag.Worker, 'close after failed editor open: ' + (error as Error).message);
+    }
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleExecuteStatement(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  if (req.statementId.length === 0 || activeStatements.has(req.statementId)) {
+    applyError(resp, OrcaSqlError.validation('A unique statementId is required.'));
+    workerPort.postMessage(resp);
+    return;
+  }
+  const active = new ActiveStatement(req.id, profileIdFor(req), sessionIdFor(req), req.statementId);
+  activeStatements.set(req.statementId, active);
+  const options = new QueryOptions();
+  options.maxRows = req.maxRows;
+  options.maxChunkRows = req.maxChunkRows;
+  options.maxChunkBytes = req.maxChunkBytes;
+  options.maxResultBytes = req.maxResultBytes;
+  options.maxResultSets = req.maxResultSets;
+  options.maxDrainBytes = req.maxDrainBytes;
+  try {
+    const summary = await sessions.withConnection(sessionIdFor(req),
+      async (connection: DbConnection): Promise<QueryExecutionSummary> => {
+        try {
+          return await connection.queryStream(req.sql, options, new WorkerQuerySink(req, streamAcks));
+        } finally {
+          resp.autocommit = connection.sessionStatus.autocommit;
+          resp.inTransaction = connection.sessionStatus.inTransaction;
+        }
+      });
+    const data = new ExecutionSummaryData();
+    data.resultSetCount = summary.resultSetCount;
+    data.rowCount = summary.rowCount;
+    data.loadedRowCount = summary.loadedRowCount;
+    data.loadedBytes = summary.loadedBytes;
+    data.executionTimeMs = summary.executionTimeMs;
+    resp.dataJson = JSON.stringify(data);
+    resp.ok = true;
+  } catch (err) {
+    if (err instanceof OrcaSqlError && err.kind === OrcaSqlErrorKind.Server &&
+      err.code === 1317 && active.cancelRequested) {
+      applyError(resp, OrcaSqlError.cancelled('Statement cancelled.'));
+    } else {
+      applyError(resp, err);
+    }
+  } finally {
+    activeStatements.delete(req.statementId);
+    streamAcks.rejectRequest(req.id, 'Statement completed before chunk acknowledgement.');
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    streamAcks.rejectSession(sessionIdFor(req), 'Editor session closed.');
+    await sessions.closeEditor(sessionIdFor(req));
+    resp.ok = true;
+  } catch (err) {
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleCancelStatement(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  const active = activeStatements.get(req.statementId);
+  if (active === undefined || active.profileId !== profileIdFor(req) ||
+    active.sessionId !== sessionIdFor(req)) {
+    resp.ok = true;
+    workerPort.postMessage(resp);
+    return;
+  }
+  active.cancelRequested = true;
+  try {
+    await sessions.cancel(active.profileId, active.sessionId);
+    streamAcks.releaseRequest(active.requestId);
+    resp.ok = true;
+  } catch (err) {
+    active.cancelRequested = false;
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleSessionOperation(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    await sessions.withConnection(sessionIdFor(req), async (connection: DbConnection): Promise<void> => {
+      if (req.op === 'changeSchema') {
+        const context = new DatabaseContext();
+        context.schema = req.schema;
+        await connection.changeContext(context);
+      } else if (req.op === 'setAutocommit') {
+        await connection.setAutocommit(req.autocommit);
+      } else if (req.op === 'commit') {
+        await connection.commit();
+      } else if (req.op === 'rollback') {
+        await connection.rollback();
+      } else {
+        await connection.ping();
+      }
+      resp.autocommit = connection.sessionStatus.autocommit;
+      resp.inTransaction = connection.sessionStatus.inTransaction;
+    });
+    resp.ok = true;
+  } catch (err) {
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
 async function handleListDatabases(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
     Logger.d(LogTag.Worker, 'listDatabases connId=' + req.connId);
-    const schemas = await sessions.withMetadata(req.connId,
+    const schemas = await sessions.withMetadata(sessionIdFor(req),
       async (metadata: MetadataProvider) => await metadata.listSchemas(''));
     const names: string[] = [];
     for (const schema of schemas) {
@@ -201,7 +524,7 @@ async function handleListObjects(req: RpcRequest): Promise<void> {
     const context = new DatabaseContext();
     context.schema = req.schema;
     const kind = objectKindFromString(req.objectType);
-    const objects = await sessions.withMetadata(req.connId,
+    const objects = await sessions.withMetadata(sessionIdFor(req),
       async (metadata: MetadataProvider) => await metadata.listObjects(context, kind));
     const rows: ObjRow[] = [];
     for (const object of objects) {
@@ -221,7 +544,11 @@ async function handleListObjects(req: RpcRequest): Promise<void> {
 async function handleDisconnect(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
-    await sessions.close(req.connId);
+    const sessionIds = sessions.sessionIdsForProfile(profileIdFor(req));
+    for (const sessionId of sessionIds) {
+      streamAcks.rejectSession(sessionId, 'Profile disconnected.');
+    }
+    await sessions.closeProfile(profileIdFor(req));
   } catch (error) {
     Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId + ': ' + (error as Error).message);
   }

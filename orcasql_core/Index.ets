@@ -18,6 +18,7 @@ export { DriverCapabilities } from './src/main/ets/core/driver/DriverCapabilitie
 export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo } from './src/main/ets/core/metadata/Metadata';
 export type { DbConnection } from './src/main/ets/core/connection/DbConnection';
 export type { DbDriverFactory } from './src/main/ets/core/driver/DbDriverFactory';
+export type { DbExecutionController } from './src/main/ets/core/execution/DbExecutionController';
 export type { MetadataProvider } from './src/main/ets/core/metadata/MetadataProvider';
 
 // Connection API

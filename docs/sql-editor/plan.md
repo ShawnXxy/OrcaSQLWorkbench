@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1 local editor host + P2 stream foundation implemented; P3 stream RPC/control work next |
+| **Status** | P1/P2 foundations + P3 editor-session stream RPC implemented; P3 live cancellation/timeout work remains |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -21,12 +21,12 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 
 - **Design and product specification: complete** — [design.md](./design.md).
 - **Reference-client and dependency research: complete** — Workbench, DBeaver, Navicat, CodeMirror, `sql-formatter`, and MySQL cancellation/protocol behavior are reflected in the design.
-- **Interactive workspace mockup: baseline complete; state-matrix revision in progress** — the **SQL Workspace** screen in [../ui/mockup.html](../ui/mockup.html) demonstrates the primary workflow, but truncation, errors, memory pressure, value details, export, recovery, transaction-close confirmation, and narrow-layout variants still need explicit states.
+- **Interactive workspace mockup: baseline and state matrix complete** — the **SQL Workspace** screen in [../ui/mockup.html](../ui/mockup.html) demonstrates primary, running/cancel, truncation, error/disconnect, memory-pressure, transaction, recovery, and responsive states.
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
-- **Production code: started.** A browser-tested local CodeMirror bundle is mounted through a compiled ArkUI host; neutral/MySQL stream parsing and queued browser-session ownership are implemented. Query execution is not yet exposed through UI/Worker stream RPC.
-- **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, structured bridge, neutral stream/status contracts, bounded MySQL stream parsing, multiple results, recoverable server errors, transaction methods, packet fixtures, and queued existing browser sessions.
-- **Known remaining gaps:** no editor stream RPC/events/ACK, exact SQL-value codec, editor/control session kinds, graceful cancellation, shared metadata catalog, document/history storage, or production result grid.
+- **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
+- **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, structured bridge, neutral stream/status/control contracts, bounded MySQL parsing, multiple results, recoverable server errors, transaction/session commands, exact result codec, queued browser/editor/control ownership, and packet/queue/codec fixtures.
+- **Known remaining gaps:** live MySQL cancel/reuse/timeout validation and capability enablement, explicit force disconnect, planner semantics, workspace retention/result grid, shared metadata catalog, document/history storage, and target-device verification.
 
 ### Phase dependencies
 
@@ -150,26 +150,26 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 
 ### Tasks
 
-- [ ] Add explicit `profileId`, `sessionId`, session kind, `runId`, `statementId`, and `resultSetId` fields to versioned flat RPC envelopes.
-- [ ] Add `RpcEvent` for `resultStart`, `rowChunk`, `resultEnd`, and progress events while retaining one final `RpcResponse` per request.
-- [ ] Add `core/execution/DbExecutionController.ets` with `cancel(connectionHandle)` and extend `DbDriverFactory` to create a controller from a dedicated control connection.
-- [ ] Implement `mysql/execution/MySqlExecutionController.ets`: validate the opaque handle as an unsigned numeric thread id and emit only fixed `KILL QUERY` SQL. No MySQL SQL or `driverId === 'mysql'` branch may enter the Worker.
-- [x] Create `workers/SessionRegistry.ets` with keyed session records and queues for the existing browser sessions; editor/control kinds remain open.
+- [x] Add explicit `profileId`, `sessionId`, session kind, `runId`, `statementId`, and `resultSetId` fields to versioned flat RPC envelopes.
+- [ ] Add `RpcEvent` while retaining one final `RpcResponse` per request. `resultStart`, `rowChunk`, and `resultEnd` are implemented; progress/first-response timing events remain.
+- [x] Add `core/execution/DbExecutionController.ets` with `cancel(connectionHandle)` and extend `DbDriverFactory` to create a controller from a dedicated control connection.
+- [x] Implement `mysql/execution/MySqlExecutionController.ets`: validate the opaque handle as an unsigned numeric thread id and emit only fixed `KILL QUERY` SQL. No MySQL SQL or `driverId === 'mysql'` branch enters the Worker.
+- [x] Create `workers/SessionRegistry.ets` with keyed browser/editor/control records and per-session queues.
 - [x] Move current connection/metadata maps behind `SessionRegistry` and route connect/list-databases/list-objects/disconnect through the queue without changing RPC shapes.
 - [x] Add a strict promise queue per session so no two operations touch one `DbConnection` concurrently; different session queues remain independent.
 - [x] Atomically move `configFromProfile()` from the object-browser model into a connection-owned mapper, add `ConnectionProfile.autocommit` with migration default `true`, switch every existing caller to the mapper, and build-gate the change before adding editor-session callers. There is now one profile/config mapping implementation.
-- [ ] Implement lazy `openEditorSession(profileId, tabId, config, password)` and close-by-session/profile operations only after the browser-session and mapper migrations pass.
-- [ ] Implement a reference-counted control session/controller per profile before its first cancelable execution; close it after the final editor reference and in-flight control action finish. It never accepts user SQL.
-- [ ] Store the neutral `ServerInfo.connectionHandle` on execution records; retain MySQL `connectionId` only inside the concrete compatibility model.
-- [ ] Include a versioned capability snapshot from the selected factory in session-open responses; UI controls must not infer runtime support from `driverId`.
-- [ ] Add `infrastructure/rpc/ResultCodec.ets` with versioned tagged `NULL`/string/number/BIGINT/binary values and decimal-text insert ids.
-- [ ] Add `EngineRpcClient.executeStatement()` execution handles with event callbacks, final promise, and deterministic cleanup.
-- [ ] Add chunk ACK messages; default to one in-flight chunk and block the sink until acknowledged.
-- [ ] Complete limit precedence from the design. Engine chunk row/byte caps, per-result row/decoded-byte caps, result-count limits, deterministic truncation reasons, and drain budgets are implemented; RPC ACK and workspace-retention decisions remain.
-- [ ] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
-- [ ] Implement `cancel(statementId)` through `DbExecutionController`; the Worker passes only the opaque target handle.
+- [x] Implement lazy `openEditorSession(profileId, tabId, config, password)` and close-by-session/profile operations after the browser-session and mapper migrations.
+- [x] Implement a reference-counted control session/controller per profile before its first cancelable execution; close it after the final editor reference and in-flight control action finish. Runtime creation remains gated by `supportsGracefulCancel`.
+- [x] Store the neutral `ServerInfo.connectionHandle` on execution records; retain MySQL `connectionId` only inside the concrete compatibility model.
+- [x] Include a versioned capability snapshot from the selected factory in session-open responses; UI controls do not infer runtime support from `driverId`.
+- [x] Add `infrastructure/rpc/ResultCodec.ets` with versioned tagged `NULL`/string/number/BIGINT/binary values and decimal-text insert ids.
+- [x] Add `EngineRpcClient.executeStatement()` execution handles with event callbacks, final promise, and deterministic completion/error cleanup.
+- [x] Add chunk ACK messages; default to one in-flight chunk and block the sink until acknowledged.
+- [ ] Complete limit precedence from the design. Engine and RPC ACK limits are implemented; workspace-retention decisions remain.
+- [x] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
+- [x] Implement the correlated `cancel(statementId)` path through `DbExecutionController`; live capability enablement remains gated below.
 - [ ] Map MySQL interruption 1317 to Cancelled only when user cancellation is pending, and to Timeout when timer cancellation is pending.
-- [ ] Handle cancel/completion races as successful no-ops and ignore late stream events/ACKs safely.
+- [x] Handle cancel/completion races as successful no-ops and ignore late stream events/ACKs safely at the RPC/controller layer; live next-query reuse remains an acceptance gate.
 - [ ] Implement explicit force-disconnect fallback; never perform it silently.
 - [ ] On session/profile close, finalize listeners, reject pending operations, and clear statement/control records.
 - [ ] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected.

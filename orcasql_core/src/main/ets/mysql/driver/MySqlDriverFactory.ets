@@ -3,7 +3,9 @@ import { ConnectionConfig } from '../../core/model/ConnectionConfig';
 import { DbDriverFactory } from '../../core/driver/DbDriverFactory';
 import { DriverCapabilities } from '../../core/driver/DriverCapabilities';
 import { MetadataProvider } from '../../core/metadata/MetadataProvider';
+import { DbExecutionController } from '../../core/execution/DbExecutionController';
 import { MySqlConnection } from '../MySqlConnection';
+import { MySqlExecutionController } from '../execution/MySqlExecutionController';
 import { MySqlMetadataProvider } from '../metadata/MySqlMetadataProvider';
 
 export class MySqlDriverFactory implements DbDriverFactory {
@@ -16,6 +18,10 @@ export class MySqlDriverFactory implements DbDriverFactory {
 
   createMetadataProvider(connection: DbConnection): MetadataProvider {
     return new MySqlMetadataProvider(connection);
+  }
+
+  createExecutionController(controlConnection: DbConnection): DbExecutionController {
+    return new MySqlExecutionController(controlConnection);
   }
 }
 

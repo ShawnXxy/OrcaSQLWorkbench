@@ -1,0 +1,97 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { ConnectionState, DatabaseContext, DatabaseSessionStatus, QueryExecutionSummary,
+  QueryOptions, QueryResult, ServerInfo } from '@arkdb/mysql';
+import type { DbConnection, QueryResultSink } from '@arkdb/mysql';
+import { SessionRegistry } from '../main/ets/workers/SessionRegistry';
+
+class Deferred {
+  readonly promise: Promise<void>;
+  private complete: () => void = (): void => {};
+
+  constructor() {
+    this.promise = new Promise<void>((resolve: () => void): void => {
+      this.complete = resolve;
+    });
+  }
+
+  resolve(): void {
+    this.complete();
+  }
+}
+
+class FakeConnection implements DbConnection {
+  readonly serverInfo: ServerInfo = new ServerInfo();
+  readonly sessionStatus: DatabaseSessionStatus = new DatabaseSessionStatus();
+  state: ConnectionState = ConnectionState.Idle;
+
+  constructor(handle: string) {
+    this.serverInfo.connectionHandle = handle;
+  }
+
+  async connect(): Promise<void> {
+    this.state = ConnectionState.Ready;
+  }
+
+  async ping(): Promise<void> {}
+
+  async query(sql: string): Promise<QueryResult> {
+    return new QueryResult();
+  }
+
+  async queryStream(sql: string, options: QueryOptions,
+    sink: QueryResultSink): Promise<QueryExecutionSummary> {
+    return new QueryExecutionSummary();
+  }
+
+  async changeContext(context: DatabaseContext): Promise<void> {}
+
+  async setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus> {
+    this.sessionStatus.autocommit = enabled;
+    return this.sessionStatus;
+  }
+
+  async commit(): Promise<DatabaseSessionStatus> {
+    return this.sessionStatus;
+  }
+
+  async rollback(): Promise<DatabaseSessionStatus> {
+    return this.sessionStatus;
+  }
+
+  async close(): Promise<void> {
+    this.state = ConnectionState.Closed;
+  }
+}
+
+export default function sessionRegistryTest() {
+  describe('SessionRegistry', () => {
+    it('serializesOneSessionAndAllowsDifferentSessionsToProgress', 0, async () => {
+      const registry = new SessionRegistry();
+      await registry.openEditor('editor-a', 'profile', new FakeConnection('11'));
+      await registry.openEditor('editor-b', 'profile', new FakeConnection('12'));
+      const gate = new Deferred();
+      const events: string[] = [];
+
+      const firstA = registry.withConnection('editor-a', async (connection: DbConnection): Promise<void> => {
+        events.push('a1-start');
+        await gate.promise;
+        events.push('a1-end');
+      });
+      const secondA = registry.withConnection('editor-a', async (connection: DbConnection): Promise<void> => {
+        events.push('a2');
+      });
+      const firstB = registry.withConnection('editor-b', async (connection: DbConnection): Promise<void> => {
+        events.push('b');
+      });
+
+      await firstB;
+      expect(events.indexOf('a1-start') >= 0).assertTrue();
+      expect(events.indexOf('b') >= 0).assertTrue();
+      expect(events.indexOf('a2')).assertEqual(-1);
+      gate.resolve();
+      await firstA;
+      await secondA;
+      expect(events.indexOf('a2') > events.indexOf('a1-end')).assertTrue();
+    });
+  });
+}

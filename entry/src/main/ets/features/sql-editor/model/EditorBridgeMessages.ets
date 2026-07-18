@@ -22,6 +22,28 @@ export interface EditorBridgeEvent {
   payload: Object;
 }
 
+export interface EditorExecutePayload {
+  mode: string;
+  from: number;
+  to: number;
+}
+
+export interface EditorSnapshotPayload {
+  text: string;
+  anchor: number;
+  head: number;
+}
+
+export class EditorExecutionRequest {
+  requestId: string = '';
+  tabId: string = '';
+  documentVersion: number = 0;
+  mode: string = 'statement';
+  from: number = 0;
+  to: number = 0;
+  text: string = '';
+}
+
 export function activateTabCommand(tabId: string, text: string, documentVersion: number): EditorCommand {
   const command = new EditorCommand();
   command.requestId = 'activate-' + tabId + '-' + documentVersion;
@@ -29,5 +51,14 @@ export function activateTabCommand(tabId: string, text: string, documentVersion:
   command.tabId = tabId;
   command.documentVersion = documentVersion;
   command.payload.text = text;
+  return command;
+}
+
+export function snapshotCommand(tabId: string, documentVersion: number, requestId: string): EditorCommand {
+  const command = new EditorCommand();
+  command.requestId = requestId;
+  command.command = 'getSnapshot';
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
   return command;
 }

@@ -1,5 +1,5 @@
 import { OrcaSqlError } from '@arkdb/mysql';
-import type { DbConnection, MetadataProvider } from '@arkdb/mysql';
+import type { DbConnection, DbExecutionController, MetadataProvider } from '@arkdb/mysql';
 
 class SessionQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -15,12 +15,25 @@ class SessionQueue {
 }
 
 class SessionRecord {
+  sessionId: string;
+  profileId: string;
+  kind: string;
+  connectionHandle: string;
   connection: DbConnection;
-  metadata: MetadataProvider;
+  metadata: MetadataProvider | null;
+  controller: DbExecutionController | null;
+  controlReferences: number = 0;
 
-  constructor(connection: DbConnection, metadata: MetadataProvider) {
+  constructor(sessionId: string, profileId: string, kind: string,
+    connection: DbConnection, metadata: MetadataProvider | null,
+    controller: DbExecutionController | null) {
+    this.sessionId = sessionId;
+    this.profileId = profileId;
+    this.kind = kind;
+    this.connectionHandle = connection.serverInfo.connectionHandle;
     this.connection = connection;
     this.metadata = metadata;
+    this.controller = controller;
   }
 }
 
@@ -33,6 +46,52 @@ export class SessionRegistry {
   }
 
   open(sessionId: string, connection: DbConnection, metadata: MetadataProvider): Promise<void> {
+    return this.openBrowser(sessionId, sessionId, connection, metadata);
+  }
+
+  openBrowser(sessionId: string, profileId: string,
+    connection: DbConnection, metadata: MetadataProvider): Promise<void> {
+    return this.openRecord(sessionId, profileId, 'browser', connection, metadata);
+  }
+
+  openEditor(sessionId: string, profileId: string, connection: DbConnection): Promise<void> {
+    return this.openRecord(sessionId, profileId, 'editor', connection, null);
+  }
+
+  retainControl(profileId: string, connection: DbConnection,
+    controller: DbExecutionController): Promise<void> {
+    const sessionId = this.controlSessionId(profileId);
+    return this.queueFor(sessionId).run(async (): Promise<void> => {
+      const existing = this.records.get(sessionId);
+      if (existing !== undefined) {
+        existing.controlReferences++;
+        await connection.close();
+        return;
+      }
+      await connection.connect();
+      const record = new SessionRecord(sessionId, profileId, 'control', connection, null, controller);
+      record.controlReferences = 1;
+      this.records.set(sessionId, record);
+    });
+  }
+
+  releaseControl(profileId: string): Promise<void> {
+    const sessionId = this.controlSessionId(profileId);
+    return this.queueFor(sessionId).run(async (): Promise<void> => {
+      const record = this.records.get(sessionId);
+      if (record === undefined) {
+        return;
+      }
+      record.controlReferences--;
+      if (record.controlReferences <= 0) {
+        this.records.delete(sessionId);
+        await record.connection.close();
+      }
+    });
+  }
+
+  private openRecord(sessionId: string, profileId: string, kind: string,
+    connection: DbConnection, metadata: MetadataProvider | null): Promise<void> {
     return this.queueFor(sessionId).run(async (): Promise<void> => {
       const existing = this.records.get(sessionId);
       if (existing !== undefined) {
@@ -43,7 +102,7 @@ export class SessionRegistry {
         }
       }
       await connection.connect();
-      this.records.set(sessionId, new SessionRecord(connection, metadata));
+      this.records.set(sessionId, new SessionRecord(sessionId, profileId, kind, connection, metadata, null));
     });
   }
 
@@ -55,8 +114,49 @@ export class SessionRegistry {
 
   withMetadata<T>(sessionId: string, operation: (metadata: MetadataProvider) => Promise<T>): Promise<T> {
     return this.queueFor(sessionId).run(async (): Promise<T> => {
-      return await operation(this.require(sessionId).metadata);
+      const metadata = this.require(sessionId).metadata;
+      if (metadata === null) {
+        throw OrcaSqlError.protocol('Session does not provide metadata.');
+      }
+      return await operation(metadata);
     });
+  }
+
+  cancel(profileId: string, editorSessionId: string): Promise<void> {
+    const targetHandle = this.connectionHandle(editorSessionId);
+    const controlSessionId = this.controlSessionId(profileId);
+    return this.queueFor(controlSessionId).run(async (): Promise<void> => {
+      const record = this.require(controlSessionId);
+      if (record.controller === null) {
+        throw OrcaSqlError.protocol('Control session is unavailable.');
+      }
+      await record.controller.cancel(targetHandle);
+    });
+  }
+
+  connectionHandle(sessionId: string): string {
+    const record = this.require(sessionId);
+    if (record.kind !== 'editor' || record.connectionHandle.length === 0) {
+      throw OrcaSqlError.protocol('Editor connection handle is unavailable.');
+    }
+    return record.connectionHandle;
+  }
+
+  sessionIdsForProfile(profileId: string): string[] {
+    const sessionIds: string[] = [];
+    this.records.forEach((record: SessionRecord): void => {
+      if (record.profileId === profileId) {
+        sessionIds.push(record.sessionId);
+      }
+    });
+    return sessionIds;
+  }
+
+  async closeProfile(profileId: string): Promise<void> {
+    const sessionIds = this.sessionIdsForProfile(profileId);
+    for (const sessionId of sessionIds) {
+      await this.close(sessionId);
+    }
   }
 
   close(sessionId: string): Promise<void> {
@@ -67,6 +167,21 @@ export class SessionRegistry {
         await record.connection.close();
       }
     });
+  }
+
+  async closeEditor(sessionId: string): Promise<void> {
+    let profileId = '';
+    await this.queueFor(sessionId).run(async (): Promise<void> => {
+      const record = this.records.get(sessionId);
+      this.records.delete(sessionId);
+      if (record !== undefined) {
+        profileId = record.profileId;
+        await record.connection.close();
+      }
+    });
+    if (profileId.length > 0) {
+      await this.releaseControl(profileId);
+    }
   }
 
   private require(sessionId: string): SessionRecord {
@@ -84,5 +199,9 @@ export class SessionRegistry {
       this.queues.set(sessionId, queue);
     }
     return queue;
+  }
+
+  private controlSessionId(profileId: string): string {
+    return 'control:' + profileId;
   }
 }

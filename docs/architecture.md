@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — local SQL authoring host + engine streaming foundation implemented; execution RPC/result UI pending; TLS paused |
+| **Status** | v1 in progress — local SQL authoring + isolated streamed execution implemented; retained result UI and live cancellation pending; TLS paused |
 | **Last updated** | 2026-07-18 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |

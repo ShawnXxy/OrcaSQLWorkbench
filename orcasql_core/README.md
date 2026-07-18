@@ -33,7 +33,7 @@ from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub release with no c
 
 ```typescript
 import {
-  DbConnection, DbDriverFactory, DriverCapabilities,
+  DbConnection, DbDriverFactory, DbExecutionController, DriverCapabilities,
   MetadataProvider, DatabaseContext, DbObjectKind,
   createMySqlConnection, MySqlConnection,
   ConnectionConfig, SslConfig, SslMode,
@@ -83,8 +83,9 @@ backpressure; row, decoded-byte, result-count, and synchronization-drain budgets
 ### Driver factory and metadata
 
 `MySqlDriverFactory` implements the neutral `DbDriverFactory` contract. It creates connections,
-publishes capability flags, and creates `MySqlMetadataProvider`. The metadata provider owns
-`SHOW DATABASES` and `information_schema` queries, so the application Worker contains no MySQL SQL.
+publishes capability flags, and creates metadata/execution-control adapters. The metadata provider owns
+metadata SQL; `MySqlExecutionController` alone owns fixed `KILL QUERY` construction, so the application
+Worker contains no MySQL SQL. Graceful-cancel capability remains false until live cancel/reuse/race tests pass.
 
 ### Configuration model
 
@@ -110,6 +111,7 @@ depends on MySQL**. The package barrel composes both surfaces.
 core/                              database-neutral, extractable contracts
 ├─ connection/ DbConnection
 ├─ driver/     DbDriverFactory · DriverCapabilities
+├─ execution/  DbExecutionController
 ├─ metadata/   MetadataProvider · catalog/schema/object/column models
 ├─ model/      ConnectionConfig · DatabaseContext · ServerInfo · QueryResult · errors
 ├─ diagnostics/ Logger + sinks
@@ -119,6 +121,7 @@ mysql/                             MySQL/MariaDB-only implementation
 ├─ MySqlConnection.ets
 ├─ driver/      MySqlDriverFactory
 ├─ metadata/    MySqlMetadataProvider
+├─ execution/   MySqlExecutionController
 ├─ auth/        handshake + native/caching_sha2 authentication
 ├─ command/     COM_QUERY + result packets
 ├─ protocol/    MySQL framing, packet codecs, constants, charsets

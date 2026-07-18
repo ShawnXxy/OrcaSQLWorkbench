@@ -54,11 +54,11 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 2. `Index` loads saved connection profiles and renders app shell/features.
 3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
-5. Existing browser operations run through a per-session promise queue in `SessionRegistry`.
+5. Browser, editor, and capability-gated control sessions run through independent promise queues in `SessionRegistry`.
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
-7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`. Editor execution
-	RPC and streamed result UI are the next implementation slices.
-8. Responses are correlated by request id and mapped back to feature models.
+7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
+	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
+8. Retained result models/grid, planner orchestration, and live graceful-cancel verification are the next slices.
 
 ## Placement guide
 
