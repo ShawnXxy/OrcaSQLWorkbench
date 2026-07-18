@@ -93,5 +93,32 @@ export default function sessionRegistryTest() {
       await secondA;
       expect(events.indexOf('a2') > events.indexOf('a1-end')).assertTrue();
     });
+
+    it('forceClosesEditorOutsideItsBusyQueue', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('21');
+      await registry.openEditor('editor-force', 'profile', connection);
+      const started = new Deferred();
+      const gate = new Deferred();
+      const operation = registry.withConnection('editor-force',
+        async (active: DbConnection): Promise<void> => {
+          started.resolve();
+          await gate.promise;
+        });
+
+      await started.promise;
+      await registry.forceCloseEditor('editor-force');
+      expect(connection.state).assertEqual(ConnectionState.Closed);
+      gate.resolve();
+      await operation;
+
+      let rejected = false;
+      try {
+        await registry.withConnection('editor-force', async (active: DbConnection): Promise<void> => {});
+      } catch (error) {
+        rejected = true;
+      }
+      expect(rejected).assertTrue();
+    });
   });
 }

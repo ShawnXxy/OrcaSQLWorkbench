@@ -149,7 +149,8 @@ export class WorkspaceResultStore {
     statement.errorSqlState = errorSqlState;
     statement.errorMessage = errorMessage;
     statement.state = errorKind === 'cancelled' ? QueryExecutionState.Cancelled :
-      errorKind === 'timeout' ? QueryExecutionState.TimedOut : QueryExecutionState.Failed;
+      errorKind === 'timeout' ? QueryExecutionState.TimedOut :
+      errorKind === 'unknownOutcome' ? QueryExecutionState.UnknownOutcome : QueryExecutionState.Failed;
     for (const result of statement.results) {
       if (result.state === QueryExecutionState.Running ||
         result.state === QueryExecutionState.RetentionBlocked) {

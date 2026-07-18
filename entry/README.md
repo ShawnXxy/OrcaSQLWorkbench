@@ -58,7 +58,7 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
 	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
-8. The Web planner splits SQL, the workspace executes statements sequentially, shared metadata feeds completion, and parser errors stay non-blocking hints. Exact streamed values live under a 64-MiB pre-ACK budget; the native Results band supports result tabs, pin/release, loaded-row filter/sort/row selection, and scope-labeled spreadsheet-safe TSV pasteboard copy. Virtualization/detail/export, persistence/coordinator extraction, metadata refresh propagation, and live graceful-cancel verification are next.
+8. The Web planner splits SQL, shared metadata feeds completion, and parser errors stay non-blocking. Exact streamed values live under a 64-MiB pre-ACK budget with interactive loaded-row tools. The active tab now shows authoritative transport/autocommit/transaction state, queues Commit/Rollback, resolves transactions before enabling autocommit, and offers graceful Stop only by capability or an explicit force-disconnect/unknown-outcome fallback. Live graceful-cancel verification, close/context prompts, virtualization/detail/export, and persistence remain.
 
 ## Placement guide
 

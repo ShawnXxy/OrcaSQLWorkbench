@@ -67,6 +67,7 @@ class ActiveStatement {
   sessionId: string;
   statementId: string;
   cancelRequested: boolean = false;
+  forceDisconnected: boolean = false;
 
   constructor(requestId: number, profileId: string, sessionId: string, statementId: string) {
     this.requestId = requestId;
@@ -166,6 +167,8 @@ workerPort.onmessage = (e: MessageEvents): void => {
     handleCancelStatement(req);
   } else if (req.op === 'closeEditorSession') {
     handleCloseEditorSession(req);
+  } else if (req.op === 'forceDisconnectEditorSession') {
+    handleForceDisconnectEditorSession(req);
   } else if (req.op === 'changeSchema' || req.op === 'setAutocommit' ||
     req.op === 'commit' || req.op === 'rollback' || req.op === 'pingSession') {
     handleSessionOperation(req);
@@ -434,7 +437,9 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     resp.dataJson = JSON.stringify(data);
     resp.ok = true;
   } catch (err) {
-    if (err instanceof OrcaSqlError && err.kind === OrcaSqlErrorKind.Server &&
+    if (active.forceDisconnected) {
+      applyError(resp, OrcaSqlError.network('Editor session force-disconnected; statement outcome is unknown.'));
+    } else if (err instanceof OrcaSqlError && err.kind === OrcaSqlErrorKind.Server &&
       err.code === 1317 && active.cancelRequested) {
       applyError(resp, OrcaSqlError.cancelled('Statement cancelled.'));
     } else {
@@ -452,6 +457,24 @@ async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
   try {
     streamAcks.rejectSession(sessionIdFor(req), 'Editor session closed.');
     await sessions.closeEditor(sessionIdFor(req));
+    resp.ok = true;
+  } catch (err) {
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    activeStatements.forEach((active: ActiveStatement): void => {
+      if (active.profileId === profileIdFor(req) && active.sessionId === sessionIdFor(req) &&
+        (req.statementId.length === 0 || active.statementId === req.statementId)) {
+        active.forceDisconnected = true;
+      }
+    });
+    streamAcks.rejectSession(sessionIdFor(req), 'Editor session force-disconnected.');
+    await sessions.forceCloseEditor(sessionIdFor(req));
     resp.ok = true;
   } catch (err) {
     applyError(resp, err);

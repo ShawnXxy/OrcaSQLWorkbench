@@ -8,6 +8,7 @@ export enum QueryExecutionState {
   Failed = 'failed',
   Cancelled = 'cancelled',
   TimedOut = 'timedOut',
+  UnknownOutcome = 'unknownOutcome',
   RetentionBlocked = 'retentionBlocked'
 }
 

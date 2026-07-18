@@ -2,7 +2,7 @@ import { ColumnDef } from '@arkdb/mysql';
 import type { SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
-import { QueryExecutionState, ResultSetState, RunResultState } from '../model/QueryExecution';
+import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
 import { buildResultView, formatSqlValue, nextSortDirection, ResultSortDirection,
   ResultViewOptions, ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
@@ -48,6 +48,23 @@ export struct ResultPane {
 
   private resultTabs(): ResultSetState[] {
     return this.store.allResults();
+  }
+
+  private latestStatement(): StatementResultState | null {
+    const run = this.activeRun();
+    return run !== null && run.statements.length > 0 ? run.statements[run.statements.length - 1] : null;
+  }
+
+  private noResultMessage(): string {
+    const statement = this.latestStatement();
+    if (statement === null || statement.state === QueryExecutionState.Running) return 'Waiting for a result set';
+    if (statement.state === QueryExecutionState.UnknownOutcome) return 'Statement outcome unknown after force disconnect';
+    if (statement.state === QueryExecutionState.Cancelled) return 'Statement cancelled';
+    if (statement.state === QueryExecutionState.TimedOut) return 'Statement timed out';
+    if (statement.state === QueryExecutionState.Failed) {
+      return statement.errorMessage.length > 0 ? statement.errorMessage : 'Statement failed';
+    }
+    return 'Statement completed without a result set';
   }
 
   private selectResult(resultSetId: string): void {
@@ -162,6 +179,10 @@ export struct ResultPane {
   private resultLabel(result: ResultSetState): string {
     if (result.released) return 'Result data released';
     if (result.truncated) return result.loadedRowCount + ' rows · truncated (' + result.truncationReason + ')';
+    if (result.state === QueryExecutionState.UnknownOutcome) return result.rows.length + ' rows retained · outcome unknown';
+    if (result.state === QueryExecutionState.Cancelled) return result.rows.length + ' rows retained · cancelled';
+    if (result.state === QueryExecutionState.TimedOut) return result.rows.length + ' rows retained · timed out';
+    if (result.state === QueryExecutionState.Failed) return result.rows.length + ' rows retained · failed';
     if (result.state === QueryExecutionState.Running || result.state === QueryExecutionState.RetentionBlocked) {
       return result.rows.length + ' rows retained · streaming';
     }
@@ -329,9 +350,11 @@ export struct ResultPane {
 
       if (this.selectedResult() === null) {
         Column() {
-          Text('Waiting for a result set')
+          Text(this.noResultMessage())
             .fontSize(AppFonts.sm)
-            .fontColor(AppColors.muted)
+            .fontColor(this.latestStatement() !== null &&
+              (this.latestStatement()!.state === QueryExecutionState.Failed ||
+                this.latestStatement()!.state === QueryExecutionState.UnknownOutcome) ? AppColors.err : AppColors.muted)
         }
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)

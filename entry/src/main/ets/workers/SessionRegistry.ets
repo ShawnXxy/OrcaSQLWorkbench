@@ -184,6 +184,20 @@ export class SessionRegistry {
     }
   }
 
+  async forceCloseEditor(sessionId: string): Promise<void> {
+    const record = this.records.get(sessionId);
+    if (record === undefined) return;
+    if (record.kind !== 'editor') {
+      throw OrcaSqlError.protocol('Only editor sessions can be force-disconnected.');
+    }
+    this.records.delete(sessionId);
+    try {
+      await record.connection.close();
+    } finally {
+      await this.releaseControl(record.profileId);
+    }
+  }
+
   private require(sessionId: string): SessionRecord {
     const record = this.records.get(sessionId);
     if (record === undefined) {

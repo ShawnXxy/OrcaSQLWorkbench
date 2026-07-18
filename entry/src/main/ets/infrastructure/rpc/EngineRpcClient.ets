@@ -17,6 +17,8 @@ export class TestResult {
   supportsMultipleResults: boolean = false;
   supportsGracefulCancel: boolean = false;
   supportsExplain: boolean = false;
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
   errorMessage: string = '';
 }
 
@@ -225,6 +227,16 @@ export class EngineRpcClient implements MetadataCatalogSource {
     });
   }
 
+  forceDisconnectEditorSession(profileId: string, sessionId: string, statementId: string): Promise<void> {
+    const req = this.editorSessionRequest('forceDisconnectEditorSession', profileId, sessionId);
+    req.statementId = statementId;
+    return this.send(req).then((r: RpcResponse): void => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to force-disconnect editor session');
+      }
+    });
+  }
+
   changeSchema(profileId: string, sessionId: string, schema: string): Promise<DatabaseSessionStatus> {
     const req = this.editorSessionRequest('changeSchema', profileId, sessionId);
     req.schema = schema;
@@ -362,6 +374,8 @@ function toTestResult(r: RpcResponse): TestResult {
   out.supportsMultipleResults = r.supportsMultipleResults;
   out.supportsGracefulCancel = r.supportsGracefulCancel;
   out.supportsExplain = r.supportsExplain;
+  out.autocommit = r.autocommit;
+  out.inTransaction = r.inTransaction;
   out.errorMessage = r.errorMessage;
   return out;
 }

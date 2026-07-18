@@ -5,6 +5,7 @@ import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
 import resultCodecTest from './ResultCodec.test';
 import sessionRegistryTest from './SessionRegistry.test';
+import sessionControlPolicyTest from './SessionControlPolicy.test';
 import sqlDialectRegistryTest from './SqlDialectRegistry.test';
 import streamAckRegistryTest from './StreamAckRegistry.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
@@ -17,6 +18,7 @@ export default function testsuite() {
   resultGridModelTest();
   resultCodecTest();
   sessionRegistryTest();
+  sessionControlPolicyTest();
   sqlDialectRegistryTest();
   streamAckRegistryTest();
   workspaceResultStoreTest();

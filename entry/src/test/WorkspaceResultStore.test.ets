@@ -111,6 +111,16 @@ export default function workspaceResultStoreTest() {
       expect(store.activeResult()!.state).assertEqual('failed');
       expect(store.activeRun()!.statements[0].errorCode).assertEqual(1064);
     });
+
+    it('recordsForceDisconnectAsUnknownOutcome', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.failStatement('run', 'statement', 'unknownOutcome', 0, '', 'Force disconnected');
+      expect(store.activeRun()!.state).assertEqual('unknownOutcome');
+      expect(store.activeResult()!.state).assertEqual('unknownOutcome');
+    });
   });
 }
 

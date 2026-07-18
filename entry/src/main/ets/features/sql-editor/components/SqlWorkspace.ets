@@ -1,5 +1,5 @@
 import { util } from '@kit.ArkTS';
-import { QueryOptions } from '@arkdb/mysql';
+import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
@@ -8,6 +8,8 @@ import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement } f
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart } from '../services/ResultEventCodec';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
+import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
+  transactionCommandEnabled } from '../services/SessionControlPolicy';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 import { CodeEditorHost } from './CodeEditorHost';
 import { ResultPane } from './ResultPane';
@@ -23,6 +25,16 @@ export struct SqlWorkspace {
   @State private running: boolean = false;
   @State private resultRevision: number = 0;
   @State private retentionBlocked: boolean = false;
+  @State private sessionConnected: boolean = false;
+  @State private supportsTransactions: boolean = false;
+  @State private supportsGracefulCancel: boolean = false;
+  @State private autocommit: boolean = true;
+  @State private inTransaction: boolean = false;
+  @State private tlsActive: boolean = false;
+  @State private sessionCommandPending: boolean = false;
+  @State private cancelling: boolean = false;
+  @State private showForceDisconnectConfirm: boolean = false;
+  @State private showAutocommitResolution: boolean = false;
   openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
     (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
@@ -31,6 +43,17 @@ export struct SqlWorkspace {
       options: QueryOptions, onEvent: (event: RpcEvent) => void): StatementExecutionHandle | null => null;
   closeEditorSession: (sessionId: string) => Promise<void> =
     (sessionId: string): Promise<void> => Promise.resolve();
+  forceDisconnectEditorSession: (sessionId: string, statementId: string) => Promise<void> =
+    (sessionId: string, statementId: string): Promise<void> => Promise.resolve();
+  cancelStatement: (sessionId: string, statementId: string) => Promise<void> =
+    (sessionId: string, statementId: string): Promise<void> => Promise.resolve();
+  setSessionAutocommit: (sessionId: string, enabled: boolean) => Promise<DatabaseSessionStatus> =
+    (sessionId: string, enabled: boolean): Promise<DatabaseSessionStatus> =>
+      Promise.resolve(new DatabaseSessionStatus());
+  commitSession: (sessionId: string) => Promise<DatabaseSessionStatus> =
+    (sessionId: string): Promise<DatabaseSessionStatus> => Promise.resolve(new DatabaseSessionStatus());
+  rollbackSession: (sessionId: string) => Promise<DatabaseSessionStatus> =
+    (sessionId: string): Promise<DatabaseSessionStatus> => Promise.resolve(new DatabaseSessionStatus());
   loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
     (schema: string, objectName: string): Promise<string> => Promise.resolve('');
 
@@ -92,6 +115,7 @@ export struct SqlWorkspace {
       (result: TestResult): TestResult => {
         this.sessionOpening = null;
         this.sessionReady = result.ok;
+        if (result.ok) this.applySessionOpen(result);
         return result;
       },
       (error: Object): TestResult => {
@@ -101,9 +125,146 @@ export struct SqlWorkspace {
     );
   }
 
+  private applySessionOpen(result: TestResult): void {
+    this.sessionConnected = true;
+    this.supportsTransactions = result.supportsTransactions;
+    this.supportsGracefulCancel = result.supportsGracefulCancel;
+    this.autocommit = result.autocommit;
+    this.inTransaction = result.inTransaction;
+    this.tlsActive = result.tlsActive;
+  }
+
+  private applySessionStatus(status: DatabaseSessionStatus): void {
+    this.autocommit = status.autocommit;
+    this.inTransaction = status.inTransaction;
+  }
+
+  private applyResponseStatus(response: RpcResponse): void {
+    this.autocommit = response.autocommit;
+    this.inTransaction = response.inTransaction;
+  }
+
+  private applyResultStatus(autocommit: boolean, inTransaction: boolean): void {
+    this.autocommit = autocommit;
+    this.inTransaction = inTransaction;
+  }
+
+  private requestAutocommit(enabled: boolean): void {
+    const action = autocommitChangeAction(this.sessionConnected, this.supportsTransactions,
+      this.running, this.sessionCommandPending, this.autocommit, this.inTransaction, enabled);
+    if (action === AutocommitChangeAction.ResolveTransaction) {
+      this.showAutocommitResolution = true;
+      return;
+    }
+    if (action === AutocommitChangeAction.Apply) this.applyAutocommit(enabled);
+  }
+
+  private applyAutocommit(enabled: boolean): void {
+    this.sessionCommandPending = true;
+    this.setSessionAutocommit(this.sessionId(), enabled).then(
+      (status: DatabaseSessionStatus): void => {
+        this.applySessionStatus(status);
+        this.sessionCommandPending = false;
+        this.editorStatus = enabled ? 'Autocommit enabled' : 'Manual transaction mode';
+      },
+      (error: Object): void => {
+        this.sessionCommandPending = false;
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private runTransactionCommand(commit: boolean): void {
+    if (!transactionCommandEnabled(this.sessionConnected, this.supportsTransactions,
+      this.running, this.sessionCommandPending, this.inTransaction)) return;
+    this.sessionCommandPending = true;
+    const operation = commit ? this.commitSession(this.sessionId()) : this.rollbackSession(this.sessionId());
+    operation.then(
+      (status: DatabaseSessionStatus): void => {
+        this.applySessionStatus(status);
+        this.sessionCommandPending = false;
+        this.editorStatus = commit ? 'Transaction committed' : 'Transaction rolled back';
+      },
+      (error: Object): void => {
+        this.sessionCommandPending = false;
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private resolveTransactionAndEnableAutocommit(commit: boolean): void {
+    if (!this.showAutocommitResolution || this.sessionCommandPending) return;
+    this.showAutocommitResolution = false;
+    this.sessionCommandPending = true;
+    const resolution = commit ? this.commitSession(this.sessionId()) : this.rollbackSession(this.sessionId());
+    resolution.then(
+      (status: DatabaseSessionStatus): Promise<DatabaseSessionStatus> => {
+        this.applySessionStatus(status);
+        return this.setSessionAutocommit(this.sessionId(), true);
+      }
+    ).then(
+      (status: DatabaseSessionStatus): void => {
+        this.applySessionStatus(status);
+        this.sessionCommandPending = false;
+        this.editorStatus = commit ? 'Committed; autocommit enabled' : 'Rolled back; autocommit enabled';
+      },
+      (error: Object): void => {
+        this.sessionCommandPending = false;
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private requestStop(): void {
+    const action = stopAction(this.running, this.cancelling, this.activeStatementId,
+      this.supportsGracefulCancel);
+    if (action === StopAction.ConfirmForceDisconnect) {
+      this.showForceDisconnectConfirm = true;
+      return;
+    }
+    if (action !== StopAction.GracefulCancel) return;
+    this.cancelling = true;
+    this.editorStatus = 'Cancelling statement…';
+    this.cancelStatement(this.sessionId(), this.activeStatementId).catch((error: Object): void => {
+      this.cancelling = false;
+      this.showForceDisconnectConfirm = true;
+      this.editorStatus = 'Graceful Stop failed; force disconnect is available';
+    });
+  }
+
+  private forceDisconnect(): void {
+    if (!this.showForceDisconnectConfirm || this.activeStatementId.length === 0) return;
+    const statementId = this.activeStatementId;
+    this.showForceDisconnectConfirm = false;
+    this.cancelling = true;
+    this.editorStatus = 'Force disconnecting editor session…';
+    this.forceDisconnectEditorSession(this.sessionId(), statementId).then(
+      (): void => {
+        this.failActiveStatement('unknownOutcome', 'Editor session force-disconnected; statement outcome is unknown.');
+        this.sessionReady = false;
+        this.sessionConnected = false;
+        this.supportsTransactions = false;
+        this.supportsGracefulCancel = false;
+        this.inTransaction = false;
+        this.clearRun();
+        this.running = false;
+        this.cancelling = false;
+        this.editorStatus = 'Force disconnected · statement outcome unknown';
+      },
+      (error: Object): void => {
+        this.cancelling = false;
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
   private onExecute(request: EditorExecutionRequest): void {
     if (this.running) {
       this.editorStatus = 'A statement is already running';
+      return;
+    }
+    if (this.sessionCommandPending || this.showAutocommitResolution) {
+      this.editorStatus = 'Resolve the pending transaction action before executing';
       return;
     }
     if (request.statements.length === 0) {
@@ -195,8 +356,9 @@ export struct SqlWorkspace {
       } else if (event.event === 'rowChunk') {
         this.processRowChunk(event, execution);
       } else if (event.event === 'resultEnd') {
-        this.resultStore.finishResult(event.runId, event.statementId, event.resultSetId,
-          decodeResultEnd(event.dataJson));
+        const resultEnd = decodeResultEnd(event.dataJson);
+        this.resultStore.finishResult(event.runId, event.statementId, event.resultSetId, resultEnd);
+        this.applyResultStatus(resultEnd.autocommit, resultEnd.inTransaction);
         this.bumpResultRevision();
         this.editorStatus = this.statementProgress('Finalizing ' + this.loadedRows + ' rows');
       }
@@ -257,6 +419,9 @@ export struct SqlWorkspace {
       return;
     }
     this.activeExecution = null;
+    this.cancelling = false;
+    this.showForceDisconnectConfirm = false;
+    this.applyResponseStatus(response);
     if (response.ok) {
       try {
         this.resultStore.finishStatement(response.runId, response.statementId,
@@ -282,6 +447,8 @@ export struct SqlWorkspace {
       return;
     }
     this.activeExecution = null;
+    this.cancelling = false;
+    this.showForceDisconnectConfirm = false;
     this.failActiveStatement('protocol', message);
     this.failRun(message);
   }
@@ -303,6 +470,17 @@ export struct SqlWorkspace {
     return action + ' · statement ' + (this.activeStatementIndex + 1) + ' / ' + this.runStatements.length;
   }
 
+  private sessionStatusText(): string {
+    if (!this.sessionConnected) return 'Session opens on first run';
+    if (this.inTransaction) return 'Transaction open';
+    return this.autocommit ? 'Autocommit' : 'Manual · no transaction';
+  }
+
+  private transactionActionsEnabled(): boolean {
+    return transactionCommandEnabled(this.sessionConnected, this.supportsTransactions,
+      this.running, this.sessionCommandPending, this.inTransaction);
+  }
+
   private failRun(message: string): void {
     const progress = this.activeStatementIndex >= 0 && this.runStatements.length > 1 ?
       ' · statement ' + (this.activeStatementIndex + 1) + ' / ' + this.runStatements.length : '';
@@ -316,6 +494,8 @@ export struct SqlWorkspace {
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
     this.retentionBlocked = false;
+    this.cancelling = false;
+    this.showForceDisconnectConfirm = false;
     this.runId = '';
     this.runStatements = [];
     this.nextStatementIndex = 0;
@@ -333,6 +513,12 @@ export struct SqlWorkspace {
       this.closeEditorSession(this.sessionId()).catch((error: Object): void => {});
     }
     this.sessionReady = false;
+    this.sessionConnected = false;
+    this.supportsTransactions = false;
+    this.supportsGracefulCancel = false;
+    this.showForceDisconnectConfirm = false;
+    this.showAutocommitResolution = false;
+    this.sessionCommandPending = false;
     this.sessionOpening = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
@@ -365,6 +551,112 @@ export struct SqlWorkspace {
       .padding({ left: 12, right: 12 })
       .backgroundColor(AppColors.panel2)
       .border({ width: { bottom: 1 }, color: AppColors.border })
+
+      Row({ space: 8 }) {
+        Text(this.sessionStatusText())
+          .fontSize(AppFonts.xs)
+          .fontColor(this.inTransaction ? AppColors.warn : AppColors.muted)
+        Text(this.tlsActive ? 'TLS' : 'Plain TCP')
+          .fontSize(AppFonts.xs)
+          .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
+        if (this.sessionConnected && this.supportsTransactions) {
+          Row({ space: 5 }) {
+            Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
+              .enabled(!this.running && !this.sessionCommandPending)
+              .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
+            Text('Autocommit')
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.text)
+          }
+          Button('Commit')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(this.transactionActionsEnabled())
+            .fontColor(AppColors.text)
+            .backgroundColor(AppColors.panel)
+            .border({ width: 1, color: AppColors.border })
+            .onClick((): void => this.runTransactionCommand(true))
+          Button('Rollback')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(this.transactionActionsEnabled())
+            .fontColor(AppColors.text)
+            .backgroundColor(AppColors.panel)
+            .border({ width: 1, color: AppColors.border })
+            .onClick((): void => this.runTransactionCommand(false))
+        }
+        Blank()
+        if (this.running) {
+          Button(this.cancelling ? 'Cancelling…' : 'Stop')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.cancelling)
+            .fontColor(AppColors.panel)
+            .backgroundColor(this.cancelling ? AppColors.muted : AppColors.err)
+            .onClick((): void => this.requestStop())
+        }
+      }
+      .width('100%')
+      .height(40)
+      .padding({ left: 12, right: 12 })
+      .backgroundColor(AppColors.panel2)
+      .border({ width: { bottom: 1 }, color: AppColors.border })
+
+      if (this.showForceDisconnectConfirm) {
+        Row({ space: 8 }) {
+          Text('Graceful Stop is unavailable. Force disconnect loses this tab session and any uncommitted transaction; statement outcome may be unknown.')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.err)
+            .layoutWeight(1)
+          Button('Cancel')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => { this.showForceDisconnectConfirm = false; })
+          Button('Force disconnect')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.err)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.forceDisconnect())
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(AppColors.errBg)
+      }
+
+      if (this.showAutocommitResolution) {
+        Row({ space: 8 }) {
+          Text('Enabling autocommit can commit the open transaction. Choose how to resolve it first.')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.warn)
+            .layoutWeight(1)
+          Button('Cancel')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => { this.showAutocommitResolution = false; })
+          Button('Roll back')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.resolveTransactionAndEnableAutocommit(false))
+          Button('Commit')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.accent)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.resolveTransactionAndEnableAutocommit(true))
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(AppColors.warnBg)
+      }
 
       CodeEditorHost({
         tabId: this.tabId(),

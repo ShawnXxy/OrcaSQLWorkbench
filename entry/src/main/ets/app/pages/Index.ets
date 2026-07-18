@@ -17,7 +17,7 @@ import { ConnectionStore } from '../../features/connections/data/ConnectionStore
 import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes } from '../../features/object-browser/model/ObjectTree';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
-import { ConnectionConfig, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
@@ -752,6 +752,21 @@ struct Index {
         },
         closeEditorSession: (sessionId: string): Promise<void> => {
           return this.engineClientInstance().closeEditorSession(p.id, sessionId);
+        },
+        forceDisconnectEditorSession: (sessionId: string, statementId: string): Promise<void> => {
+          return this.engineClientInstance().forceDisconnectEditorSession(p.id, sessionId, statementId);
+        },
+        cancelStatement: (sessionId: string, statementId: string): Promise<void> => {
+          return this.engineClientInstance().cancelStatement(p.id, sessionId, statementId);
+        },
+        setSessionAutocommit: (sessionId: string, enabled: boolean): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().setAutocommit(p.id, sessionId, enabled);
+        },
+        commitSession: (sessionId: string): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().commit(p.id, sessionId);
+        },
+        rollbackSession: (sessionId: string): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().rollback(p.id, sessionId);
         },
         loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {
           return this.metadataCatalogInstance().completionSnapshotJson(p.id, schema, objectName);

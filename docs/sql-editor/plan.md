@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + initial P3 execution + P4 intelligence + shared P5 metadata + interactive retained-result P6 pane implemented; live cancellation, persistence, and virtual grid remain |
+| **Status** | P1/P2 foundations + P3 execution/force fallback + P4 intelligence + shared P5 metadata + interactive P6 results/transactions implemented; live graceful cancellation, persistence, and virtual grid remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -25,7 +25,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, strict result state/decoding, 64-MiB pre-ACK retention, pin/replacement/release semantics, result-set tabs, loaded-row filtering/stable sorting/row selection, spreadsheet-safe TSV pasteboard copy, and packet/queue/codec/planner/result/grid fixtures.
+- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, strict retained results/grid interactions, authoritative transaction state and commands, capability-gated Stop, confirmed direct force disconnect with unknown-outcome state, persistent plain-TCP status, and packet/queue/control/codec/planner/result/grid fixtures.
 - **Known remaining gaps:** live cancellation/timeout validation, force disconnect, remaining bridge commands/compartments, open-tab metadata refresh, full virtualized grid/sort/filter/export, document/history storage, and target-device verification.
 
 ### Phase dependencies
@@ -168,9 +168,9 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [ ] Complete limit precedence from the design. Engine/RPC limits and a 64-MiB workspace decision that withholds ACK until explicit older-result release are implemented; discard/cancel choices and automatic driver cancellation/drain after truncation remain.
 - [x] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
 - [x] Implement the correlated `cancel(statementId)` path through `DbExecutionController`; live capability enablement remains gated below.
-- [ ] Map MySQL interruption 1317 to Cancelled only when user cancellation is pending, and to Timeout when timer cancellation is pending.
+- [ ] Map MySQL interruption 1317 to Cancelled only when user cancellation is pending, and to Timeout when timer cancellation is pending. User-cancel correlation is implemented; timer cancellation remains.
 - [x] Handle cancel/completion races as successful no-ops and ignore late stream events/ACKs safely at the RPC/controller layer; live next-query reuse remains an acceptance gate.
-- [ ] Implement explicit force-disconnect fallback; never perform it silently.
+- [x] Implement explicit force-disconnect fallback outside the busy session queue; require an inline destructive confirmation, reject blocked ACKs, close the socket, and mark the statement outcome unknown.
 - [ ] On session/profile close, finalize listeners, reject pending operations, and clear statement/control records.
 - [ ] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected.
 - [ ] Set `supportsGracefulCancel` only after the MySQL controller passes cancel/reuse/race tests.
@@ -334,10 +334,10 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Add loaded-row CSV/JSON export via document picker, including truncation warning and CSV quoting/options.
 - [ ] Add Messages entries and navigation back to source ranges.
 - [ ] Add searchable History view and explicit open/rerun actions.
-- [ ] Add desired autocommit mode plus authoritative server transaction status. Manual mode starts with no open transaction; Commit/Rollback enable only while `inTransaction`; changing mode/connection or closing with an open transaction prompts Commit/Rollback/Cancel.
-- [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states.
+- [ ] Add desired autocommit mode plus authoritative server transaction status. Active-tab autocommit, manual/no-transaction state, authoritative result/final status, Commit/Rollback gating, and Commit/Rollback/Cancel before enabling autocommit are implemented; connection/context/tab/profile-close prompts remain.
+- [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Running, cancelling, force-disconnected/unknown-outcome, truncation, memory-limit, and reconnect-on-next-run paths are implemented; timeout and dedicated Worker/Web error surfaces remain.
 - [ ] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, and transaction-close confirmation.
-- [ ] Add persistent plain-TCP warning while connector TLS remains paused.
+- [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.
 - [ ] Add object-browser actions: New query in schema, Select first N, Insert/Copy qualified name, Refresh metadata.
 - [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets.
 - [ ] Ensure all parent reactive inputs use the correct `@Prop`/`@Link`/`@ObjectLink` pattern.
