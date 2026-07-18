@@ -24,17 +24,17 @@ This is the **standalone plan** for the Object Browser: a persistent Worker sess
 **Objective:** turn the test-and-close Worker into a **session host** and expose the metadata operations the tree needs, end-to-end (no UI yet).
 
 **Tasks**
-- [ ] **Generalize the RPC envelope** in `entry/.../viewmodel/RpcMessages.ets`: rename `TestRequest` → `RpcRequest`, add `op`, `connId`, `schema`, `objectType`; extend `RpcResponse` with `op` and `dataJson`. Keep both flat `@Sendable` (primitives only) — see [design.md](./design.md#5-rpc-envelope-extended-still-flat-sendable).
-- [ ] **Session registry** in `entry/.../workers/core.worker.ets`: `const sessions = new Map<string, MySqlConnection>()`; dispatch `onmessage` on `req.op`.
+- [ ] **Generalize the RPC envelope** in `entry/.../infrastructure/rpc/RpcMessages.ets`: rename `TestRequest` → `RpcRequest`, add `op`, `connId`, `schema`, `objectType`; extend `RpcResponse` with `op` and `dataJson`. Keep both flat `@Sendable` (primitives only) — see [design.md](./design.md#5-rpc-envelope-extended-still-flat-sendable).
+- [ ] **Session registry** in `entry/.../workers/engine.worker.ets`: host neutral `DbConnection` sessions and dispatch `onmessage` on `req.op`.
 - [ ] `connect`: rebuild `ConnectionConfig` from the request (as `handleTest` does), `connect()`, store under `connId`, reply `serverVersion`/`serverFamily`/`tlsActive`. Keep the existing transient `test` path.
 - [ ] `listDatabases`: `SHOW DATABASES` → `string[]` → `JSON.stringify` into `dataJson`.
 - [ ] `listObjects`: map `objectType` → the escaped statement ([design.md](./design.md#3-lazy-loading--the-object-queries)); reduce rows to `{ name, sub? }[]` → `dataJson`.
 - [ ] `disconnect`: `close()` the session and remove it from the map.
 - [ ] **Escaping helpers** `escapeIdent` / `escapeString` (security, [design.md](./design.md#6-security--identifier--string-escaping-owasp-a03-injection)); use them for every interpolated `db`.
 - [ ] **Robustness:** unknown `connId` or a mid-session drop replies `ok:false` with a typed error (no Worker crash).
-- [ ] **`CoreClient`** (`entry/.../viewmodel/CoreClient.ets`): generalize the pending map to resolve the raw `RpcResponse`; add `openSession(connId,cfg,pwd):Promise<TestResult>`, `listDatabases(connId):Promise<string[]>`, `listObjects(connId,schema,objectType):Promise<ObjectRow[]>`, `closeSession(connId):Promise<void>`; keep `testConnection`.
+- [ ] **`EngineRpcClient`** (`entry/.../infrastructure/rpc/EngineRpcClient.ets`): generalize the pending map to resolve the raw `RpcResponse`; add `openSession(connId,cfg,pwd):Promise<TestResult>`, `listDatabases(connId):Promise<string[]>`, `listObjects(connId,schema,objectType):Promise<ObjectRow[]>`, `closeSession(connId):Promise<void>`; keep `testConnection`.
 
-**Touches:** `entry/.../viewmodel/RpcMessages.ets`, `entry/.../viewmodel/CoreClient.ets`, `entry/.../workers/core.worker.ets`.
+**Touches:** `entry/.../infrastructure/rpc/RpcMessages.ets`, `entry/.../infrastructure/rpc/EngineRpcClient.ets`, `entry/.../workers/engine.worker.ets`, and the registered driver's `MetadataProvider`.
 
 **Deliverable:** from a throwaway caller, `openSession → listDatabases → listObjects('tables') → closeSession` returns correct names against a real MySQL over plain TCP.
 
@@ -51,7 +51,7 @@ This is the **standalone plan** for the Object Browser: a persistent Worker sess
 **Objective:** model the forest, the lazy builders, and the flatten-to-rows projection — independent of the UI.
 
 **Tasks**
-- [ ] New `entry/.../viewmodel/ObjectTree.ets`: `TreeNodeKind`, `TreeNode`, `TreeRow` ([design.md](./design.md#2-tree-structure--node-model)).
+- [ ] New `entry/.../features/object-browser/model/ObjectTree.ets`: `TreeNodeKind`, `TreeNode`, `TreeRow` ([design.md](./design.md#2-tree-structure--node-model)).
 - [ ] `buildDatabaseNodes(connId, names)`: split user vs the four system schemas → user `Database` nodes + a `SystemGroup` containing the system `Database` nodes.
 - [ ] `staticObjectGroups(connId, schema)`: the five `ObjectGroup` nodes (Tables/Views/Routines/Triggers/Events), expandable, unloaded.
 - [ ] `buildLeafNodes(group, rows)`: `{name,sub?}[]` → leaf nodes with the right kind/glyph (Routine leaf picks ⚙/ƒ from `sub`).
@@ -59,7 +59,7 @@ This is the **standalone plan** for the Object Browser: a persistent Worker sess
 - [ ] `configFromProfile(profile):ConnectionConfig` helper (inverse of `Index.deriveProfile`) for reconnect.
 - [ ] Stable `key` derivation (`connId::schema::group::name`) used everywhere for `ForEach` keys + click routing.
 
-**Touches:** `entry/.../viewmodel/ObjectTree.ets` (new).
+**Touches:** `entry/.../features/object-browser/model/ObjectTree.ets` (new).
 
 **Deliverable:** pure functions that turn a connection + fetched names into a correct, flatten-able forest (unit-checkable without ArkUI).
 
@@ -75,13 +75,13 @@ This is the **standalone plan** for the Object Browser: a persistent Worker sess
 **Objective:** replace the flat `SideNav` list with the lazy, indented tree.
 
 **Tasks**
-- [ ] Rework `entry/.../components/SideNav.ets` to render `visibleRows`: indent by `depth`, caret (▸/▾) or spinner, kind glyph, label, hover ⋯.
+- [ ] Rework `entry/.../features/object-browser/components/SideNav.ets` to render `visibleRows`: indent by `depth`, caret (▸/▾) or spinner, kind glyph, label, hover ⋯.
 - [ ] Callbacks `onToggle(key)` / `onSelect(key)` / `onAdd()`; expandable rows toggle, leaves select.
 - [ ] Inline **loading** row (muted "Loading…") and **error** row (red message + Retry) per [design.md](./design.md#8-navigator-tree-ui).
 - [ ] Connection-row state styling: greyed (disconnected), normal (connected), spinner (connecting), ⚠ (error); reveal **Refresh** / **Disconnect** on hover.
 - [ ] Glyph set per `TreeNodeKind` centralized in the view-model.
 
-**Touches:** `entry/.../components/SideNav.ets`.
+**Touches:** `entry/.../features/object-browser/components/SideNav.ets`.
 
 **Deliverable:** an expandable tree that renders any forest/`visibleRows` with per-node loading/error affordances.
 
@@ -98,13 +98,13 @@ This is the **standalone plan** for the Object Browser: a persistent Worker sess
 
 **Tasks**
 - [ ] `Index.ets`: hold `@State visibleRows: TreeRow[]`, the canonical forest (rebuilt from `connections`), and a non-persisted `connId → state` map; reassign `visibleRows = flatten(forest)` on every change.
-- [ ] `onConnect(profile)`: `SecretStore.getPassword(id)` → `configFromProfile` → `coreClient.openSession`; success → `connected` + `listDatabases` + `buildDatabaseNodes` + expand; failure → `error` + inline message.
+- [ ] `onConnect(profile)`: `SecretStore.getPassword(id)` → `configFromProfile` → `engineClient.openSession`; success → `connected` + `listDatabases` + `buildDatabaseNodes` + expand; failure → `error` + inline message.
 - [ ] `onToggle(key)`: **Connection** → auto-connect if needed, then load databases; **Database** → attach `staticObjectGroups`; **ObjectGroup** → `listObjects` → `buildLeafNodes`; collapse just toggles. Set `loading`/`error` around each fetch; cache via `loaded`.
 - [ ] `onDisconnect(connId)`: `closeSession` → collapse + drop loaded children + mark `disconnected`.
 - [ ] **Wire the dead Connect button** in the detail pane to `onConnect`; add **Disconnect** when connected; **Refresh** clears `loaded` and re-toggles.
 - [ ] `StatusBar.ets`: reflect real session state (connected / connecting / error), not mere selection.
 
-**Touches:** `entry/.../pages/Index.ets`, `entry/.../components/StatusBar.ets` (+ `components/SideNav.ets` props).
+**Touches:** `entry/.../app/pages/Index.ets`, `entry/.../app/shell/StatusBar.ets` (+ `features/object-browser/components/SideNav.ets` props).
 
 **Deliverable:** end-to-end — **expand a saved connection → it connects → databases appear (system grouped) → open a database → open Tables → table leaves load**; Disconnect collapses and greys it.
 

@@ -118,12 +118,15 @@ flowchart TB
   end
 
   subgraph BR["Worker RPC Bridge"]
-    RPC[Promise-based RPC client]
+    RPC[EngineRpcClient]
+    Registry[DriverRegistry]
   end
 
-  subgraph CORE["orcasql_core — HAR (Worker thread)"]
-    CMgr[Connection Manager]
+  subgraph CORE["@arkdb/mysql HAR — Worker thread"]
+    Contracts[DbConnection / DbDriverFactory / MetadataProvider]
+    Factory[MySqlDriverFactory]
     Conn[MySqlConnection]
+    Metadata[MySqlMetadataProvider]
     Proto[Protocol: framing + packet codec]
     Auth[Auth: native / caching_sha2]
     Cmd[Command + Result-set parser]
@@ -137,14 +140,16 @@ flowchart TB
   ConnMgr --> RPC
   Editor --> RPC
   Browser --> RPC
-  RPC <--> CMgr
-  CMgr --> Conn
+  RPC <--> Registry
+  Registry --> Factory --> Contracts
+  Factory --> Conn
+  Factory --> Metadata
+  Metadata --> Conn
   Conn --> Proto --> Tx
   Conn --> Auth
   Conn --> Cmd --> Types
   Tx <--> DB
   ConnMgr -. save/load secrets .-> Secure
-  CMgr -. resolve password .-> Secure
 ```
 
 ### 4.2 Module layout
@@ -154,7 +159,7 @@ Two HarmonyOS modules, aligned 1:1 with the doc folders ([docs/connector/](./con
 | Module | Type | Responsibility |
 |---|---|---|
 | `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, grid, metrics. |
-| `orcasql_core` | `har` (shared library) | Headless MySQL engine: transport, protocol, auth, commands, types, connection manager. **No UI imports** — independently testable and reusable. Published as **`@arkdb/mysql`**. |
+| `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL/MariaDB implementation under `mysql/`. **No UI imports**; published today as **`@arkdb/mysql`**. |
 
 > Keeping `orcasql_core` UI-free is what makes a future CLI/REPL or an ohpm-published library essentially free. It ships as the package **`@arkdb/mysql`** (build module/folder `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract) for the portability contract that guarantees zero-change extraction.
 
@@ -166,26 +171,34 @@ OrcaSQL/
 ├─ entry/                       # ArkUI app (HAP)  ── docs/ui/
 │  └─ src/main/
 │     ├─ ets/
-│     │  ├─ pages/              # Index (app shell + connection list + browser)
-│     │  ├─ components/         # TitleBar, MenuBar, Toolbar, SideNav (tree), StatusBar, ConnectionCard
-│     │  ├─ dialog/             # ConnectionDialog (General / SSL / Advanced)
-│     │  ├─ store/              # ConnectionStore (Preferences), SecretStore (Asset Store)
-│     │  ├─ model/              # ConnectionProfile (display projection)
-│     │  ├─ viewmodel/          # CoreClient (RPC), ObjectTree, DbDrivers, RpcMessages
-│     │  ├─ common/             # theme tokens
-│     │  └─ workers/            # core.worker.ets (hosts orcasql_core)
-│     ├─ resources/rawfile/editor/   # generated local CodeMirror/formatter bundle  *(SQL-editor phase)
+│     │  ├─ app/                # abilities, Index composition, shell chrome
+│     │  ├─ features/
+│     │  │  ├─ connections/     # connection UI, models, persistence, driver descriptors
+│     │  │  └─ object-browser/  # SideNav + tree model
+│     │  ├─ infrastructure/
+│     │  │  ├─ driver/          # concrete factory composition root
+│     │  │  └─ rpc/             # EngineRpcClient + @Sendable messages
+│     │  ├─ shared/             # cross-feature theme/primitives
+│     │  └─ workers/            # engine.worker.ets (neutral driver host)
+│     ├─ resources/rawfile/editor/   # CodeMirror bundle  *(SQL-editor phase)
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
    └─ src/main/ets/
-      ├─ transport/             # TcpTransport   (TlsTransport *paused)
-      ├─ protocol/              # PacketReader/Writer, PacketChannel, framing, codecs
-      ├─ auth/                  # native + caching_sha2 + auth-switch (inline)
-      ├─ command/               # COM_* + result-set parser
-      ├─ types/                 # type mapping
-      ├─ model/                 # ConnectionConfig, QueryResult, ServerInfo, errors
-      ├─ diag/                  # Logger + hilog/file sinks (exported)
-      └─ MySqlConnection.ets    # public API
+      ├─ core/                  # database-neutral, extractable boundary
+      │  ├─ connection/         # DbConnection
+      │  ├─ driver/             # DbDriverFactory + capabilities
+      │  ├─ metadata/           # neutral metadata provider/models
+      │  ├─ model/              # config, context, results, server info, errors
+      │  ├─ diagnostics/        # Logger + sinks
+      │  └─ transport/          # reusable TCP byte stream
+      └─ mysql/                 # MySQL/MariaDB implementation
+        ├─ MySqlConnection.ets
+        ├─ driver/             # MySqlDriverFactory
+        ├─ metadata/           # MySQL metadata SQL
+        ├─ auth/               # native + caching_sha2 + auth-switch
+        ├─ command/            # COM_* + result-set parser
+        ├─ protocol/           # MySQL packet framing/codecs/constants
+        └─ value/              # native type → SqlValue mapping
 ```
 
 ### 4.3 Threading model
@@ -218,15 +231,15 @@ The connector is developed **in-repo, alongside the app** (as designated), but i
 | Package | Role |
 |---|---|
 | **`@arkdb/mysql`** | this driver (MySQL / MariaDB) |
-| `@arkdb/core` | shared base — transport, framing, Worker, the `DbConnection` contract + universal model types (extracted when the 2nd driver lands) |
+| `@arkdb/core` | future extracted package for the proven contents of today's `orcasql_core/src/main/ets/core/` |
 | `@arkdb/postgres`, `@arkdb/redis`, … | future drivers, same pattern |
 
-Every engine exposes the same shape — a `DbConnection` (`connect / query / close / state / serverInfo`) over the universal `ConnectionConfig` — so adding or swapping a source needs no change to the calling convention.
+Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and capability flags over the universal models. Application features and the Worker depend on those contracts; only `entry/.../infrastructure/driver/DriverRegistry.ets` selects concrete factories. MySQL wire/auth/metadata/value behavior stays under `mysql/`; a future PostgreSQL implementation lives in its own package and never shares protocol code with MySQL.
 
 **Portability contract.** The driver must be swappable from in-repo source to a published package **with zero changes to consumer code**. Four rules guarantee it:
 
 1. **Import only via the package name** — `import { MySqlConnection } from '@arkdb/mysql'` — and **never** deep-import internal paths (`.../src/main/ets/...`). Internals (`transport/`, `protocol/`, `auth/`, `command/`) are not exported.
-2. **The public API is the only contract:** the canonical model types (`ConnectionConfig`, `SslConfig`/`SslMode`, `QueryResult`/`ColumnDef`/`SqlValue`, `ServerInfo`, `ConnectionState`, `OrcaSqlError`) + the connection API (`MySqlConnection` and a small factory). Everything else is private and may change.
+2. **The public API is the only contract:** neutral interfaces (`DbConnection`, `DbDriverFactory`, `MetadataProvider`, capabilities), canonical models (`ConnectionConfig`, `DatabaseContext`, result/server/error models), plus concrete driver factories/classes for composition roots. Everything else is private and may change.
 3. **No reverse dependency:** the driver has **no UI imports** and no dependency on `entry`, so it lifts out untouched.
 4. **Stable package name.** The import specifier is the `name` field in the driver's `oh-package.json5`. Only the dependency *value* changes across channels; the `import` lines do not:
 
@@ -236,7 +249,7 @@ Every engine exposes the same shape — a `DbConnection` (`connect / query / clo
    | GitHub release | `"@arkdb/mysql": "<git or .har url>"` | `from '@arkdb/mysql'` (unchanged) |
    | ohpm registry | `"@arkdb/mysql": "^1.0.0"` | `from '@arkdb/mysql'` (unchanged) |
 
-**Extraction path (later, optional).** Move the driver to its own repository, keep the package `name`, run `ohpm publish`; consumers `ohpm install @arkdb/mysql` and their `import` lines are identical. Ship the MIT attribution for the ported `mysql2`/`mysqljs` protocol logic (a `THIRD-PARTY-NOTICES`/`NOTICE` file) — required for redistribution. (Publishing under the `@arkdb` scope requires that scope to be available on ohpm.)
+**Extraction path (when the second driver lands).** Move `src/main/ets/core/` to an `@arkdb/core` HAR; make `@arkdb/mysql` and `@arkdb/postgres` depend on it; register both factories in the app composition root. Because application code already targets the neutral interfaces, extraction is primarily package/path movement rather than another architecture redesign. Ship MIT attribution for adapted `mysql2`/`mysqljs` protocol logic when distributing the MySQL package.
 
 ---
 

@@ -8,7 +8,7 @@ import { ConnectionDialog } from '../dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../viewmodel/MockData';
 import { driverById } from '../viewmodel/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
-import { CoreClient, TestResult, ObjectRow } from '../viewmodel/CoreClient';
+import { EngineRpcClient, TestResult, ObjectRow } from '../infrastructure/rpc/EngineRpcClient';
 import { ConnectionStore } from '../store/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes, configFromProfile } from '../viewmodel/ObjectTree';
 import { SecretStore } from '../store/SecretStore';
@@ -38,20 +38,20 @@ struct Index {
   @State private dialogStartAtForm: boolean = false;
   @State private dialogEditTarget: ConnectionProfile | null = null;
   @State private dialogInitialPassword: string = '';
-  private coreClient: CoreClient | null = null;
+  private engineClient: EngineRpcClient | null = null;
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
 
-  private coreClientInstance(): CoreClient {
-    if (this.coreClient === null) {
-      this.coreClient = new CoreClient(this.logDir, Logger.level);
+  private engineClientInstance(): EngineRpcClient {
+    if (this.engineClient === null) {
+      this.engineClient = new EngineRpcClient(this.logDir, Logger.level);
     }
-    return this.coreClient;
+    return this.engineClient;
   }
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
-    return this.coreClientInstance().testConnection(cfg, password);
+    return this.engineClientInstance().testConnection(cfg, password);
   }
 
   // Load any persisted connections; fall back to the mock seed on first run.
@@ -287,7 +287,7 @@ struct Index {
     if (node.connState === 'connecting') {
       return;
     }
-    const client = this.coreClientInstance();
+    const client = this.engineClientInstance();
     node.connState = 'connecting';
     node.loading = true;
     node.error = '';
@@ -324,7 +324,7 @@ struct Index {
   }
 
   private loadDatabases(node: TreeNode): void {
-    const client = this.coreClientInstance();
+    const client = this.engineClientInstance();
     node.loading = true;
     node.error = '';
     this.refreshRows();
@@ -347,7 +347,7 @@ struct Index {
   }
 
   private loadLeaves(node: TreeNode): void {
-    const client = this.coreClientInstance();
+    const client = this.engineClientInstance();
     node.loading = true;
     node.error = '';
     this.refreshRows();
@@ -367,7 +367,7 @@ struct Index {
 
   private disconnectProfile(p: ConnectionProfile): void {
     const node = findNode(this.forest, p.id);
-    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {
+    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
     });
     if (this.activeConnId === p.id) {
@@ -492,7 +492,7 @@ struct Index {
   private deleteConn(p: ConnectionProfile): void {
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
-    this.coreClientInstance().closeSession(p.id).catch((e: Object): void => {
+    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
     });
     this.connections = next;

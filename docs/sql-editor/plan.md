@@ -22,6 +22,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Design and product specification: complete** — [design.md](./design.md).
 - **Reference-client and dependency research: complete** — Workbench, DBeaver, Navicat, CodeMirror, `sql-formatter`, and MySQL cancellation/protocol behavior are reflected in the design.
 - **Interactive workspace mockup: complete** — use the **SQL Workspace** screen in [../ui/mockup.html](../ui/mockup.html) to inspect tabs, execution/cancellation, transaction, result, message, and history states.
+- **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Production code: not started.** The existing object-browser `COM_QUERY` path is the implementation anchor.
 - **Known prerequisite defects:** ordinary server query errors currently poison `MySqlConnection`; result sets are fully buffered; result terminator status/multiple results are not surfaced; the Worker has no strict per-session queue; complex SQL values cannot use raw JSON serialization.
 
@@ -51,7 +52,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 
 - `tools/sql-editor-web/` *(new)*
 - `entry/src/main/resources/rawfile/editor/` *(generated)*
-- temporary/prototype `entry/.../components/CodeEditorHost.ets`
+- temporary/prototype `entry/.../features/sql-editor/components/CodeEditorHost.ets`
 - `entry/src/main/resources/base/profile/backup_config.json`
 - build/package scripts and notices
 
@@ -92,11 +93,11 @@ A device-tested CodeMirror page can be loaded locally, exchange structured versi
 
 ### Touches
 
-- `orcasql_core/src/main/ets/MySqlConnection.ets`
-- `orcasql_core/src/main/ets/command/Query.ets`
-- `orcasql_core/src/main/ets/command/ResultPackets.ets`
-- `orcasql_core/src/main/ets/model/QueryResult.ets`
-- `orcasql_core/src/main/ets/model/QueryStream.ets` *(new)*
+- `orcasql_core/src/main/ets/mysql/MySqlConnection.ets`
+- `orcasql_core/src/main/ets/mysql/command/Query.ets`
+- `orcasql_core/src/main/ets/mysql/command/ResultPackets.ets`
+- `orcasql_core/src/main/ets/core/model/QueryResult.ets`
+- `orcasql_core/src/main/ets/core/model/QueryStream.ets` *(new)*
 - `orcasql_core/Index.ets`
 - engine test fixtures/tests
 
@@ -125,12 +126,12 @@ The HAR can stream one or many result sets with backpressure and status, while e
 - [ ] Add `RpcEvent` for `resultStart`, `rowChunk`, `resultEnd`, and progress events while retaining one final `RpcResponse` per request.
 - [ ] Create `workers/SessionRegistry.ets` with browser/editor/control session records.
 - [ ] Move the current raw session map behind `SessionRegistry` without changing object-browser behavior.
-- [ ] Add a strict promise queue per session so no two commands touch one `MySqlConnection` concurrently.
+- [ ] Add a strict promise queue per session so no two commands touch one `DbConnection` concurrently.
 - [ ] Implement lazy `openEditorSession(profileId, tabId, config, password)` and close-by-session/profile operations.
 - [ ] Implement a reference-counted control session per profile; it never accepts user SQL.
 - [ ] Reuse `ServerInfo.connectionId` as the execution session's server thread id.
-- [ ] Add `viewmodel/ResultCodec.ets` with versioned tagged `NULL`/string/number/BIGINT/binary values and decimal-text insert ids.
-- [ ] Add `CoreClient.executeStatement()` execution handles with event callbacks, final promise, and deterministic cleanup.
+- [ ] Add `infrastructure/rpc/ResultCodec.ets` with versioned tagged `NULL`/string/number/BIGINT/binary values and decimal-text insert ids.
+- [ ] Add `EngineRpcClient.executeStatement()` execution handles with event callbacks, final promise, and deterministic cleanup.
 - [ ] Add chunk ACK messages; default to one in-flight chunk and block the sink until acknowledged.
 - [ ] Enforce row/chunk/result/workspace byte budgets from the design.
 - [ ] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
@@ -143,11 +144,11 @@ The HAR can stream one or many result sets with backpressure and status, while e
 
 ### Touches
 
-- `entry/src/main/ets/viewmodel/RpcMessages.ets`
-- `entry/src/main/ets/viewmodel/CoreClient.ets`
-- `entry/src/main/ets/viewmodel/ResultCodec.ets` *(new)*
+- `entry/src/main/ets/infrastructure/rpc/RpcMessages.ets`
+- `entry/src/main/ets/infrastructure/rpc/EngineRpcClient.ets`
+- `entry/src/main/ets/infrastructure/rpc/ResultCodec.ets` *(new)*
 - `entry/src/main/ets/workers/SessionRegistry.ets` *(new)*
-- `entry/src/main/ets/workers/core.worker.ets`
+- `entry/src/main/ets/workers/engine.worker.ets`
 - Worker/RPC tests
 
 ### Deliverable
@@ -194,8 +195,8 @@ Two query tabs on one saved profile use separate editor sessions, stream exact b
 
 - `tools/sql-editor-web/`
 - `entry/src/main/resources/rawfile/editor/`
-- `entry/src/main/ets/viewmodel/StatementPlanner.ets` or shared generated planner contract
-- `entry/src/main/ets/components/CodeEditorHost.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/services/StatementPlanner.ets` or shared generated planner contract
+- `entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets` *(new)*
 - Web tests/browser harness
 
 ### Deliverable
@@ -239,16 +240,15 @@ The local editor can hold multiple documents, plan and request execution modes, 
 
 ### Touches
 
-- `entry/src/main/ets/model/EditorTab.ets` *(new)*
-- `entry/src/main/ets/model/QueryExecution.ets` *(new)*
-- `entry/src/main/ets/model/Metadata.ets` *(new)*
-- `entry/src/main/ets/viewmodel/WorkspaceViewModel.ets` *(new)*
-- `entry/src/main/ets/viewmodel/SqlExecutionCoordinator.ets` *(new)*
-- `entry/src/main/ets/viewmodel/MetadataCatalog.ets` *(new)*
-- `entry/src/main/ets/store/EditorWorkspaceStore.ets` *(new)*
-- `entry/src/main/ets/store/QueryHistoryStore.ets` *(new)*
-- `entry/src/main/ets/store/SqlEditorSettingsStore.ets` *(new)*
-- `entry/src/main/ets/pages/Index.ets`
+- `entry/src/main/ets/features/sql-editor/model/EditorTab.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/model/QueryExecution.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/services/WorkspaceViewModel.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/services/SqlExecutionCoordinator.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/services/MetadataCatalog.ets` *(new; consumes neutral metadata contracts)*
+- `entry/src/main/ets/features/sql-editor/data/EditorWorkspaceStore.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/data/QueryHistoryStore.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)*
+- `entry/src/main/ets/app/pages/Index.ets`
 - metadata Worker/RPC operations
 
 ### Deliverable
@@ -294,17 +294,17 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 
 ### Touches
 
-- `entry/src/main/ets/components/SqlWorkspace.ets` *(new)*
-- `entry/src/main/ets/components/EditorTabs.ets` *(new)*
-- `entry/src/main/ets/components/SqlToolbar.ets` *(new)*
-- `entry/src/main/ets/components/CodeEditorHost.ets` *(new)*
-- `entry/src/main/ets/components/ResultPane.ets` *(new)*
-- `entry/src/main/ets/components/ResultGrid.ets` *(new)*
-- `entry/src/main/ets/components/OutputPane.ets` *(new)*
-- `entry/src/main/ets/components/SideNav.ets`
-- `entry/src/main/ets/components/StatusBar.ets`
-- `entry/src/main/ets/components/Toolbar.ets`
-- `entry/src/main/ets/pages/Index.ets`
+- `entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/components/EditorTabs.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/components/SqlToolbar.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/components/ResultPane.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/components/ResultGrid.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/components/OutputPane.ets` *(new)*
+- `entry/src/main/ets/features/object-browser/components/SideNav.ets`
+- `entry/src/main/ets/app/shell/StatusBar.ets`
+- `entry/src/main/ets/app/shell/Toolbar.ets`
+- `entry/src/main/ets/app/pages/Index.ets`
 - theme/resource files
 
 ### Deliverable

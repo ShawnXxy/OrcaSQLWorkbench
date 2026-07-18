@@ -418,7 +418,7 @@ flowchart LR
   end
 
   subgraph RPC["Worker RPC bridge"]
-    CC[CoreClient]
+    CC[EngineRpcClient]
     SR[SessionRegistry + per-session queues]
   end
 
@@ -612,7 +612,7 @@ export class RpcEvent {
 }
 ```
 
-`CoreClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
+`EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
 
 ### 10.2 Event lifecycle
 
@@ -623,7 +623,7 @@ export class RpcEvent {
 5. Repeat 1–4 for additional result sets.
 6. `statementComplete`/final response — success, error, cancel, timeout, and aggregate timings.
 
-Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `CoreClient.terminate()`. Late events are ignored safely.
+Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `EngineRpcClient.terminate()`. Late events are ignored safely.
 
 ### 10.3 Typed JSON codec
 
@@ -1037,11 +1037,13 @@ No raw SQL or result data is logged.
 
 | File/module | Responsibility |
 |---|---|
-| `MySqlConnection.ets` | Recoverable query state, streaming API, status tracking |
-| `command/Query.ets` | Parse OK/ERR/result sets, stream rows, consume multiple result sets |
-| `command/ResultPackets.ets` | Complete OK/EOF status and warning parsing |
-| `model/QueryResult.ets` | Buffered compatibility model |
-| `model/QueryStream.ets` *(new)* | Stream metadata/chunks/summaries/sink contracts |
+| `mysql/MySqlConnection.ets` | Recoverable query state, streaming API, status tracking |
+| `mysql/command/Query.ets` | Parse OK/ERR/result sets, stream rows, consume multiple result sets |
+| `mysql/command/ResultPackets.ets` | Complete OK/EOF status and warning parsing |
+| `core/model/QueryResult.ets` | Database-neutral buffered compatibility model |
+| `core/model/QueryStream.ets` *(new)* | Neutral stream metadata/chunks/summaries/sink contracts |
+| `core/connection/DbConnection.ets` | Connection contract consumed by Worker/session orchestration |
+| `core/driver/DbDriverFactory.ets` | Concrete driver creation contract |
 | `Index.ets` | Export stable public query stream contracts only |
 
 ### 20.2 Worker/RPC (`entry`)
@@ -1049,38 +1051,39 @@ No raw SQL or result data is logged.
 | File/module | Responsibility |
 |---|---|
 | `workers/SessionRegistry.ets` *(new)* | Browser/editor/control sessions, per-session queues, lifetimes |
-| `workers/core.worker.ets` | RPC dispatch, metadata/control queries, stream event emission |
-| `viewmodel/RpcMessages.ets` | Versioned flat requests/responses/events |
-| `viewmodel/CoreClient.ets` | Pending requests, execution streams, ACK, cancellation, typed errors |
-| `viewmodel/ResultCodec.ets` *(new)* | Tagged SQL value encode/decode |
+| `workers/engine.worker.ets` | Neutral RPC dispatch/session host and stream event emission |
+| `infrastructure/driver/DriverRegistry.ets` | Sole application composition root for concrete factories |
+| `infrastructure/rpc/RpcMessages.ets` | Versioned flat requests/responses/events |
+| `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, execution streams, ACK, cancellation, typed errors |
+| `infrastructure/rpc/ResultCodec.ets` *(new)* | Tagged SQL value encode/decode |
 
 ### 20.3 Application state/services (`entry`)
 
 | File/module | Responsibility |
 |---|---|
-| `viewmodel/WorkspaceViewModel.ets` *(new)* | Tabs, active document, layout, session/transaction state |
-| `viewmodel/SqlExecutionCoordinator.ets` *(new)* | Planning, sequential runs, events, results/messages/history |
-| `viewmodel/StatementPlanner.ets` *(new)* | MySQL current/selection/script ranges and `DELIMITER` |
-| `viewmodel/MetadataCatalog.ets` *(new)* | Shared lazy metadata cache and invalidation |
-| `model/EditorTab.ets` *(new)* | Lightweight tab/session state |
-| `model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
-| `store/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
-| `store/QueryHistoryStore.ets` *(new)* | Capped private history |
-| `store/SqlEditorSettingsStore.ets` *(new)* | Limits, formatting, history, layout preferences |
+| `features/sql-editor/services/WorkspaceViewModel.ets` *(new)* | Tabs, active document, layout, session/transaction state |
+| `features/sql-editor/services/SqlExecutionCoordinator.ets` *(new)* | Planning, sequential runs, events, results/messages/history |
+| `features/sql-editor/services/StatementPlanner.ets` *(new)* | MySQL current/selection/script ranges and `DELIMITER` |
+| `features/sql-editor/services/MetadataCatalog.ets` *(new)* | Shared lazy metadata cache over neutral metadata contracts |
+| `features/sql-editor/model/EditorTab.ets` *(new)* | Lightweight tab/session state |
+| `features/sql-editor/model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
+| `features/sql-editor/data/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
+| `features/sql-editor/data/QueryHistoryStore.ets` *(new)* | Capped private history |
+| `features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)* | Limits, formatting, history, layout preferences |
 
 ### 20.4 UI (`entry`)
 
 | File/module | Responsibility |
 |---|---|
-| `components/SqlWorkspace.ets` *(new)* | Workspace composition and adaptive split |
-| `components/EditorTabs.ets` *(new)* | Tab strip and tab actions |
-| `components/SqlToolbar.ets` *(new)* | Document/context/execution/transaction controls |
-| `components/CodeEditorHost.ets` *(new)* | Local Web component and structured bridge |
-| `components/ResultPane.ets` *(new)* | Results/Messages/History lower tabs |
-| `components/ResultGrid.ets` *(new)* | Virtualized grid and value interactions |
-| `components/OutputPane.ets` *(new)* | Statement messages and navigation |
-| `pages/Index.ets` | Shell ownership and delegation; remove single-active-session assumption |
-| `components/Toolbar.ets` | Remains home/browser toolbar or delegates contextually |
+| `features/sql-editor/components/SqlWorkspace.ets` *(new)* | Workspace composition and adaptive split |
+| `features/sql-editor/components/EditorTabs.ets` *(new)* | Tab strip and tab actions |
+| `features/sql-editor/components/SqlToolbar.ets` *(new)* | Document/context/execution/transaction controls |
+| `features/sql-editor/components/CodeEditorHost.ets` *(new)* | Local Web component and structured bridge |
+| `features/sql-editor/components/ResultPane.ets` *(new)* | Results/Messages/History lower tabs |
+| `features/sql-editor/components/ResultGrid.ets` *(new)* | Virtualized grid and value interactions |
+| `features/sql-editor/components/OutputPane.ets` *(new)* | Statement messages and navigation |
+| `app/pages/Index.ets` | Shell ownership and delegation; remove single-active-session assumption |
+| `app/shell/Toolbar.ets` | Remains home/browser toolbar or delegates contextually |
 
 ### 20.5 Web assets
 
