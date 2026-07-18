@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + P3 editor-session stream RPC implemented; P3 live cancellation/timeout work remains |
+| **Status** | P1/P2 foundations + initial P3 stream execution + P4 planner/formatting implemented; live cancellation and editor intelligence remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -25,8 +25,8 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, structured bridge, neutral stream/status/control contracts, bounded MySQL parsing, multiple results, recoverable server errors, transaction/session commands, exact result codec, queued browser/editor/control ownership, and packet/queue/codec fixtures.
-- **Known remaining gaps:** live MySQL cancel/reuse/timeout validation and capability enablement, explicit force disconnect, planner semantics, workspace retention/result grid, shared metadata catalog, document/history storage, and target-device verification.
+- **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, delimiter-aware UTF-16 planning, sequential current/selection/script execution, syntax-only dialect profiles, safe current-range formatting, structured stream bridge, neutral stream/status/control contracts, bounded MySQL parsing, exact result codec, queued browser/editor/control ownership, and packet/queue/codec/planner fixtures.
+- **Known remaining gaps:** live MySQL cancel/reuse/timeout validation and capability enablement, explicit force disconnect, metadata completion/parser hints, remaining bridge commands/compartments, workspace retention/result grid, shared metadata catalog, document/history storage, and target-device verification.
 
 ### Phase dependencies
 
@@ -217,24 +217,24 @@ Pure planner and bundle work may proceed after P1 alongside P2/P3. Connecting ex
 
 ### Tasks
 
-- [ ] Implement a pure MySQL `StatementPlanner` with UTF-16 source ranges.
-- [ ] Add an entry-layer `SqlDialectProfile`/registry for CodeMirror dialect, formatter language, quoting, delimiter/comment rules, and keyword casing. Do not duplicate transaction/stream/cancel/explain support; consume P3's `DriverCapabilities` snapshot.
-- [ ] Respect single/double strings, backticks, escapes, `#`, valid `-- ` comments, block/version comments, and custom delimiters.
-- [ ] Recognize line-leading `DELIMITER` as a local command and never submit it to MySQL.
-- [ ] Add planner fixtures for procedures/functions/triggers/events, delimiter changes, comments/literals containing delimiters, selection boundaries, and cursor boundaries.
-- [ ] Create one CodeMirror view with one retained `EditorState` per tab.
-- [ ] Configure MySQL `@codemirror/lang-sql`, uppercase keyword completion, history, search, comments, folding, bracket matching, selection highlighting, and accessibility extensions.
-- [ ] Add high-precedence OrcaSQL key bindings so `Ctrl+Enter` executes instead of CodeMirror's default blank-line command.
-- [ ] Use `Compartment`s for dialect, theme, schema completion, keymap, read-only state, and diagnostics.
+- [x] Implement a pure MySQL `StatementPlanner` with UTF-16 source ranges.
+- [x] Add an entry-layer `SqlDialectProfile`/registry for CodeMirror dialect, formatter language, quoting, delimiter/comment rules, and keyword casing. It contains no runtime capability flags.
+- [x] Respect single/double strings, backticks, escapes, `#`, valid `-- ` comments, block/version comments, and custom delimiters.
+- [x] Recognize line-leading `DELIMITER` as a local command and never submit it to MySQL.
+- [x] Add planner fixtures for procedures/functions/triggers/events, delimiter changes, comments/literals containing delimiters, selection boundaries, and cursor boundaries.
+- [x] Create one CodeMirror view with one retained `EditorState` per tab.
+- [ ] Configure MySQL `@codemirror/lang-sql`, uppercase keyword completion, history, search, comments, folding, bracket matching, selection highlighting, and accessibility extensions. Baseline extensions are present; metadata-backed completion and explicit accessibility/browser coverage remain.
+- [x] Add high-precedence OrcaSQL key bindings so `Ctrl+Enter` executes instead of CodeMirror's default blank-line command; `Alt+X` plans a script and `Ctrl+Shift+F` formats.
+- [ ] Use `Compartment`s for dialect, theme, schema completion, keymap, read-only state, and diagnostics. Per-tab dialect/default-schema reconfiguration is implemented; the other compartments remain.
 - [ ] Convert Lezer error nodes into non-blocking diagnostics labeled **Parser hint**.
-- [ ] Bundle and configure `sql-formatter` for MySQL.
-- [ ] Format selection/current statement as one undoable transaction; preserve text on formatter error.
-- [ ] Detect custom-delimiter/stored-program regions and disable formatting with a reason.
-- [ ] Implement the versioned bridge events/commands in [design.md](./design.md#64-bridge-contract).
-- [ ] Debounce full document snapshots; do not post full SQL to ArkTS on every keystroke.
-- [ ] Reject stale commands/replies by tab id and document version.
-- [ ] Add Web unit/browser tests for planning, tab switching, key bindings, diagnostics, completion reconfiguration, formatting, and CSP.
-- [ ] Validate the generated bundle in a normal browser and on the target device.
+- [x] Bundle and configure `sql-formatter` for MySQL.
+- [x] Format selection/current statement as one undoable transaction; preserve text on formatter error.
+- [x] Detect custom-delimiter/stored-program regions and disable formatting with a reason.
+- [ ] Implement the versioned bridge events/commands in [design.md](./design.md#64-bridge-contract). Tab activation/snapshot/dialect/format/focus and planned execution are implemented; metadata, diagnostics, reveal, theme, and read-only commands remain.
+- [x] Debounce full document snapshots; do not post full SQL to ArkTS on every keystroke.
+- [ ] Reject stale commands/replies by tab id and document version. Replacement and execution snapshots are guarded; remaining mutable commands need the same gate.
+- [ ] Add Web unit/browser tests for planning, tab switching, key bindings, diagnostics, completion reconfiguration, formatting, and CSP. Unit coverage includes planning, retained tabs, protocol, execution policy, and formatting; browser coverage now verifies execution/script/format key paths, stored-program guards, and zero remote requests/errors. Diagnostics/completion coverage remains.
+- [ ] Validate the generated bundle in a normal browser and on the target device. Normal-browser planner/keymap/format/CSP validation passes; target-device validation remains.
 
 ### Touches
 
@@ -379,7 +379,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
 
 ### Automated tests
 
-- [ ] Statement planner lexical/delimiter/source-range fixtures.
+- [x] Statement planner lexical/delimiter/source-range fixtures.
 - [ ] Query packet fixtures for OK/ERR/EOF/deprecated EOF/multiple results.
 - [ ] Fatal versus recoverable connection-state tests.
 - [ ] Result codec version/tag/exact-value/error tests.

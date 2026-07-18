@@ -58,7 +58,7 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
 	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
-8. Retained result models/grid, planner orchestration, and live graceful-cancel verification are the next slices.
+8. The Web planner splits current/selected/script SQL with MySQL `DELIMITER` semantics and the workspace executes planned statements sequentially. Retained result models/grid, metadata completion/parser hints, coordinator extraction, and live graceful-cancel verification are next.
 
 ## Placement guide
 

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EditorState } from '@codemirror/state';
+import { formatSelectionOrCurrentStatement } from '../src/formatting';
 import { BRIDGE_VERSION, parseEditorCommand } from '../src/protocol';
+import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
+
+const planner = new MySqlStatementPlanner();
 
 test('retains independent text and selection for ten tabs', () => {
   const store = new TabStateStore([]);
@@ -33,4 +37,138 @@ test('validates structured bridge commands', () => {
   assert.equal(command.command, 'activateTab');
   assert.throws(() => parseEditorCommand({ ...command, version: 99 }), /Unsupported bridge version/);
   assert.throws(() => parseEditorCommand({ ...command, command: 'runArbitraryCode' }), /Unknown editor command/);
+});
+
+test('plans the statement at cursor and treats its delimiter as the previous boundary', () => {
+  const sql = 'SELECT 1;\n  SELECT 2;';
+  const first = planner.statementAt(sql, sql.indexOf(';'));
+  const second = planner.statementAt(sql, sql.indexOf('\n'));
+  assert.equal(first?.sql, 'SELECT 1');
+  assert.equal(second?.sql, 'SELECT 2');
+  assert.equal(second?.range.startLine, 2);
+  assert.equal(planner.statementAt(sql, sql.length), null);
+});
+
+test('does not split delimiters inside strings identifiers or comments', () => {
+  const sql = [
+    "SELECT ';', \"double;\", `semi;`, 'it\\\'s;';",
+    '# a ; hash comment',
+    '-- a ; valid dash comment',
+    '/* a ; block comment */ SELECT 2;',
+    'SELECT 3--not-a-comment;SELECT 4;'
+  ].join('\n');
+  const statements = planner.statementsIn(sql, 0, sql.length);
+  assert.deepEqual(statements.map(statement => statement.sql), [
+    "SELECT ';', \"double;\", `semi;`, 'it\\\'s;'",
+    '# a ; hash comment\n-- a ; valid dash comment\n/* a ; block comment */ SELECT 2',
+    'SELECT 3--not-a-comment',
+    'SELECT 4'
+  ]);
+});
+
+test('plans stored programs with custom delimiters and omits local commands', () => {
+  const sql = [
+    'DELIMITER $$',
+    'CREATE PROCEDURE p()',
+    'BEGIN',
+    "  SELECT 'semi; and $$';",
+    '  -- $$ in a comment',
+    '  SELECT 2;',
+    'END$$',
+    'DELIMITER ;',
+    'SELECT 3;'
+  ].join('\n');
+  const statements = planner.statementsIn(sql, 0, sql.length);
+  assert.equal(statements.length, 2);
+  assert.equal(statements[0].delimiter, '$$');
+  assert.match(statements[0].sql, /^CREATE PROCEDURE/);
+  assert.match(statements[0].sql, /SELECT 2;\nEND$/);
+  assert.equal(statements[0].range.startLine, 2);
+  assert.equal(statements[0].range.endLine, 7);
+  assert.equal(statements[1].sql, 'SELECT 3');
+  assert.equal(statements[1].delimiter, ';');
+  assert.ok(statements.every(statement => !statement.sql.includes('DELIMITER')));
+});
+
+test('keeps function trigger and event bodies intact under custom delimiters', () => {
+  const bodies = [
+    'CREATE FUNCTION f() RETURNS INT\nBEGIN\nRETURN 1;\nEND',
+    'CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW\nBEGIN\nSET NEW.a = 1;\nEND',
+    'CREATE EVENT ev ON SCHEDULE EVERY 1 DAY DO\nBEGIN\nDELETE FROM t;\nEND'
+  ];
+  for (const body of bodies) {
+    const sql = 'DELIMITER //\n' + body + '//\nDELIMITER ;';
+    const statements = planner.statementsIn(sql, 0, sql.length);
+    assert.equal(statements.length, 1);
+    assert.equal(statements[0].sql, body);
+    assert.equal(statements[0].delimiter, '//');
+  }
+});
+
+test('keeps MySQL version comments executable and ignores comment-only fragments', () => {
+  const sql = '  # comment only; still comment\n;\n/*!80000 SET @x = 1 */;\n/* ordinary only */;';
+  const statements = planner.statementsIn(sql, 0, sql.length);
+  assert.equal(statements.length, 1);
+  assert.equal(statements[0].sql, '/*!80000 SET @x = 1 */');
+});
+
+test('plans an explicit selection with document UTF-16 offsets', () => {
+  const sql = "SELECT '😀';\nSELECT 2;\nSELECT 3;";
+  const from = sql.indexOf('SELECT 2');
+  const to = sql.indexOf('\nSELECT 3');
+  const statements = planner.statementsIn(sql, from, to);
+  assert.equal(statements.length, 1);
+  assert.equal(statements[0].sql, 'SELECT 2');
+  assert.equal(statements[0].range.from, from);
+  assert.equal(statements[0].range.to, from + 'SELECT 2'.length);
+  assert.equal(statements[0].range.startLine, 2);
+  assert.equal(statements[0].range.endLine, 2);
+});
+
+test('inherits the active delimiter for a selected stored-program range', () => {
+  const sql = 'DELIMITER //\nSELECT 1//\nSELECT 2//';
+  const from = sql.indexOf('SELECT 2');
+  const statements = planner.statementsIn(sql, from, sql.length);
+  assert.equal(statements.length, 1);
+  assert.equal(statements[0].sql, 'SELECT 2');
+  assert.equal(statements[0].delimiter, '//');
+});
+
+test('rejects invalid planner offsets', () => {
+  assert.throws(() => planner.statementAt('SELECT 1', -1), /cursor/);
+  assert.throws(() => planner.statementsIn('SELECT 1', 5, 2), /must not precede/);
+  assert.throws(() => planner.statementsIn('SELECT 1', 0, 20), /to/);
+});
+
+test('applies statement selection and script execution policy', () => {
+  const sql = 'SELECT 1;\nSELECT 2;\nSELECT 3;';
+  const second = sql.indexOf('SELECT 2');
+  const third = sql.indexOf('SELECT 3');
+  assert.deepEqual(planExecution(planner, sql, 'statement', second, second, second)
+    .map(statement => statement.sql), ['SELECT 2']);
+  assert.deepEqual(planExecution(planner, sql, 'script', second, second, second)
+    .map(statement => statement.sql), ['SELECT 1', 'SELECT 2', 'SELECT 3']);
+  assert.deepEqual(planExecution(planner, sql, 'statement', second, sql.length, third)
+    .map(statement => statement.sql), ['SELECT 2', 'SELECT 3']);
+  assert.deepEqual(planExecution(planner, '# comments only', 'statement', 0, 0, 0), []);
+});
+
+test('formats only the current statement when there is no selection', () => {
+  const sql = 'select 1;\nselect a,b from t where a=1;';
+  const cursor = sql.indexOf('from t');
+  const edit = formatSelectionOrCurrentStatement(sql, cursor, cursor, cursor, planner);
+  assert.equal(edit.from, sql.indexOf('select a'));
+  assert.equal(sql.slice(0, edit.from), 'select 1;\n');
+  assert.match(edit.text, /^SELECT[\s\S]*FROM\s+t/);
+  assert.equal(sql.charAt(edit.to), ';');
+});
+
+test('rejects formatting for stored programs and custom delimiters', () => {
+  const sql = 'DELIMITER $$\nCREATE PROCEDURE p()\nBEGIN\nSELECT 1;\nEND$$';
+  const cursor = sql.indexOf('SELECT 1');
+  assert.throws(() => formatSelectionOrCurrentStatement(sql, cursor, cursor, cursor, planner),
+    /Formatting unavailable/);
+  const standalone = 'CREATE FUNCTION f() RETURNS INT RETURN 1';
+  assert.throws(() => formatSelectionOrCurrentStatement(standalone, 0, 0, 10, planner),
+    /Formatting unavailable/);
 });

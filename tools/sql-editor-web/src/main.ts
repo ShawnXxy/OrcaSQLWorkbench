@@ -3,11 +3,12 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, syntaxHighlighting } from '@codemirror/language';
 import { MySQL, sql } from '@codemirror/lang-sql';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-import { EditorState, Extension, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Extension, Prec } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
-import { format } from 'sql-formatter';
 import { EditorBridge } from './bridge';
+import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement } from './formatting';
 import { BRIDGE_VERSION, EditorCommand, eventFor, parseEditorCommand } from './protocol';
+import { MySqlStatementPlanner, planExecution } from './statement-planner';
 import { TabStateStore } from './tab-store';
 
 declare global {
@@ -27,17 +28,20 @@ if (root === null || status === null) throw new Error('Editor host elements are 
 let bridge: EditorBridge;
 let view: EditorView;
 let snapshotTimer = 0;
+const statementPlanner = new MySqlStatementPlanner();
+const dialectCompartment = new Compartment();
 
 const executeKeymap = Prec.highest(keymap.of([
   { key: 'Mod-Enter', run: () => requestExecution('statement') },
-  { key: 'Alt-x', run: () => requestExecution('script') }
+  { key: 'Alt-x', run: () => requestExecution('script') },
+  { key: 'Mod-Shift-f', run: () => requestFormatting() }
 ]));
 
 const extensions: Extension[] = [
   lineNumbers(), highlightActiveLineGutter(), history(), foldGutter(), drawSelection(),
   EditorState.allowMultipleSelections.of(true), bracketMatching(), closeBrackets(), autocompletion(),
   highlightActiveLine(), highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-  sql({ dialect: MySQL, upperCaseKeywords: true }), executeKeymap,
+  dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })), executeKeymap,
   keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
   EditorView.updateListener.of(update => {
     if (store.activeTabId.length === 0) return;
@@ -94,7 +98,7 @@ window.OrcaSqlEditor = {
 };
 
 status.textContent = 'MySQL editor ready';
-emit('ready', '', { capabilities: ['retainedTabs', 'formatMySql', 'structuredBridge'] }, 0);
+emit('ready', '', { capabilities: ['retainedTabs', 'formatMySql', 'plannedExecution', 'structuredBridge'] }, 0);
 
 function receive(raw: unknown): void {
   let command: EditorCommand;
@@ -126,7 +130,7 @@ function handle(command: EditorCommand): void {
   } else if (command.command === 'formatRange') {
     formatCommand(command);
   } else if (command.command === 'setDialectContext') {
-    bridge.emit(eventFor(command, 'commandComplete', { dialect: 'mysql' }));
+    configureDialect(command);
   } else if (command.command === 'focusEditor') {
     view.focus();
     bridge.emit(eventFor(command, 'commandComplete', { focused: true }));
@@ -136,20 +140,54 @@ function handle(command: EditorCommand): void {
 function formatCommand(command: EditorCommand): void {
   if (store.activeTabId !== command.tabId) throw new Error('Formatting requires the active tab');
   const text = view.state.doc.toString();
-  if (/^\s*DELIMITER\s+/im.test(text) || /\bCREATE\s+(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(text)) {
-    throw new Error('Formatting unavailable for stored-program or custom-delimiter regions');
-  }
   const selection = view.state.selection.main;
-  const from = numberPayload(command, 'from', selection.empty ? 0 : selection.from);
-  const to = numberPayload(command, 'to', selection.empty ? view.state.doc.length : selection.to);
-  const formatted = format(view.state.sliceDoc(from, to), { language: 'mysql', keywordCase: 'upper' });
-  view.dispatch({ changes: { from, to, insert: formatted }, selection: { anchor: from, head: from + formatted.length } });
-  bridge.emit(eventFor(command, 'commandComplete', { from, to: from + formatted.length }));
+  const requestedFrom = optionalNumberPayload(command, 'from');
+  const requestedTo = optionalNumberPayload(command, 'to');
+  const edit = requestedFrom !== null && requestedTo !== null ?
+    formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner) :
+    formatSelectionOrCurrentStatement(text, selection.from, selection.to, selection.head, statementPlanner);
+  applyFormat(edit);
+  bridge.emit(eventFor(command, 'commandComplete', { from: edit.from, to: edit.from + edit.text.length }));
+}
+
+function requestFormatting(): boolean {
+  try {
+    const selection = view.state.selection.main;
+    const edit = formatSelectionOrCurrentStatement(view.state.doc.toString(),
+      selection.from, selection.to, selection.head, statementPlanner);
+    applyFormat(edit);
+    status.textContent = 'Formatted current SQL range';
+  } catch (error) {
+    reportBridgeError(error);
+  }
+  return true;
+}
+
+function applyFormat(edit: FormatEdit): void {
+  view.dispatch({
+    changes: { from: edit.from, to: edit.to, insert: edit.text },
+    selection: { anchor: edit.from, head: edit.from + edit.text.length }
+  });
 }
 
 function requestExecution(mode: 'statement' | 'script'): boolean {
   const selection = view.state.selection.main;
-  emit('executeRequested', '', { mode, from: selection.from, to: selection.to }, store.version(store.activeTabId));
+  const text = view.state.doc.toString();
+  const statements = planExecution(statementPlanner, text, mode,
+    selection.from, selection.to, selection.head);
+  emit('executeRequested', '', {
+    mode,
+    from: selection.from,
+    to: selection.to,
+    statements: statements.map((statement, ordinal) => ({
+      ordinal,
+      from: statement.range.from,
+      to: statement.range.to,
+      startLine: statement.range.startLine,
+      endLine: statement.range.endLine,
+      delimiter: statement.delimiter
+    }))
+  }, store.version(store.activeTabId));
   return true;
 }
 
@@ -177,4 +215,42 @@ function reportBridgeError(error: unknown): void {
   bridge.emit({ version: BRIDGE_VERSION, event: 'bridgeError', requestId: '', tabId: store.activeTabId,
     documentVersion: store.activeTabId.length > 0 ? store.version(store.activeTabId) : 0, payload: { message } });
   status.textContent = message;
+}
+
+function configureDialect(command: EditorCommand): void {
+  if (store.activeTabId !== command.tabId) throw new Error('Dialect configuration requires the active tab');
+  const dialect = stringPayload(command, 'dialect', '');
+  const formatterLanguage = stringPayload(command, 'formatterLanguage', '');
+  const keywordCase = stringPayload(command, 'keywordCase', 'upper');
+  const defaultSchema = stringPayload(command, 'defaultSchema', '');
+  const defaultDelimiter = stringPayload(command, 'defaultDelimiter', ';');
+  const supportsDelimiterCommand = booleanPayload(command, 'supportsDelimiterCommand', false);
+  if (dialect !== 'mysql' || formatterLanguage !== 'mysql') {
+    throw new Error('Unsupported SQL editor dialect: ' + dialect);
+  }
+  if (keywordCase !== 'upper' && keywordCase !== 'lower') throw new Error('Unsupported keyword case');
+  if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error('Invalid default delimiter');
+  view.dispatch({ effects: dialectCompartment.reconfigure(sql({
+    dialect: MySQL,
+    defaultSchema: defaultSchema.length > 0 ? defaultSchema : undefined,
+    upperCaseKeywords: keywordCase === 'upper'
+  })) });
+  bridge.emit(eventFor(command, 'commandComplete', {
+    dialect,
+    formatterLanguage,
+    defaultSchema,
+    defaultDelimiter,
+    supportsDelimiterCommand,
+    keywordCase
+  }));
+}
+
+function booleanPayload(command: EditorCommand, key: string, fallback: boolean): boolean {
+  const value = command.payload?.[key];
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function optionalNumberPayload(command: EditorCommand, key: string): number | null {
+  const value = command.payload?.[key];
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 }

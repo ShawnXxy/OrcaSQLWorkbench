@@ -24113,6 +24113,41 @@
     baseTheme4
   ];
 
+  // src/bridge.ts
+  var EditorBridge = class {
+    constructor(receiveCommand) {
+      __publicField(this, "receiveCommand", receiveCommand);
+      __publicField(this, "port", null);
+      window.addEventListener("message", (message) => {
+        if (message.ports.length > 0) {
+          this.attachPort(message.ports[0]);
+          return;
+        }
+        this.receiveCommand(message.data);
+      });
+    }
+    emit(event) {
+      if (this.port !== null) {
+        this.port.postMessage(event);
+        return;
+      }
+      const serialized = JSON.stringify(event);
+      if (window.orcasqlHost?.postMessage !== void 0) {
+        window.orcasqlHost.postMessage(serialized);
+        return;
+      }
+      if (window.location.protocol === "file:") {
+        window.dispatchEvent(new CustomEvent("orcasql:outbound", { detail: event }));
+      }
+    }
+    attachPort(port) {
+      this.port?.close();
+      this.port = port;
+      this.port.onmessage = (message) => this.receiveCommand(message.data);
+      this.port.start();
+    }
+  };
+
   // node_modules/sql-formatter/dist/esm/allDialects.js
   var allDialects_exports = {};
   __export(allDialects_exports, {
@@ -44724,40 +44759,30 @@ ${JSON.stringify(results, void 0, 2)}`);
     return new Formatter(createDialect(dialect2), options).format(query);
   };
 
-  // src/bridge.ts
-  var EditorBridge = class {
-    constructor(receiveCommand) {
-      __publicField(this, "receiveCommand", receiveCommand);
-      __publicField(this, "port", null);
-      window.addEventListener("message", (message) => {
-        if (message.ports.length > 0) {
-          this.attachPort(message.ports[0]);
-          return;
-        }
-        this.receiveCommand(message.data);
-      });
+  // src/formatting.ts
+  function formatSelectionOrCurrentStatement(document2, selectionFrom, selectionTo, cursor, planner) {
+    if (selectionFrom !== selectionTo) {
+      return formatMySqlRange(document2, selectionFrom, selectionTo, planner);
     }
-    emit(event) {
-      if (this.port !== null) {
-        this.port.postMessage(event);
-        return;
-      }
-      const serialized = JSON.stringify(event);
-      if (window.orcasqlHost?.postMessage !== void 0) {
-        window.orcasqlHost.postMessage(serialized);
-        return;
-      }
-      if (window.location.protocol === "file:") {
-        window.dispatchEvent(new CustomEvent("orcasql:outbound", { detail: event }));
-      }
+    const statement = planner.statementAt(document2, cursor);
+    if (statement === null) throw new Error("No executable statement to format");
+    return formatMySqlRange(document2, statement.range.from, statement.range.to, planner, statement);
+  }
+  function formatMySqlRange(document2, from, to, planner, knownStatement) {
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to > document2.length) {
+      throw new Error("Invalid SQL formatting range");
     }
-    attachPort(port) {
-      this.port?.close();
-      this.port = port;
-      this.port.onmessage = (message) => this.receiveCommand(message.data);
-      this.port.start();
+    const source = document2.slice(from, to);
+    const statements = knownStatement === void 0 ? planner.statementsIn(document2, from, to) : [knownStatement];
+    if (/^\s*DELIMITER\s+/im.test(source) || /\bCREATE\s+(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(source) || statements.some((statement) => statement.delimiter !== ";")) {
+      throw new Error("Formatting unavailable for stored-program or custom-delimiter regions");
     }
-  };
+    return {
+      from,
+      to,
+      text: format(source, { language: "mysql", keywordCase: "upper" })
+    };
+  }
 
   // src/protocol.ts
   var BRIDGE_VERSION = 1;
@@ -44796,6 +44821,229 @@ ${JSON.stringify(results, void 0, 2)}`);
       documentVersion: command2.documentVersion,
       payload
     };
+  }
+
+  // src/statement-planner.ts
+  var SqlSourceRange = class {
+    constructor() {
+      __publicField(this, "from", 0);
+      __publicField(this, "to", 0);
+      __publicField(this, "startLine", 1);
+      __publicField(this, "endLine", 1);
+    }
+  };
+  var PlannedStatement = class {
+    constructor() {
+      __publicField(this, "ordinal", 0);
+      __publicField(this, "sql", "");
+      __publicField(this, "delimiter", ";");
+      __publicField(this, "range", new SqlSourceRange());
+    }
+  };
+  var MySqlStatementPlanner = class {
+    statementAt(sql3, cursor) {
+      validateOffset(sql3, cursor, "cursor");
+      const scanned = scanRange(sql3, 0, sql3.length, ";").statements;
+      for (const candidate of scanned) {
+        if (cursor === candidate.statement.range.from) return candidate.statement;
+      }
+      for (const candidate of scanned) {
+        const range = candidate.statement.range;
+        if (cursor >= range.from && cursor <= range.to) return candidate.statement;
+      }
+      for (const candidate of scanned) {
+        if (cursor >= candidate.segmentFrom && cursor < candidate.segmentTo) return candidate.statement;
+      }
+      return null;
+    }
+    statementsIn(sql3, from, to) {
+      validateOffset(sql3, from, "from");
+      validateOffset(sql3, to, "to");
+      if (to < from) throw new Error("Statement range end must not precede its start");
+      if (from === to) return [];
+      const initialDelimiter = from === 0 ? ";" : scanRange(sql3, 0, from, ";").delimiter;
+      return scanRange(sql3, from, to, initialDelimiter).statements.map((item) => item.statement);
+    }
+  };
+  function scanRange(sql3, from, to, initialDelimiter) {
+    const lineStarts = buildLineStarts(sql3);
+    const statements = [];
+    let delimiter = initialDelimiter;
+    let state = 0 /* Normal */;
+    let segmentFrom = from;
+    let executable = false;
+    let offset = from;
+    while (offset < to) {
+      if (state === 0 /* Normal */ && isPhysicalLineStart(sql3, offset)) {
+        const directive = readDelimiterDirective(sql3, offset, to);
+        if (directive !== null) {
+          appendStatement(sql3, segmentFrom, offset, offset, delimiter, executable, lineStarts, statements);
+          delimiter = directive.delimiter;
+          offset = directive.nextOffset;
+          segmentFrom = offset;
+          executable = false;
+          continue;
+        }
+      }
+      if (state === 0 /* Normal */) {
+        if (matchesDelimiter(sql3, offset, to, delimiter)) {
+          appendStatement(
+            sql3,
+            segmentFrom,
+            offset,
+            offset + delimiter.length,
+            delimiter,
+            executable,
+            lineStarts,
+            statements
+          );
+          offset += delimiter.length;
+          segmentFrom = offset;
+          executable = false;
+          continue;
+        }
+        const character2 = sql3.charAt(offset);
+        if (character2 === "'") {
+          executable = true;
+          state = 1 /* SingleQuote */;
+          offset++;
+          continue;
+        }
+        if (character2 === '"') {
+          executable = true;
+          state = 2 /* DoubleQuote */;
+          offset++;
+          continue;
+        }
+        if (character2 === "`") {
+          executable = true;
+          state = 3 /* Backtick */;
+          offset++;
+          continue;
+        }
+        if (character2 === "#") {
+          state = 4 /* LineComment */;
+          offset++;
+          continue;
+        }
+        if (character2 === "-" && startsDashComment(sql3, offset, to)) {
+          state = 4 /* LineComment */;
+          offset += 2;
+          continue;
+        }
+        if (character2 === "/" && offset + 1 < to && sql3.charAt(offset + 1) === "*") {
+          if (offset + 2 < to && sql3.charAt(offset + 2) === "!") executable = true;
+          state = 5 /* BlockComment */;
+          offset += 2;
+          continue;
+        }
+        if (!isWhitespace(character2)) executable = true;
+        offset++;
+        continue;
+      }
+      if (state === 4 /* LineComment */) {
+        if (sql3.charAt(offset) === "\n" || sql3.charAt(offset) === "\r") state = 0 /* Normal */;
+        offset++;
+        continue;
+      }
+      if (state === 5 /* BlockComment */) {
+        if (sql3.charAt(offset) === "*" && offset + 1 < to && sql3.charAt(offset + 1) === "/") {
+          state = 0 /* Normal */;
+          offset += 2;
+        } else {
+          offset++;
+        }
+        continue;
+      }
+      const quote = state === 1 /* SingleQuote */ ? "'" : state === 2 /* DoubleQuote */ ? '"' : "`";
+      const character = sql3.charAt(offset);
+      if (character === "\\" && offset + 1 < to) {
+        offset += 2;
+      } else if (character === quote && offset + 1 < to && sql3.charAt(offset + 1) === quote) {
+        offset += 2;
+      } else if (character === quote) {
+        state = 0 /* Normal */;
+        offset++;
+      } else {
+        offset++;
+      }
+    }
+    appendStatement(sql3, segmentFrom, to, to, delimiter, executable, lineStarts, statements);
+    return { statements, delimiter };
+  }
+  function appendStatement(sql3, rawFrom, rawTo, segmentTo, delimiter, executable, lineStarts, output) {
+    if (!executable) return;
+    let from = rawFrom;
+    let to = rawTo;
+    while (from < to && isWhitespace(sql3.charAt(from))) from++;
+    while (to > from && isWhitespace(sql3.charAt(to - 1))) to--;
+    if (from === to) return;
+    const range = new SqlSourceRange();
+    range.from = from;
+    range.to = to;
+    range.startLine = lineNumberAt(lineStarts, from);
+    range.endLine = lineNumberAt(lineStarts, Math.max(from, to - 1));
+    const statement = new PlannedStatement();
+    statement.ordinal = output.length;
+    statement.sql = sql3.slice(from, to);
+    statement.delimiter = delimiter;
+    statement.range = range;
+    output.push({ statement, segmentFrom: rawFrom, segmentTo });
+  }
+  function readDelimiterDirective(sql3, offset, end) {
+    const newline = sql3.indexOf("\n", offset);
+    const lineEnd = newline >= 0 && newline < end ? newline : end;
+    if (lineEnd === end && end < sql3.length && sql3.charAt(end) !== "\n") return null;
+    const contentEnd = lineEnd > offset && sql3.charAt(lineEnd - 1) === "\r" ? lineEnd - 1 : lineEnd;
+    const line = sql3.slice(offset, contentEnd);
+    const match = /^[\t ]*DELIMITER[\t ]+(\S+)[\t ]*$/i.exec(line);
+    if (match === null || match[1].length === 0) return null;
+    return {
+      delimiter: match[1],
+      nextOffset: newline >= 0 && newline < end ? newline + 1 : lineEnd
+    };
+  }
+  function matchesDelimiter(sql3, offset, end, delimiter) {
+    return delimiter.length > 0 && offset + delimiter.length <= end && sql3.startsWith(delimiter, offset);
+  }
+  function startsDashComment(sql3, offset, end) {
+    if (offset + 1 >= end || sql3.charAt(offset + 1) !== "-") return false;
+    if (offset + 2 >= end) return true;
+    return sql3.charCodeAt(offset + 2) <= 32;
+  }
+  function isPhysicalLineStart(sql3, offset) {
+    return offset === 0 || sql3.charAt(offset - 1) === "\n";
+  }
+  function isWhitespace(character) {
+    return /\s/.test(character);
+  }
+  function validateOffset(sql3, offset, name2) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > sql3.length) {
+      throw new Error(name2 + " must be a UTF-16 offset within the SQL document");
+    }
+  }
+  function buildLineStarts(sql3) {
+    const starts = [0];
+    for (let offset = 0; offset < sql3.length; offset++) {
+      if (sql3.charAt(offset) === "\n") starts.push(offset + 1);
+    }
+    return starts;
+  }
+  function lineNumberAt(lineStarts, offset) {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      if (lineStarts[middle] <= offset) low = middle + 1;
+      else high = middle - 1;
+    }
+    return high + 1;
+  }
+  function planExecution(planner, sql3, mode, selectionFrom, selectionTo, cursor) {
+    if (selectionFrom !== selectionTo) return planner.statementsIn(sql3, selectionFrom, selectionTo);
+    if (mode === "script") return planner.statementsIn(sql3, 0, sql3.length);
+    const statement = planner.statementAt(sql3, cursor);
+    return statement === null ? [] : [statement];
   }
 
   // src/tab-store.ts
@@ -44878,9 +45126,12 @@ ${JSON.stringify(results, void 0, 2)}`);
   var bridge;
   var view;
   var snapshotTimer = 0;
+  var statementPlanner = new MySqlStatementPlanner();
+  var dialectCompartment = new Compartment();
   var executeKeymap = Prec.highest(keymap.of([
     { key: "Mod-Enter", run: () => requestExecution("statement") },
-    { key: "Alt-x", run: () => requestExecution("script") }
+    { key: "Alt-x", run: () => requestExecution("script") },
+    { key: "Mod-Shift-f", run: () => requestFormatting() }
   ]));
   var extensions = [
     lineNumbers(),
@@ -44895,7 +45146,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     highlightActiveLine(),
     highlightSelectionMatches(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-    sql({ dialect: MySQL, upperCaseKeywords: true }),
+    dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })),
     executeKeymap,
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
     EditorView.updateListener.of((update) => {
@@ -44950,7 +45201,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     }
   };
   status.textContent = "MySQL editor ready";
-  emit("ready", "", { capabilities: ["retainedTabs", "formatMySql", "structuredBridge"] }, 0);
+  emit("ready", "", { capabilities: ["retainedTabs", "formatMySql", "plannedExecution", "structuredBridge"] }, 0);
   function receive(raw) {
     let command2;
     try {
@@ -44980,7 +45231,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     } else if (command2.command === "formatRange") {
       formatCommand(command2);
     } else if (command2.command === "setDialectContext") {
-      bridge.emit(eventFor(command2, "commandComplete", { dialect: "mysql" }));
+      configureDialect(command2);
     } else if (command2.command === "focusEditor") {
       view.focus();
       bridge.emit(eventFor(command2, "commandComplete", { focused: true }));
@@ -44989,19 +45240,60 @@ ${JSON.stringify(results, void 0, 2)}`);
   function formatCommand(command2) {
     if (store.activeTabId !== command2.tabId) throw new Error("Formatting requires the active tab");
     const text = view.state.doc.toString();
-    if (/^\s*DELIMITER\s+/im.test(text) || /\bCREATE\s+(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(text)) {
-      throw new Error("Formatting unavailable for stored-program or custom-delimiter regions");
-    }
     const selection = view.state.selection.main;
-    const from = numberPayload(command2, "from", selection.empty ? 0 : selection.from);
-    const to = numberPayload(command2, "to", selection.empty ? view.state.doc.length : selection.to);
-    const formatted = format(view.state.sliceDoc(from, to), { language: "mysql", keywordCase: "upper" });
-    view.dispatch({ changes: { from, to, insert: formatted }, selection: { anchor: from, head: from + formatted.length } });
-    bridge.emit(eventFor(command2, "commandComplete", { from, to: from + formatted.length }));
+    const requestedFrom = optionalNumberPayload(command2, "from");
+    const requestedTo = optionalNumberPayload(command2, "to");
+    const edit = requestedFrom !== null && requestedTo !== null ? formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner) : formatSelectionOrCurrentStatement(text, selection.from, selection.to, selection.head, statementPlanner);
+    applyFormat(edit);
+    bridge.emit(eventFor(command2, "commandComplete", { from: edit.from, to: edit.from + edit.text.length }));
+  }
+  function requestFormatting() {
+    try {
+      const selection = view.state.selection.main;
+      const edit = formatSelectionOrCurrentStatement(
+        view.state.doc.toString(),
+        selection.from,
+        selection.to,
+        selection.head,
+        statementPlanner
+      );
+      applyFormat(edit);
+      status.textContent = "Formatted current SQL range";
+    } catch (error) {
+      reportBridgeError(error);
+    }
+    return true;
+  }
+  function applyFormat(edit) {
+    view.dispatch({
+      changes: { from: edit.from, to: edit.to, insert: edit.text },
+      selection: { anchor: edit.from, head: edit.from + edit.text.length }
+    });
   }
   function requestExecution(mode) {
     const selection = view.state.selection.main;
-    emit("executeRequested", "", { mode, from: selection.from, to: selection.to }, store.version(store.activeTabId));
+    const text = view.state.doc.toString();
+    const statements = planExecution(
+      statementPlanner,
+      text,
+      mode,
+      selection.from,
+      selection.to,
+      selection.head
+    );
+    emit("executeRequested", "", {
+      mode,
+      from: selection.from,
+      to: selection.to,
+      statements: statements.map((statement, ordinal) => ({
+        ordinal,
+        from: statement.range.from,
+        to: statement.range.to,
+        startLine: statement.range.startLine,
+        endLine: statement.range.endLine,
+        delimiter: statement.delimiter
+      }))
+    }, store.version(store.activeTabId));
     return true;
   }
   function emitSnapshot(requestId, documentVersion) {
@@ -45015,10 +45307,6 @@ ${JSON.stringify(results, void 0, 2)}`);
     const value = command2.payload?.[key];
     return typeof value === "string" ? value : fallback;
   }
-  function numberPayload(command2, key, fallback) {
-    const value = command2.payload?.[key];
-    return typeof value === "number" && Number.isSafeInteger(value) ? value : fallback;
-  }
   function reportBridgeError(error) {
     const message = error instanceof Error ? error.message : String(error);
     bridge.emit({
@@ -45030,5 +45318,40 @@ ${JSON.stringify(results, void 0, 2)}`);
       payload: { message }
     });
     status.textContent = message;
+  }
+  function configureDialect(command2) {
+    if (store.activeTabId !== command2.tabId) throw new Error("Dialect configuration requires the active tab");
+    const dialect2 = stringPayload(command2, "dialect", "");
+    const formatterLanguage = stringPayload(command2, "formatterLanguage", "");
+    const keywordCase = stringPayload(command2, "keywordCase", "upper");
+    const defaultSchema = stringPayload(command2, "defaultSchema", "");
+    const defaultDelimiter = stringPayload(command2, "defaultDelimiter", ";");
+    const supportsDelimiterCommand = booleanPayload(command2, "supportsDelimiterCommand", false);
+    if (dialect2 !== "mysql" || formatterLanguage !== "mysql") {
+      throw new Error("Unsupported SQL editor dialect: " + dialect2);
+    }
+    if (keywordCase !== "upper" && keywordCase !== "lower") throw new Error("Unsupported keyword case");
+    if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error("Invalid default delimiter");
+    view.dispatch({ effects: dialectCompartment.reconfigure(sql({
+      dialect: MySQL,
+      defaultSchema: defaultSchema.length > 0 ? defaultSchema : void 0,
+      upperCaseKeywords: keywordCase === "upper"
+    })) });
+    bridge.emit(eventFor(command2, "commandComplete", {
+      dialect: dialect2,
+      formatterLanguage,
+      defaultSchema,
+      defaultDelimiter,
+      supportsDelimiterCommand,
+      keywordCase
+    }));
+  }
+  function booleanPayload(command2, key, fallback) {
+    const value = command2.payload?.[key];
+    return typeof value === "boolean" ? value : fallback;
+  }
+  function optionalNumberPayload(command2, key) {
+    const value = command2.payload?.[key];
+    return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
   }
 })();

@@ -4,13 +4,16 @@ import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
-import { EditorBridgeEvent, EditorExecutionRequest } from '../model/EditorBridgeMessages';
+import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement } from '../model/EditorBridgeMessages';
+import { SqlDialectProfile } from '../model/SqlDialectProfile';
+import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { CodeEditorHost } from './CodeEditorHost';
 
 @Component
 export struct SqlWorkspace {
   @Prop profileId: string;
   @Prop profileName: string;
+  @Prop driverId: string;
   @Prop schema: string;
   @State private editorStatus: string = 'Loading local editor...';
   @State private loadedRows: number = 0;
@@ -27,11 +30,20 @@ export struct SqlWorkspace {
   private sessionReady: boolean = false;
   private sessionOpening: Promise<TestResult> | null = null;
   private activeExecution: StatementExecutionHandle | null = null;
+  private runId: string = '';
+  private runStatements: EditorExecutionStatement[] = [];
+  private nextStatementIndex: number = 0;
+  private activeStatementIndex: number = -1;
+  private lifecycleVersion: number = 0;
 
   private initialSql(): string {
     const context = this.schema.length > 0 ? this.schema : 'your database';
     return '-- ' + this.profileName + ' / ' + context + '\n' +
       '\nSELECT 1;';
+  }
+
+  private dialectProfile(): SqlDialectProfile {
+    return requireSqlDialectProfile(this.driverId);
   }
 
   private onEditorEvent(event: EditorBridgeEvent): void {
@@ -83,44 +95,67 @@ export struct SqlWorkspace {
       this.editorStatus = 'A statement is already running';
       return;
     }
-    const sql = (request.to > request.from ? request.text.substring(request.from, request.to) : request.text).trim();
-    if (sql.length === 0) {
+    if (request.statements.length === 0) {
       this.editorStatus = 'Nothing to execute';
       return;
     }
+    const lifecycle = this.lifecycleVersion;
     this.running = true;
     this.loadedRows = 0;
     this.editorStatus = 'Opening editor session...';
     this.ensureSession()
       .then((result: TestResult): void => {
+        if (lifecycle !== this.lifecycleVersion) {
+          return;
+        }
         if (!result.ok) {
           throw new Error(result.errorMessage.length > 0 ? result.errorMessage : 'Editor session failed to open');
         }
-        this.beginExecution(sql);
+        this.beginRun(request.statements);
       })
       .catch((error: Object): void => {
+        if (lifecycle !== this.lifecycleVersion) {
+          return;
+        }
         this.running = false;
         this.editorStatus = (error as Error).message;
       });
   }
 
-  private beginExecution(sql: string): void {
-    const runId = util.generateRandomUUID(true);
+  private beginRun(statements: EditorExecutionStatement[]): void {
+    this.runId = util.generateRandomUUID(true);
+    this.runStatements = statements;
+    this.nextStatementIndex = 0;
+    this.activeStatementIndex = -1;
+    this.executeNextStatement();
+  }
+
+  private executeNextStatement(): void {
+    if (this.nextStatementIndex >= this.runStatements.length) {
+      const statementCount = this.runStatements.length;
+      this.clearRun();
+      this.running = false;
+      this.editorStatus = 'Completed ' + statementCount + ' statement' +
+        (statementCount === 1 ? '' : 's') + ' · ' + this.loadedRows + ' rows';
+      return;
+    }
+    this.activeStatementIndex = this.nextStatementIndex;
+    this.nextStatementIndex++;
+    const statement = this.runStatements[this.activeStatementIndex];
     const statementId = util.generateRandomUUID(true);
     const options = new QueryOptions();
     options.maxRows = 1000;
     let execution: StatementExecutionHandle | null = null;
-    execution = this.executeStatement(this.sessionId(), runId, statementId, sql, options,
+    execution = this.executeStatement(this.sessionId(), this.runId, statementId, statement.sql, options,
       (event: RpcEvent): void => {
         this.onStreamEvent(event, execution);
       });
     if (execution === null) {
-      this.running = false;
-      this.editorStatus = 'Execution service is unavailable';
+      this.failRun('Execution service is unavailable');
       return;
     }
     this.activeExecution = execution;
-    this.editorStatus = 'Running...';
+    this.editorStatus = this.statementProgress('Running');
     execution.finalResponse.then(
       (response: RpcResponse): void => { this.finishExecution(execution!.requestId, response); },
       (error: Object): void => { this.failExecution(execution!.requestId, (error as Error).message); }
@@ -133,20 +168,20 @@ export struct SqlWorkspace {
     }
     try {
       if (event.event === 'resultStart') {
-        this.editorStatus = 'Receiving result ' + (event.resultIndex + 1) + '...';
+        this.editorStatus = this.statementProgress('Receiving result ' + (event.resultIndex + 1));
       } else if (event.event === 'rowChunk') {
         const rows = ResultCodec.decodeRows(event.dataJson);
         this.loadedRows = this.loadedRows + rows.length;
-        this.editorStatus = 'Streaming ' + this.loadedRows + ' rows...';
+        this.editorStatus = this.statementProgress('Streaming ' + this.loadedRows + ' rows');
         if (execution !== null) {
           execution.acknowledge(event.sequence);
         }
       } else if (event.event === 'resultEnd') {
-        this.editorStatus = 'Finalizing ' + this.loadedRows + ' rows...';
+        this.editorStatus = this.statementProgress('Finalizing ' + this.loadedRows + ' rows');
       }
     } catch (error) {
       this.sessionReady = false;
-      this.editorStatus = 'Result protocol error; closing editor session';
+      this.failRun('Result protocol error; closing editor session');
       this.closeEditorSession(this.sessionId()).catch((closeError: Object): void => {});
     }
   }
@@ -156,11 +191,10 @@ export struct SqlWorkspace {
       return;
     }
     this.activeExecution = null;
-    this.running = false;
     if (response.ok) {
-      this.editorStatus = 'Completed · ' + this.loadedRows + ' rows';
+      this.executeNextStatement();
     } else {
-      this.editorStatus = response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed';
+      this.failRun(response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed');
     }
   }
 
@@ -169,15 +203,42 @@ export struct SqlWorkspace {
       return;
     }
     this.activeExecution = null;
+    this.failRun(message);
+  }
+
+  private statementProgress(action: string): string {
+    return action + ' · statement ' + (this.activeStatementIndex + 1) + ' / ' + this.runStatements.length;
+  }
+
+  private failRun(message: string): void {
+    const progress = this.activeStatementIndex >= 0 && this.runStatements.length > 1 ?
+      ' · statement ' + (this.activeStatementIndex + 1) + ' / ' + this.runStatements.length : '';
+    this.clearRun();
     this.running = false;
-    this.editorStatus = message;
+    this.editorStatus = message + progress;
+  }
+
+  private clearRun(): void {
+    this.activeExecution = null;
+    this.runId = '';
+    this.runStatements = [];
+    this.nextStatementIndex = 0;
+    this.activeStatementIndex = -1;
+  }
+
+  aboutToAppear(): void {
+    this.lifecycleVersion++;
   }
 
   aboutToDisappear(): void {
+    this.lifecycleVersion++;
     if (this.sessionReady || this.sessionOpening !== null || this.activeExecution !== null) {
       this.closeEditorSession(this.sessionId()).catch((error: Object): void => {});
     }
     this.sessionReady = false;
+    this.sessionOpening = null;
+    this.clearRun();
+    this.running = false;
   }
 
   build() {
@@ -209,6 +270,12 @@ export struct SqlWorkspace {
         tabId: this.tabId(),
         initialText: this.initialSql(),
         documentVersion: 0,
+        codeMirrorDialect: this.dialectProfile().codeMirrorDialect,
+        formatterLanguage: this.dialectProfile().formatterLanguage,
+        defaultSchema: this.schema,
+        defaultDelimiter: this.dialectProfile().defaultDelimiter,
+        supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
+        keywordCase: this.dialectProfile().keywordCase,
         onEditorEvent: (event: EditorBridgeEvent): void => { this.onEditorEvent(event); },
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },
         onExecuteRejected: (message: string): void => { this.editorStatus = message; }

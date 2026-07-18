@@ -1,8 +1,9 @@
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
-import { activateTabCommand, snapshotCommand, EditorBridgeEvent, EditorCommand,
-  EditorExecutePayload, EditorExecutionRequest, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
+import { activateTabCommand, dialectContextCommand, snapshotCommand, EditorBridgeEvent, EditorCommand,
+  EditorExecutePayload, EditorExecutionRequest, EditorExecutionStatement,
+  EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
 
 const EDITOR_PROXY_NAME: string = 'orcasqlHost';
 const EDITOR_PROXY_METHODS: string[] = ['postMessage'];
@@ -24,6 +25,12 @@ export struct CodeEditorHost {
   @Prop tabId: string;
   @Prop initialText: string;
   @Prop documentVersion: number;
+  @Prop codeMirrorDialect: string;
+  @Prop formatterLanguage: string;
+  @Prop defaultSchema: string;
+  @Prop defaultDelimiter: string;
+  @Prop supportsDelimiterCommand: boolean;
+  @Prop keywordCase: string;
   onEditorEvent: (event: EditorBridgeEvent) => void = (event: EditorBridgeEvent): void => {};
   onExecuteRequested: (request: EditorExecutionRequest) => void =
     (request: EditorExecutionRequest): void => {};
@@ -53,8 +60,16 @@ export struct CodeEditorHost {
 
   private requestExecutionSnapshot(event: EditorBridgeEvent): void {
     const payload = event.payload as EditorExecutePayload;
-    if (typeof payload.mode !== 'string' || typeof payload.from !== 'number' || typeof payload.to !== 'number') {
+    if (typeof payload.mode !== 'string' || typeof payload.from !== 'number' ||
+      typeof payload.to !== 'number' || !Array.isArray(payload.statements)) {
       throw new Error('Invalid execution request payload.');
+    }
+    if (payload.statements.length === 0) {
+      this.onExecuteRejected('No executable statement at the cursor or selection');
+      return;
+    }
+    if (payload.statements.length > 10000) {
+      throw new Error('Execution request contains too many statements.');
     }
     const request = new EditorExecutionRequest();
     request.tabId = event.tabId;
@@ -62,6 +77,27 @@ export struct CodeEditorHost {
     request.mode = payload.mode;
     request.from = payload.from;
     request.to = payload.to;
+    let previousTo = -1;
+    for (const raw of payload.statements) {
+      const planned = raw as EditorPlannedStatementPayload;
+      if (!Number.isSafeInteger(planned.ordinal) || planned.ordinal !== request.statements.length ||
+        !Number.isSafeInteger(planned.from) || !Number.isSafeInteger(planned.to) ||
+        planned.from < 0 || planned.to <= planned.from || planned.from < previousTo ||
+        !Number.isSafeInteger(planned.startLine) || !Number.isSafeInteger(planned.endLine) ||
+        planned.startLine < 1 || planned.endLine < planned.startLine ||
+        typeof planned.delimiter !== 'string' || planned.delimiter.length === 0 || planned.delimiter.length > 128) {
+        throw new Error('Invalid planned statement range.');
+      }
+      const statement = new EditorExecutionStatement();
+      statement.ordinal = planned.ordinal;
+      statement.from = planned.from;
+      statement.to = planned.to;
+      statement.startLine = planned.startLine;
+      statement.endLine = planned.endLine;
+      statement.delimiter = planned.delimiter;
+      request.statements.push(statement);
+      previousTo = planned.to;
+    }
     this.snapshotSequence++;
     request.requestId = 'execute-snapshot-' + this.snapshotSequence;
     this.pendingExecution = request;
@@ -82,10 +118,16 @@ export struct CodeEditorHost {
     if (typeof payload.text !== 'string') {
       throw new Error('Invalid editor snapshot payload.');
     }
-    pending.text = payload.text;
-    if (pending.from < 0 || pending.to < pending.from || pending.to > pending.text.length) {
-      this.pendingExecution = null;
-      throw new Error('Execution range is outside the editor document.');
+    for (const statement of pending.statements) {
+      if (statement.to > payload.text.length) {
+        this.pendingExecution = null;
+        throw new Error('Execution range is outside the editor document.');
+      }
+      statement.sql = payload.text.substring(statement.from, statement.to);
+      if (statement.sql.trim().length === 0) {
+        this.pendingExecution = null;
+        throw new Error('Planned statement is empty.');
+      }
     }
     this.pendingExecution = null;
     this.onExecuteRequested(pending);
@@ -94,6 +136,9 @@ export struct CodeEditorHost {
   private activateInitialTab(): void {
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion);
     this.sendCommand(command);
+    this.sendCommand(dialectContextCommand(this.tabId, this.documentVersion,
+      this.codeMirrorDialect, this.formatterLanguage, this.defaultSchema,
+      this.defaultDelimiter, this.supportsDelimiterCommand, this.keywordCase));
   }
 
   private sendCommand(command: EditorCommand): void {

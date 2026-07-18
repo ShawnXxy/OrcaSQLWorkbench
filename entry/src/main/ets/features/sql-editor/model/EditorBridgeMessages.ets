@@ -2,6 +2,12 @@ export const EDITOR_BRIDGE_VERSION: number = 1;
 
 export class EditorCommandPayload {
   text: string = '';
+  dialect: string = '';
+  formatterLanguage: string = '';
+  defaultSchema: string = '';
+  defaultDelimiter: string = ';';
+  supportsDelimiterCommand: boolean = false;
+  keywordCase: string = 'upper';
 }
 
 export class EditorCommand {
@@ -26,6 +32,16 @@ export interface EditorExecutePayload {
   mode: string;
   from: number;
   to: number;
+  statements: EditorPlannedStatementPayload[];
+}
+
+export interface EditorPlannedStatementPayload {
+  ordinal: number;
+  from: number;
+  to: number;
+  startLine: number;
+  endLine: number;
+  delimiter: string;
 }
 
 export interface EditorSnapshotPayload {
@@ -41,7 +57,17 @@ export class EditorExecutionRequest {
   mode: string = 'statement';
   from: number = 0;
   to: number = 0;
-  text: string = '';
+  statements: EditorExecutionStatement[] = [];
+}
+
+export class EditorExecutionStatement {
+  ordinal: number = 0;
+  from: number = 0;
+  to: number = 0;
+  startLine: number = 1;
+  endLine: number = 1;
+  delimiter: string = ';';
+  sql: string = '';
 }
 
 export function activateTabCommand(tabId: string, text: string, documentVersion: number): EditorCommand {
@@ -60,5 +86,22 @@ export function snapshotCommand(tabId: string, documentVersion: number, requestI
   command.command = 'getSnapshot';
   command.tabId = tabId;
   command.documentVersion = documentVersion;
+  return command;
+}
+
+export function dialectContextCommand(tabId: string, documentVersion: number, dialect: string,
+  formatterLanguage: string, defaultSchema: string, defaultDelimiter: string,
+  supportsDelimiterCommand: boolean, keywordCase: string): EditorCommand {
+  const command = new EditorCommand();
+  command.requestId = 'dialect-' + tabId + '-' + documentVersion;
+  command.command = 'setDialectContext';
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
+  command.payload.dialect = dialect;
+  command.payload.formatterLanguage = formatterLanguage;
+  command.payload.defaultSchema = defaultSchema;
+  command.payload.defaultDelimiter = defaultDelimiter;
+  command.payload.supportsDelimiterCommand = supportsDelimiterCommand;
+  command.payload.keywordCase = keywordCase;
   return command;
 }

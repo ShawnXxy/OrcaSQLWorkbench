@@ -725,6 +725,7 @@ struct Index {
       SqlWorkspace({
         profileId: p.id,
         profileName: p.name,
+        driverId: p.driverId,
         schema: p.schema,
         openEditorSession: (sessionId: string, tabId: string): Promise<TestResult> => {
           return this.openSqlEditorSession(p, sessionId, tabId);
