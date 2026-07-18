@@ -1,6 +1,9 @@
 import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
+import { MetadataCatalogSource, MetadataColumn, MetadataObject } from '../metadata/MetadataModels';
+import { decodeMetadataColumns, decodeMetadataObjects, decodeMetadataSchemas } from
+  '../metadata/MetadataRpcCodec';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
@@ -15,12 +18,6 @@ export class TestResult {
   supportsGracefulCancel: boolean = false;
   supportsExplain: boolean = false;
   errorMessage: string = '';
-}
-
-/** One row of a metadata listing (sub carries e.g. a routine's PROCEDURE/FUNCTION type). */
-export interface ObjectRow {
-  name: string;
-  sub: string;
 }
 
 interface Pending {
@@ -58,7 +55,7 @@ export class StatementExecutionHandle {
  * Requests are correlated by a monotonically increasing id; each public method
  * maps the raw RpcResponse to its own typed result.
  */
-export class EngineRpcClient {
+export class EngineRpcClient implements MetadataCatalogSource {
   private w: worker.ThreadWorker;
   private pending: Map<number, Pending> = new Map();
   private nextId: number = 1;
@@ -167,11 +164,11 @@ export class EngineRpcClient {
       if (!r.ok) {
         throw rpcError(r, 'Failed to list databases');
       }
-      return JSON.parse(r.dataJson) as string[];
+      return decodeMetadataSchemas(r.dataJson);
     });
   }
 
-  listObjects(connId: string, schema: string, objectType: string): Promise<ObjectRow[]> {
+  listObjects(connId: string, schema: string, objectType: string): Promise<MetadataObject[]> {
     const req = new RpcRequest();
     req.op = 'listObjects';
     req.connId = connId;
@@ -180,11 +177,28 @@ export class EngineRpcClient {
     req.sessionKind = 'browser';
     req.schema = schema;
     req.objectType = objectType;
-    return this.send(req).then((r: RpcResponse): ObjectRow[] => {
+    return this.send(req).then((r: RpcResponse): MetadataObject[] => {
       if (!r.ok) {
         throw rpcError(r, 'Failed to list objects');
       }
-      return JSON.parse(r.dataJson) as ObjectRow[];
+      return decodeMetadataObjects(r.dataJson);
+    });
+  }
+
+  listColumns(connId: string, schema: string, objectName: string): Promise<MetadataColumn[]> {
+    const req = new RpcRequest();
+    req.op = 'listColumns';
+    req.connId = connId;
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
+    req.schema = schema;
+    req.objectName = objectName;
+    return this.send(req).then((r: RpcResponse): MetadataColumn[] => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to list columns');
+      }
+      return decodeMetadataColumns(r.dataJson);
     });
   }
 

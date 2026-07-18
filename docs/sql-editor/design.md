@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations, initial P3 stream execution, and P4 planner/formatting implemented; live cancel, editor intelligence, and result workspace pending |
+| **Status** | P1/P2 foundations, initial P3 execution, P4 planner/formatting/completion/parser hints, and shared P5 metadata cache implemented; live cancel, persistence, and result workspace pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The app now includes a generated local CodeMirror bundle, compiled ArkUI host, retained Web tab states, a delimiter-aware UTF-16 MySQL planner, syntax-only dialect registry, safe current-range formatting, sequential current/selection/script execution, neutral query-stream/session-status/control contracts, bounded multi-result parsing, queued browser/editor/control ownership, versioned stream events with one-chunk ACKs, and exact tagged values. Live graceful-cancel tests, metadata completion/parser hints, persistence, remaining workspace orchestration, and the production result grid remain planned.
+> **Implemented baseline (2026-07-18).** The app now includes a generated local CodeMirror bundle, compiled ArkUI host, retained Web tab states, a delimiter-aware UTF-16 MySQL planner, syntax-only dialect registry, safe current-range formatting, sequential current/selection/script execution, strict versioned metadata completion with lazy columns from a shared cache, CSP-safe non-blocking Lezer diagnostics labeled **Parser hint**, neutral query-stream/session-status/control contracts, bounded multi-result parsing, queued browser/editor/control ownership, versioned stream events with one-chunk ACKs, and exact tagged values. Live graceful-cancel tests, persistence, remaining workspace orchestration, and the production result grid remain planned.
 
 ---
 

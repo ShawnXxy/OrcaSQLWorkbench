@@ -3,10 +3,14 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, syntaxHighlighting } from '@codemirror/language';
 import { MySQL, sql } from '@codemirror/lang-sql';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { diagnosticCount, lintGutter, lintKeymap, linter } from '@codemirror/lint';
 import { Compartment, EditorState, Extension, Prec } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
 import { EditorBridge } from './bridge';
+import { completionNamespace, completionRequestAt, CompletionMetadataSnapshot,
+  mergeCompletionMetadata, parseCompletionMetadata } from './completion-metadata';
 import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement } from './formatting';
+import { parserHintDiagnostics } from './parser-hints';
 import { BRIDGE_VERSION, EditorCommand, eventFor, parseEditorCommand } from './protocol';
 import { MySqlStatementPlanner, planExecution } from './statement-planner';
 import { TabStateStore } from './tab-store';
@@ -28,8 +32,13 @@ if (root === null || status === null) throw new Error('Editor host elements are 
 let bridge: EditorBridge;
 let view: EditorView;
 let snapshotTimer = 0;
+let completionRequestTimer = 0;
 const statementPlanner = new MySqlStatementPlanner();
 const dialectCompartment = new Compartment();
+const diagnosticsCompartment = new Compartment();
+let completionMetadata: CompletionMetadataSnapshot | null = null;
+const requestedCompletionColumns = new Set<string>();
+let lastDiagnosticCount = 0;
 
 const executeKeymap = Prec.highest(keymap.of([
   { key: 'Mod-Enter', run: () => requestExecution('statement') },
@@ -40,9 +49,15 @@ const executeKeymap = Prec.highest(keymap.of([
 const extensions: Extension[] = [
   lineNumbers(), highlightActiveLineGutter(), history(), foldGutter(), drawSelection(),
   EditorState.allowMultipleSelections.of(true), bracketMatching(), closeBrackets(), autocompletion(),
+  EditorView.contentAttributes.of({ 'aria-label': 'SQL editor', 'aria-describedby': 'editor-status' }),
   highlightActiveLine(), highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })), executeKeymap,
-  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
+  diagnosticsCompartment.of([
+    linter(view => parserHintDiagnostics(view.state), { delay: 450 }),
+    lintGutter({ hoverTime: 250 })
+  ]),
+  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap,
+    ...foldKeymap, ...completionKeymap, ...lintKeymap, indentWithTab]),
   EditorView.updateListener.of(update => {
     if (store.activeTabId.length === 0) return;
     store.save(store.activeTabId, update.state);
@@ -56,11 +71,23 @@ const extensions: Extension[] = [
       const main = update.state.selection.main;
       emit('selectionChanged', '', { anchor: main.anchor, head: main.head }, store.version(store.activeTabId));
     }
+    if (update.docChanged || update.selectionSet) scheduleCompletionMetadataRequest();
+    const parserHintCount = diagnosticCount(update.state);
+    if (parserHintCount !== lastDiagnosticCount) {
+      lastDiagnosticCount = parserHintCount;
+      emit('diagnosticsChanged', '', { source: 'Parser hint', count: parserHintCount },
+        store.version(store.activeTabId));
+    }
   }),
   EditorView.theme({
     '&': { fontSize: '13px' },
     '.cm-content': { lineHeight: '1.65' },
-    '.cm-gutterElement': { paddingLeft: '8px', paddingRight: '8px' }
+    '.cm-gutterElement': { paddingLeft: '8px', paddingRight: '8px' },
+    '.cm-lintRange-hint': {
+      backgroundImage: 'none !important',
+      borderBottom: '1px dotted #6677cc',
+      paddingBottom: '0'
+    }
   })
 ];
 
@@ -98,7 +125,7 @@ window.OrcaSqlEditor = {
 };
 
 status.textContent = 'MySQL editor ready';
-emit('ready', '', { capabilities: ['retainedTabs', 'formatMySql', 'plannedExecution', 'structuredBridge'] }, 0);
+emit('ready', '', { capabilities: ['metadataCompletion', 'parserHints', 'retainedTabs', 'formatMySql', 'plannedExecution', 'structuredBridge'] }, 0);
 
 function receive(raw: unknown): void {
   let command: EditorCommand;
@@ -113,7 +140,13 @@ function receive(raw: unknown): void {
 function handle(command: EditorCommand): void {
   if (command.command === 'activateTab') {
     const text = stringPayload(command, 'text', '');
-    const state = store.activate({ id: command.tabId, text, documentVersion: command.documentVersion }, view.state);
+    const state = store.activate({
+      id: command.tabId,
+      text,
+      documentVersion: command.documentVersion,
+      selectionAnchor: numberPayload(command, 'selectionAnchor', 0),
+      selectionHead: numberPayload(command, 'selectionHead', 0)
+    }, view.state);
     view.setState(state);
     status.textContent = 'Active tab: ' + command.tabId;
     bridge.emit(eventFor(command, 'commandComplete', { active: true }));
@@ -225,13 +258,18 @@ function configureDialect(command: EditorCommand): void {
   const defaultSchema = stringPayload(command, 'defaultSchema', '');
   const defaultDelimiter = stringPayload(command, 'defaultDelimiter', ';');
   const supportsDelimiterCommand = booleanPayload(command, 'supportsDelimiterCommand', false);
+  const metadataJson = stringPayload(command, 'metadataJson', '');
   if (dialect !== 'mysql' || formatterLanguage !== 'mysql') {
     throw new Error('Unsupported SQL editor dialect: ' + dialect);
   }
   if (keywordCase !== 'upper' && keywordCase !== 'lower') throw new Error('Unsupported keyword case');
   if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error('Invalid default delimiter');
+  completionMetadata = metadataJson.length === 0 ? null :
+    mergeCompletionMetadata(completionMetadata, parseCompletionMetadata(metadataJson));
+  requestedCompletionColumns.clear();
   view.dispatch({ effects: dialectCompartment.reconfigure(sql({
     dialect: MySQL,
+    schema: completionNamespace(completionMetadata),
     defaultSchema: defaultSchema.length > 0 ? defaultSchema : undefined,
     upperCaseKeywords: keywordCase === 'upper'
   })) });
@@ -241,8 +279,24 @@ function configureDialect(command: EditorCommand): void {
     defaultSchema,
     defaultDelimiter,
     supportsDelimiterCommand,
-    keywordCase
+    keywordCase,
+    metadataGeneration: completionMetadata?.generation ?? 0
   }));
+  scheduleCompletionMetadataRequest();
+}
+
+function scheduleCompletionMetadataRequest(): void {
+  window.clearTimeout(completionRequestTimer);
+  completionRequestTimer = window.setTimeout(() => {
+    if (store.activeTabId.length === 0) return;
+    const cursor = view.state.selection.main.head;
+    const request = completionRequestAt(completionMetadata, view.state.doc.toString(),
+      cursor, requestedCompletionColumns);
+    if (request === null) return;
+    emit('completionMetadataRequested', 'completion-' + request.generation + '-' + request.objectName,
+      { schema: request.schema, objectName: request.objectName, generation: request.generation },
+      store.version(store.activeTabId));
+  }, 120);
 }
 
 function booleanPayload(command: EditorCommand, key: string, fallback: boolean): boolean {

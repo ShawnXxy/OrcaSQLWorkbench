@@ -26,6 +26,8 @@ export struct SqlWorkspace {
       options: QueryOptions, onEvent: (event: RpcEvent) => void): StatementExecutionHandle | null => null;
   closeEditorSession: (sessionId: string) => Promise<void> =
     (sessionId: string): Promise<void> => Promise.resolve();
+  loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
+    (schema: string, objectName: string): Promise<string> => Promise.resolve('');
 
   private sessionReady: boolean = false;
   private sessionOpening: Promise<TestResult> | null = null;
@@ -276,6 +278,9 @@ export struct SqlWorkspace {
         defaultDelimiter: this.dialectProfile().defaultDelimiter,
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
         keywordCase: this.dialectProfile().keywordCase,
+        loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {
+          return this.loadCompletionMetadata(schema, objectName);
+        },
         onEditorEvent: (event: EditorBridgeEvent): void => { this.onEditorEvent(event); },
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },
         onExecuteRejected: (message: string): void => { this.editorStatus = message; }

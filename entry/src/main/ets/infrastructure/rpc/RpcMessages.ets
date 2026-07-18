@@ -49,6 +49,7 @@ export class RpcRequest {
   // listObjects
   schema: string = '';               // target database
   objectType: string = '';           // tables | views | routines | triggers | events
+  objectName: string = '';           // listColumns target
 
   // init (logging bootstrap pushed to the worker thread)
   logDir: string = '';               // app sandbox logs dir ('' = hilog only)

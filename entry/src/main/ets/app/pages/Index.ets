@@ -9,7 +9,9 @@ import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
-import { EngineRpcClient, StatementExecutionHandle, TestResult, ObjectRow } from '../../infrastructure/rpc/EngineRpcClient';
+import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
+import { MetadataCatalog } from '../../infrastructure/metadata/MetadataCatalog';
+import { MetadataObject } from '../../infrastructure/metadata/MetadataModels';
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes } from '../../features/object-browser/model/ObjectTree';
@@ -42,6 +44,7 @@ struct Index {
   @State private dialogEditTarget: ConnectionProfile | null = null;
   @State private dialogInitialPassword: string = '';
   private engineClient: EngineRpcClient | null = null;
+  private metadataCatalog: MetadataCatalog | null = null;
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
@@ -51,6 +54,13 @@ struct Index {
       this.engineClient = new EngineRpcClient(this.logDir, Logger.level);
     }
     return this.engineClient;
+  }
+
+  private metadataCatalogInstance(): MetadataCatalog {
+    if (this.metadataCatalog === null) {
+      this.metadataCatalog = new MetadataCatalog(this.engineClientInstance());
+    }
+    return this.metadataCatalog;
   }
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -316,6 +326,7 @@ struct Index {
         Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId + ' server=' + res.serverVersion + (res.ok ? '' : ' err=' + res.errorMessage));
         node.loading = false;
         if (res.ok) {
+          this.metadataCatalogInstance().invalidateProfile(node.connId);
           node.connState = 'connected';
           this.activeConnId = node.connId;
           this.refreshRows();
@@ -335,12 +346,12 @@ struct Index {
   }
 
   private loadDatabases(node: TreeNode): void {
-    const client = this.engineClientInstance();
+    const catalog = this.metadataCatalogInstance();
     node.loading = true;
     node.error = '';
     this.refreshRows();
     Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
-    client.listDatabases(node.connId)
+    catalog.listSchemas(node.connId)
       .then((names: string[]): void => {
         Logger.d(LogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
         node.loading = false;
@@ -358,12 +369,12 @@ struct Index {
   }
 
   private loadLeaves(node: TreeNode): void {
-    const client = this.engineClientInstance();
+    const catalog = this.metadataCatalogInstance();
     node.loading = true;
     node.error = '';
     this.refreshRows();
-    client.listObjects(node.connId, node.schema, node.group)
-      .then((rows: ObjectRow[]): void => {
+    catalog.listObjects(node.connId, node.schema, node.group)
+      .then((rows: MetadataObject[]): void => {
         node.loading = false;
         node.loaded = true;
         node.children = leafNodes(node.connId, node.schema, node.group, rows);
@@ -381,6 +392,7 @@ struct Index {
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
     });
+    this.metadataCatalogInstance().invalidateProfile(p.id);
     if (this.activeConnId === p.id) {
       this.activeConnId = '';
     }
@@ -403,14 +415,17 @@ struct Index {
       return;
     }
     if (node.kind === TreeKind.ObjectGroup && node.connState !== 'connecting') {
+      this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.loaded = false;
       node.children = [];
       this.loadLeaves(node);
     } else if (node.kind === TreeKind.Connection && node.connState === 'connected') {
+      this.metadataCatalogInstance().invalidateProfile(node.connId);
       node.loaded = false;
       node.children = [];
       this.loadDatabases(node);
     } else if (node.kind === TreeKind.Database) {
+      this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.children = objectGroupNodes(node.connId, node.schema);
       node.loaded = true;
       this.refreshRows();
@@ -737,6 +752,9 @@ struct Index {
         },
         closeEditorSession: (sessionId: string): Promise<void> => {
           return this.engineClientInstance().closeEditorSession(p.id, sessionId);
+        },
+        loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {
+          return this.metadataCatalogInstance().completionSnapshotJson(p.id, schema, objectName);
         }
       })
         .layoutWeight(1)

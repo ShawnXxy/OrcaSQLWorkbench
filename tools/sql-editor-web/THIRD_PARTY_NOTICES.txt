@@ -4,7 +4,8 @@ The generated editor bundle includes the following MIT-licensed packages:
 
 - CodeMirror packages maintained by Marijn Haverbeke and contributors:
   @codemirror/autocomplete, @codemirror/commands, @codemirror/lang-sql,
-  @codemirror/language, @codemirror/search, @codemirror/state, @codemirror/view
+  @codemirror/language, @codemirror/lint, @codemirror/search, @codemirror/state,
+  @codemirror/view
   https://codemirror.net/
 
 - sql-formatter, maintained by ZeroTurnaround and contributors

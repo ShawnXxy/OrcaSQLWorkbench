@@ -2,7 +2,8 @@ import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { activateTabCommand, dialectContextCommand, snapshotCommand, EditorBridgeEvent, EditorCommand,
-  EditorExecutePayload, EditorExecutionRequest, EditorExecutionStatement,
+  CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
+  EditorExecutionRequest, EditorExecutionStatement,
   EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
 
 const EDITOR_PROXY_NAME: string = 'orcasqlHost';
@@ -35,6 +36,8 @@ export struct CodeEditorHost {
   onExecuteRequested: (request: EditorExecutionRequest) => void =
     (request: EditorExecutionRequest): void => {};
   onExecuteRejected: (message: string) => void = (message: string): void => {};
+  loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
+    (schema: string, objectName: string): Promise<string> => Promise.resolve('');
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridgeProxy: EditorEventProxy = new EditorEventProxy((payload: string): void => {
@@ -43,6 +46,8 @@ export struct CodeEditorHost {
   private pageReady: boolean = false;
   private pendingExecution: EditorExecutionRequest | null = null;
   private snapshotSequence: number = 0;
+  private contextSequence: number = 0;
+  private metadataGeneration: number = 0;
 
   private handleEditorEvent(payload: string): void {
     try {
@@ -51,11 +56,27 @@ export struct CodeEditorHost {
         this.requestExecutionSnapshot(event);
       } else if (event.event === 'snapshot') {
         this.completeExecutionSnapshot(event);
+      } else if (event.event === 'completionMetadataRequested') {
+        this.requestCompletionMetadata(event);
       }
       this.onEditorEvent(event);
     } catch (error) {
       Logger.w(LogTag.App, 'editor bridge event rejected: ' + (error as Error).message);
     }
+  }
+
+  private requestCompletionMetadata(event: EditorBridgeEvent): void {
+    const payload = event.payload as EditorCompletionMetadataRequestPayload;
+    if (typeof payload.schema !== 'string' || typeof payload.objectName !== 'string' ||
+      payload.schema !== this.defaultSchema || payload.objectName.length === 0 ||
+      !Number.isSafeInteger(payload.generation) || payload.generation < 1) {
+      throw new Error('Invalid completion metadata request.');
+    }
+    if (payload.generation !== this.metadataGeneration) {
+      this.refreshCompletionMetadata(this.defaultSchema, '', event.documentVersion);
+      return;
+    }
+    this.refreshCompletionMetadata(payload.schema, payload.objectName, event.documentVersion);
   }
 
   private requestExecutionSnapshot(event: EditorBridgeEvent): void {
@@ -134,11 +155,50 @@ export struct CodeEditorHost {
   }
 
   private activateInitialTab(): void {
+    this.metadataGeneration = 0;
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion);
     this.sendCommand(command);
-    this.sendCommand(dialectContextCommand(this.tabId, this.documentVersion,
-      this.codeMirrorDialect, this.formatterLanguage, this.defaultSchema,
-      this.defaultDelimiter, this.supportsDelimiterCommand, this.keywordCase));
+    this.sendDialectContext('', this.documentVersion);
+    this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
+  }
+
+  private refreshCompletionMetadata(schema: string, objectName: string, documentVersion: number): void {
+    this.loadCompletionMetadata(schema, objectName).then(
+      (metadataJson: string): void => {
+        if (!this.pageReady) return;
+        if (metadataJson.length > 4 * 1024 * 1024) {
+          Logger.w(LogTag.App, 'completion metadata snapshot rejected: payload too large');
+          return;
+        }
+        this.sendDialectContext(metadataJson, documentVersion);
+      },
+      (error: Object): void => {
+        Logger.w(LogTag.App, 'completion metadata unavailable');
+      }
+    );
+  }
+
+  private sendDialectContext(metadataJson: string, documentVersion: number): void {
+    if (metadataJson.length > 0) {
+      let envelope: CompletionMetadataEnvelope;
+      try {
+        envelope = JSON.parse(metadataJson) as CompletionMetadataEnvelope;
+      } catch (error) {
+        Logger.w(LogTag.App, 'completion metadata snapshot rejected: invalid JSON');
+        return;
+      }
+      if (envelope.v !== 1 || !Number.isSafeInteger(envelope.generation) || envelope.generation < 1 ||
+        envelope.schema !== this.defaultSchema) {
+        Logger.w(LogTag.App, 'completion metadata snapshot rejected: invalid envelope');
+        return;
+      }
+      if (envelope.generation < this.metadataGeneration) return;
+      this.metadataGeneration = envelope.generation;
+    }
+    this.contextSequence++;
+    this.sendCommand(dialectContextCommand('dialect-' + this.tabId + '-' + this.contextSequence,
+      this.tabId, documentVersion, this.codeMirrorDialect, this.formatterLanguage, this.defaultSchema,
+      this.defaultDelimiter, this.supportsDelimiterCommand, this.keywordCase, metadataJson));
   }
 
   private sendCommand(command: EditorCommand): void {
@@ -155,6 +215,12 @@ export struct CodeEditorHost {
     } catch (error) {
       Logger.e(LogTag.App, 'editor command encode failed: ' + (error as Error).message);
     }
+  }
+
+  aboutToDisappear(): void {
+    this.pageReady = false;
+    this.pendingExecution = null;
+    this.metadataGeneration = 0;
   }
 
   build() {

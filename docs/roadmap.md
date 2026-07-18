@@ -14,7 +14,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 |---|---|---|---|
 | **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | **Milestone 1 — core achieved** (P1–P2 done · engine unit tests pending; P3 auth done, **TLS paused**; P4 GUI mostly done) · runtime-verified vs MySQL 8.0.44 plain TCP | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
 | **Object browser** | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | **Milestone 2 — P1–P4 ✅ implemented & runtime-verified** (browse vs MySQL 8 over plain TCP) | P1–P4, standalone in [object-browser/plan.md](./object-browser/plan.md) |
-| **SQL editor + result grid** | [design/spec](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | **P1/P2 foundations + initial P3 stream execution + P4 planner/formatting implemented; live cancellation/editor intelligence/result workspace next** | P1–P7, standalone in [sql-editor/plan.md](./sql-editor/plan.md) |
+| **SQL editor + result grid** | [design/spec](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | **P1/P2 foundations + initial P3 execution + P4 planner/formatting/completion/parser hints + shared P5 metadata cache implemented; live cancellation/persistence/result workspace next** | P1–P7, standalone in [sql-editor/plan.md](./sql-editor/plan.md) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |
 | **UI** (shell + mockup) | [design](./ui/design.md) · [mockup](./ui/mockup.html) | Grows with each module | *no separate plan* — folded into each module's phases |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | ✅ **Implemented** — hilog + rotating PII-free file sink, both threads (builds green) | P1–P6, standalone in [logging/plan.md](./logging/plan.md) |
@@ -73,8 +73,8 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 - **In progress — P1:** reproducible editor bundle and compiled local host complete; target-device IME, file, and no-backup spikes remain.
 - **In progress — P2:** neutral/MySQL bounded streaming, status, multiple results, transactions, and core fixtures complete; exact-value/live-server coverage remains.
 - **In progress — P3:** isolated editor/control ownership, stream RPC, exact codec, ACK backpressure, transaction/session commands, and the neutral cancel path are implemented. Live cancel/reuse/timeout validation, capability enablement, force disconnect, and final cleanup gates remain.
-- [ ] **P4** — planner, retained CodeMirror states, execution bridge, dialect context, and formatting are implemented; metadata completion, parser hints, remaining commands/compartments, and device/browser gates remain.
-- [ ] **P5** — workspace orchestration, recovery/history stores, document files, and shared metadata catalog.
+- [ ] **P4** — planner, retained CodeMirror states, execution bridge, dialect context, metadata completion, accessibility labeling, parser hints, formatting, and browser/CSP gates are implemented; remaining commands/compartments and device gates remain.
+- [ ] **P5** — shared metadata catalog/RPC/cache/lazy columns are implemented; workspace orchestration, recovery/history stores, document files, open-tab refresh propagation, and remaining cache lifecycle work remain.
 - [ ] **P6** — adaptive ArkUI tabs/toolbars/result/messages/history/transaction workspace.
 - [ ] **P7** — packet/browser/unit/live-MySQL/device/privacy/performance release gates.
 

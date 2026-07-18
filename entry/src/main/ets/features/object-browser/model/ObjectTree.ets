@@ -4,7 +4,7 @@
  * ArkUI imports here — pure view-model, independently checkable.
  */
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
-import { ObjectRow } from '../../../infrastructure/rpc/EngineRpcClient';
+import { MetadataObject } from '../../../infrastructure/metadata/MetadataModels';
 
 export enum TreeKind {
   Connection,
@@ -220,7 +220,7 @@ export function objectGroupNodes(connId: string, schema: string): TreeNode[] {
 }
 
 /** Leaf nodes for one object group's fetched names. */
-export function leafNodes(connId: string, schema: string, group: string, rows: ObjectRow[]): TreeNode[] {
+export function leafNodes(connId: string, schema: string, group: string, rows: MetadataObject[]): TreeNode[] {
   const kind = leafKindForGroup(group);
   const out: TreeNode[] = [];
   for (const r of rows) {

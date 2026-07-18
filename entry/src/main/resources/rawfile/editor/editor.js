@@ -13259,6 +13259,313 @@
   var showTooltip = /* @__PURE__ */ Facet.define({
     enables: [tooltipPlugin, baseTheme]
   });
+  var showHoverTooltip = /* @__PURE__ */ Facet.define({
+    combine: (inputs) => inputs.reduce((a, i2) => a.concat(i2), [])
+  });
+  var HoverTooltipHost = class _HoverTooltipHost {
+    // Needs to be static so that host tooltip instances always match
+    static create(view2) {
+      return new _HoverTooltipHost(view2);
+    }
+    constructor(view2) {
+      this.view = view2;
+      this.mounted = false;
+      this.dom = document.createElement("div");
+      this.dom.classList.add("cm-tooltip-hover");
+      this.manager = new TooltipViewManager(view2, showHoverTooltip, (t2, p) => this.createHostedView(t2, p), (t2) => t2.dom.remove());
+    }
+    createHostedView(tooltip, prev) {
+      let hostedView = tooltip.create(this.view);
+      hostedView.dom.classList.add("cm-tooltip-section");
+      this.dom.insertBefore(hostedView.dom, prev ? prev.dom.nextSibling : this.dom.firstChild);
+      if (this.mounted && hostedView.mount)
+        hostedView.mount(this.view);
+      return hostedView;
+    }
+    mount(view2) {
+      for (let hostedView of this.manager.tooltipViews) {
+        if (hostedView.mount)
+          hostedView.mount(view2);
+      }
+      this.mounted = true;
+    }
+    positioned(space) {
+      for (let hostedView of this.manager.tooltipViews) {
+        if (hostedView.positioned)
+          hostedView.positioned(space);
+      }
+    }
+    update(update) {
+      this.manager.update(update);
+    }
+    destroy() {
+      var _a2;
+      for (let t2 of this.manager.tooltipViews)
+        (_a2 = t2.destroy) === null || _a2 === void 0 ? void 0 : _a2.call(t2);
+    }
+    passProp(name2) {
+      let value = void 0;
+      for (let view2 of this.manager.tooltipViews) {
+        let given = view2[name2];
+        if (given !== void 0) {
+          if (value === void 0)
+            value = given;
+          else if (value !== given)
+            return void 0;
+        }
+      }
+      return value;
+    }
+    get offset() {
+      return this.passProp("offset");
+    }
+    get getCoords() {
+      return this.passProp("getCoords");
+    }
+    get overlap() {
+      return this.passProp("overlap");
+    }
+    get resize() {
+      return this.passProp("resize");
+    }
+  };
+  var showHoverTooltipHost = /* @__PURE__ */ showTooltip.compute([showHoverTooltip], (state) => {
+    let tooltips = state.facet(showHoverTooltip);
+    if (tooltips.length === 0)
+      return null;
+    return {
+      pos: Math.min(...tooltips.map((t2) => t2.pos)),
+      end: Math.max(...tooltips.map((t2) => {
+        var _a2;
+        return (_a2 = t2.end) !== null && _a2 !== void 0 ? _a2 : t2.pos;
+      })),
+      create: HoverTooltipHost.create,
+      above: tooltips[0].above,
+      arrow: tooltips.some((t2) => t2.arrow)
+    };
+  });
+  var hoverPlugin = /* @__PURE__ */ Facet.define();
+  var HoverPlugin = class {
+    constructor(view2, source, field, locked, setHover, hoverTime) {
+      this.view = view2;
+      this.source = source;
+      this.field = field;
+      this.locked = locked;
+      this.setHover = setHover;
+      this.hoverTime = hoverTime;
+      this.hoverTimeout = -1;
+      this.restartTimeout = -1;
+      this.pending = null;
+      this.lastMove = { x: 0, y: 0, target: view2.dom, time: 0 };
+      this.checkHover = this.checkHover.bind(this);
+      view2.dom.addEventListener("mouseleave", this.mouseleave = this.mouseleave.bind(this));
+      view2.dom.addEventListener("mousemove", this.mousemove = this.mousemove.bind(this));
+    }
+    update(update) {
+      if (this.pending) {
+        this.pending = null;
+        clearTimeout(this.restartTimeout);
+        this.restartTimeout = setTimeout(() => this.startHover(), 20);
+      }
+    }
+    get active() {
+      return this.view.state.field(this.field);
+    }
+    checkHover() {
+      this.hoverTimeout = -1;
+      if (this.active.length)
+        return;
+      let hovered = Date.now() - this.lastMove.time;
+      if (hovered < this.hoverTime)
+        this.hoverTimeout = setTimeout(this.checkHover, this.hoverTime - hovered);
+      else
+        this.startHover();
+    }
+    startHover() {
+      clearTimeout(this.restartTimeout);
+      let { view: view2, lastMove } = this;
+      let tile = view2.docView.tile.nearest(lastMove.target);
+      if (!tile)
+        return;
+      let pos, side = 1;
+      if (tile.isWidget()) {
+        pos = tile.posAtStart;
+      } else {
+        pos = view2.posAtCoords(lastMove);
+        if (pos == null)
+          return;
+        let posCoords = view2.coordsAtPos(pos);
+        if (!posCoords || lastMove.y < posCoords.top || lastMove.y > posCoords.bottom || lastMove.x < posCoords.left - view2.defaultCharacterWidth || lastMove.x > posCoords.right + view2.defaultCharacterWidth)
+          return;
+        let bidi = view2.bidiSpans(view2.state.doc.lineAt(pos)).find((s) => s.from <= pos && s.to >= pos);
+        let rtl = bidi && bidi.dir == Direction.RTL ? -1 : 1;
+        side = lastMove.x < posCoords.left ? -rtl : rtl;
+      }
+      this.activateHover(view2, pos, side);
+    }
+    activateHover(view2, pos, side, locked) {
+      let open = this.source(view2, pos, side);
+      let done = (value) => {
+        if (value && !(Array.isArray(value) && !value.length)) {
+          let tooltips = Array.isArray(value) ? value : [value];
+          if (locked)
+            this.locked.set(tooltips, locked);
+          view2.dispatch({ effects: this.setHover.of(tooltips) });
+        }
+      };
+      if (open && "then" in open) {
+        let pending = this.pending = { pos };
+        open.then((result) => {
+          if (this.pending == pending) {
+            this.pending = null;
+            done(result);
+          }
+        }, (e) => logException(view2.state, e, "hover tooltip"));
+      } else {
+        done(open);
+      }
+    }
+    get tooltip() {
+      let plugin = this.view.plugin(tooltipPlugin);
+      let index = plugin ? plugin.manager.tooltips.findIndex((t2) => t2.create == HoverTooltipHost.create) : -1;
+      return index > -1 ? plugin.manager.tooltipViews[index] : null;
+    }
+    mousemove(event) {
+      var _a2, _b;
+      this.lastMove = { x: event.clientX, y: event.clientY, target: event.target, time: Date.now() };
+      if (this.hoverTimeout < 0)
+        this.hoverTimeout = setTimeout(this.checkHover, this.hoverTime);
+      let { active, tooltip } = this;
+      if (active.length && !this.locked.has(active) && tooltip && !isInTooltip(tooltip.dom, event) || this.pending) {
+        let { pos } = active[0] || this.pending, end = (_b = (_a2 = active[0]) === null || _a2 === void 0 ? void 0 : _a2.end) !== null && _b !== void 0 ? _b : pos;
+        if (pos == end ? this.view.posAtCoords(this.lastMove) != pos : !isOverRange(this.view, pos, end, event.clientX, event.clientY)) {
+          this.view.dispatch({ effects: this.setHover.of([]) });
+          this.pending = null;
+        }
+      }
+    }
+    mouseleave(event) {
+      clearTimeout(this.hoverTimeout);
+      this.hoverTimeout = -1;
+      let { active } = this;
+      if (active.length && !this.locked.has(active)) {
+        let { tooltip } = this;
+        let inTooltip = tooltip && tooltip.dom.contains(event.relatedTarget);
+        if (!inTooltip)
+          this.view.dispatch({ effects: this.setHover.of([]) });
+        else
+          this.watchTooltipLeave(tooltip.dom);
+      }
+    }
+    watchTooltipLeave(tooltip) {
+      let watch = (event) => {
+        tooltip.removeEventListener("mouseleave", watch);
+        let { active } = this;
+        if (active.length && !this.locked.has(active) && !this.view.dom.contains(event.relatedTarget))
+          this.view.dispatch({ effects: this.setHover.of([]) });
+      };
+      tooltip.addEventListener("mouseleave", watch);
+    }
+    destroy() {
+      clearTimeout(this.hoverTimeout);
+      clearTimeout(this.restartTimeout);
+      this.view.dom.removeEventListener("mouseleave", this.mouseleave);
+      this.view.dom.removeEventListener("mousemove", this.mousemove);
+    }
+  };
+  var tooltipMargin = 4;
+  function isInTooltip(tooltip, event) {
+    let { left, right, top: top2, bottom } = tooltip.getBoundingClientRect(), arrow;
+    if (arrow = tooltip.querySelector(".cm-tooltip-arrow")) {
+      let arrowRect = arrow.getBoundingClientRect();
+      top2 = Math.min(arrowRect.top, top2);
+      bottom = Math.max(arrowRect.bottom, bottom);
+    }
+    return event.clientX >= left - tooltipMargin && event.clientX <= right + tooltipMargin && event.clientY >= top2 - tooltipMargin && event.clientY <= bottom + tooltipMargin;
+  }
+  function isOverRange(view2, from, to, x, y, margin) {
+    let rect = view2.scrollDOM.getBoundingClientRect();
+    let docBottom = view2.documentTop + view2.documentPadding.top + view2.contentHeight;
+    if (rect.left > x || rect.right < x || rect.top > y || Math.min(rect.bottom, docBottom) < y)
+      return false;
+    let pos = view2.posAtCoords({ x, y }, false);
+    return pos >= from && pos <= to;
+  }
+  function hoverTooltip(source, options = {}) {
+    let setHover = StateEffect.define();
+    let locked = /* @__PURE__ */ new WeakMap();
+    let hoverState = StateField.define({
+      create() {
+        return [];
+      },
+      update(value, tr) {
+        let lock = locked.get(value);
+        if (value.length) {
+          if (options.hideOnChange && (tr.docChanged || tr.selection))
+            value = [];
+          else if (lock && lock(tr))
+            value = [];
+          else if (options.hideOn)
+            value = value.filter((v) => !options.hideOn(tr, v));
+        }
+        if (tr.docChanged && value.length) {
+          let mapped = [];
+          for (let tooltip of value) {
+            let newPos = tr.changes.mapPos(tooltip.pos, -1, MapMode.TrackDel);
+            if (newPos != null) {
+              let copy = Object.assign(/* @__PURE__ */ Object.create(null), tooltip);
+              copy.pos = newPos;
+              if (copy.end != null)
+                copy.end = tr.changes.mapPos(copy.end);
+              mapped.push(copy);
+            }
+          }
+          value = mapped;
+        }
+        for (let effect of tr.effects) {
+          if (effect.is(setHover)) {
+            value = effect.value;
+            lock = void 0;
+          }
+          if (effect.is(closeHoverTooltipEffect) && !effect.value || effect.value == hoverState)
+            value = [];
+        }
+        if (value.length && lock)
+          locked.set(value, lock);
+        return value;
+      },
+      provide: (f) => showHoverTooltip.from(f)
+    });
+    const plugin = ViewPlugin.define((view2) => new HoverPlugin(
+      view2,
+      source,
+      hoverState,
+      locked,
+      setHover,
+      options.hoverTime || 300
+      /* Hover.Time */
+    ));
+    return {
+      active: hoverState,
+      extension: [
+        hoverState,
+        plugin,
+        hoverPlugin.of(plugin),
+        showHoverTooltipHost
+      ]
+    };
+  }
+  function activateHover(view2, pos, side, options = {}) {
+    var _a2;
+    let plugins = view2.state.facet(hoverPlugin).map((p) => view2.plugin(p)).filter((p) => !!p);
+    if (options.tooltip && options.tooltip.active) {
+      let found = plugins.find((p) => p.field == options.tooltip.active);
+      if (found)
+        plugins = [found];
+    }
+    for (let plugin of plugins)
+      plugin.activateHover(view2, pos, side, (_a2 = options.until) !== null && _a2 !== void 0 ? _a2 : (() => false));
+  }
   function getTooltip(view2, tooltip) {
     let plugin = view2.plugin(tooltipPlugin);
     if (!plugin)
@@ -13266,6 +13573,7 @@
     let found = plugin.manager.tooltips.indexOf(tooltip);
     return found < 0 ? null : plugin.manager.tooltipViews[found];
   }
+  var closeHoverTooltipEffect = /* @__PURE__ */ StateEffect.define();
   var panelConfig = /* @__PURE__ */ Facet.define({
     combine(configs) {
       let topContainer, bottomContainer;
@@ -24113,6 +24421,841 @@
     baseTheme4
   ];
 
+  // node_modules/@codemirror/lint/dist/index.js
+  var SelectedDiagnostic = class {
+    constructor(from, to, diagnostic) {
+      this.from = from;
+      this.to = to;
+      this.diagnostic = diagnostic;
+    }
+  };
+  var LintState = class _LintState {
+    constructor(diagnostics, panel, selected) {
+      this.diagnostics = diagnostics;
+      this.panel = panel;
+      this.selected = selected;
+    }
+    static init(diagnostics, panel, state) {
+      let diagnosticFilter = state.facet(lintConfig).markerFilter;
+      if (diagnosticFilter)
+        diagnostics = diagnosticFilter(diagnostics, state);
+      let sorted = diagnostics.slice().sort((a, b) => a.from - b.from || a.to - b.to);
+      let deco = new RangeSetBuilder(), active = [], pos = 0;
+      let scan = state.doc.iter(), scanPos = 0, docLen = state.doc.length;
+      for (let i2 = 0; ; ) {
+        let next = i2 == sorted.length ? null : sorted[i2];
+        if (!next && !active.length)
+          break;
+        let from, to;
+        if (active.length) {
+          from = pos;
+          to = active.reduce((p, d) => Math.min(p, d.to), next && next.from > from ? next.from : 1e8);
+        } else {
+          from = next.from;
+          if (from > docLen)
+            break;
+          to = next.to;
+          active.push(next);
+          i2++;
+        }
+        while (i2 < sorted.length) {
+          let next2 = sorted[i2];
+          if (next2.from == from && (next2.to > next2.from || next2.to == from)) {
+            active.push(next2);
+            i2++;
+            to = Math.min(next2.to, to);
+          } else {
+            to = Math.min(next2.from, to);
+            break;
+          }
+        }
+        to = Math.min(to, docLen);
+        let widget = false;
+        if (active.some((d) => d.from == from && (d.to == to || to == docLen))) {
+          widget = from == to;
+          if (!widget && to - from < 10) {
+            let behind = from - (scanPos + scan.value.length);
+            if (behind > 0) {
+              scan.next(behind);
+              scanPos = from;
+            }
+            for (let check = from; ; ) {
+              if (check >= to) {
+                widget = true;
+                break;
+              }
+              if (!scan.lineBreak && scanPos + scan.value.length > check)
+                break;
+              check = scanPos + scan.value.length;
+              scanPos += scan.value.length;
+              scan.next();
+            }
+          }
+        }
+        let sev = maxSeverity(active);
+        if (widget) {
+          deco.add(from, from, Decoration.widget({
+            widget: new DiagnosticWidget(sev),
+            diagnostics: active.slice()
+          }));
+        } else {
+          let markClass = active.reduce((c, d) => d.markClass ? c + " " + d.markClass : c, "");
+          deco.add(from, to, Decoration.mark({
+            class: "cm-lintRange cm-lintRange-" + sev + markClass,
+            diagnostics: active.slice(),
+            inclusiveEnd: active.some((a) => a.to > to)
+          }));
+        }
+        pos = to;
+        if (pos == docLen)
+          break;
+        for (let i3 = 0; i3 < active.length; i3++)
+          if (active[i3].to <= pos)
+            active.splice(i3--, 1);
+      }
+      let set = deco.finish();
+      return new _LintState(set, panel, findDiagnostic(set));
+    }
+  };
+  function findDiagnostic(diagnostics, diagnostic = null, after = 0) {
+    let found = null;
+    diagnostics.between(after, 1e9, (from, to, { spec }) => {
+      if (diagnostic && spec.diagnostics.indexOf(diagnostic) < 0)
+        return;
+      if (!found)
+        found = new SelectedDiagnostic(from, to, diagnostic || spec.diagnostics[0]);
+      else if (spec.diagnostics.indexOf(found.diagnostic) < 0)
+        return false;
+      else
+        found = new SelectedDiagnostic(found.from, to, found.diagnostic);
+    });
+    return found;
+  }
+  function hideTooltip(tr, tooltip) {
+    let from = tooltip.pos, to = tooltip.end || from;
+    let result = tr.state.facet(lintConfig).hideOn(tr, from, to);
+    if (result != null)
+      return result;
+    let line = tr.startState.doc.lineAt(tooltip.pos);
+    return !!(tr.effects.some((e) => e.is(setDiagnosticsEffect)) || tr.changes.touchesRange(line.from, Math.max(line.to, to)));
+  }
+  function maybeEnableLint(state, effects) {
+    return state.field(lintState, false) ? effects : effects.concat(StateEffect.appendConfig.of(lintExtensions));
+  }
+  function setDiagnostics(state, diagnostics) {
+    return {
+      effects: maybeEnableLint(state, [setDiagnosticsEffect.of(diagnostics)])
+    };
+  }
+  var setDiagnosticsEffect = /* @__PURE__ */ StateEffect.define();
+  var togglePanel2 = /* @__PURE__ */ StateEffect.define();
+  var movePanelSelection = /* @__PURE__ */ StateEffect.define();
+  var lintState = /* @__PURE__ */ StateField.define({
+    create() {
+      return new LintState(Decoration.none, null, null);
+    },
+    update(value, tr) {
+      if (tr.docChanged && value.diagnostics.size) {
+        let mapped = value.diagnostics.map(tr.changes), selected = null, panel = value.panel;
+        if (value.selected) {
+          let selPos = tr.changes.mapPos(value.selected.from, 1);
+          selected = findDiagnostic(mapped, value.selected.diagnostic, selPos) || findDiagnostic(mapped, null, selPos);
+        }
+        if (!mapped.size && panel && tr.state.facet(lintConfig).autoPanel)
+          panel = null;
+        value = new LintState(mapped, panel, selected);
+      }
+      for (let effect of tr.effects) {
+        if (effect.is(setDiagnosticsEffect)) {
+          let panel = !tr.state.facet(lintConfig).autoPanel ? value.panel : effect.value.length ? LintPanel.open : null;
+          value = LintState.init(effect.value, panel, tr.state);
+        } else if (effect.is(togglePanel2)) {
+          value = new LintState(value.diagnostics, effect.value ? LintPanel.open : null, value.selected);
+        } else if (effect.is(movePanelSelection)) {
+          value = new LintState(value.diagnostics, value.panel, effect.value);
+        }
+      }
+      return value;
+    },
+    provide: (f) => [
+      showPanel.from(f, (val) => val.panel),
+      EditorView.decorations.from(f, (s) => s.diagnostics)
+    ]
+  });
+  function diagnosticCount(state) {
+    let lint = state.field(lintState, false);
+    return lint ? lint.diagnostics.size : 0;
+  }
+  var activeMark = /* @__PURE__ */ Decoration.mark({ class: "cm-lintRange cm-lintRange-active" });
+  function lintTooltip(view2, pos, side) {
+    let { diagnostics } = view2.state.field(lintState);
+    let found, start = -1, end = -1;
+    diagnostics.between(pos - (side < 0 ? 1 : 0), pos + (side > 0 ? 1 : 0), (from, to, { spec }) => {
+      if (pos >= from && pos <= to && (from == to || (pos > from || side > 0) && (pos < to || side < 0))) {
+        found = spec.diagnostics;
+        start = from;
+        end = to;
+        return false;
+      }
+    });
+    let diagnosticFilter = view2.state.facet(lintConfig).tooltipFilter;
+    if (found && diagnosticFilter)
+      found = diagnosticFilter(found, view2.state);
+    if (!found)
+      return null;
+    return {
+      pos: start,
+      end,
+      above: true,
+      create() {
+        return { dom: diagnosticsTooltip(view2, found) };
+      }
+    };
+  }
+  function diagnosticsTooltip(view2, diagnostics) {
+    return crelt("ul", { class: "cm-tooltip-lint" }, diagnostics.map((d) => renderDiagnostic(view2, d, false)));
+  }
+  var openLintPanel = (view2) => {
+    let field = view2.state.field(lintState, false);
+    if (!field || !field.panel)
+      view2.dispatch({ effects: maybeEnableLint(view2.state, [togglePanel2.of(true)]) });
+    let panel = getPanel(view2, LintPanel.open);
+    if (panel)
+      panel.dom.querySelector(".cm-panel-lint ul").focus();
+    return true;
+  };
+  var closeLintPanel = (view2) => {
+    let field = view2.state.field(lintState, false);
+    if (!field || !field.panel)
+      return false;
+    view2.dispatch({ effects: togglePanel2.of(false) });
+    return true;
+  };
+  var nextDiagnostic = (view2) => {
+    let field = view2.state.field(lintState, false);
+    if (!field)
+      return false;
+    let sel = view2.state.selection.main, next = findDiagnostic(field.diagnostics, null, sel.to + 1);
+    if (!next) {
+      next = findDiagnostic(field.diagnostics, null, 0);
+      if (!next || next.from == sel.from && next.to == sel.to)
+        return false;
+    }
+    view2.dispatch({ selection: { anchor: next.from, head: next.to }, scrollIntoView: true });
+    activateHover(view2, next.from, 1, {
+      tooltip: lintHover,
+      until: (tr) => tr.docChanged || tr.newSelection.main.head < next.from || tr.newSelection.main.head > next.to
+    });
+    return true;
+  };
+  var lintKeymap = [
+    { key: "Mod-Shift-m", run: openLintPanel, preventDefault: true },
+    { key: "F8", run: nextDiagnostic }
+  ];
+  var lintPlugin = /* @__PURE__ */ ViewPlugin.fromClass(class {
+    constructor(view2) {
+      this.view = view2;
+      this.timeout = -1;
+      this.set = true;
+      let { delay } = view2.state.facet(lintConfig);
+      this.lintTime = Date.now() + delay;
+      this.run = this.run.bind(this);
+      this.timeout = setTimeout(this.run, delay);
+    }
+    run() {
+      clearTimeout(this.timeout);
+      let now = Date.now();
+      if (now < this.lintTime - 10) {
+        this.timeout = setTimeout(this.run, this.lintTime - now);
+      } else {
+        this.set = false;
+        let { state } = this.view, { sources } = state.facet(lintConfig);
+        if (sources.length)
+          batchResults(sources.map((s) => Promise.resolve(s(this.view))), (annotations) => {
+            if (this.view.state.doc == state.doc)
+              this.view.dispatch(setDiagnostics(this.view.state, annotations.reduce((a, b) => a.concat(b))));
+          }, (error) => {
+            logException(this.view.state, error);
+          });
+      }
+    }
+    update(update) {
+      let config2 = update.state.facet(lintConfig);
+      if (update.docChanged || config2 != update.startState.facet(lintConfig) || config2.needsRefresh && config2.needsRefresh(update)) {
+        this.lintTime = Date.now() + config2.delay;
+        if (!this.set) {
+          this.set = true;
+          this.timeout = setTimeout(this.run, config2.delay);
+        }
+      }
+    }
+    force() {
+      if (this.set) {
+        this.lintTime = Date.now();
+        this.run();
+      }
+    }
+    destroy() {
+      clearTimeout(this.timeout);
+    }
+  });
+  function batchResults(promises, sink, error) {
+    let collected = [], timeout = -1;
+    for (let p of promises)
+      p.then((value) => {
+        collected.push(value);
+        clearTimeout(timeout);
+        if (collected.length == promises.length)
+          sink(collected);
+        else
+          timeout = setTimeout(() => sink(collected), 200);
+      }, error);
+  }
+  var lintConfig = /* @__PURE__ */ Facet.define({
+    combine(input) {
+      return {
+        sources: input.map((i2) => i2.source).filter((x) => x != null),
+        ...combineConfig(input.map((i2) => i2.config), {
+          delay: 750,
+          markerFilter: null,
+          tooltipFilter: null,
+          needsRefresh: null,
+          hideOn: () => null
+        }, {
+          delay: Math.max,
+          markerFilter: combineFilter,
+          tooltipFilter: combineFilter,
+          needsRefresh: (a, b) => !a ? b : !b ? a : (u) => a(u) || b(u),
+          hideOn: (a, b) => !a ? b : !b ? a : (t2, x, y) => a(t2, x, y) || b(t2, x, y),
+          autoPanel: (a, b) => a || b
+        })
+      };
+    }
+  });
+  function combineFilter(a, b) {
+    return !a ? b : !b ? a : (d, s) => b(a(d, s), s);
+  }
+  function linter(source, config2 = {}) {
+    return [
+      lintConfig.of({ source, config: config2 }),
+      lintPlugin,
+      lintExtensions
+    ];
+  }
+  function assignKeys(actions) {
+    let assigned = [];
+    if (actions)
+      actions: for (let { name: name2 } of actions) {
+        for (let i2 = 0; i2 < name2.length; i2++) {
+          let ch = name2[i2];
+          if (/[a-zA-Z]/.test(ch) && !assigned.some((c) => c.toLowerCase() == ch.toLowerCase())) {
+            assigned.push(ch);
+            continue actions;
+          }
+        }
+        assigned.push("");
+      }
+    return assigned;
+  }
+  function renderDiagnostic(view2, diagnostic, inPanel) {
+    var _a2;
+    let keys = inPanel ? assignKeys(diagnostic.actions) : [];
+    return crelt("li", { class: "cm-diagnostic cm-diagnostic-" + diagnostic.severity }, crelt("span", { class: "cm-diagnosticText" }, diagnostic.renderMessage ? diagnostic.renderMessage(view2) : diagnostic.message), (_a2 = diagnostic.actions) === null || _a2 === void 0 ? void 0 : _a2.map((action, i2) => {
+      let fired = false, click = (e) => {
+        e.preventDefault();
+        if (fired)
+          return;
+        fired = true;
+        let found = findDiagnostic(view2.state.field(lintState).diagnostics, diagnostic);
+        if (found)
+          action.apply(view2, found.from, found.to);
+      };
+      let { name: name2 } = action, keyIndex = keys[i2] ? name2.indexOf(keys[i2]) : -1;
+      let nameElt = keyIndex < 0 ? name2 : [
+        name2.slice(0, keyIndex),
+        crelt("u", name2.slice(keyIndex, keyIndex + 1)),
+        name2.slice(keyIndex + 1)
+      ];
+      let markClass = action.markClass ? " " + action.markClass : "";
+      return crelt("button", {
+        type: "button",
+        class: "cm-diagnosticAction" + markClass,
+        onclick: click,
+        onmousedown: click,
+        "aria-label": ` Action: ${name2}${keyIndex < 0 ? "" : ` (access key "${keys[i2]})"`}.`
+      }, nameElt);
+    }), diagnostic.source && crelt("div", { class: "cm-diagnosticSource" }, diagnostic.source));
+  }
+  var DiagnosticWidget = class extends WidgetType {
+    constructor(sev) {
+      super();
+      this.sev = sev;
+    }
+    eq(other) {
+      return other.sev == this.sev;
+    }
+    toDOM() {
+      return crelt("span", { class: "cm-lintPoint cm-lintPoint-" + this.sev });
+    }
+  };
+  var PanelItem = class {
+    constructor(view2, diagnostic) {
+      this.diagnostic = diagnostic;
+      this.id = "item_" + Math.floor(Math.random() * 4294967295).toString(16);
+      this.dom = renderDiagnostic(view2, diagnostic, true);
+      this.dom.id = this.id;
+      this.dom.setAttribute("role", "option");
+    }
+  };
+  var LintPanel = class _LintPanel {
+    constructor(view2) {
+      this.view = view2;
+      this.items = [];
+      let onkeydown = (event) => {
+        if (event.ctrlKey || event.altKey || event.metaKey)
+          return;
+        if (event.keyCode == 27) {
+          closeLintPanel(this.view);
+          this.view.focus();
+        } else if (event.keyCode == 38 || event.keyCode == 33) {
+          this.moveSelection((this.selectedIndex - 1 + this.items.length) % this.items.length);
+        } else if (event.keyCode == 40 || event.keyCode == 34) {
+          this.moveSelection((this.selectedIndex + 1) % this.items.length);
+        } else if (event.keyCode == 36) {
+          this.moveSelection(0);
+        } else if (event.keyCode == 35) {
+          this.moveSelection(this.items.length - 1);
+        } else if (event.keyCode == 13) {
+          this.view.focus();
+        } else if (event.keyCode >= 65 && event.keyCode <= 90 && this.selectedIndex >= 0) {
+          let { diagnostic } = this.items[this.selectedIndex], keys = assignKeys(diagnostic.actions);
+          for (let i2 = 0; i2 < keys.length; i2++)
+            if (keys[i2].toUpperCase().charCodeAt(0) == event.keyCode) {
+              let found = findDiagnostic(this.view.state.field(lintState).diagnostics, diagnostic);
+              if (found)
+                diagnostic.actions[i2].apply(view2, found.from, found.to);
+            }
+        } else {
+          return;
+        }
+        event.preventDefault();
+      };
+      let onclick = (event) => {
+        for (let i2 = 0; i2 < this.items.length; i2++) {
+          if (this.items[i2].dom.contains(event.target))
+            this.moveSelection(i2);
+        }
+      };
+      this.list = crelt("ul", {
+        tabIndex: 0,
+        role: "listbox",
+        "aria-label": this.view.state.phrase("Diagnostics"),
+        onkeydown,
+        onclick
+      });
+      this.dom = crelt("div", { class: "cm-panel-lint" }, this.list, crelt("button", {
+        type: "button",
+        name: "close",
+        "aria-label": this.view.state.phrase("close"),
+        onclick: () => closeLintPanel(this.view)
+      }, "×"));
+      this.update();
+    }
+    get selectedIndex() {
+      let selected = this.view.state.field(lintState).selected;
+      if (!selected)
+        return -1;
+      for (let i2 = 0; i2 < this.items.length; i2++)
+        if (this.items[i2].diagnostic == selected.diagnostic)
+          return i2;
+      return -1;
+    }
+    update() {
+      let { diagnostics, selected } = this.view.state.field(lintState);
+      let i2 = 0, needsSync = false, newSelectedItem = null;
+      let seen = /* @__PURE__ */ new Set();
+      diagnostics.between(0, this.view.state.doc.length, (_start, _end, { spec }) => {
+        for (let diagnostic of spec.diagnostics) {
+          if (seen.has(diagnostic))
+            continue;
+          seen.add(diagnostic);
+          let found = -1, item;
+          for (let j = i2; j < this.items.length; j++)
+            if (this.items[j].diagnostic == diagnostic) {
+              found = j;
+              break;
+            }
+          if (found < 0) {
+            item = new PanelItem(this.view, diagnostic);
+            this.items.splice(i2, 0, item);
+            needsSync = true;
+          } else {
+            item = this.items[found];
+            if (found > i2) {
+              this.items.splice(i2, found - i2);
+              needsSync = true;
+            }
+          }
+          if (selected && item.diagnostic == selected.diagnostic) {
+            if (!item.dom.hasAttribute("aria-selected")) {
+              item.dom.setAttribute("aria-selected", "true");
+              newSelectedItem = item;
+            }
+          } else if (item.dom.hasAttribute("aria-selected")) {
+            item.dom.removeAttribute("aria-selected");
+          }
+          i2++;
+        }
+      });
+      while (i2 < this.items.length && !(this.items.length == 1 && this.items[0].diagnostic.from < 0)) {
+        needsSync = true;
+        this.items.pop();
+      }
+      if (this.items.length == 0) {
+        this.items.push(new PanelItem(this.view, {
+          from: -1,
+          to: -1,
+          severity: "info",
+          message: this.view.state.phrase("No diagnostics")
+        }));
+        needsSync = true;
+      }
+      if (newSelectedItem) {
+        this.list.setAttribute("aria-activedescendant", newSelectedItem.id);
+        this.view.requestMeasure({
+          key: this,
+          read: () => ({ sel: newSelectedItem.dom.getBoundingClientRect(), panel: this.list.getBoundingClientRect() }),
+          write: ({ sel, panel }) => {
+            let scaleY = panel.height / this.list.offsetHeight;
+            if (sel.top < panel.top)
+              this.list.scrollTop -= (panel.top - sel.top) / scaleY;
+            else if (sel.bottom > panel.bottom)
+              this.list.scrollTop += (sel.bottom - panel.bottom) / scaleY;
+          }
+        });
+      } else if (this.selectedIndex < 0) {
+        this.list.removeAttribute("aria-activedescendant");
+      }
+      if (needsSync)
+        this.sync();
+    }
+    sync() {
+      let domPos = this.list.firstChild;
+      function rm2() {
+        let prev = domPos;
+        domPos = prev.nextSibling;
+        prev.remove();
+      }
+      for (let item of this.items) {
+        if (item.dom.parentNode == this.list) {
+          while (domPos != item.dom)
+            rm2();
+          domPos = item.dom.nextSibling;
+        } else {
+          this.list.insertBefore(item.dom, domPos);
+        }
+      }
+      while (domPos)
+        rm2();
+    }
+    moveSelection(selectedIndex) {
+      if (this.selectedIndex < 0)
+        return;
+      let field = this.view.state.field(lintState);
+      let selection = findDiagnostic(field.diagnostics, this.items[selectedIndex].diagnostic);
+      if (!selection)
+        return;
+      this.view.dispatch({
+        selection: { anchor: selection.from, head: selection.to },
+        scrollIntoView: true,
+        effects: movePanelSelection.of(selection)
+      });
+    }
+    static open(view2) {
+      return new _LintPanel(view2);
+    }
+  };
+  function svg(content2, attrs = `viewBox="0 0 40 40"`) {
+    return `url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${encodeURIComponent(content2)}</svg>')`;
+  }
+  function underline(color) {
+    return svg(`<path d="m0 2.5 l2 -1.5 l1 0 l2 1.5 l1 0" stroke="${color}" fill="none" stroke-width=".7"/>`, `width="6" height="3"`);
+  }
+  var baseTheme5 = /* @__PURE__ */ EditorView.baseTheme({
+    ".cm-diagnostic": {
+      padding: "3px 6px 3px 8px",
+      marginLeft: "-1px",
+      display: "block",
+      whiteSpace: "pre-wrap"
+    },
+    ".cm-diagnostic-error": { borderLeft: "5px solid #d11" },
+    ".cm-diagnostic-warning": { borderLeft: "5px solid orange" },
+    ".cm-diagnostic-info": { borderLeft: "5px solid #999" },
+    ".cm-diagnostic-hint": { borderLeft: "5px solid #66d" },
+    ".cm-diagnosticAction": {
+      font: "inherit",
+      border: "none",
+      padding: "2px 4px",
+      backgroundColor: "#444",
+      color: "white",
+      borderRadius: "3px",
+      marginLeft: "8px",
+      cursor: "pointer"
+    },
+    ".cm-diagnosticSource": {
+      fontSize: "70%",
+      opacity: 0.7
+    },
+    ".cm-lintRange": {
+      backgroundPosition: "left bottom",
+      backgroundRepeat: "repeat-x",
+      paddingBottom: "0.7px"
+    },
+    ".cm-lintRange-error": { backgroundImage: /* @__PURE__ */ underline("#f11") },
+    ".cm-lintRange-warning": { backgroundImage: /* @__PURE__ */ underline("orange") },
+    ".cm-lintRange-info": { backgroundImage: /* @__PURE__ */ underline("#999") },
+    ".cm-lintRange-hint": { backgroundImage: /* @__PURE__ */ underline("#66d") },
+    ".cm-lintRange-active": { backgroundColor: "#ffdd9980" },
+    ".cm-tooltip-lint": {
+      padding: 0,
+      margin: 0
+    },
+    ".cm-lintPoint": {
+      position: "relative",
+      "&:after": {
+        content: '""',
+        position: "absolute",
+        bottom: 0,
+        left: "-2px",
+        borderLeft: "3px solid transparent",
+        borderRight: "3px solid transparent",
+        borderBottom: "4px solid #d11"
+      }
+    },
+    ".cm-lintPoint-warning": {
+      "&:after": { borderBottomColor: "orange" }
+    },
+    ".cm-lintPoint-info": {
+      "&:after": { borderBottomColor: "#999" }
+    },
+    ".cm-lintPoint-hint": {
+      "&:after": { borderBottomColor: "#66d" }
+    },
+    ".cm-panel.cm-panel-lint": {
+      position: "relative",
+      "& ul": {
+        maxHeight: "100px",
+        overflowY: "auto",
+        "& [aria-selected]": {
+          backgroundColor: "#ddd",
+          "& u": { textDecoration: "underline" }
+        },
+        "&:focus [aria-selected]": {
+          background_fallback: "#bdf",
+          backgroundColor: "Highlight",
+          color_fallback: "white",
+          color: "HighlightText"
+        },
+        "& u": { textDecoration: "none" },
+        padding: 0,
+        margin: 0
+      },
+      "& [name=close]": {
+        position: "absolute",
+        top: "0",
+        right: "2px",
+        background: "inherit",
+        border: "none",
+        font: "inherit",
+        padding: 0,
+        margin: 0
+      }
+    },
+    "&dark .cm-lintRange-active": { backgroundColor: "#86714a80" },
+    "&dark .cm-panel.cm-panel-lint ul": {
+      "& [aria-selected]": {
+        backgroundColor: "#2e343e"
+      }
+    }
+  });
+  function severityWeight(sev) {
+    return sev == "error" ? 4 : sev == "warning" ? 3 : sev == "info" ? 2 : 1;
+  }
+  function maxSeverity(diagnostics) {
+    let sev = "hint", weight = 1;
+    for (let d of diagnostics) {
+      let w = severityWeight(d.severity);
+      if (w > weight) {
+        weight = w;
+        sev = d.severity;
+      }
+    }
+    return sev;
+  }
+  var LintGutterMarker = class extends GutterMarker {
+    constructor(diagnostics) {
+      super();
+      this.diagnostics = diagnostics;
+      this.severity = maxSeverity(diagnostics);
+    }
+    toDOM(view2) {
+      let elt = document.createElement("div");
+      elt.className = "cm-lint-marker cm-lint-marker-" + this.severity;
+      let diagnostics = this.diagnostics;
+      let diagnosticsFilter = view2.state.facet(lintGutterConfig).tooltipFilter;
+      if (diagnosticsFilter)
+        diagnostics = diagnosticsFilter(diagnostics, view2.state);
+      if (diagnostics.length)
+        elt.onmouseover = () => gutterMarkerMouseOver(view2, elt, diagnostics);
+      return elt;
+    }
+  };
+  function trackHoverOn(view2, marker) {
+    let mousemove = (event) => {
+      let rect = marker.getBoundingClientRect();
+      if (event.clientX > rect.left - 10 && event.clientX < rect.right + 10 && event.clientY > rect.top - 10 && event.clientY < rect.bottom + 10)
+        return;
+      for (let target = event.target; target; target = target.parentNode) {
+        if (target.nodeType == 1 && target.classList.contains("cm-tooltip-lint"))
+          return;
+      }
+      window.removeEventListener("mousemove", mousemove);
+      if (view2.state.field(lintGutterTooltip))
+        view2.dispatch({ effects: setLintGutterTooltip.of(null) });
+    };
+    window.addEventListener("mousemove", mousemove);
+  }
+  function gutterMarkerMouseOver(view2, marker, diagnostics) {
+    function hovered() {
+      let line = view2.elementAtHeight(marker.getBoundingClientRect().top + 5 - view2.documentTop);
+      const linePos = view2.coordsAtPos(line.from);
+      if (linePos) {
+        view2.dispatch({ effects: setLintGutterTooltip.of({
+          pos: line.from,
+          above: false,
+          clip: false,
+          create() {
+            return {
+              dom: diagnosticsTooltip(view2, diagnostics),
+              getCoords: () => marker.getBoundingClientRect()
+            };
+          }
+        }) });
+      }
+      marker.onmouseout = marker.onmousemove = null;
+      trackHoverOn(view2, marker);
+    }
+    let { hoverTime } = view2.state.facet(lintGutterConfig);
+    let hoverTimeout = setTimeout(hovered, hoverTime);
+    marker.onmouseout = () => {
+      clearTimeout(hoverTimeout);
+      marker.onmouseout = marker.onmousemove = null;
+    };
+    marker.onmousemove = () => {
+      clearTimeout(hoverTimeout);
+      hoverTimeout = setTimeout(hovered, hoverTime);
+    };
+  }
+  function markersForDiagnostics(doc2, diagnostics) {
+    let byLine = /* @__PURE__ */ Object.create(null);
+    for (let diagnostic of diagnostics) {
+      let line = doc2.lineAt(diagnostic.from);
+      (byLine[line.from] || (byLine[line.from] = [])).push(diagnostic);
+    }
+    let markers = [];
+    for (let line in byLine) {
+      markers.push(new LintGutterMarker(byLine[line]).range(+line));
+    }
+    return RangeSet.of(markers, true);
+  }
+  var lintGutterExtension = /* @__PURE__ */ gutter({
+    class: "cm-gutter-lint",
+    markers: (view2) => view2.state.field(lintGutterMarkers),
+    widgetMarker: (view2, widget, block) => {
+      let diagnostics = [];
+      view2.state.field(lintGutterMarkers).between(block.from, block.to, (from, to, value) => {
+        if (from > block.from && from < block.to)
+          diagnostics.push(...value.diagnostics);
+      });
+      return diagnostics.length ? new LintGutterMarker(diagnostics) : null;
+    }
+  });
+  var lintGutterMarkers = /* @__PURE__ */ StateField.define({
+    create() {
+      return RangeSet.empty;
+    },
+    update(markers, tr) {
+      markers = markers.map(tr.changes);
+      let diagnosticFilter = tr.state.facet(lintGutterConfig).markerFilter;
+      for (let effect of tr.effects) {
+        if (effect.is(setDiagnosticsEffect)) {
+          let diagnostics = effect.value;
+          if (diagnosticFilter)
+            diagnostics = diagnosticFilter(diagnostics || [], tr.state);
+          markers = markersForDiagnostics(tr.state.doc, diagnostics.slice(0));
+        }
+      }
+      return markers;
+    }
+  });
+  var setLintGutterTooltip = /* @__PURE__ */ StateEffect.define();
+  var lintGutterTooltip = /* @__PURE__ */ StateField.define({
+    create() {
+      return null;
+    },
+    update(tooltip, tr) {
+      if (tooltip && tr.docChanged)
+        tooltip = hideTooltip(tr, tooltip) ? null : { ...tooltip, pos: tr.changes.mapPos(tooltip.pos) };
+      return tr.effects.reduce((t2, e) => e.is(setLintGutterTooltip) ? e.value : t2, tooltip);
+    },
+    provide: (field) => showTooltip.from(field)
+  });
+  var lintGutterTheme = /* @__PURE__ */ EditorView.baseTheme({
+    ".cm-gutter-lint": {
+      width: "1.4em",
+      "& .cm-gutterElement": {
+        padding: ".2em"
+      }
+    },
+    ".cm-lint-marker": {
+      width: "1em",
+      height: "1em"
+    },
+    ".cm-lint-marker-info": {
+      content: /* @__PURE__ */ svg(`<path fill="#aaf" stroke="#77e" stroke-width="6" stroke-linejoin="round" d="M5 5L35 5L35 35L5 35Z"/>`)
+    },
+    ".cm-lint-marker-warning": {
+      content: /* @__PURE__ */ svg(`<path fill="#fe8" stroke="#fd7" stroke-width="6" stroke-linejoin="round" d="M20 6L37 35L3 35Z"/>`)
+    },
+    ".cm-lint-marker-error": {
+      content: /* @__PURE__ */ svg(`<circle cx="20" cy="20" r="15" fill="#f87" stroke="#f43" stroke-width="6"/>`)
+    }
+  });
+  var lintHover = /* @__PURE__ */ hoverTooltip(lintTooltip, { hideOn: hideTooltip });
+  var lintExtensions = [
+    lintState,
+    /* @__PURE__ */ EditorView.decorations.compute([lintState], (state) => {
+      let { selected, panel } = state.field(lintState);
+      return !selected || !panel || selected.from == selected.to ? Decoration.none : Decoration.set([
+        activeMark.range(selected.from, selected.to)
+      ]);
+    }),
+    lintHover,
+    baseTheme5
+  ];
+  var lintGutterConfig = /* @__PURE__ */ Facet.define({
+    combine(configs) {
+      return combineConfig(configs, {
+        hoverTime: 300,
+        markerFilter: null,
+        tooltipFilter: null
+      });
+    }
+  });
+  function lintGutter(config2 = {}) {
+    return [lintGutterConfig.of(config2), lintGutterMarkers, lintGutterExtension, lintGutterTheme, lintGutterTooltip];
+  }
+
   // src/bridge.ts
   var EditorBridge = class {
     constructor(receiveCommand) {
@@ -24147,6 +25290,126 @@
       this.port.start();
     }
   };
+
+  // src/completion-metadata.ts
+  function parseCompletionMetadata(json) {
+    if (json.length === 0) return null;
+    if (json.length > 4 * 1024 * 1024) throw new Error("Completion metadata payload is too large");
+    let parsed;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      throw new Error("Invalid completion metadata JSON");
+    }
+    if (typeof parsed !== "object" || parsed === null) throw new Error("Invalid completion metadata payload");
+    const candidate = parsed;
+    if (candidate.v !== 1) throw new Error("Unsupported completion metadata version");
+    if (!Number.isSafeInteger(candidate.generation) || candidate.generation < 1) {
+      throw new Error("Invalid completion metadata generation");
+    }
+    if (typeof candidate.schema !== "string" || candidate.schema.length > 512) {
+      throw new Error("Invalid completion metadata schema");
+    }
+    if (!Array.isArray(candidate.objects) || candidate.objects.length > 1e5) {
+      throw new Error("Invalid completion metadata objects");
+    }
+    const objects = [];
+    const names = /* @__PURE__ */ new Set();
+    for (const value of candidate.objects) {
+      if (typeof value !== "object" || value === null) throw new Error("Invalid completion metadata object");
+      const object = value;
+      if (typeof object.name !== "string" || object.name.length === 0 || object.name.length > 512 || object.kind !== "table" && object.kind !== "view" || typeof object.columnsLoaded !== "boolean" || !Array.isArray(object.columns) || object.columns.length > 4096) {
+        throw new Error("Invalid completion metadata object");
+      }
+      if (names.has(object.name)) throw new Error("Duplicate completion metadata object");
+      names.add(object.name);
+      const columns = [];
+      for (const column of object.columns) {
+        if (typeof column !== "string" || column.length === 0 || column.length > 512) {
+          throw new Error("Invalid completion metadata column");
+        }
+        columns.push(column);
+      }
+      objects.push({
+        name: object.name,
+        kind: object.kind,
+        columns,
+        columnsLoaded: object.columnsLoaded
+      });
+    }
+    return {
+      v: 1,
+      generation: candidate.generation,
+      schema: candidate.schema,
+      objects
+    };
+  }
+  function completionNamespace(snapshot) {
+    if (snapshot === null) return void 0;
+    const objects = /* @__PURE__ */ Object.create(null);
+    for (const object of snapshot.objects) objects[object.name] = object.columns;
+    if (snapshot.schema.length === 0) return objects;
+    const schemas = /* @__PURE__ */ Object.create(null);
+    schemas[snapshot.schema] = objects;
+    return schemas;
+  }
+  function completionRequestAt(snapshot, document2, cursor, requested) {
+    if (snapshot === null || cursor < 0 || cursor > document2.length) return null;
+    const prefix = document2.slice(Math.max(0, cursor - 512), cursor);
+    const match = /(?:`([^`]+)`|([A-Za-z_$][\w$]*))\.\s*(?:`[^`]*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
+    if (match === null) return null;
+    const typedName = match[1] ?? match[2];
+    const object = findObject(snapshot.objects, typedName);
+    if (object === null || object.columnsLoaded) return null;
+    const key = snapshot.generation + "\0" + snapshot.schema + "\0" + object.name;
+    if (requested.has(key)) return null;
+    requested.add(key);
+    return {
+      schema: snapshot.schema,
+      objectName: object.name,
+      generation: snapshot.generation,
+      key
+    };
+  }
+  function findObject(objects, name2) {
+    for (const object of objects) {
+      if (object.name === name2) return object;
+    }
+    const normalized = name2.toLowerCase();
+    let matched = null;
+    for (const object of objects) {
+      if (object.name.toLowerCase() === normalized) {
+        if (matched !== null) return null;
+        matched = object;
+      }
+    }
+    return matched;
+  }
+  function mergeCompletionMetadata(current, incoming) {
+    if (incoming === null) return current;
+    if (current === null || incoming.generation > current.generation || incoming.schema !== current.schema) {
+      return incoming;
+    }
+    if (incoming.generation < current.generation) return current;
+    const previous = /* @__PURE__ */ new Map();
+    for (const object of current.objects) previous.set(object.name, object);
+    const objects = [];
+    const included = /* @__PURE__ */ new Set();
+    for (const object of incoming.objects) {
+      const existing = previous.get(object.name);
+      objects.push(!object.columnsLoaded && existing?.columnsLoaded === true ? existing : object);
+      included.add(object.name);
+    }
+    for (const object of current.objects) {
+      if (!included.has(object.name)) objects.push(object);
+    }
+    return {
+      v: 1,
+      generation: incoming.generation,
+      schema: incoming.schema,
+      objects
+    };
+  }
 
   // node_modules/sql-formatter/dist/esm/allDialects.js
   var allDialects_exports = {};
@@ -44784,6 +46047,36 @@ ${JSON.stringify(results, void 0, 2)}`);
     };
   }
 
+  // src/parser-hints.ts
+  var MAX_PARSER_HINTS = 100;
+  function parserHintDiagnostics(state) {
+    const diagnostics = [];
+    const seen = /* @__PURE__ */ new Set();
+    syntaxTree(state).iterate({
+      enter(node) {
+        if (!node.type.isError || diagnostics.length >= MAX_PARSER_HINTS) return;
+        let from = node.from;
+        let to = node.to;
+        if (from === to) {
+          if (to < state.doc.length) to++;
+          else if (from > 0) from--;
+        }
+        const key = from + ":" + to;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        diagnostics.push({
+          from,
+          to,
+          severity: "hint",
+          source: "Parser hint",
+          message: "SQL may be incomplete or unsupported by the editor parser."
+        });
+        return false;
+      }
+    });
+    return diagnostics;
+  }
+
   // src/protocol.ts
   var BRIDGE_VERSION = 1;
   var COMMAND_NAMES = /* @__PURE__ */ new Set([
@@ -45126,8 +46419,13 @@ ${JSON.stringify(results, void 0, 2)}`);
   var bridge;
   var view;
   var snapshotTimer = 0;
+  var completionRequestTimer = 0;
   var statementPlanner = new MySqlStatementPlanner();
   var dialectCompartment = new Compartment();
+  var diagnosticsCompartment = new Compartment();
+  var completionMetadata = null;
+  var requestedCompletionColumns = /* @__PURE__ */ new Set();
+  var lastDiagnosticCount = 0;
   var executeKeymap = Prec.highest(keymap.of([
     { key: "Mod-Enter", run: () => requestExecution("statement") },
     { key: "Alt-x", run: () => requestExecution("script") },
@@ -45143,12 +46441,26 @@ ${JSON.stringify(results, void 0, 2)}`);
     bracketMatching(),
     closeBrackets(),
     autocompletion(),
+    EditorView.contentAttributes.of({ "aria-label": "SQL editor", "aria-describedby": "editor-status" }),
     highlightActiveLine(),
     highlightSelectionMatches(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })),
     executeKeymap,
-    keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
+    diagnosticsCompartment.of([
+      linter((view2) => parserHintDiagnostics(view2.state), { delay: 450 }),
+      lintGutter({ hoverTime: 250 })
+    ]),
+    keymap.of([
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...searchKeymap,
+      ...historyKeymap,
+      ...foldKeymap,
+      ...completionKeymap,
+      ...lintKeymap,
+      indentWithTab
+    ]),
     EditorView.updateListener.of((update) => {
       if (store.activeTabId.length === 0) return;
       store.save(store.activeTabId, update.state);
@@ -45162,11 +46474,27 @@ ${JSON.stringify(results, void 0, 2)}`);
         const main = update.state.selection.main;
         emit("selectionChanged", "", { anchor: main.anchor, head: main.head }, store.version(store.activeTabId));
       }
+      if (update.docChanged || update.selectionSet) scheduleCompletionMetadataRequest();
+      const parserHintCount = diagnosticCount(update.state);
+      if (parserHintCount !== lastDiagnosticCount) {
+        lastDiagnosticCount = parserHintCount;
+        emit(
+          "diagnosticsChanged",
+          "",
+          { source: "Parser hint", count: parserHintCount },
+          store.version(store.activeTabId)
+        );
+      }
     }),
     EditorView.theme({
       "&": { fontSize: "13px" },
       ".cm-content": { lineHeight: "1.65" },
-      ".cm-gutterElement": { paddingLeft: "8px", paddingRight: "8px" }
+      ".cm-gutterElement": { paddingLeft: "8px", paddingRight: "8px" },
+      ".cm-lintRange-hint": {
+        backgroundImage: "none !important",
+        borderBottom: "1px dotted #6677cc",
+        paddingBottom: "0"
+      }
     })
   ];
   var store = new TabStateStore(extensions);
@@ -45201,7 +46529,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     }
   };
   status.textContent = "MySQL editor ready";
-  emit("ready", "", { capabilities: ["retainedTabs", "formatMySql", "plannedExecution", "structuredBridge"] }, 0);
+  emit("ready", "", { capabilities: ["metadataCompletion", "parserHints", "retainedTabs", "formatMySql", "plannedExecution", "structuredBridge"] }, 0);
   function receive(raw) {
     let command2;
     try {
@@ -45214,7 +46542,13 @@ ${JSON.stringify(results, void 0, 2)}`);
   function handle(command2) {
     if (command2.command === "activateTab") {
       const text = stringPayload(command2, "text", "");
-      const state = store.activate({ id: command2.tabId, text, documentVersion: command2.documentVersion }, view.state);
+      const state = store.activate({
+        id: command2.tabId,
+        text,
+        documentVersion: command2.documentVersion,
+        selectionAnchor: numberPayload(command2, "selectionAnchor", 0),
+        selectionHead: numberPayload(command2, "selectionHead", 0)
+      }, view.state);
       view.setState(state);
       status.textContent = "Active tab: " + command2.tabId;
       bridge.emit(eventFor(command2, "commandComplete", { active: true }));
@@ -45307,6 +46641,10 @@ ${JSON.stringify(results, void 0, 2)}`);
     const value = command2.payload?.[key];
     return typeof value === "string" ? value : fallback;
   }
+  function numberPayload(command2, key, fallback) {
+    const value = command2.payload?.[key];
+    return typeof value === "number" && Number.isSafeInteger(value) ? value : fallback;
+  }
   function reportBridgeError(error) {
     const message = error instanceof Error ? error.message : String(error);
     bridge.emit({
@@ -45327,13 +46665,17 @@ ${JSON.stringify(results, void 0, 2)}`);
     const defaultSchema = stringPayload(command2, "defaultSchema", "");
     const defaultDelimiter = stringPayload(command2, "defaultDelimiter", ";");
     const supportsDelimiterCommand = booleanPayload(command2, "supportsDelimiterCommand", false);
+    const metadataJson = stringPayload(command2, "metadataJson", "");
     if (dialect2 !== "mysql" || formatterLanguage !== "mysql") {
       throw new Error("Unsupported SQL editor dialect: " + dialect2);
     }
     if (keywordCase !== "upper" && keywordCase !== "lower") throw new Error("Unsupported keyword case");
     if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error("Invalid default delimiter");
+    completionMetadata = metadataJson.length === 0 ? null : mergeCompletionMetadata(completionMetadata, parseCompletionMetadata(metadataJson));
+    requestedCompletionColumns.clear();
     view.dispatch({ effects: dialectCompartment.reconfigure(sql({
       dialect: MySQL,
+      schema: completionNamespace(completionMetadata),
       defaultSchema: defaultSchema.length > 0 ? defaultSchema : void 0,
       upperCaseKeywords: keywordCase === "upper"
     })) });
@@ -45343,8 +46685,30 @@ ${JSON.stringify(results, void 0, 2)}`);
       defaultSchema,
       defaultDelimiter,
       supportsDelimiterCommand,
-      keywordCase
+      keywordCase,
+      metadataGeneration: completionMetadata?.generation ?? 0
     }));
+    scheduleCompletionMetadataRequest();
+  }
+  function scheduleCompletionMetadataRequest() {
+    window.clearTimeout(completionRequestTimer);
+    completionRequestTimer = window.setTimeout(() => {
+      if (store.activeTabId.length === 0) return;
+      const cursor = view.state.selection.main.head;
+      const request = completionRequestAt(
+        completionMetadata,
+        view.state.doc.toString(),
+        cursor,
+        requestedCompletionColumns
+      );
+      if (request === null) return;
+      emit(
+        "completionMetadataRequested",
+        "completion-" + request.generation + "-" + request.objectName,
+        { schema: request.schema, objectName: request.objectName, generation: request.generation },
+        store.version(store.activeTabId)
+      );
+    }, 120);
   }
   function booleanPayload(command2, key, fallback) {
     const value = command2.payload?.[key];

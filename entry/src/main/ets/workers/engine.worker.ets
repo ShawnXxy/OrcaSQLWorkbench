@@ -25,6 +25,13 @@ class ObjRow {
   sub: string = '';
 }
 
+class ColumnRow {
+  name: string = '';
+  nativeTypeName: string = '';
+  ordinal: number = 0;
+  nullable: boolean = true;
+}
+
 class ResultStartData {
   version: number = 1;
   hasRows: boolean = false;
@@ -166,6 +173,8 @@ workerPort.onmessage = (e: MessageEvents): void => {
     handleListDatabases(req);
   } else if (req.op === 'listObjects') {
     handleListObjects(req);
+  } else if (req.op === 'listColumns') {
+    handleListColumns(req);
   } else if (req.op === 'disconnect') {
     handleDisconnect(req);
   } else if (req.op === 'test') {
@@ -532,6 +541,30 @@ async function handleListObjects(req: RpcRequest): Promise<void> {
       o.name = object.name;
       o.sub = object.subtype;
       rows.push(o);
+    }
+    resp.ok = true;
+    resp.dataJson = JSON.stringify(rows);
+  } catch (err) {
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleListColumns(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const context = new DatabaseContext();
+    context.schema = req.schema;
+    const columns = await sessions.withMetadata(sessionIdFor(req),
+      async (metadata: MetadataProvider) => await metadata.listColumns(context, req.objectName));
+    const rows: ColumnRow[] = [];
+    for (const column of columns) {
+      const row = new ColumnRow();
+      row.name = column.name;
+      row.nativeTypeName = column.nativeTypeName;
+      row.ordinal = column.ordinal;
+      row.nullable = column.nullable;
+      rows.push(row);
     }
     resp.ok = true;
     resp.dataJson = JSON.stringify(rows);

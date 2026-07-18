@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + initial P3 stream execution + P4 planner/formatting implemented; live cancellation and editor intelligence remain |
+| **Status** | P1/P2 foundations + initial P3 execution + P4 planner/formatting/completion/parser hints + shared P5 metadata cache implemented; live cancellation, persistence, and result workspace remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -26,7 +26,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
 - **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, delimiter-aware UTF-16 planning, sequential current/selection/script execution, syntax-only dialect profiles, safe current-range formatting, structured stream bridge, neutral stream/status/control contracts, bounded MySQL parsing, exact result codec, queued browser/editor/control ownership, and packet/queue/codec/planner fixtures.
-- **Known remaining gaps:** live MySQL cancel/reuse/timeout validation and capability enablement, explicit force disconnect, metadata completion/parser hints, remaining bridge commands/compartments, workspace retention/result grid, shared metadata catalog, document/history storage, and target-device verification.
+- **Known remaining gaps:** live MySQL cancel/reuse/timeout validation and capability enablement, explicit force disconnect, remaining bridge commands/compartments, open-tab metadata refresh propagation, workspace retention/result grid, document/history storage, and target-device verification.
 
 ### Phase dependencies
 
@@ -223,17 +223,17 @@ Pure planner and bundle work may proceed after P1 alongside P2/P3. Connecting ex
 - [x] Recognize line-leading `DELIMITER` as a local command and never submit it to MySQL.
 - [x] Add planner fixtures for procedures/functions/triggers/events, delimiter changes, comments/literals containing delimiters, selection boundaries, and cursor boundaries.
 - [x] Create one CodeMirror view with one retained `EditorState` per tab.
-- [ ] Configure MySQL `@codemirror/lang-sql`, uppercase keyword completion, history, search, comments, folding, bracket matching, selection highlighting, and accessibility extensions. Baseline extensions are present; metadata-backed completion and explicit accessibility/browser coverage remain.
+- [x] Configure MySQL `@codemirror/lang-sql`, uppercase keyword and shared metadata completion, history, search, comments, folding, bracket matching, selection highlighting, and an explicitly labeled editor surface.
 - [x] Add high-precedence OrcaSQL key bindings so `Ctrl+Enter` executes instead of CodeMirror's default blank-line command; `Alt+X` plans a script and `Ctrl+Shift+F` formats.
-- [ ] Use `Compartment`s for dialect, theme, schema completion, keymap, read-only state, and diagnostics. Per-tab dialect/default-schema reconfiguration is implemented; the other compartments remain.
-- [ ] Convert Lezer error nodes into non-blocking diagnostics labeled **Parser hint**.
+- [ ] Use `Compartment`s for dialect, theme, schema completion, keymap, read-only state, and diagnostics. Per-tab dialect/default-schema/schema-completion and a dedicated parser-diagnostics compartment are implemented; theme, keymap, and read-only compartments remain.
+- [x] Convert capped Lezer error nodes into debounced, non-blocking hint diagnostics labeled **Parser hint**; emit versioned counts and use CSP-safe CSS markers.
 - [x] Bundle and configure `sql-formatter` for MySQL.
 - [x] Format selection/current statement as one undoable transaction; preserve text on formatter error.
 - [x] Detect custom-delimiter/stored-program regions and disable formatting with a reason.
-- [ ] Implement the versioned bridge events/commands in [design.md](./design.md#64-bridge-contract). Tab activation/snapshot/dialect/format/focus and planned execution are implemented; metadata, diagnostics, reveal, theme, and read-only commands remain.
+- [ ] Implement the versioned bridge events/commands in [design.md](./design.md#64-bridge-contract). Tab activation/snapshot/dialect/format/focus, planned execution, lazy completion metadata, and parser-hint count events are implemented; server diagnostics, reveal, theme, and read-only commands remain.
 - [x] Debounce full document snapshots; do not post full SQL to ArkTS on every keystroke.
 - [ ] Reject stale commands/replies by tab id and document version. Replacement and execution snapshots are guarded; remaining mutable commands need the same gate.
-- [ ] Add Web unit/browser tests for planning, tab switching, key bindings, diagnostics, completion reconfiguration, formatting, and CSP. Unit coverage includes planning, retained tabs, protocol, execution policy, and formatting; browser coverage now verifies execution/script/format key paths, stored-program guards, and zero remote requests/errors. Diagnostics/completion coverage remains.
+- [x] Add Web unit/browser tests for planning, retained tab switching, key bindings, parser diagnostics, completion reconfiguration, formatting, and CSP. Target-device coverage remains under P7.
 - [ ] Validate the generated bundle in a normal browser and on the target device. Normal-browser planner/keymap/format/CSP validation passes; target-device validation remains.
 
 ### Touches
@@ -281,11 +281,11 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [ ] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
 - [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun.
 - [ ] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync.
-- [ ] Create `infrastructure/metadata/MetadataCatalog.ets` as the cross-feature source for browser and completion; neither feature may depend on the other's model.
-- [ ] Route schemas, objects, and the existing neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. Keep MySQL metadata SQL inside `MySqlMetadataProvider`.
-- [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation.
-- [ ] Feed CodeMirror schema completion through versioned metadata snapshots.
-- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state.
+- [x] Create `infrastructure/metadata/MetadataCatalog.ets` as the cross-feature source for browser and completion; neither feature depends on the other's model.
+- [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
+- [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, and browser refresh hooks are implemented; stale UI state, request cancellation, open-tab propagation, and DDL invalidation remain.
+- [x] Feed CodeMirror schema completion through strict versioned metadata snapshots; request table/view columns lazily when a known unloaded qualifier is typed.
+- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Metadata cache/deduplication/lazy-column/invalidation tests and current sequential-run coverage exist; persistence/history suites remain.
 
 ### Touches
 

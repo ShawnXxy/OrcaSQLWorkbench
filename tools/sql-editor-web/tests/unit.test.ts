@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { MySQL, sql } from '@codemirror/lang-sql';
 import { EditorState } from '@codemirror/state';
+import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
+  parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
+import { parserHintDiagnostics } from '../src/parser-hints';
 import { BRIDGE_VERSION, parseEditorCommand } from '../src/protocol';
 import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
@@ -171,4 +175,94 @@ test('rejects formatting for stored programs and custom delimiters', () => {
   const standalone = 'CREATE FUNCTION f() RETURNS INT RETURN 1';
   assert.throws(() => formatSelectionOrCurrentStatement(standalone, 0, 0, 10, planner),
     /Formatting unavailable/);
+});
+
+test('parses completion snapshots and builds a schema namespace', () => {
+  const snapshot = parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 3,
+    schema: 'app',
+    objects: [
+      { name: 'users', kind: 'table', columns: ['id', 'name'], columnsLoaded: true },
+      { name: 'active_users', kind: 'view', columns: [], columnsLoaded: false }
+    ]
+  }));
+  assert.equal(snapshot?.generation, 3);
+  const namespace = completionNamespace(snapshot) as Record<string, Record<string, string[]>>;
+  assert.deepEqual(namespace.app.users, ['id', 'name']);
+  assert.deepEqual(namespace.app.active_users, []);
+});
+
+test('requests unloaded columns once when typing a known table qualifier', () => {
+  const snapshot = parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 4,
+    schema: 'app',
+    objects: [{ name: 'users', kind: 'table', columns: [], columnsLoaded: false }]
+  }));
+  const requested = new Set<string>();
+  const sql = 'SELECT users.na';
+  const request = completionRequestAt(snapshot, sql, sql.length, requested);
+  assert.deepEqual(request, {
+    schema: 'app', objectName: 'users', generation: 4, key: '4\u0000app\u0000users'
+  });
+  assert.equal(completionRequestAt(snapshot, sql, sql.length, requested), null);
+  assert.equal(completionRequestAt(snapshot, 'SELECT missing.', 15, requested), null);
+});
+
+test('rejects malformed completion snapshots', () => {
+  assert.throws(() => parseCompletionMetadata('{'), /Invalid completion metadata JSON/);
+  assert.throws(() => parseCompletionMetadata(JSON.stringify({ v: 2, generation: 1, schema: '', objects: [] })),
+    /Unsupported completion metadata version/);
+  assert.throws(() => parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 1,
+    schema: 'app',
+    objects: [
+      { name: 'users', kind: 'table', columns: [], columnsLoaded: false },
+      { name: 'users', kind: 'view', columns: [], columnsLoaded: false }
+    ]
+  })), /Duplicate completion metadata object/);
+});
+
+test('merges out-of-order column enrichment and ignores stale generations', () => {
+  const usersLoaded = parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 5,
+    schema: 'app',
+    objects: [
+      { name: 'users', kind: 'table', columns: ['id'], columnsLoaded: true },
+      { name: 'orders', kind: 'table', columns: [], columnsLoaded: false }
+    ]
+  }));
+  const ordersLoaded = parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 5,
+    schema: 'app',
+    objects: [
+      { name: 'users', kind: 'table', columns: [], columnsLoaded: false },
+      { name: 'orders', kind: 'table', columns: ['total'], columnsLoaded: true }
+    ]
+  }));
+  const merged = mergeCompletionMetadata(usersLoaded, ordersLoaded);
+  assert.deepEqual(merged?.objects.map(object => object.columns), [['id'], ['total']]);
+
+  const stale = parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 4,
+    schema: 'app',
+    objects: [{ name: 'legacy', kind: 'table', columns: [], columnsLoaded: false }]
+  }));
+  assert.equal(mergeCompletionMetadata(merged, stale), merged);
+});
+
+test('labels Lezer errors as non-blocking parser hints', () => {
+  const valid = EditorState.create({ doc: 'SELECT 1;', extensions: [sql({ dialect: MySQL })] });
+  const invalid = EditorState.create({ doc: 'SELECT (', extensions: [sql({ dialect: MySQL })] });
+  assert.equal(parserHintDiagnostics(valid).length, 0);
+  const diagnostics = parserHintDiagnostics(invalid);
+  assert.ok(diagnostics.length > 0);
+  assert.ok(diagnostics.every(diagnostic => diagnostic.severity === 'hint'));
+  assert.ok(diagnostics.every(diagnostic => diagnostic.source === 'Parser hint'));
+  assert.ok(diagnostics.every(diagnostic => diagnostic.message.includes('editor parser')));
 });
