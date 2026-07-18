@@ -1,0 +1,11 @@
+import { DbConnection } from '../connection/DbConnection';
+import { ConnectionConfig } from '../model/ConnectionConfig';
+import { MetadataProvider } from '../metadata/MetadataProvider';
+import { DriverCapabilities } from './DriverCapabilities';
+
+export interface DbDriverFactory {
+  readonly driverId: string;
+  readonly capabilities: DriverCapabilities;
+  createConnection(config: ConnectionConfig, password: string): DbConnection;
+  createMetadataProvider(connection: DbConnection): MetadataProvider;
+}

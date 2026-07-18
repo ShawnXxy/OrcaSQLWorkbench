@@ -2,7 +2,7 @@ import { AppColors, AppDimens, AppFonts } from '../common/theme/Tokens';
 import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../viewmodel/DbDrivers';
 import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
-import { TestResult } from '../viewmodel/CoreClient';
+import { TestResult } from '../infrastructure/rpc/EngineRpcClient';
 import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
 
 @Extend(TextInput) function inputBox() {

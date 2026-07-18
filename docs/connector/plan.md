@@ -31,7 +31,7 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 - [x] **Reconcile the UI to the canonical types:** delete the duplicate `SslMode` in `entry/.../model/ConnectionProfile.ets` (import it from `orcasql_core`, add a `sslModeLabel()` display map); make the UI `ConnectionProfile` a single display projection derived from `ConnectionConfig` + the `DbDriver` registry + `ServerInfo`.
 - [x] Add `ohos.permission.INTERNET` to `requestPermissions` in `entry/src/main/module.json5` (so the engine can reach the network from P2 onward).
 
-**Touches:** `build-profile.json5`, `entry/oh-package.json5`, `entry/src/main/module.json5`, `entry/src/main/ets/model/ConnectionProfile.ets` (+ `viewmodel/MockData.ets`), new `orcasql_core/**`.
+**Touches:** `build-profile.json5`, `entry/oh-package.json5`, `entry/src/main/module.json5`, `entry/src/main/ets/features/connections/model/ConnectionProfile.ets` (+ `features/connections/data/MockData.ets`), new `orcasql_core/**`.
 
 **Deliverable:** `orcasql_core` builds as a HAR exposing the universal model; its types import cleanly from `entry` with **no per-engine config duplication**; the app has network permission.
 
@@ -100,15 +100,15 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 **Objective:** the visible feature set that completes Milestone 1 — create/edit, **Test Connection**, save securely, list, and connect. This is the UI grown for the connector; it mirrors [../ui/mockup.html](../ui/mockup.html) and follows [../ui/design.md](../ui/design.md). Later modules grow the same UI further.
 
 **Tasks**
-- [x] **App shell & threading (shared infra, built once here):** stand up the **Worker + RPC bridge** (`entry/.../workers/core.worker.ets` + a Promise-based `viewmodel/CoreClient.ets`, message-correlated by `id`); replace the `Index.ets` template with the app shell (`SideBarContainer` + toolbar + content + status bar, per [../ui/design.md](../ui/design.md#1-layout-pc2in1-first)); add a secure-storage helper over the Asset Store Kit (`SecretStore` — save/get/delete). *Reused by every later module.*
+- [x] **App shell & threading (shared infra, built once here):** stand up the **Worker + RPC bridge** (`entry/.../workers/engine.worker.ets` + `infrastructure/rpc/EngineRpcClient.ets`, message-correlated by `id`); replace the `Index.ets` template with the app shell (`SideBarContainer` + toolbar + content + status bar, per [../ui/design.md](../ui/design.md#1-layout-pc2in1-first)); add a secure-storage helper over the Asset Store Kit (`SecretStore` — save/get/delete). *Reused by every later module.*
 - [x] Saved-connection list (name, host, user, last-used) + **New Connection**; row actions Connect / Edit / Delete. *(Implemented inline in `Index.ets` rather than a separate `pages/ConnectionList.ets`; Duplicate not yet added.)*
 - [x] `dialog/ConnectionDialog.ets`: `CustomDialog` with `Tabs` — **General / SSL / Advanced** (fields per [../ui/design.md](../ui/design.md#2-connection-manager--dialog)), bound to a `ConnectionConfig` view-model. *(SSL tab greyed out while TLS is paused.)*
-- [x] **Test Connection** button → `CoreClient.testConnection(cfg)` → state machine: idle → testing → success (server version + TLS badge) | failure (typed error message).
+- [x] **Test Connection** button → `EngineRpcClient.testConnection(cfg)` → state machine: idle → testing → success (server version + TLS badge) | failure (typed error message).
 - [x] Persist connection metadata via `@ohos.data.preferences` (`ConnectionStore`); store the password via the Asset Store Kit helper (`SecretStore`). **Never** write the password into the saved config.
 - [x] **Save** / **Save & Connect**; on connect, select the connection in the shell. *(A full SQL session/navigator surface is a later module.)*
 - [ ] Input validation (host required, port range, etc.) and inline error display. *(Partial — `ConnectionConfig.validate()` exists; full inline UI validation pending.)*
 
-**Touches:** `entry/.../workers/`, `entry/.../viewmodel/`, `entry/.../pages/`, `entry/.../view/`, `entry/src/main/ets/pages/Index.ets`.
+**Touches:** `entry/.../workers/`, `entry/.../infrastructure/`, `entry/.../app/`, `entry/.../features/connections/`, `entry/src/main/ets/app/pages/Index.ets`.
 
 **Deliverable:** end-to-end GUI flow — **fill form → Test → Save → Connect** — against a real MySQL server.
 
