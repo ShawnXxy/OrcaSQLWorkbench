@@ -8,10 +8,12 @@ import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDi
 import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
+import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
 import { EngineRpcClient, TestResult, ObjectRow } from '../../infrastructure/rpc/EngineRpcClient';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
-import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes, configFromProfile } from '../../features/object-browser/model/ObjectTree';
+import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes } from '../../features/object-browser/model/ObjectTree';
 import { SecretStore } from '../../features/connections/data/SecretStore';
+import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
 import { ConnectionConfig, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -425,7 +427,8 @@ struct Index {
       lastUsed: 'Just now',
       glyph: drv.glyph,
       driverId: cfg.driverId,
-      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : ''
+      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : '',
+      autocommit: cfg.autocommit
     };
     return profile;
   }
@@ -710,19 +713,13 @@ struct Index {
       .backgroundColor(AppColors.panel)
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
-      Column({ space: 10 }) {
-        Text('🧮').fontSize(46)
-        Text('SQL Editor').fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
-        Text('The query editor and result grid arrive in the next module.')
-          .fontSize(AppFonts.md).fontColor(AppColors.muted).textAlign(TextAlign.Center)
-        Text('Expand this connection in the navigator to browse its databases and tables.')
-          .fontSize(AppFonts.sm).fontColor(AppColors.muted).textAlign(TextAlign.Center)
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .padding(24)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
+      SqlWorkspace({
+        profileId: p.id,
+        profileName: p.name,
+        schema: p.schema
+      })
+        .layoutWeight(1)
+        .width('100%')
     }
     .width('100%')
     .height('100%')

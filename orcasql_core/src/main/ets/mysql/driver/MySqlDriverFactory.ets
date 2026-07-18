@@ -25,8 +25,8 @@ function mysqlCapabilities(): DriverCapabilities {
   capabilities.supportsCatalogs = true;
   capabilities.supportsSchemas = true;
   capabilities.supportsTransactions = true;
-  capabilities.supportsMultipleResults = false;
-  capabilities.supportsStreamingResults = false;
+  capabilities.supportsMultipleResults = true;
+  capabilities.supportsStreamingResults = true;
   capabilities.supportsGracefulCancel = false;
   capabilities.supportsExplain = true;
   capabilities.supportsPreparedStatements = false;

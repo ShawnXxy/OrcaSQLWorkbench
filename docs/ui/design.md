@@ -59,7 +59,7 @@ This is the **v1 milestone surface** the current milestone delivers — rendered
 
 The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
-## 3. SQL workspace (specified, built next)
+## 3. SQL workspace (authoring foundation built; execution/result integration next)
 
 The authoritative behavior, state, security, performance budgets, and module decomposition live in [SQL Editor — Design & Product Specification](../sql-editor/design.md). The shell-level decisions are:
 

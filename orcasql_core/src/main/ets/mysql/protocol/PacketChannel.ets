@@ -18,12 +18,16 @@ export class MysqlPacket {
   }
 }
 
+export interface MysqlPacketSource {
+  readPacket(): Promise<MysqlPacket>;
+}
+
 /**
  * MySQL packet framing over a byte-stream transport.
  * Frame = [3-byte LE length][1-byte sequence][payload]. Reassembles 0xFFFFFF-chunked
  * large packets and tracks the running sequence id (reset per command/handshake).
  */
-export class PacketChannel {
+export class PacketChannel implements MysqlPacketSource {
   private transport: TcpTransport;
   private seq: number = 0;
 

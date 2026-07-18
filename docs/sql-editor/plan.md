@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | Refactor-alignment work started; production implementation not started |
+| **Status** | P1 local editor host + P2 stream foundation implemented; P3 stream RPC/control work next |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -24,9 +24,9 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Interactive workspace mockup: baseline complete; state-matrix revision in progress** — the **SQL Workspace** screen in [../ui/mockup.html](../ui/mockup.html) demonstrates the primary workflow, but truncation, errors, memory pressure, value details, export, recovery, transaction-close confirmation, and narrow-layout variants still need explicit states.
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
-- **Production code: not started.** The existing object-browser `COM_QUERY` path is the implementation anchor.
-- **Implemented foundation:** `EngineRpcClient`, flat request/response DTOs, neutral `engine.worker.ets`, `DriverRegistry`, `DbConnection`, `DbDriverFactory`, `DriverCapabilities`, `MetadataProvider.listColumns()`, and `ServerInfo.connectionHandle`.
-- **Known prerequisite defects:** ordinary server query errors currently poison `MySqlConnection`; result sets are fully buffered; result terminator status/multiple results are not surfaced; the Worker has no strict per-session queue; complex SQL values cannot use raw JSON serialization; autocommit is not persisted in `ConnectionProfile`.
+- **Production code: started.** A browser-tested local CodeMirror bundle is mounted through a compiled ArkUI host; neutral/MySQL stream parsing and queued browser-session ownership are implemented. Query execution is not yet exposed through UI/Worker stream RPC.
+- **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, structured bridge, neutral stream/status contracts, bounded MySQL stream parsing, multiple results, recoverable server errors, transaction methods, packet fixtures, and queued existing browser sessions.
+- **Known remaining gaps:** no editor stream RPC/events/ACK, exact SQL-value codec, editor/control session kinds, graceful cancellation, shared metadata catalog, document/history storage, or production result grid.
 
 ### Phase dependencies
 
@@ -50,15 +50,18 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 
 - [x] Remove inactive pre-refactor copies of `pages/Index.ets`, `dialog/ConnectionDialog.ets`, and `viewmodel/ObjectTree.ets`; verify active routes/imports and rebuild the HAP.
 - [x] Record the refactor ownership decisions: `DriverRegistry` is the only concrete composition root; cancellation uses a neutral execution-control contract; `SqlDialectProfile` contains editor syntax only; shared metadata belongs under `infrastructure/metadata`.
-- [ ] Create `tools/sql-editor-web/` with pinned npm dependencies for CodeMirror 6, `@codemirror/lang-sql`, `sql-formatter`, and a small browser test harness.
-- [ ] Add a deterministic bundler script (prefer a minimal tool such as esbuild) that writes generated local assets to `entry/src/main/resources/rawfile/editor/`.
-- [ ] Commit the package lock and third-party MIT notices; document which files are generated.
-- [ ] Add a stale-bundle check: build/CI regenerates assets and fails when committed output differs.
-- [ ] Build a minimal local `Web` host and structured ArkTS ↔ JavaScript round trip on API 24.
-- [ ] Compare `javaScriptProxy`, message-port, and `WebviewController.runJavaScript` approaches for structured request/reply. Choose one and record the rationale in [design.md](./design.md#64-bridge-contract).
-- [ ] Verify local asset loading under a restrictive CSP and blocked external navigation/network.
+- [x] Create `tools/sql-editor-web/` with exact-pinned CodeMirror 6, `@codemirror/lang-sql`, `sql-formatter`, esbuild, and browser/unit harnesses.
+- [x] Add a deterministic esbuild pipeline that writes generated local assets to `entry/src/main/resources/rawfile/editor/`.
+- [x] Add the package lock and third-party MIT notices; document generated files.
+- [x] Add a stale-bundle check that rebuilds in memory and fails when generated output differs.
+- [ ] Wire the stale-bundle check into CI or a repository prebuild once the non-DevEco Node 22 toolchain requirement is standardized for contributors/automation.
+- [x] Build and HAP-compile a minimal local `Web` host with structured proxy events and base64 JSON commands; mount it in the connected workspace.
+- [x] Select `javaScriptProxy` for Web → ArkTS and base64 JSON through `WebviewController.runJavaScript()` for ArkTS → Web; record the rationale in [design.md](./design.md#64-bridge-contract).
+- [x] Verify local asset loading under CSP in a normal browser with zero remote resource requests. CodeMirror's runtime style modules require `style-src 'unsafe-inline'`; scripts/network remain restricted.
+- [ ] Validate the compiled proxy/base64 round trip on an API 24 target device.
 - [ ] Verify IME composition, selection handles, copy/paste, hardware shortcuts, focus transfer, and CodeMirror tab-focus escape on target hardware.
-- [ ] Verify one CodeMirror view can retain and swap at least 10 independent `EditorState`s (text, selection, scroll, undo) without reload or unacceptable memory use.
+- [x] Verify one CodeMirror view can retain and swap 10 independent `EditorState`s (text and selection) without reload in browser tests.
+- [ ] Validate retained scroll/undo state and memory on target hardware.
 - [ ] Benchmark practical large documents (for example 1 MiB/20k lines) and record target-device typing/tab-switch behavior.
 - [ ] Verify HarmonyOS document picker open/save and persisted URI permission across process restart; define the expired-permission fallback.
 - [ ] Prove a sandbox/no-backup path or backup rule that excludes drafts and query history. Update `backup_config.json` only after testing the platform behavior.
@@ -95,22 +98,22 @@ A device-tested CodeMirror page can be loaded locally, exchange structured versi
 
 ### Tasks
 
-- [ ] Add packet fixtures for OK-only results, classic EOF result sets, `CLIENT_DEPRECATE_EOF` result sets, ERR packets, empty/wide rows, and multiple results.
-- [ ] Complete result terminator parsing in `command/ResultPackets.ets`: status flags and warnings for OK/EOF forms.
-- [ ] Add `core/model/QueryStream.ets`: `QueryOptions`, `DatabaseSessionStatus`, `QueryResultMeta`, `QueryRowChunk`, `QueryResultSummary`, `QueryExecutionSummary`, and async `QueryResultSink`.
-- [ ] Extend neutral `DbConnection` with `queryStream`, `setAutocommit`, `commit`, and `rollback`; return normalized `autocommit`/`inTransaction` state rather than MySQL status bits.
-- [ ] Extend query result metadata/summaries with warnings, result ordinal, first-response/fetch/total timing, loaded rows/bytes, normalized status, `truncated`, and `truncationReason`.
-- [ ] Refactor `command/Query.ets` to emit result start, bounded row chunks, and result end through the sink.
-- [ ] Continue parsing while `SERVER_MORE_RESULTS_EXISTS` so `CALL`/stored-program responses leave the connection synchronized.
-- [ ] Keep `CLIENT_MULTI_STATEMENTS` disabled; multiple script statements remain a UI/Worker orchestration concern.
-- [ ] Implement `MySqlConnection.queryStream(...)` and make existing `query(sql)` collect it into `QueryResult` for object-browser compatibility.
-- [ ] Implement MySQL autocommit/commit/rollback commands and map server status flags to `DatabaseSessionStatus` after every operation.
-- [ ] Classify query failures: restore Ready after synchronized Server/Cancelled/Timeout/Validation outcomes; close/poison only on network, protocol, or unknown synchronization failure.
-- [ ] Keep `ConnectionState.Querying` while a query stream is active and reject concurrent direct calls.
-- [ ] Expose current server status (`IN_TRANS`, `AUTOCOMMIT`) after every command result.
+- [x] Add HAR-local fixtures for OK-only, classic EOF, `CLIENT_DEPRECATE_EOF`, ERR, row-limit drain, chunk boundaries, and multiple results. Empty/wide and exact-value fixtures remain below.
+- [x] Complete OK/classic-EOF result terminator parsing with status flags and warnings.
+- [x] Add `core/model/QueryStream.ets`: `QueryOptions`, `DatabaseSessionStatus`, result metadata/chunks/summaries, execution summary, and async sink.
+- [x] Extend neutral `DbConnection` with `queryStream`, `setAutocommit`, `commit`, and `rollback`; return normalized status.
+- [x] Extend result metadata/summaries with warnings, result ordinal, row/decoded-byte counts, normalized status, and row/decoded-byte truncation. First-response/fetch timing remains for a later slice.
+- [x] Refactor `command/Query.ets` to emit bounded result chunks through an awaited sink.
+- [x] Continue parsing while `SERVER_MORE_RESULTS_EXISTS` and preserve result ordering.
+- [x] Keep `CLIENT_MULTI_STATEMENTS` disabled; script statements remain orchestration work.
+- [x] Implement `MySqlConnection.queryStream(...)` and keep `query(sql)` as a buffered collector with `additionalResults`.
+- [x] Implement MySQL autocommit/commit/rollback and normalize server status after commands.
+- [ ] Restore Ready after synchronized cancellation/timeout outcomes once P3 control-session tests prove the response is drained. Ordinary server errors and client validation are recoverable now; timeout/cancel/protocol/network/unknown failures remain fatal defensively.
+- [x] Keep `ConnectionState.Querying` while stream parsing is active; direct concurrent calls are rejected by state.
+- [x] Expose normalized `IN_TRANS`/`AUTOCOMMIT` state after command results.
 - [ ] Add tests for exact values: `NULL`, empty string, text `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT boundaries, dates/times, JSON, and BLOB.
-- [ ] Set `supportsStreamingResults` and `supportsMultipleResults` in `MySqlDriverFactory` only after their acceptance tests pass; keep protocol helpers private.
-- [ ] Build the HAR after each engine slice with the real ArkTS compiler.
+- [x] Set `supportsStreamingResults` and `supportsMultipleResults` after packet fixtures passed; keep protocol helpers private.
+- [x] Build the HAR after each engine slice with the real ArkTS compiler.
 
 ### Touches
 
@@ -151,10 +154,10 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [ ] Add `RpcEvent` for `resultStart`, `rowChunk`, `resultEnd`, and progress events while retaining one final `RpcResponse` per request.
 - [ ] Add `core/execution/DbExecutionController.ets` with `cancel(connectionHandle)` and extend `DbDriverFactory` to create a controller from a dedicated control connection.
 - [ ] Implement `mysql/execution/MySqlExecutionController.ets`: validate the opaque handle as an unsigned numeric thread id and emit only fixed `KILL QUERY` SQL. No MySQL SQL or `driverId === 'mysql'` branch may enter the Worker.
-- [ ] Create `workers/SessionRegistry.ets` with browser/editor/control session records.
-- [ ] As the first P3 implementation slice, move both current raw connection and metadata-provider maps behind `SessionRegistry`, route existing connect/list-databases/list-objects/disconnect handlers through the browser session queue, and rebuild/runtime-check object-browser behavior before adding editor sessions.
-- [ ] Add a strict promise queue per session so no two commands touch one `DbConnection` concurrently.
-- [ ] Atomically move `configFromProfile()` from the object-browser model into a connection-owned mapper, add `ConnectionProfile.autocommit` with migration default `true`, switch every existing caller to the mapper, and build-gate the change before adding editor-session callers. There must never be two profile/config mapping implementations.
+- [x] Create `workers/SessionRegistry.ets` with keyed session records and queues for the existing browser sessions; editor/control kinds remain open.
+- [x] Move current connection/metadata maps behind `SessionRegistry` and route connect/list-databases/list-objects/disconnect through the queue without changing RPC shapes.
+- [x] Add a strict promise queue per session so no two operations touch one `DbConnection` concurrently; different session queues remain independent.
+- [x] Atomically move `configFromProfile()` from the object-browser model into a connection-owned mapper, add `ConnectionProfile.autocommit` with migration default `true`, switch every existing caller to the mapper, and build-gate the change before adding editor-session callers. There is now one profile/config mapping implementation.
 - [ ] Implement lazy `openEditorSession(profileId, tabId, config, password)` and close-by-session/profile operations only after the browser-session and mapper migrations pass.
 - [ ] Implement a reference-counted control session/controller per profile before its first cancelable execution; close it after the final editor reference and in-flight control action finish. It never accepts user SQL.
 - [ ] Store the neutral `ServerInfo.connectionHandle` on execution records; retain MySQL `connectionId` only inside the concrete compatibility model.
@@ -162,7 +165,7 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [ ] Add `infrastructure/rpc/ResultCodec.ets` with versioned tagged `NULL`/string/number/BIGINT/binary values and decimal-text insert ids.
 - [ ] Add `EngineRpcClient.executeStatement()` execution handles with event callbacks, final promise, and deterministic cleanup.
 - [ ] Add chunk ACK messages; default to one in-flight chunk and block the sink until acknowledged.
-- [ ] Enforce limit precedence from the design: chunk row/byte cap and ACK, then per-result row/decoded-byte cap, then workspace-retention decision. Report deterministic truncation reasons and never silently evict pinned results.
+- [ ] Complete limit precedence from the design. Engine chunk row/byte caps, per-result row/decoded-byte caps, result-count limits, deterministic truncation reasons, and drain budgets are implemented; RPC ACK and workspace-retention decisions remain.
 - [ ] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
 - [ ] Implement `cancel(statementId)` through `DbExecutionController`; the Worker passes only the opaque target handle.
 - [ ] Map MySQL interruption 1317 to Cancelled only when user cancellation is pending, and to Timeout when timer cancellation is pending.

@@ -15,7 +15,8 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     lastUsed: '2 hours ago',
     glyph: '🐬',
     driverId: 'mysql',
-    schema: ''
+    schema: '',
+    autocommit: true
   },
   {
     id: 'staging',
@@ -29,6 +30,7 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     lastUsed: 'yesterday',
     glyph: '🐬',
     driverId: 'mysql',
-    schema: ''
+    schema: '',
+    autocommit: true
   }
 ];

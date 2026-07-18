@@ -21,6 +21,7 @@ export class RpcRequest {
   sslMode: string = 'preferred';
   connectTimeoutMs: number = 10000;
   charset: string = 'utf8mb4';
+  autocommit: boolean = true;
   driverId: string = 'mysql';
 
   // listObjects

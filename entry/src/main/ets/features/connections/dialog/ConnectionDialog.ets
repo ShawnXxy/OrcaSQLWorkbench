@@ -57,6 +57,7 @@ export struct ConnectionDialog {
   @State private user: string = 'dba_admin';
   @State private password: string = 'supersecret';
   @State private schema: string = '';
+  @State private autocommit: boolean = true;
   @State private sslIndex: number = 0; // locked to Disabled while TLS is pending
   @State private testState: number = 0; // 0 idle · 1 testing · 2 success · 3 failure
   @State private testMessage: string = '';
@@ -82,11 +83,13 @@ export struct ConnectionDialog {
       this.port = target.port.toString();
       this.user = target.user;
       this.schema = target.schema;
+      this.autocommit = target.autocommit !== undefined ? target.autocommit : true;
       this.password = this.initialPassword;
     } else {
       this.editingId = '';
       this.driverId = this.initialDriverId;
       this.port = this.currentDriver().defaultPort.toString();
+      this.autocommit = true;
     }
   }
 
@@ -109,6 +112,7 @@ export struct ConnectionDialog {
     const parsed = parseInt(this.port, 10);
     cfg.port = parsed > 0 ? parsed : this.currentDriver().defaultPort;
     cfg.user = this.user;
+    cfg.autocommit = this.autocommit;
     if (this.schema.length > 0) {
       cfg.defaultSchema = this.schema;
     }
@@ -255,8 +259,10 @@ export struct ConnectionDialog {
 
       Text('Autocommit').fieldLabel()
       Row({ space: 10 }) {
-        Toggle({ type: ToggleType.Switch, isOn: true }).selectedColor(AppColors.accent)
-        Text('Enabled').fontSize(AppFonts.md).fontColor(AppColors.text)
+        Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
+          .selectedColor(AppColors.accent)
+          .onChange((enabled: boolean): void => { this.autocommit = enabled; })
+        Text(this.autocommit ? 'Enabled' : 'Disabled').fontSize(AppFonts.md).fontColor(AppColors.text)
       }.width('100%').margin({ bottom: 14 })
 
       Text('Connection Attributes (optional)').fieldLabel()

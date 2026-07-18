@@ -4,6 +4,7 @@ import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind,
 import type { DbConnection, MetadataProvider, DbDriverFactory } from '@arkdb/mysql';
 import { RpcRequest, RpcResponse } from '../infrastructure/rpc/RpcMessages';
 import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
+import { SessionRegistry } from './SessionRegistry';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -11,8 +12,7 @@ import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
  * queries for the object browser. Dispatches on RpcRequest.op.
  */
 const workerPort: ThreadWorkerGlobalScope = worker.workerPort;
-const sessions: Map<string, DbConnection> = new Map();
-const metadataProviders: Map<string, MetadataProvider> = new Map();
+const sessions: SessionRegistry = new SessionRegistry();
 
 class ObjRow {
   name: string = '';
@@ -102,6 +102,7 @@ function buildConfig(req: RpcRequest): ConnectionConfig {
   }
   cfg.connectTimeoutMs = req.connectTimeoutMs;
   cfg.charset = req.charset;
+  cfg.autocommit = req.autocommit;
   const ssl = new SslConfig();
   ssl.mode = sslModeFromString(req.sslMode);
   cfg.ssl = ssl;
@@ -153,22 +154,10 @@ async function handleTest(req: RpcRequest): Promise<void> {
 
 async function handleConnect(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const existing = sessions.get(req.connId);
-  if (existing !== undefined) {
-    sessions.delete(req.connId);
-    metadataProviders.delete(req.connId);
-    try {
-      await existing.close();
-    } catch (e) {
-      Logger.d(LogTag.Worker, 'closing stale session connId=' + req.connId + ': ' + (e as Error).message);
-    }
-  }
   const factory: DbDriverFactory = driverFactoryById(req.driverId);
   const conn = factory.createConnection(buildConfig(req), req.password);
   try {
-    await conn.connect();
-    sessions.set(req.connId, conn);
-    metadataProviders.set(req.connId, factory.createMetadataProvider(conn));
+    await sessions.open(req.connId, conn, factory.createMetadataProvider(conn));
     resp.ok = true;
     resp.serverVersion = conn.serverInfo.version;
     resp.serverFamily = String(conn.serverInfo.family);
@@ -188,21 +177,10 @@ async function handleConnect(req: RpcRequest): Promise<void> {
 
 async function handleListDatabases(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const conn = sessions.get(req.connId);
-  if (conn === undefined) {
-    applyError(resp, OrcaSqlError.protocol('No active session \u2014 reconnect and try again.'));
-    workerPort.postMessage(resp);
-    return;
-  }
-  const metadata = metadataProviders.get(req.connId);
-  if (metadata === undefined) {
-    applyError(resp, OrcaSqlError.protocol('No metadata provider for the active session.'));
-    workerPort.postMessage(resp);
-    return;
-  }
   try {
     Logger.d(LogTag.Worker, 'listDatabases connId=' + req.connId);
-    const schemas = await metadata.listSchemas('');
+    const schemas = await sessions.withMetadata(req.connId,
+      async (metadata: MetadataProvider) => await metadata.listSchemas(''));
     const names: string[] = [];
     for (const schema of schemas) {
       names.push(schema.name);
@@ -219,22 +197,12 @@ async function handleListDatabases(req: RpcRequest): Promise<void> {
 
 async function handleListObjects(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const conn = sessions.get(req.connId);
-  if (conn === undefined) {
-    applyError(resp, OrcaSqlError.protocol('No active session \u2014 reconnect and try again.'));
-    workerPort.postMessage(resp);
-    return;
-  }
-  const metadata = metadataProviders.get(req.connId);
-  if (metadata === undefined) {
-    applyError(resp, OrcaSqlError.protocol('No metadata provider for the active session.'));
-    workerPort.postMessage(resp);
-    return;
-  }
   try {
     const context = new DatabaseContext();
     context.schema = req.schema;
-    const objects = await metadata.listObjects(context, objectKindFromString(req.objectType));
+    const kind = objectKindFromString(req.objectType);
+    const objects = await sessions.withMetadata(req.connId,
+      async (metadata: MetadataProvider) => await metadata.listObjects(context, kind));
     const rows: ObjRow[] = [];
     for (const object of objects) {
       const o = new ObjRow();
@@ -252,15 +220,10 @@ async function handleListObjects(req: RpcRequest): Promise<void> {
 
 async function handleDisconnect(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const conn = sessions.get(req.connId);
-  if (conn !== undefined) {
-    sessions.delete(req.connId);
-    metadataProviders.delete(req.connId);
-    try {
-      await conn.close();
-    } catch (e) {
-      Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId + ': ' + (e as Error).message);
-    }
+  try {
+    await sessions.close(req.connId);
+  } catch (error) {
+    Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId + ': ' + (error as Error).message);
   }
   resp.ok = true;
   workerPort.postMessage(resp);

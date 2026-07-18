@@ -121,6 +121,7 @@ export class EngineRpcClient {
     req.sslMode = String(cfg.ssl.mode);
     req.connectTimeoutMs = cfg.connectTimeoutMs;
     req.charset = cfg.charset;
+    req.autocommit = cfg.autocommit;
     req.driverId = cfg.driverId;
   }
 

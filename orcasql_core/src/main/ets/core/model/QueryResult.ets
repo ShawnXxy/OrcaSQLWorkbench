@@ -45,5 +45,11 @@ export class QueryResult {
   affectedRows: number = 0;
   lastInsertId: bigint = 0n;
   warningCount: number = 0;
+  loadedBytes: number = 0;
   executionTimeMs: number = 0;
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+  truncated: boolean = false;
+  truncationReason: string = '';
+  additionalResults: QueryResult[] = [];
 }

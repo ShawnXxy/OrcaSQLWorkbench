@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light;
+  font-family: "HarmonyOS Sans", sans-serif;
+  background: #fbfcfe;
+  color: #1f2d3d;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #editor { width: 100%; height: 100%; margin: 0; }
+
+body { overflow: hidden; }
+
+#editor { min-width: 0; }
+
+#editor-status {
+  position: fixed;
+  right: 10px;
+  bottom: 8px;
+  z-index: 10;
+  max-width: min(520px, calc(100% - 20px));
+  padding: 5px 8px;
+  border: 1px solid #d8dee6;
+  border-radius: 5px;
+  background: rgba(247, 249, 251, .94);
+  color: #6b7a8d;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.cm-editor { height: 100%; background: #fbfcfe; }
+.cm-scroller { overflow: auto; font-family: "HarmonyOS Sans Mono", "Cascadia Code", Consolas, monospace; }
+.cm-content { padding: 8px 0 28px; caret-color: #0a7ea4; }
+.cm-gutters { background: #f7f9fb; color: #8a98a8; border-right: 1px solid #e4e9ee; }
+.cm-activeLine, .cm-activeLineGutter { background: #eaf5f9; }
+.cm-selectionBackground, ::selection { background: #cfe5ef !important; }
+.cm-focused { outline: none; }

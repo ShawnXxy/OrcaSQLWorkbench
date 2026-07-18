@@ -55,4 +55,5 @@ export interface ConnectionProfile {
   glyph: string;
   driverId: string;
   schema: string;
+  autocommit?: boolean;
 }

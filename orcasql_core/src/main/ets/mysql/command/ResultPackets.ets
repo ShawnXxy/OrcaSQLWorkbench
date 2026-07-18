@@ -16,6 +16,11 @@ export class ErrPacket {
   message: string = '';
 }
 
+export class EofPacket {
+  warnings: number = 0;
+  statusFlags: number = 0;
+}
+
 /** Parse an OK packet (header byte already 0x00 or 0xfe). */
 export function parseOk(payload: Uint8Array, capabilities: number): OkPacket {
   const r = new PacketReader(payload);
@@ -46,4 +51,16 @@ export function parseErr(payload: Uint8Array, capabilities: number): ErrPacket {
   }
   err.message = r.readEofString();
   return err;
+}
+
+/** Parse a classic EOF packet: [0xfe][warnings 2][status flags 2]. */
+export function parseEof(payload: Uint8Array): EofPacket {
+  const reader = new PacketReader(payload);
+  reader.readUInt8();
+  const eof = new EofPacket();
+  if (reader.remaining >= 4) {
+    eof.warnings = reader.readUInt16();
+    eof.statusFlags = reader.readUInt16();
+  }
+  return eof;
 }

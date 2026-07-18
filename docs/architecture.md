@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — refactored driver foundation + object browser implemented (plain TCP); SQL-editor design revised, implementation not started; TLS paused |
+| **Status** | v1 in progress — local SQL authoring host + engine streaming foundation implemented; execution RPC/result UI pending; TLS paused |
 | **Last updated** | 2026-07-18 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
@@ -182,7 +182,7 @@ OrcaSQL/
 │     │  │  └─ metadata/*        # shared cross-feature metadata catalog (planned)
 │     │  ├─ shared/             # cross-feature theme/primitives
 │     │  └─ workers/            # engine.worker.ets + SessionRegistry* (planned)
-│     ├─ resources/rawfile/editor/   # CodeMirror bundle  *(SQL-editor phase)
+│     ├─ resources/rawfile/editor/   # generated local CodeMirror bundle
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
    └─ src/main/ets/
@@ -207,8 +207,9 @@ OrcaSQL/
 
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
-- **Implemented now:** the UI talks to the Worker through a thin Promise-based request/response layer. `EngineRpcClient` posts flat `@Sendable` DTOs; `engine.worker.ets` owns `Map<string, DbConnection>` plus matching `MetadataProvider` instances selected through `DriverRegistry`.
-- **Known baseline limitation:** Worker handlers are async but not serialized per connection. SQL-editor work must move ownership behind `SessionRegistry` before allowing overlapping operations.
+- **Implemented now:** the UI talks to the Worker through a Promise-based request/response layer. `EngineRpcClient` posts flat `@Sendable` DTOs; `SessionRegistry` owns queued browser connections and matching `MetadataProvider` instances selected through `DriverRegistry`.
+- **SQL-authoring foundation:** the connected workspace mounts a generated local CodeMirror bundle through `CodeEditorHost`; Web events use one allowlisted proxy method and ArkTS commands use base64 JSON.
+- **Engine foundation:** neutral `DbConnection` exposes streaming and transaction methods, and MySQL streams bounded chunks, consumes multiple results, and normalizes transaction status. UI stream events/ACK/cancel are not wired yet.
 
 ```mermaid
 sequenceDiagram

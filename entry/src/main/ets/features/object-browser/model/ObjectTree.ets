@@ -4,7 +4,6 @@
  * ArkUI imports here — pure view-model, independently checkable.
  */
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
-import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
 import { ObjectRow } from '../../../infrastructure/rpc/EngineRpcClient';
 
 export enum TreeKind {
@@ -311,22 +310,4 @@ function pushPlaceholder(out: TreeRow[], key: string, depth: number, message: st
   row.isError = isError;
   row.message = message;
   out.push(row);
-}
-
-/** Inverse of Index.deriveProfile — rebuild a ConnectionConfig for reconnect. */
-export function configFromProfile(profile: ConnectionProfile): ConnectionConfig {
-  const cfg = new ConnectionConfig();
-  cfg.id = profile.id;
-  cfg.name = profile.name;
-  cfg.driverId = profile.driverId;
-  cfg.host = profile.host;
-  cfg.port = profile.port;
-  cfg.user = profile.user;
-  if (profile.schema.length > 0) {
-    cfg.defaultSchema = profile.schema;
-  }
-  const ssl = new SslConfig();
-  ssl.mode = profile.ssl;
-  cfg.ssl = ssl;
-  return cfg;
 }

@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-18 |
-| **Status** | Revised for the refactored driver architecture; implementation not started |
+| **Status** | P1 local editor host and P2 neutral/MySQL streaming foundation implemented; device and RPC integration pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The refactored application already provides `EngineRpcClient`, flat request/response DTOs, a neutral `engine.worker.ets`, `DriverRegistry`, `DbConnection`, `DbDriverFactory`, `DriverCapabilities`, and `MetadataProvider` (including column metadata). The Worker currently owns unsynchronized connection/provider maps, `DbConnection.query()` is fully buffered, and no SQL-editor feature, stream RPC, session registry, result codec, or CodeMirror bundle exists yet. Sections below specify planned extensions to that baseline; they do not describe shipped APIs.
+> **Implemented baseline (2026-07-18).** The app now includes a generated local CodeMirror bundle, a compiled ArkUI `CodeEditorHost`, retained Web tab states, MySQL formatting guardrails, neutral query-stream/session-status contracts, a bounded multi-result MySQL parser, and queued ownership for the existing browser sessions. Stream RPC, exact value codec, editor/control session kinds, cancellation, persistence, and the production result workspace remain planned.
 
 ---
 
@@ -339,6 +339,8 @@ Keyword completion uses uppercase labels by default. Schema completion receives 
 
 The bridge is structured and versioned. It never builds executable JavaScript strings containing SQL.
 
+**Selected P1 transport.** Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.postMessage(serializedEvent)`. ArkTS-to-Web commands use `WebviewController.runJavaScript()` only to invoke `receiveBase64('<base64-json>')`; SQL and document JSON never appear directly in executable script text. A browser-only custom event fallback supports the deterministic test harness. Message ports remain a future optimization if device profiling proves proxy calls insufficient.
+
 **Web → ArkTS events**
 
 | Event | Payload |
@@ -372,7 +374,7 @@ Every request/reply carries a request id and document version. Stale replies are
 ### 6.5 Web security
 
 - Load only app-bundled local assets.
-- Restrictive CSP: no remote scripts, styles, fonts, images, frames, or network (`connect-src 'none'`).
+- Restrictive CSP: local scripts only; inline styles are allowed solely because CodeMirror installs generated style modules at runtime; fonts, images, frames, workers, and network remain blocked (`connect-src 'none'`).
 - Do not expose host, user, password, certificates, or connection config to JavaScript.
 - Allowlist the smallest bridge method set.
 - Block external navigation and new windows.

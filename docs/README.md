@@ -152,7 +152,7 @@ The documentation **mirrors the code**, with three kinds of document:
 |---|---|---|---|
 | **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done (engine unit tests pending), P3 partial (auth done, **TLS paused**), P4 GUI mostly done · **runtime-verified vs MySQL 8.0.44 over plain TCP** |
 | **Object browser** — navigator tree | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | `entry/` (HAP) | ✅ Implemented — P1–P4, runtime-verified (browse over plain TCP) |
-| **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + neutral engine/RPC extensions | Design revised for the refactored driver architecture · production implementation not started |
+| **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + neutral engine/RPC extensions | P1 local authoring host + P2 stream engine foundation implemented · execution RPC/result UI pending |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | `orcasql_core/.../core/diagnostics/` · wired across `entry/` | ✅ Implemented — P1–P6 (hilog + rotating PII-free file sink) |
 | **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Shell + connection + browser built · *no separate plan* |
 
@@ -173,7 +173,7 @@ The current implementation target is the **SQL editor + result workspace**; **se
 
 **Milestone 1 — Successful MySQL Connection:** the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect** are built and **runtime-verified against MySQL 8.0.44 over plain TCP**. Outstanding to fully close: **TLS/SSL** (paused — see [connector/plan.md](./connector/plan.md) P3), engine **unit tests**, and connection-form input validation.
 
-**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented (navigator tree, lazy-loaded over a live session). The **SQL editor + result workspace** has a refactor-aligned [design/specification](./sql-editor/design.md), [P1–P7 plan](./sql-editor/plan.md), and interactive state-matrix mockup; production code is not built yet, so ad-hoc SQL is still unavailable in the GUI.
+**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented. The SQL editor now mounts a local CodeMirror authoring surface, and the MySQL HAR has bounded stream/multi-result foundations plus queued browser sessions. Executing ad-hoc SQL from the editor and displaying streamed results still require P3 RPC/session work and the later workspace phases.
 
 See the [roadmap](./roadmap.md) for full milestone context.
 
