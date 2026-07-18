@@ -53,6 +53,14 @@ export default function resultCodecTest() {
         rejectedTag = true;
       }
       expect(rejectedTag).assertTrue();
+
+      let rejectedWidth = false;
+      try {
+        ResultCodec.decodeRows('{"v":1,"rows":[[{"t":"num","v":1}]]}', 2);
+      } catch (error) {
+        rejectedWidth = true;
+      }
+      expect(rejectedWidth).assertTrue();
     });
   });
 }

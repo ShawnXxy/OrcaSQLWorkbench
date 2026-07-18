@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { DatabaseSessionStatus, QueryOptions, QueryResultMeta, QueryResultSink,
-  QueryResultSummary, QueryRowChunk } from '../main/ets/core/model/QueryStream';
+import { DatabaseSessionStatus, estimateSqlRowsBytes, QueryOptions, QueryResultMeta,
+  QueryResultSink, QueryResultSummary, QueryRowChunk } from '../main/ets/core/model/QueryStream';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../main/ets/core/model/OrcaSqlError';
 import { parseQueryStream } from '../main/ets/mysql/command/Query';
 import { Capabilities, ColumnType, StatusFlags } from '../main/ets/mysql/protocol/Constants';
@@ -46,6 +46,14 @@ class RecordingSink implements QueryResultSink {
 
 export default function queryStreamTest() {
   describe('queryStream', () => {
+    it('usesStableDecodedByteAccounting', 0, () => {
+      const binary = new Uint8Array(new ArrayBuffer(3));
+      binary[0] = 1;
+      binary[1] = 2;
+      binary[2] = 3;
+      expect(estimateSqlRowsBytes([[null, 'ab', 42, 123n, binary]])).assertEqual(22);
+    });
+
     it('streamsClassicEofInBoundedChunks', 0, async () => {
       const source = new FixtureSource([
         packet(bytes(1)), columnPacket('name'), eofPacket(StatusFlags.AUTOCOMMIT, 0),

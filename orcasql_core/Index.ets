@@ -12,7 +12,8 @@ export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/core/m
 export { DbValueKind, ColumnDef, QueryResult } from './src/main/ets/core/model/QueryResult';
 export type { SqlValue } from './src/main/ets/core/model/QueryResult';
 export { DatabaseSessionStatus, QueryOptions, QueryResultMeta, QueryRowChunk,
-	QueryResultSummary, QueryExecutionSummary } from './src/main/ets/core/model/QueryStream';
+	QueryResultSummary, QueryExecutionSummary, estimateSqlValueBytes, estimateSqlRowBytes,
+	estimateSqlRowsBytes } from './src/main/ets/core/model/QueryStream';
 export type { QueryResultSink } from './src/main/ets/core/model/QueryStream';
 export { DriverCapabilities } from './src/main/ets/core/driver/DriverCapabilities';
 export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo } from './src/main/ets/core/metadata/Metadata';

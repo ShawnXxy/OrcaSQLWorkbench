@@ -1,0 +1,239 @@
+import { estimateSqlRowsBytes } from '@arkdb/mysql';
+import type { SqlValue } from '@arkdb/mysql';
+import { ChunkRetentionDecision, ExecutionSummaryPayload, QueryExecutionState, ResultEndPayload,
+  ResultSetState, ResultStartPayload, RunResultState, StatementResultState } from '../model/QueryExecution';
+
+export const DEFAULT_WORKSPACE_RESULT_BYTES: number = 64 * 1024 * 1024;
+
+export class WorkspaceResultStore {
+  readonly maxRetainedBytes: number;
+  runs: RunResultState[] = [];
+  retainedBytes: number = 0;
+
+  constructor(maxRetainedBytes: number = DEFAULT_WORKSPACE_RESULT_BYTES) {
+    if (!Number.isSafeInteger(maxRetainedBytes) || maxRetainedBytes < 1) {
+      throw new Error('Workspace result budget must be a positive integer.');
+    }
+    this.maxRetainedBytes = maxRetainedBytes;
+  }
+
+  beginRun(runId: string): RunResultState {
+    if (runId.length === 0 || this.findRun(runId) !== null) {
+      throw new Error('A unique run id is required.');
+    }
+    const retained: RunResultState[] = [];
+    for (const run of this.runs) {
+      if (run.pinned) retained.push(run);
+      else this.retainedBytes -= run.retainedBytes;
+    }
+    this.runs = retained;
+    const run = new RunResultState();
+    run.runId = runId;
+    run.state = QueryExecutionState.Running;
+    this.runs.push(run);
+    return run;
+  }
+
+  beginStatement(runId: string, statementId: string, ordinal: number,
+    startLine: number, endLine: number): StatementResultState {
+    const run = this.requireRun(runId);
+    if (statementId.length === 0 || this.findStatement(run, statementId) !== null ||
+      ordinal !== run.statements.length || startLine < 1 || endLine < startLine) {
+      throw new Error('Invalid statement result identity.');
+    }
+    const statement = new StatementResultState();
+    statement.statementId = statementId;
+    statement.ordinal = ordinal;
+    statement.startLine = startLine;
+    statement.endLine = endLine;
+    statement.state = QueryExecutionState.Running;
+    run.statements.push(statement);
+    run.state = QueryExecutionState.Running;
+    return statement;
+  }
+
+  startResult(runId: string, statementId: string, resultSetId: string,
+    resultIndex: number, payload: ResultStartPayload): ResultSetState {
+    const statement = this.requireStatement(runId, statementId);
+    if (resultSetId.length === 0 || resultIndex !== statement.results.length ||
+      this.findResult(statement, resultSetId) !== null) {
+      throw new Error('Invalid result-set identity.');
+    }
+    const result = new ResultSetState();
+    result.resultSetId = resultSetId;
+    result.resultIndex = resultIndex;
+    result.hasRows = payload.hasRows;
+    result.columns = payload.columns;
+    statement.results.push(result);
+    return result;
+  }
+
+  appendChunk(runId: string, statementId: string, resultSetId: string,
+    rowOffset: number, rows: SqlValue[][]): ChunkRetentionDecision {
+    const run = this.requireRun(runId);
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
+    if ((result.state !== QueryExecutionState.Running &&
+      result.state !== QueryExecutionState.RetentionBlocked) || rowOffset !== result.rows.length) {
+      throw new Error('Result chunk is out of order.');
+    }
+    for (const row of rows) {
+      if (row.length !== result.columns.length) {
+        throw new Error('Result row column count does not match metadata.');
+      }
+    }
+    const bytes = estimateSqlRowsBytes(rows);
+    const decision = new ChunkRetentionDecision();
+    decision.requiredBytes = bytes;
+    decision.availableBytes = this.maxRetainedBytes - this.retainedBytes;
+    if (bytes > decision.availableBytes) {
+      result.state = QueryExecutionState.RetentionBlocked;
+      statement.state = QueryExecutionState.RetentionBlocked;
+      run.state = QueryExecutionState.RetentionBlocked;
+      decision.reason = 'workspaceBytes';
+      return decision;
+    }
+    for (const row of rows) result.rows.push(row);
+    result.retainedBytes += bytes;
+    statement.retainedBytes += bytes;
+    run.retainedBytes += bytes;
+    this.retainedBytes += bytes;
+    result.loadedRowCount = result.rows.length;
+    result.state = QueryExecutionState.Running;
+    statement.state = QueryExecutionState.Running;
+    run.state = QueryExecutionState.Running;
+    decision.accepted = true;
+    decision.availableBytes = this.maxRetainedBytes - this.retainedBytes;
+    return decision;
+  }
+
+  finishResult(runId: string, statementId: string, resultSetId: string,
+    payload: ResultEndPayload): void {
+    const result = this.requireResult(this.requireStatement(runId, statementId), resultSetId);
+    if (result.state === QueryExecutionState.RetentionBlocked ||
+      payload.loadedRowCount !== result.rows.length || payload.loadedBytes !== result.retainedBytes) {
+      throw new Error('Result summary does not match retained rows.');
+    }
+    result.rowCount = payload.rowCount;
+    result.loadedRowCount = payload.loadedRowCount;
+    result.affectedRows = payload.affectedRows;
+    result.lastInsertId = payload.lastInsertId;
+    result.warningCount = payload.warningCount;
+    result.truncated = payload.truncated;
+    result.truncationReason = payload.truncationReason;
+    result.autocommit = payload.autocommit;
+    result.inTransaction = payload.inTransaction;
+    result.state = QueryExecutionState.Succeeded;
+  }
+
+  finishStatement(runId: string, statementId: string, payload: ExecutionSummaryPayload): void {
+    const run = this.requireRun(runId);
+    const statement = this.requireStatement(runId, statementId);
+    if (payload.resultSetCount !== statement.results.length) {
+      throw new Error('Execution summary result count does not match streamed results.');
+    }
+    statement.executionTimeMs = payload.executionTimeMs;
+    statement.state = QueryExecutionState.Succeeded;
+    run.state = QueryExecutionState.Succeeded;
+  }
+
+  failStatement(runId: string, statementId: string, errorKind: string,
+    errorCode: number, errorSqlState: string, errorMessage: string): void {
+    const run = this.requireRun(runId);
+    const statement = this.requireStatement(runId, statementId);
+    statement.errorKind = errorKind;
+    statement.errorCode = errorCode;
+    statement.errorSqlState = errorSqlState;
+    statement.errorMessage = errorMessage;
+    statement.state = errorKind === 'cancelled' ? QueryExecutionState.Cancelled :
+      errorKind === 'timeout' ? QueryExecutionState.TimedOut : QueryExecutionState.Failed;
+    for (const result of statement.results) {
+      if (result.state === QueryExecutionState.Running ||
+        result.state === QueryExecutionState.RetentionBlocked) {
+        result.state = statement.state;
+      }
+    }
+    run.state = statement.state;
+  }
+
+  columnCount(runId: string, statementId: string, resultSetId: string): number {
+    return this.requireResult(this.requireStatement(runId, statementId), resultSetId).columns.length;
+  }
+
+  setPinned(runId: string, pinned: boolean): void {
+    this.requireRun(runId).pinned = pinned;
+  }
+
+  releaseOtherResults(runId: string, statementId: string, resultSetId: string): number {
+    let released = 0;
+    const keptRuns: RunResultState[] = [];
+    for (const run of this.runs) {
+      if (run.runId !== runId) {
+        released += run.retainedBytes;
+        continue;
+      }
+      for (const statement of run.statements) {
+        for (const result of statement.results) {
+          if (statement.statementId === statementId && result.resultSetId === resultSetId) {
+            continue;
+          } else {
+            released += result.retainedBytes;
+            statement.retainedBytes -= result.retainedBytes;
+            run.retainedBytes -= result.retainedBytes;
+            result.rows = [];
+            result.retainedBytes = 0;
+            result.released = true;
+          }
+        }
+      }
+      keptRuns.push(run);
+    }
+    this.runs = keptRuns;
+    this.retainedBytes -= released;
+    return released;
+  }
+
+  activeRun(): RunResultState | null {
+    return this.runs.length > 0 ? this.runs[this.runs.length - 1] : null;
+  }
+
+  activeResult(): ResultSetState | null {
+    const run = this.activeRun();
+    if (run === null || run.statements.length === 0) return null;
+    const statement = run.statements[run.statements.length - 1];
+    return statement.results.length > 0 ? statement.results[statement.results.length - 1] : null;
+  }
+
+  private findRun(runId: string): RunResultState | null {
+    for (const run of this.runs) if (run.runId === runId) return run;
+    return null;
+  }
+
+  private requireRun(runId: string): RunResultState {
+    const run = this.findRun(runId);
+    if (run === null) throw new Error('Unknown result run: ' + runId);
+    return run;
+  }
+
+  private findStatement(run: RunResultState, statementId: string): StatementResultState | null {
+    for (const statement of run.statements) if (statement.statementId === statementId) return statement;
+    return null;
+  }
+
+  private requireStatement(runId: string, statementId: string): StatementResultState {
+    const statement = this.findStatement(this.requireRun(runId), statementId);
+    if (statement === null) throw new Error('Unknown statement result: ' + statementId);
+    return statement;
+  }
+
+  private findResult(statement: StatementResultState, resultSetId: string): ResultSetState | null {
+    for (const result of statement.results) if (result.resultSetId === resultSetId) return result;
+    return null;
+  }
+
+  private requireResult(statement: StatementResultState, resultSetId: string): ResultSetState {
+    const result = this.findResult(statement, resultSetId);
+    if (result === null) throw new Error('Unknown result set: ' + resultSetId);
+    return result;
+  }
+}

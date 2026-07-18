@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + initial P3 execution + P4 planner/formatting/completion/parser hints + shared P5 metadata cache implemented; live cancellation, persistence, and result workspace remain |
+| **Status** | P1/P2 foundations + initial P3 execution + P4 intelligence + shared P5 metadata + retained-result models/initial P6 pane implemented; live cancellation, persistence, and full grid remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -25,8 +25,8 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** local CodeMirror bundle/host, retained Web tab states, delimiter-aware UTF-16 planning, sequential current/selection/script execution, syntax-only dialect profiles, safe current-range formatting, structured stream bridge, neutral stream/status/control contracts, bounded MySQL parsing, exact result codec, queued browser/editor/control ownership, and packet/queue/codec/planner fixtures.
-- **Known remaining gaps:** live MySQL cancel/reuse/timeout validation and capability enablement, explicit force disconnect, remaining bridge commands/compartments, open-tab metadata refresh propagation, workspace retention/result grid, document/history storage, and target-device verification.
+- **Implemented foundation:** editor planning/formatting/completion/hints, acknowledged exact stream RPC, shared metadata, queued sessions, strict result-event decoding, run/statement/result state, shared decoded-byte accounting, 64-MiB pre-ACK retention budgeting, pin/replacement/release semantics, an initial native result preview, and packet/queue/codec/planner/result fixtures.
+- **Known remaining gaps:** live cancellation/timeout validation, force disconnect, remaining bridge commands/compartments, open-tab metadata refresh, full virtualized grid/sort/filter/export, document/history storage, and target-device verification.
 
 ### Phase dependencies
 
@@ -165,7 +165,7 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [x] Add `infrastructure/rpc/ResultCodec.ets` with versioned tagged `NULL`/string/number/BIGINT/binary values and decimal-text insert ids.
 - [x] Add `EngineRpcClient.executeStatement()` execution handles with event callbacks, final promise, and deterministic completion/error cleanup.
 - [x] Add chunk ACK messages; default to one in-flight chunk and block the sink until acknowledged.
-- [ ] Complete limit precedence from the design. Engine and RPC ACK limits are implemented; workspace-retention decisions remain.
+- [ ] Complete limit precedence from the design. Engine/RPC limits and a 64-MiB workspace decision that withholds ACK until explicit older-result release are implemented; discard/cancel choices and automatic driver cancellation/drain after truncation remain.
 - [x] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
 - [x] Implement the correlated `cancel(statementId)` path through `DbExecutionController`; live capability enablement remains gated below.
 - [ ] Map MySQL interruption 1317 to Cancelled only when user cancellation is pending, and to Timeout when timer cancellation is pending.
@@ -269,7 +269,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 
 ### Tasks
 
-- [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata.
+- [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata. Versioned catalog and run/statement/result state are implemented; durable tab and message models remain.
 - [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions.
 - [ ] Create `SqlExecutionCoordinator.ets` for planning, sequential script runs, stop-on-error/continue policy, stream events, result groups, messages, history, and cancellation.
 - [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model.
@@ -326,9 +326,9 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Add connection/schema selectors; require explicit confirmation when switching a tab with an open transaction.
 - [ ] Embed `CodeEditorHost` in a stable, non-recreating layout.
 - [ ] Add resizable editor/lower split with horizontal/vertical orientation, hide/restore/maximize, and per-orientation persistence.
-- [ ] Add lower-pane tabs: Results, Messages, History.
-- [ ] Implement result-set/group tab strip and pin/close behavior under memory budgets.
-- [ ] Implement virtualized read-only `ResultGrid` with sticky header, synchronized horizontal scroll, stable/resizable columns, row ordinals, and compact/comfortable density.
+- [ ] Add lower-pane tabs: Results, Messages, History. An initial fixed Results band is implemented; tabbed/resizable composition remains.
+- [ ] Implement result-set/group tab strip and pin/close behavior under memory budgets. Run pinning, automatic unpinned replacement, explicit all-older release, and result tombstones are implemented; tab strips and individual close controls remain.
+- [ ] Implement virtualized read-only `ResultGrid` with sticky header, synchronized horizontal scroll, stable/resizable columns, row ordinals, and compact/comfortable density. The initial pane previews at most 200 rows and six columns; production virtualization/resizing remains.
 - [ ] Add exact value renderers and a full-value detail pane for long text/JSON/BLOB.
 - [ ] Add loaded-row sorting, filtering, selection, and TSV copy with clear scope labeling.
 - [ ] Add loaded-row CSV/JSON export via document picker, including truncation warning and CSV quoting/options.
@@ -380,18 +380,18 @@ A user can create/open a query, select its connection/schema, edit and execute c
 ### Automated tests
 
 - [x] Statement planner lexical/delimiter/source-range fixtures.
-- [ ] Query packet fixtures for OK/ERR/EOF/deprecated EOF/multiple results.
+- [x] Query packet fixtures for OK/ERR/EOF/deprecated EOF/multiple results.
 - [ ] Fatal versus recoverable connection-state tests.
-- [ ] Result codec version/tag/exact-value/error tests.
-- [ ] Session queue ordering and cross-session concurrency tests.
+- [x] Result codec version/tag/exact-value/error tests.
+- [x] Session queue ordering and cross-session concurrency tests.
 - [ ] Stream ACK/backpressure/late-event/listener-cleanup tests.
 - [ ] Cancellation/timeout/completion-race tests.
 - [ ] Script sequencing and stop-on-error/continue policy tests.
-- [ ] Result budget/truncation/pinning tests.
-- [ ] Metadata cache/TTL/generation/invalidation tests.
+- [x] Result budget/truncation/pinning tests.
+- [x] Metadata cache/TTL/generation/invalidation tests.
 - [ ] Workspace manifest migration/recovery/atomic-write tests.
 - [ ] History age/count/byte compaction and Clear tests.
-- [ ] Web browser tests for CodeMirror states, bridge, keymaps, CSP, formatting, diagnostics, and completion.
+- [x] Web browser tests for CodeMirror states, bridge, keymaps, CSP, formatting, diagnostics, and completion.
 - [ ] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; no MySQL SQL in Worker/features; no pre-refactor source paths; no unacknowledged stream/listener leaks.
 
 ### Live MySQL matrix

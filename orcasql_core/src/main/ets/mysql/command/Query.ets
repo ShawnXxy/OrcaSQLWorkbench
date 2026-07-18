@@ -3,8 +3,8 @@ import { PacketReader } from '../protocol/PacketReader';
 import { PacketWriter } from '../protocol/PacketWriter';
 import { Command, PacketType, Capabilities, StatusFlags } from '../protocol/Constants';
 import { QueryResult, ColumnDef, SqlValue } from '../../core/model/QueryResult';
-import { DatabaseSessionStatus, QueryExecutionSummary, QueryOptions, QueryResultMeta,
-  QueryResultSink, QueryResultSummary, QueryRowChunk } from '../../core/model/QueryStream';
+import { DatabaseSessionStatus, estimateSqlRowBytes, QueryExecutionSummary, QueryOptions,
+  QueryResultMeta, QueryResultSink, QueryResultSummary, QueryRowChunk } from '../../core/model/QueryStream';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../../core/model/OrcaSqlError';
 import { parseEof, parseOk, parseErr } from './ResultPackets';
 import { parseColumnDef } from './ColumnDefinition';
@@ -174,7 +174,7 @@ async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capa
     }
 
     const row = parseTextRow(rowPacket.payload, columns);
-    const rowBytes = estimateRowBytes(row);
+    const rowBytes = estimateSqlRowBytes(row);
     if (loadedBytes + rowBytes > options.maxResultBytes) {
       truncationReason = 'resultBytes';
       drainedBytes += rowPacket.payload.length;
@@ -335,24 +335,6 @@ function validateOptions(options: QueryOptions): void {
   if (options.maxDrainBytes < 1 || Math.floor(options.maxDrainBytes) !== options.maxDrainBytes) {
     throw OrcaSqlError.validation('maxDrainBytes must be a positive integer');
   }
-}
-
-function estimateRowBytes(row: SqlValue[]): number {
-  let bytes = 0;
-  for (const value of row) {
-    if (value === null) {
-      bytes += 1;
-    } else if (typeof value === 'string') {
-      bytes += value.length * 2;
-    } else if (typeof value === 'number') {
-      bytes += 8;
-    } else if (typeof value === 'bigint') {
-      bytes += value.toString().length * 2;
-    } else {
-      bytes += value.length;
-    }
-  }
-  return bytes;
 }
 
 function ensureDrainBudget(drainedBytes: number, maxDrainBytes: number): void {

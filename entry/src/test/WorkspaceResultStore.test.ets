@@ -1,0 +1,138 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { ColumnDef, DbValueKind } from '@arkdb/mysql';
+import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload } from
+  '../main/ets/features/sql-editor/model/QueryExecution';
+import { WorkspaceResultStore } from '../main/ets/features/sql-editor/services/WorkspaceResultStore';
+
+export default function workspaceResultStoreTest() {
+  describe('WorkspaceResultStore', () => {
+    it('blocksBeforeMutationAndRetriesAfterExplicitRelease', 0, () => {
+      const store = new WorkspaceResultStore(24);
+      store.beginRun('old');
+      store.beginStatement('old', 'old-statement', 0, 1, 1);
+      store.startResult('old', 'old-statement', 'old-result', 0, startPayload());
+      expect(store.appendChunk('old', 'old-statement', 'old-result', 0, [['1234', 1]]).accepted).assertTrue();
+      store.setPinned('old', true);
+
+      store.beginRun('new');
+      store.beginStatement('new', 'new-statement', 0, 2, 2);
+      store.startResult('new', 'new-statement', 'new-result', 0, startPayload());
+      const blocked = store.appendChunk('new', 'new-statement', 'new-result', 0, [['ab', 2]]);
+      expect(blocked.accepted).assertFalse();
+      expect(blocked.reason).assertEqual('workspaceBytes');
+      expect(store.activeResult()!.rows.length).assertEqual(0);
+      expect(store.retainedBytes).assertEqual(16);
+
+      expect(store.releaseOtherResults('new', 'new-statement', 'new-result')).assertEqual(16);
+      const accepted = store.appendChunk('new', 'new-statement', 'new-result', 0, [['ab', 2]]);
+      expect(accepted.accepted).assertTrue();
+      expect(store.activeResult()!.rows.length).assertEqual(1);
+      expect(store.retainedBytes).assertEqual(12);
+    });
+
+    it('retainsExactRowsAndValidatesSummaries', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 3, 5);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      expect(store.appendChunk('run', 'statement', 'result', 0, [[null, 9n], ['NULL', 10n]]).accepted).assertTrue();
+      const end = new ResultEndPayload();
+      end.rowCount = 2;
+      end.loadedRowCount = 2;
+      end.loadedBytes = 1 + 2 + 8 + 4;
+      end.warningCount = 1;
+      store.finishResult('run', 'statement', 'result', end);
+      const execution = new ExecutionSummaryPayload();
+      execution.resultSetCount = 1;
+      execution.rowCount = 2;
+      execution.loadedRowCount = 2;
+      execution.loadedBytes = end.loadedBytes;
+      execution.executionTimeMs = 25;
+      store.finishStatement('run', 'statement', execution);
+
+      expect(store.activeResult()!.rows[0][0] === null).assertTrue();
+      expect(store.activeResult()!.rows[1][0] as string).assertEqual('NULL');
+      expect((store.activeResult()!.rows[1][1] as bigint).toString()).assertEqual('10');
+      expect(store.activeResult()!.warningCount).assertEqual(1);
+      expect(store.activeRun()!.statements[0].executionTimeMs).assertEqual(25);
+    });
+
+    it('rejectsOutOfOrderOrWrongWidthChunks', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      expectRejected((): void => {
+        store.appendChunk('run', 'statement', 'result', 1, [['x', 1]]);
+      });
+      expectRejected((): void => {
+        store.appendChunk('run', 'statement', 'result', 0, [['x']]);
+      });
+    });
+
+    it('keepsReleasedResultIdentitiesForMultiResultSummary', 0, () => {
+      const store = new WorkspaceResultStore(32);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 2);
+      store.startResult('run', 'statement', 'result-0', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result-0', 0, [['one', 1]]);
+      const firstEnd = new ResultEndPayload();
+      firstEnd.rowCount = 1;
+      firstEnd.loadedRowCount = 1;
+      firstEnd.loadedBytes = 14;
+      store.finishResult('run', 'statement', 'result-0', firstEnd);
+
+      store.startResult('run', 'statement', 'result-1', 1, startPayload());
+      store.releaseOtherResults('run', 'statement', 'result-1');
+      store.appendChunk('run', 'statement', 'result-1', 0, [['two', 2]]);
+      const secondEnd = new ResultEndPayload();
+      secondEnd.rowCount = 1;
+      secondEnd.loadedRowCount = 1;
+      secondEnd.loadedBytes = 14;
+      store.finishResult('run', 'statement', 'result-1', secondEnd);
+      const summary = new ExecutionSummaryPayload();
+      summary.resultSetCount = 2;
+      summary.rowCount = 2;
+      summary.loadedRowCount = 2;
+      summary.loadedBytes = 28;
+      store.finishStatement('run', 'statement', summary);
+
+      expect(store.activeRun()!.statements[0].results.length).assertEqual(2);
+      expect(store.activeRun()!.statements[0].results[0].released).assertTrue();
+      expect(store.activeRun()!.statements[0].results[1].rows.length).assertEqual(1);
+    });
+
+    it('propagatesStatementFailureToStreamingResults', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.failStatement('run', 'statement', 'server', 1064, '42000', 'Syntax error');
+      expect(store.activeResult()!.state).assertEqual('failed');
+      expect(store.activeRun()!.statements[0].errorCode).assertEqual(1064);
+    });
+  });
+}
+
+function startPayload(): ResultStartPayload {
+  const name = new ColumnDef();
+  name.name = 'name';
+  name.valueKind = DbValueKind.Text;
+  const id = new ColumnDef();
+  id.name = 'id';
+  id.valueKind = DbValueKind.BigInteger;
+  const payload = new ResultStartPayload();
+  payload.hasRows = true;
+  payload.columns = [name, id];
+  return payload;
+}
+
+function expectRejected(operation: () => void): void {
+  let rejected = false;
+  try {
+    operation();
+  } catch (error) {
+    rejected = true;
+  }
+  expect(rejected).assertTrue();
+}

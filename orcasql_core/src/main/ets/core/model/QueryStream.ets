@@ -61,3 +61,35 @@ export interface QueryResultSink {
   onRows(chunk: QueryRowChunk): Promise<void>;
   onResultEnd(summary: QueryResultSummary): Promise<void>;
 }
+
+export function estimateSqlValueBytes(value: SqlValue): number {
+  if (value === null) {
+    return 1;
+  }
+  if (typeof value === 'string') {
+    return value.length * 2;
+  }
+  if (typeof value === 'number') {
+    return 8;
+  }
+  if (typeof value === 'bigint') {
+    return value.toString().length * 2;
+  }
+  return value.length;
+}
+
+export function estimateSqlRowBytes(row: SqlValue[]): number {
+  let bytes = 0;
+  for (const value of row) {
+    bytes += estimateSqlValueBytes(value);
+  }
+  return bytes;
+}
+
+export function estimateSqlRowsBytes(rows: SqlValue[][]): number {
+  let bytes = 0;
+  for (const row of rows) {
+    bytes += estimateSqlRowBytes(row);
+  }
+  return bytes;
+}

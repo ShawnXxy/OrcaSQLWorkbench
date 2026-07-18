@@ -2,6 +2,8 @@ import type { SqlValue } from '@arkdb/mysql';
 
 const RESULT_CODEC_VERSION: number = 1;
 const BASE64_ALPHABET: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const MAX_CHUNK_JSON_CHARS: number = 4 * 1024 * 1024;
+const MAX_CHUNK_ROWS: number = 200;
 
 interface TaggedSqlValue {
   t: string;
@@ -30,14 +32,20 @@ export class ResultCodec {
     return JSON.stringify(payload);
   }
 
-  static decodeRows(json: string): SqlValue[][] {
+  static decodeRows(json: string, expectedColumnCount: number = -1): SqlValue[][] {
+    if (json.length === 0 || json.length > MAX_CHUNK_JSON_CHARS ||
+      (expectedColumnCount !== -1 &&
+        (!Number.isSafeInteger(expectedColumnCount) || expectedColumnCount < 0))) {
+      throw new Error('Invalid result codec transport budget.');
+    }
     let payload: TaggedRowsPayload;
     try {
       payload = JSON.parse(json) as TaggedRowsPayload;
     } catch (error) {
       throw new Error('Invalid result codec JSON.');
     }
-    if (payload === null || payload.v !== RESULT_CODEC_VERSION || !Array.isArray(payload.rows)) {
+    if (payload === null || payload.v !== RESULT_CODEC_VERSION || !Array.isArray(payload.rows) ||
+      payload.rows.length > MAX_CHUNK_ROWS) {
       throw new Error('Unsupported result codec version or payload.');
     }
 
@@ -45,6 +53,9 @@ export class ResultCodec {
     for (const encodedRow of payload.rows) {
       if (!Array.isArray(encodedRow)) {
         throw new Error('Invalid result codec row.');
+      }
+      if (expectedColumnCount >= 0 && encodedRow.length !== expectedColumnCount) {
+        throw new Error('Result row column count does not match metadata.');
       }
       const row: SqlValue[] = [];
       for (const encoded of encodedRow) {
