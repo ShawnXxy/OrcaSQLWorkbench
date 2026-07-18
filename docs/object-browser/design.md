@@ -7,7 +7,7 @@
 | **Companion docs** | [plan.md](./plan.md) (build phases) · [../connector/design.md](../connector/design.md) (engine it drives) · [../ui/design.md](../ui/design.md) (shell host) · [../ui/mockup.html](../ui/mockup.html) (visual reference) · [../architecture.md](../architecture.md) (system context) |
 | **Last updated** | 2026-06-27 |
 
-After a connection authenticates, the left navigator turns it into an **expandable tree** — Connection → Databases → object groups → leaf objects — lazily loaded from server metadata. This is the **Object Browser**, the visible surface of **Milestone 2** ([../roadmap.md](../roadmap.md#milestone-2--browse--query)). It reuses the existing Worker RPC bridge and the headless [`MySqlConnection`](../connector/design.md#8-public-api-shape) without changing the engine: object lists come from ordinary `SHOW …` / `information_schema` queries run inside the Worker.
+After a connection authenticates, the left navigator turns it into an **expandable tree** — Connection → Databases → object groups → leaf objects — lazily loaded from server metadata. This is the **Object Browser**, the visible surface of **Milestone 2** ([../roadmap.md](../roadmap.md#milestone-2--browse--query)). It reuses the Worker RPC bridge and neutral `MetadataProvider`; the registered MySQL provider owns its `SHOW …` / `information_schema` statements while the Worker remains database-neutral.
 
 > **Scope of this iteration.** Databases and their **Tables · Views · Routines · Triggers · Events**. Per-table detail (columns, indexes, foreign keys), data preview, and the SQL editor / result grid are later modules ([../roadmap.md](../roadmap.md)). TLS remains paused — a live session runs over **plain TCP** (SSL `Disabled`/`Preferred`), per [../connector/plan.md](../connector/plan.md).
 
@@ -85,7 +85,7 @@ export class TreeNode {
 
 Each expandable node fetches its children **on first expand** and caches them (`loaded = true`); collapse/re-expand is free; **Refresh** clears `loaded` and re-queries. All statements address the database **by name** (`… FROM \`db\``) so they never mutate the shared session's current schema — one session can serve every node.
 
-| Group | Statement (Worker-built; `<db>` = `escapeString(schema)`) | Name (col 0) | Leaf subtype |
+| Group | Statement (`MySqlMetadataProvider`; `<db>` = escaped schema) | Name (col 0) | Leaf subtype |
 |---|---|---|---|
 | Databases | `SHOW DATABASES` | `Database` | — |
 | Tables | `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = <db> AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME` | `TABLE_NAME` | — |
@@ -96,7 +96,7 @@ Each expandable node fetches its children **on first expand** and caches them (`
 
 > **Why `information_schema` (not `SHOW …`)?** Uniform `SELECT`s keep the object name at **column 0** for every group and dodge `SHOW TABLES`' dynamic `Tables_in_<db>` column name and `SHOW EVENTS`' name-in-column-1 quirk. **Routines** combine stored procedures and functions in one node (the roadmap taxonomy), each leaf tagged by `ROUTINE_TYPE`; they can later split into two folders with no model change. (`SHOW FULL TABLES … Table_type` is the documented alternative for Tables vs Views.)
 
-The Worker reduces each result set to a small payload — `{ name, sub? }[]` — and serializes it (see §5). The view-model turns that into leaf `TreeNode`s.
+`MySqlMetadataProvider` maps result rows to neutral metadata objects; the Worker reduces those to the existing small RPC payload — `{ name, sub? }[]`. The view-model turns that into leaf `TreeNode`s.
 
 ---
 
@@ -173,13 +173,13 @@ export class RpcResponse {
 }
 ```
 
-> **Why `dataJson` is a string.** ArkTS `@Sendable` properties must be sendable types; a built-in `string[]` is **not** one. Rather than adopt `collections.Array` across the bridge, we carry the (already small) name list as a **JSON string** and `JSON.parse` it UI-side — consistent with the existing flat-primitive DTO philosophy and trivially future-proof (columns/rows later reuse the same field). The Worker dispatches on `req.op`; `CoreClient`'s pending map resolves the raw `RpcResponse`, and each client method maps it to its own typed result (`TestResult`, `string[]`, `ObjectRow[]`, `void`).
+> **Why `dataJson` is a string.** ArkTS `@Sendable` properties must be sendable types; a built-in `string[]` is **not** one. Rather than adopt `collections.Array` across the bridge, we carry the (already small) name list as a **JSON string** and `JSON.parse` it UI-side — consistent with the existing flat-primitive DTO philosophy and trivially future-proof (columns/rows later reuse the same field). The Worker dispatches on `req.op`; `EngineRpcClient`'s pending map resolves the raw `RpcResponse`, and each client method maps it to its own typed result (`TestResult`, `string[]`, `ObjectRow[]`, `void`).
 
 ---
 
 ## 6. Security — identifier & string escaping (OWASP A03 Injection)
 
-Database, routine, and object names **come back from the server** and are then **interpolated into follow-up statements** (`SHOW … FROM \`db\``, `… WHERE ROUTINE_SCHEMA = '<db>'`). A malicious or compromised server could return a crafted name that breaks out of the quoting. [../architecture.md](../architecture.md#5-security) already mandates *sqlstring-style escaping for app-generated statements* — the Object Browser is the first consumer, so the Worker owns two helpers:
+Database, routine, and object names **come back from the server** and are then **interpolated into follow-up statements** (`SHOW … FROM \`db\``, `… WHERE ROUTINE_SCHEMA = '<db>'`). A malicious or compromised server could return a crafted name that breaks out of the quoting. [../architecture.md](../architecture.md#5-security) mandates escaping for app-generated statements, so each concrete metadata provider owns its dialect-specific escaping helpers:
 
 ```typescript
 // `foo`bar`  →  `foo``bar`   (identifier, backtick-doubled, wrapped in backticks)
@@ -189,7 +189,7 @@ function escapeIdent(name: string): string { return '`' + name.replace(/`/g, '``
 function escapeString(s: string): string { return "'" + s.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'"; }
 ```
 
-Because every implemented object query addresses the schema as a **string literal** inside `information_schema … WHERE … = '<db>'`, **`escapeString` is the only helper actually used**. `escapeIdent` (above) is retained for the day the browser interpolates a back-ticked **identifier** directly (e.g. a `SHOW … FROM <db>` clause). The browser issues **read-only** metadata statements only; `LOCAL INFILE` is already refused by the engine. Passwords/salts are never logged (the existing redaction rule holds).
+Because every implemented MySQL object query addresses the schema as a **string literal** inside `information_schema … WHERE … = '<db>'`, **string escaping is the active helper**. Identifier escaping remains necessary for future generated statements that interpolate identifiers directly. Metadata providers issue read-only statements only; `LOCAL INFILE` is already refused by the engine. Passwords/salts are never logged.
 
 ---
 
@@ -208,7 +208,7 @@ export class TreeRow {
 export function flatten(forest: TreeNode[]): TreeRow[] { /* pre-order walk, descend only into expanded nodes */ }
 ```
 
-- `entry/.../viewmodel/ObjectTree.ets` (new) owns `TreeNodeKind`, `TreeNode`, the builders (`buildDatabaseNodes(names)` with system grouping, `staticObjectGroups(connId, schema)`, `buildLeafNodes(group, rows)`), and `flatten()`.
+- `entry/.../features/object-browser/model/ObjectTree.ets` owns `TreeNodeKind`, `TreeNode`, the builders (`buildDatabaseNodes(names)` with system grouping, `staticObjectGroups(connId, schema)`, `buildLeafNodes(group, rows)`), and `flatten()`.
 - `Index` holds `@State visibleRows: TreeRow[]` plus a non-persisted **connection-state map** `connId → 'disconnected' | 'connecting' | 'connected' | 'error'`. Mutations update the forest, then `this.visibleRows = flatten(forest)`.
 - `ForEach` over `visibleRows` keyed by `key` is ample for typical sidebars; `LazyForEach` is the documented scale path for very large schemas ([../roadmap.md](../roadmap.md#object-browser-future-module-object-browser)).
 

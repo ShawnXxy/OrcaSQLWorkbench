@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Module** | `connector` — the headless MySQL/MariaDB engine |
+| **Module** | `connector` — neutral database contracts + the headless MySQL/MariaDB driver |
 | **Code (when built)** | `orcasql_core/` (HAR, UI-free) |
 | **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) |
-| **Last updated** | 2026-06-22 |
+| **Last updated** | 2026-07-17 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable (future CLI/REPL, ohpm release).
 
@@ -14,11 +14,12 @@ The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyO
 ## 1. Layered design
 
 ```
-MySqlConnection (public API)
-  └─ Command layer      COM_QUERY / COM_QUIT / COM_PING / COM_INIT_DB, result-set parser
-       └─ Auth layer    handshake parse, capability negotiation, native / caching_sha2, auth-switch
-            └─ Protocol  packet framing (3-byte length + 1-byte sequence), length-encoded codecs
-                 └─ Transport  TCPSocket / TLSSocket wrapper, receive buffering
+core/ contracts                     mysql/ implementation
+DbConnection       <──────────────  MySqlConnection
+DbDriverFactory    <──────────────  MySqlDriverFactory
+MetadataProvider   <──────────────  MySqlMetadataProvider
+models/capabilities                auth · command · protocol · value
+shared diagnostics/transport       MySQL packet/auth/query behavior
 ```
 
 ## 2. Transport layer
@@ -111,29 +112,25 @@ sequenceDiagram
 ## 8. Public API (shape)
 
 ```typescript
-export interface MySqlConnection {
+export interface DbConnection {
   connect(): Promise<void>;
   ping(): Promise<void>;
   query(sql: string): Promise<QueryResult>;
-  useDatabase(name: string): Promise<void>;
+  changeContext(context: DatabaseContext): Promise<void>;
   close(): Promise<void>;
-  readonly state: ConnectionState;          // Idle | Connecting | Authenticating | Ready | Querying | Closed | Error
-  readonly serverInfo: ServerInfo;          // version, family (MySQL|MariaDB), capabilities, charset
+  readonly state: ConnectionState;
+  readonly serverInfo: ServerInfo;
 }
 
-export interface QueryResult {
-  columns: ColumnDef[];
-  rows: SqlValue[][];
-  affectedRows?: number;
-  lastInsertId?: bigint;
-  warningCount?: number;
-  executionTimeMs: number;
+export interface DbDriverFactory {
+  readonly driverId: string;
+  readonly capabilities: DriverCapabilities;
+  createConnection(config: ConnectionConfig, password: string): DbConnection;
+  createMetadataProvider(connection: DbConnection): MetadataProvider;
 }
-
-export type SqlValue = string | number | bigint | Uint8Array | null;
 ```
 
-> **Shape vs implementation.** The interface above is the *contract*; `MySqlConnection` ships as a **concrete class** instantiated through a `createMySqlConnection(config): MySqlConnection` **factory** (so construction stays internal and swappable). Consumers depend on the shape, not the constructor.
+`MySqlConnection`, `MySqlDriverFactory`, and `MySqlMetadataProvider` are the concrete implementations. Application/Worker code uses the neutral interfaces; only `DriverRegistry` selects concrete factories. Metadata SQL and escaping live in the concrete provider, not in the Worker.
 
 This public barrel **is the package's entire contract** — consumers (the app today, any other HarmonyOS project later) import only from the package name (`@arkdb/mysql`), never internal paths, so the driver swaps from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub package with **no change to connection code**. See the portability contract in [../architecture.md](../architecture.md#44-reusability--distribution-portability-contract).
 
@@ -143,7 +140,7 @@ This public barrel **is the package's entire contract** — consumers (the app t
 
 Consumed by the UI's connection manager ([../ui/design.md](../ui/design.md#2-connection-manager--dialog)). The connector owns the canonical shape.
 
-**One universal type for every engine.** A single `ConnectionConfig` (and a single UI `ConnectionProfile`) holds the *superset* of fields any engine could need; each engine uses only the fields relevant to it, gated by the driver's capability flags (`DbDriver` — `supportsSsl` / `supportsSchema` / `usesFile` / …). Adding an engine therefore needs **no new config/profile type** — at most one extra optional field for a genuinely new knob. These are **classes** (not interfaces) so defaults, validation, and `clone()` live in one reusable place.
+**One common envelope, driver-owned options.** `ConnectionConfig` and the UI `ConnectionProfile` hold common identity/endpoint/context fields. `driverId` selects a factory; `driverOptionsJson` carries versioned driver-owned settings without expanding the common class for every PostgreSQL/MySQL/SQLite-specific option. Existing MySQL compatibility fields remain while callers migrate. Capability flags control which UI operations are available.
 
 > **Worker boundary (decided).** The model types (`ConnectionConfig`, `SslConfig`, `QueryResult`, …) are **plain classes** — they keep their defaults/`validate()`/`clone()` and are **not** `@Sendable`, so they never have to satisfy ArkTS's `@Sendable` field restrictions (e.g. `collections.Map`). Instead, only small **flat `@Sendable` DTOs of primitives** cross the UI↔Worker bridge: a `TestRequest` (config fields + password) in, and an `RpcResponse` (ok / server version / family / TLS flag / typed error) out. The Worker re-creates the model classes from the DTO on its side. This keeps the canonical model ergonomic while satisfying `postMessage` structured-clone rules.
 
@@ -166,9 +163,7 @@ export class SslConfig {
 }
 
 /**
- * The single universal connection definition for ALL engines.
- * Common core = used by every engine; the optional blocks are used only by
- * engines whose DbDriver capability flags enable them. No per-engine subtypes.
+ * Common connection envelope for every engine.
  */
 export class ConnectionConfig {
   id: string = '';               // uuid
@@ -194,7 +189,7 @@ export class ConnectionConfig {
   sqlMode?: string;                            // MySQL / MariaDB
   connectionAttributes?: Map<string, string>;  // MySQL / MariaDB
   filePath?: string;                           // file engines (e.g. SQLite, usesFile)
-  // …future: authSource/replicaSet (Mongo), searchPath (PostgreSQL), …
+  driverOptionsJson: string = '{}';            // versioned driver-owned options
 
   /** Universal invariants (name/host/port/user); capability-gated fields
    *  (e.g. filePath for file engines) are checked against the driver flags. */

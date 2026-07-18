@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
-| **Code (when built)** | `orcasql_core/src/main/ets/diag/` (Logger + sinks, exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
+| **Code (when built)** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + sinks, exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#10-error-handling) (typed error model) |
 | **Last updated** | 2026-06-30 |
 
@@ -42,14 +42,14 @@ Two disjoint mechanisms, split by layer, plus silent swallowing. No abstraction 
 
 | Concern | Today |
 |---|---|
-| App / Worker / RPC | **16 `console.*`** calls — [pages/Index.ets](../../entry/src/main/ets/pages/Index.ets) (7), [workers/core.worker.ets](../../entry/src/main/ets/workers/core.worker.ets) (6), [viewmodel/CoreClient.ets](../../entry/src/main/ets/viewmodel/CoreClient.ets) (3); free-form string concatenation with three ad-hoc prefixes (`[OrcaSQL]`, `[OrcaSQL][worker]`, `[OrcaSQL][rpc]`) and two with none. |
-| Ability lifecycle | **12 `hilog`** calls — all IDE-template, on domain `0x0000`, tag `'testTag'` ([entryability/EntryAbility.ets](../../entry/src/main/ets/entryability/EntryAbility.ets), [entrybackupability/EntryBackupAbility.ets](../../entry/src/main/ets/entrybackupability/EntryBackupAbility.ets)). |
+| App / Worker / RPC | **16 `console.*`** calls — [app/pages/Index.ets](../../entry/src/main/ets/app/pages/Index.ets) (7), [workers/engine.worker.ets](../../entry/src/main/ets/workers/engine.worker.ets) (6), [infrastructure/rpc/EngineRpcClient.ets](../../entry/src/main/ets/infrastructure/rpc/EngineRpcClient.ets) (3); free-form string concatenation with three ad-hoc prefixes (`[OrcaSQL]`, `[OrcaSQL][worker]`, `[OrcaSQL][rpc]`) and two with none. |
+| Ability lifecycle | **12 `hilog`** calls — all IDE-template, on domain `0x0000`, tag `'testTag'` ([app/ability/EntryAbility.ets](../../entry/src/main/ets/app/ability/EntryAbility.ets), [app/ability/EntryBackupAbility.ets](../../entry/src/main/ets/app/ability/EntryBackupAbility.ets)). |
 | Engine (`orcasql_core`) | **Zero logging** — pure by design; communicates only by throwing `OrcaSqlError`. The trickiest layers (handshake/auth/framing/TCP) are dark. |
 | Abstraction | **None** — no `Logger` class anywhere. |
 | Privacy | Only `hilog` uses `%{public}s`; the hand-written `console.*` concatenates raw values (host, connId, db names, server versions). |
-| Typed errors | `OrcaSqlError{kind,code,sqlState}` is **flattened to `new Error(message)`** at the `CoreClient` boundary — classification is lost before the UI sees it. |
+| Typed errors | `OrcaSqlError{kind,code,sqlState}` was **flattened to `new Error(message)`** at the RPC-client boundary — classification was lost before the UI saw it. |
 | Silent failures | **~9 empty / return-only `catch`** blocks (best-effort `close()`, `ConnectionStore.load()` → `[]`, password fetch → `''`, `closeSession().catch(()=>{})`). |
-| Worker resilience | **No `onerror`/`onmessageerror`/`onexit`** in the Worker; the only net is `CoreClient.onerror`, which rejects **without logging**. |
+| Worker resilience | **No `onerror`/`onmessageerror`/`onexit`** existed in the original Worker; the RPC client rejected **without logging**. |
 
 > **Evaluation takeaway.** The signal is fragmented and lossy: no levels, no domains, no privacy discipline, no engine visibility, and failures that vanish. Every item above is addressed by §3–§10.
 
@@ -57,13 +57,13 @@ Two disjoint mechanisms, split by layer, plus silent swallowing. No abstraction 
 
 ## 3. Architecture overview
 
-A thin `Logger` **facade** fans every call out to a registry of **sinks**. The facade and sinks live in `orcasql_core/diag/` and are exported from the package barrel, so both modules — and both threads — use the *same* code. Because the UI thread and the Worker are **separate JS contexts**, each loads its **own** Logger instance (its own level + its own file handle); they converge in two places that need no plumbing: the shared `hilog` stream, and the app-sandbox log directory.
+A thin `Logger` **facade** fans every call out to a registry of **sinks**. The facade and sinks live in `orcasql_core/core/diagnostics/` and are exported from the package barrel, so both modules — and both threads — use the *same* code. Because the UI thread and Worker are separate JS contexts, each loads its own Logger instance; they converge in the shared `hilog` stream and app-sandbox log directory.
 
 ```mermaid
 flowchart TB
   subgraph UIT["UI thread (entry)"]
     A1["pages / components / dialog / stores"]
-    A2["viewmodel/CoreClient (RPC)"]
+    A2["infrastructure/rpc/EngineRpcClient"]
     A3["entryability (lifecycle)"]
     LU["Logger (instance A)"]
     A1 --> LU
@@ -72,7 +72,7 @@ flowchart TB
   end
 
   subgraph WT["Worker thread (entry + @arkdb/mysql)"]
-    B1["workers/core.worker (dispatch)"]
+    B1["workers/engine.worker (dispatch)"]
     B2["MySqlConnection · auth · protocol · transport · command"]
     LW["Logger (instance B)"]
     B1 --> LW
@@ -157,11 +157,11 @@ export const LOG_DOMAIN = 0xF0C5;   // app-wide hilog service domain (was 0x0000
 
 | Tag | Owner | Typical events |
 |---|---|---|
-| `Orcas.Ability` | `entryability`, `entrybackupability` | lifecycle, window stage, backup/restore |
-| `Orcas.App` | `pages/`, `components/`, `dialog/` | user actions, tree load, connect/disconnect orchestration |
-| `Orcas.Store` | `store/ConnectionStore`, `SecretStore` | persistence load/save, keystore outcomes (never the secret) |
-| `Orcas.Rpc` | `viewmodel/CoreClient` | request/response correlation by `id`, timings, worker errors |
-| `Orcas.Worker` | `workers/core.worker` | op dispatch, session-map size, handler outcomes |
+| `Orcas.Ability` | `app/ability` | lifecycle, window stage, backup/restore |
+| `Orcas.App` | `app/`, `features/` | user actions, tree load, connect/disconnect orchestration |
+| `Orcas.Store` | `features/connections/data` | persistence load/save, keystore outcomes (never the secret) |
+| `Orcas.Rpc` | `infrastructure/rpc/EngineRpcClient` | request/response correlation by `id`, timings, worker errors |
+| `Orcas.Worker` | `workers/engine.worker` | op dispatch, session-map size, handler outcomes |
 | `Orcas.Conn` | `MySqlConnection` | state transitions, connect/close, `useDatabase` |
 | `Orcas.Auth` | `auth/*` | plugin selection, auth-switch, caching_sha2 fast/full path |
 | `Orcas.Proto` | `protocol/PacketChannel` | packet seq/length anomalies, reassembly |
@@ -217,16 +217,16 @@ The file sink must be **PII-free by construction**, and `hilog` should not leak 
 
 ## 8. Cross-thread & cross-module strategy
 
-- **Home:** `orcasql_core/src/main/ets/diag/` (`Logger.ets`, `LogSink.ets` + `HilogSink`, `FileSink.ets`), re-exported from [orcasql_core/Index.ets](../../orcasql_core/Index.ets). `entry` already imports engine types from `@arkdb/mysql`, so `import { Logger, LogLevel } from '@arkdb/mysql'` resolves the same way. An optional thin `entry/src/main/ets/common/log/Logger.ets` re-export keeps app imports ergonomic.
+- **Home:** `orcasql_core/src/main/ets/core/diagnostics/` (`Logger.ets`, `LogSink.ets`, `HilogSink`, `FileSink.ets`), re-exported from [orcasql_core/Index.ets](../../orcasql_core/Index.ets). `entry` imports the API through `@arkdb/mysql`.
 - **Portability preserved:** the engine calls `Logger.d/i/w/e` but **never** calls `enableFileSink`. With no file sink configured it is `hilog`-only — a CLI/ohpm consumer gets clean default behavior and zero app coupling. The HAR's "UI-free / independently shippable" contract ([../architecture.md](../architecture.md#44-reusability--distribution-portability-contract)) is intact: `hilog` is a diagnostic kit, not UI.
-- **Per-thread instances:** each context configures its own `Logger.level` and its own `FileSink`. The UI thread initializes early in `EntryAbility.onCreate` (it has `this.context.filesDir`); the Worker can't easily obtain a `Context`, so the UI thread **passes the logs directory path + level to the Worker as a flat `@Sendable` `init` message** ([viewmodel/RpcMessages.ets](../../entry/src/main/ets/viewmodel/RpcMessages.ets)) — a string crosses cleanly, a callback would not. The Worker then enables its own `orcas-engine.log` sink.
+- **Per-thread instances:** each context configures its own `Logger.level` and `FileSink`. The UI initializes in `EntryAbility.onCreate` and passes log directory + level to the Worker in a flat `@Sendable` `init` message ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)).
 - **Convergence without plumbing:** `hilog` already merges both threads; the two files share a directory and are correlated by timestamp + RPC `id`. No log-forwarding channel is introduced.
 
 ```mermaid
 sequenceDiagram
   participant Ab as EntryAbility (UI)
-  participant CC as CoreClient (UI)
-  participant W as core.worker (Worker)
+  participant CC as EngineRpcClient (UI)
+  participant W as engine.worker (Worker)
   Ab->>Ab: Logger.setLevel(build) + enableFileSink(filesDir/logs,'main')
   CC->>W: postMessage {op:'init', logDir, level}
   W->>W: Logger.setLevel(level) + enableFileSink(logDir,'engine')
@@ -247,8 +247,8 @@ sequenceDiagram
 
 Logging exposes failures, but two structural gaps make them hard to trace; this module also fixes them:
 
-1. **Preserve typed errors across the Worker boundary.** `RpcResponse` already carries `errorKind/errorCode/errorSqlState/errorMessage` ([RpcMessages.ets](../../entry/src/main/ets/viewmodel/RpcMessages.ets)), but `CoreClient` discards them with `new Error(message)`. We reconstruct a typed/structured error (kind + code + sqlState + message) on the client so both the **log line** and the **UI** see the classification — turning "Failed to list objects" into "Server 1142 (42000) on conn …".
-2. **Worker resilience.** Add `workerPort.onerror` and `onmessageerror` in [core.worker.ets](../../entry/src/main/ets/workers/core.worker.ets) (currently absent) to log uncaught escapes; have `CoreClient.onerror` **log before** `rejectAll`.
+1. **Preserve typed errors across the Worker boundary.** `RpcResponse` carries `errorKind/errorCode/errorSqlState/errorMessage` ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)); `EngineRpcClient` reconstructs the typed error so UI and logs retain classification.
+2. **Worker resilience.** [engine.worker.ets](../../entry/src/main/ets/workers/engine.worker.ets) logs uncaught escapes; `EngineRpcClient.onerror` logs before `rejectAll`.
 3. **Close the silent catches.** The ~9 empty/return-only handlers get a deliberate level: best-effort `close()` failures → `DEBUG`; `ConnectionStore.load()` parse failures → `WARN` (data corruption was invisible); password-fetch failures → `WARN`; non-`NOT_FOUND` keystore errors → `ERROR` (**never** the secret). Silent-by-design stays silent **only** with an explicit comment.
 
 ---
@@ -275,7 +275,7 @@ One line per record, fixed leading columns then the free message — greppable a
 | Phase | Where | Action |
 |---|---|---|
 | **Startup (UI)** | `EntryAbility.onCreate` | set build-aware `Logger.level`; `enableFileSink(filesDir+'/logs','main',level)` (earliest point with `Context`). |
-| **Worker spawn** | `CoreClient` ctor → `init` msg → `core.worker` | Worker sets its level and `enableFileSink(logDir,'engine',level)`. |
+| **Worker spawn** | `EngineRpcClient` ctor → `init` msg → `engine.worker` | Worker sets its level and `enableFileSink(logDir,'engine',level)`. |
 | **Steady state** | every layer | call `Logger.d/i/w/e/f(tag, message)` only. |
 | **Runtime tune** | anywhere | `Logger.setLevel(...)` (future diagnostics toggle). |
 

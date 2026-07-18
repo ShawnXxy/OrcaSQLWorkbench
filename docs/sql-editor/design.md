@@ -1,0 +1,1149 @@
+# SQL Editor — Design & Product Specification
+
+| | |
+|---|---|
+| **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
+| **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
+| **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
+| **Last updated** | 2026-07-16 |
+| **Status** | Specification complete; implementation not started |
+| **Initial engine** | MySQL; editor architecture is dialect-aware |
+
+The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
+
+This document is the authoritative product and technical specification for the module. The phased implementation checklist is in [plan.md](./plan.md).
+
+> **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
+
+---
+
+## 1. Goals, non-goals, and release profile
+
+### 1.1 Goals
+
+- Provide a dependable SQL authoring surface with line numbers, undo/redo, search, comments, bracket matching, MySQL highlighting, completion, and formatting.
+- Give precise, predictable execution semantics for the current statement, selected SQL, and a whole script.
+- Keep each editor tab's schema, autocommit, and transaction state isolated from other tabs.
+- Show query results without allowing an unbounded result to exhaust UI, Worker, or device memory.
+- Stop a running MySQL statement without normally destroying its editor session or transaction.
+- Preserve exact result values across the Worker boundary, including `BIGINT`, binary values, decimals, dates, and `NULL`.
+- Keep the UI responsive by retaining all socket/protocol work on the Worker.
+- Recover unsaved documents after process loss and keep a capped, searchable, private query history.
+- Make MySQL the first concrete dialect without coupling the workspace UI to MySQL-specific classes.
+- Reuse one metadata catalog for both the navigator and editor completion.
+
+### 1.2 Non-goals for v1
+
+- Inline result editing or generated `INSERT`/`UPDATE`/`DELETE` write-back.
+- Prepared/binary protocol (`COM_STMT_*`) and bound query parameters.
+- An unbounded **Fetch all** operation.
+- Server cursors or fake offset-based paging for arbitrary user SQL.
+- Full-result streaming export; v1 exports rows already loaded in the grid.
+- Visual EXPLAIN graphs, visual query builder, debugger, scheduling, or AI assistance.
+- Detached result windows or arbitrary user-configurable keymaps.
+- Executing PostgreSQL, SQL Server, Oracle, SQLite, or other future drivers.
+
+### 1.3 Approved v1 product choices
+
+| Decision | v1 behavior |
+|---|---|
+| Editor session ownership | One lazy MySQL execution session per editor tab |
+| Shared connections | One browser/metadata session and one control session per saved profile |
+| First release | Balanced MVP: tabs, files/recovery, intelligence, execution, results, output/history, export, transactions, and Stop |
+| Query history | Enabled by default in private local storage, capped and clearable |
+| Stop behavior | Graceful `KILL QUERY` through the profile control session; explicit force-disconnect fallback |
+| Default row limit | 1,000 rows; no unbounded **All** choice |
+| Results | Read-only and memory-bounded |
+
+---
+
+## 2. Research synthesis
+
+Navicat, DBeaver, and MySQL Workbench converge on the same durable interaction model. OrcaSQL adopts that model while simplifying it for HarmonyOS tablets and 2-in-1 devices.
+
+| Proven convention | Reference clients | OrcaSQL decision |
+|---|---|---|
+| Navigator beside a tabbed work area | All three | Keep the existing left object browser; center area owns mixed-profile query tabs |
+| Editor above/beside results | DBeaver and Workbench | Resizable editor/result split; horizontal or vertical orientation |
+| Separate output/history | Workbench and DBeaver | Lower pane tabs: **Results · Messages · History** |
+| Execute current statement or selection | All three | `Ctrl+Enter`; selection wins, otherwise statement at cursor |
+| Execute a script statement-by-statement | DBeaver and Workbench | Client-side planner, sequential execution, per-statement outcomes |
+| Result tabs and pinning | DBeaver and Workbench | Group result tabs by run/statement/result set; pin prevents normal replacement |
+| Active connection and schema selectors | DBeaver | Always visible in the SQL toolbar |
+| Stop without restarting the connection | Workbench | Separate control connection sends `KILL QUERY` |
+| Visible autocommit/commit/rollback | DBeaver and Workbench | State belongs to the active editor tab's session |
+| Configurable row limit | Workbench | Default 1,000 with bounded choices |
+| Metadata-aware completion | All three | Lazy shared metadata catalog feeds CodeMirror |
+| Formatting, snippets, explain | All three | Formatting in v1; snippets and visual explain deferred |
+| Searchable execution history | DBeaver and Workbench | Private local history with retention controls |
+
+### 2.1 Improvements specific to OrcaSQL
+
+- **Transaction isolation by default.** Workbench shares a transaction among query tabs in one connection. OrcaSQL spends an extra server connection per active tab to make accidental cross-tab commit/rollback impossible.
+- **Visible destination identity.** Connection and schema remain next to Run, and the tab carries the connection identity, reducing wrong-server execution.
+- **Bounded transport, not cosmetic virtualization.** Virtualizing a grid does not reduce memory if every row was already downloaded. OrcaSQL bounds the protocol parser and Worker/UI transport as well as rendering.
+- **No misleading validation claim.** CodeMirror parser hints are useful but are not authoritative MySQL validation. Server errors remain authoritative.
+- **No hidden replay after failure.** A network failure after a write can have an unknown outcome; OrcaSQL reports that and never silently retries user SQL.
+
+### 2.2 Sources
+
+- [MySQL Workbench Visual SQL Editor](https://dev.mysql.com/doc/workbench/en/wb-sql-editor.html), [toolbar](https://dev.mysql.com/doc/workbench/en/wb-sql-editor-toolbar.html), [result grid](https://dev.mysql.com/doc/workbench/en/wb-develop-sql-editor-results.html), and [output/history](https://dev.mysql.com/doc/workbench/en/wb-develop-sql-editor-history.html).
+- [DBeaver SQL Editor](https://dbeaver.com/docs/dbeaver/SQL-Editor/), [SQL execution](https://dbeaver.com/docs/dbeaver/SQL-Execution/), and [SQL Assist](https://dbeaver.com/docs/dbeaver/SQL-Assist-and-Auto-Complete/).
+- [Navicat Premium](https://www.navicat.com/en/products/navicat-premium) and Navicat 17 product/manual material.
+- [CodeMirror reference](https://codemirror.net/docs/ref/), [`@codemirror/lang-sql`](https://www.npmjs.com/package/@codemirror/lang-sql), and [`sql-formatter`](https://github.com/sql-formatter-org/sql-formatter).
+- [MySQL `KILL`](https://dev.mysql.com/doc/refman/8.4/en/kill.html) and [COM_QUERY response protocol](https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_com_query_response.html).
+
+---
+
+## 3. Workspace information architecture
+
+### 3.1 Desktop / 2-in-1 layout
+
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Title · menu                                                                 │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ New  Open  Save │ connection ▼  schema ▼ │ Run  Script  Stop │ Limit 1000 ▼ │
+├──────────────────┬───────────────────────────────────────────────────────────┤
+│ Object browser   │ [orders.sql* · Prod] [Query 2 · Staging] [+]             │
+│                  ├───────────────────────────────────────────────────────────┤
+│ Connections      │  1  SELECT o.id, c.name, o.total                         │
+│  └─ sales        │  2  FROM orders o                                        │
+│     └─ Tables    │  3  JOIN customers c ON c.id = o.customer_id             │
+│        └─ orders │                                                           │
+│                  ├──────── draggable divider ────────────────────────────────┤
+│                  │ Results (248) │ Messages (1) │ History                    │
+│                  │ ┌──────┬──────────────┬──────────┐                        │
+│                  │ │ id   │ customer     │ total    │                        │
+│                  │ └──────┴──────────────┴──────────┘                        │
+├──────────────────┴───────────────────────────────────────────────────────────┤
+│ Prod · sales · Autocommit · 248 rows loaded · 42 ms · plain TCP             │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+The title/menu shell and navigator remain the existing app frame. The SQL workspace replaces the connected placeholder in `Index.ets`; it is not a separate navigation island.
+
+### 3.2 Adaptive behavior
+
+| Available width/orientation | Behavior |
+|---|---|
+| Wide landscape | Embedded navigator, horizontal editor/result split by default |
+| Narrow landscape | Collapsible navigator; nonessential toolbar labels collapse to icons |
+| Tablet portrait | Navigator becomes a drawer; editor and lower pane stack vertically |
+| Split-screen/narrow window | One primary pane at a time with explicit Editor/Results toggle; tabs remain scrollable |
+
+Pane orientation, divider position, navigator visibility, and result density are persisted per orientation. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
+
+### 3.3 Editor tabs
+
+Each tab header contains:
+
+- document title (`Query 1` or file name);
+- dirty marker;
+- connection color/name;
+- running spinner, success marker, or error marker;
+- close button.
+
+Tabs may target different profiles. Selecting an object-browser node must not close or replace open tabs. A new query opened from a schema inherits that profile/schema but remains editable offline if the connection later drops.
+
+A single `Web`/CodeMirror view owns one `EditorState` per tab and swaps states. Creating one Web component per tab would multiply memory, bridge instances, and focus bugs.
+
+### 3.4 SQL toolbar
+
+| Group | Controls | Enablement |
+|---|---|---|
+| Document | New, Open, Save, Save As | Always, subject to dirty/file state |
+| Context | Connection selector, schema selector | Schema requires a connected profile or cached metadata |
+| Execute | Run current/selection, Run script, Stop | Run requires SQL and a usable profile; Stop only while running/cancelling |
+| Edit | Format, Find | Editor ready; Format disabled for unsupported regions |
+| Results | Row-limit selector, Export | Export requires loaded rows |
+| Transaction | Autocommit toggle, Commit, Rollback | Connected active tab; Commit/Rollback require manual mode/open transaction |
+
+Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visible control can remain compact while its hit target stays accessible.
+
+### 3.5 Lower pane
+
+- **Results** — result-set tabs, read-only grid, copy/export/filter/sort, value details.
+- **Messages** — one entry per statement plus run summary, warnings, typed errors, cancellation, and timing.
+- **History** — searchable local execution history with rerun/open-in-new-tab actions.
+
+The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results.
+
+---
+
+## 4. User workflows
+
+### 4.1 Create, recover, open, and save
+
+1. **New query** creates an untitled recoverable draft bound to the active profile/schema if available.
+2. **Open** uses the system document picker for `.sql` and text files.
+3. **Save** writes the existing document URI; **Save As** obtains a new URI.
+4. Untitled/dirty documents are atomically autosaved to app-private recovery storage after a debounce and on background/tab switch.
+5. Closing a dirty document prompts **Save · Discard · Cancel**.
+6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection, and editor text. Do not recover result values or transaction state.
+7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
+
+### 4.2 Execute current statement or selection
+
+`Ctrl+Enter` follows this rule:
+
+1. If the primary selection is non-empty, plan and execute the complete SQL in that selection.
+2. Otherwise, locate the statement containing the main cursor and execute it.
+3. Ignore whitespace/comment-only fragments.
+4. Highlight the submitted source range while the statement runs.
+5. Replace the previous unpinned result group for the tab; pinned groups remain.
+
+A selection can contain multiple complete statements. They execute sequentially as a small script and produce one outcome per statement.
+
+### 4.3 Execute script
+
+`Alt+X` executes the whole document, or the selection when present.
+
+- Parse client-side and send one statement per `COM_QUERY`.
+- Default error policy: **stop on first error**.
+- Optional run-level policy: **continue after error**.
+- Do not automatically wrap the script in a transaction; MySQL DDL can implicitly commit.
+- A script run has one `runId`; every statement has its own `statementId`, source range, result group, and history entry.
+- Progress reports `statement n / total`; Stop targets the currently executing statement and prevents subsequent statements from starting.
+
+### 4.4 Stop and timeout
+
+1. The active execution session exposes its MySQL server thread id from the handshake.
+2. A separate control session for the same profile sends `KILL QUERY <numericThreadId>`.
+3. Stop enters `cancelRequested`; the button becomes a non-clickable cancelling state.
+4. MySQL interruption error `1317` maps to `Cancelled` only when cancellation was requested. Timer-driven cancellation maps to `Timeout`.
+5. The execution session normally returns to Ready, and an open transaction remains open.
+6. If the statement completes before KILL arrives, treat the late cancellation as a no-op.
+7. If graceful cancellation fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
+
+### 4.5 Transactions
+
+- Autocommit defaults from the connection profile when the tab session opens.
+- Transaction state comes from server status flags, not from recognizing `BEGIN` text.
+- Commit/Rollback apply only to the active tab's execution session.
+- Closing a tab, disconnecting a profile, or changing its connection while `IN_TRANS` prompts **Commit · Rollback · Cancel**.
+- Switching tabs never commits or rolls back.
+- A network loss during a write can leave the result unknown. Report **Outcome unknown** and never automatically replay the SQL.
+
+### 4.6 Object-browser integration
+
+Context actions added after the execution path is stable:
+
+- database: **New query in schema**;
+- table/view: **Select first N rows**;
+- any object: **Insert qualified name**, **Copy qualified name**;
+- schema/group/object: **Refresh metadata**.
+
+Generated identifiers use the dialect profile's quoting rules. User-authored SQL is sent exactly as selected/planned.
+
+---
+
+## 5. Statement planning
+
+OrcaSQL deliberately keeps `CLIENT_MULTI_STATEMENTS` disabled. Scripts are split by a client-side planner and each statement is sent separately, yielding clear progress, errors, history, and Stop behavior.
+
+### 5.1 Planner contract
+
+```typescript
+export class SqlSourceRange {
+  from: number = 0;       // UTF-16 CodeMirror offset, inclusive
+  to: number = 0;         // exclusive
+  startLine: number = 1;
+  endLine: number = 1;
+}
+
+export class PlannedStatement {
+  ordinal: number = 0;
+  sql: string = '';
+  delimiter: string = ';';
+  range: SqlSourceRange = new SqlSourceRange();
+}
+
+export interface StatementPlanner {
+  statementAt(sql: string, cursor: number): PlannedStatement | null;
+  statementsIn(sql: string, from: number, to: number): PlannedStatement[];
+}
+```
+
+### 5.2 MySQL lexical requirements
+
+The MySQL planner must not split a delimiter inside:
+
+- single- or double-quoted strings;
+- backtick-quoted identifiers;
+- escaped quote sequences;
+- `#` comments;
+- valid `-- ` line comments;
+- `/* ... */` block comments;
+- MySQL version comments such as `/*!80000 ... */`.
+
+It recognizes line-leading `DELIMITER <token>` as a **client command**. That line changes the planner delimiter and is never sent to MySQL. This is required for procedures, functions, triggers, and events containing semicolons.
+
+Every planned statement retains its source range. Results, errors, history, and navigation back to the editor use this range.
+
+### 5.3 Parser hints versus validation
+
+`@codemirror/lang-sql` supplies a Lezer parser. Error nodes may produce lightweight **Parser hint** diagnostics after a debounce. These hints:
+
+- do not block execution;
+- are labeled as parser hints, not MySQL errors;
+- may be incomplete for server-version-specific syntax and stored programs;
+- disappear or move with document edits through CodeMirror diagnostics.
+
+Server ERR packets, including code and SQLSTATE, are authoritative. `EXPLAIN` is an explicit future command, not silent validation on every edit.
+
+---
+
+## 6. Editor engine and Web bridge
+
+### 6.1 Bundled editor
+
+The local Web bundle contains:
+
+- CodeMirror 6 core/state/view;
+- history, search, comments, bracket matching, folding, selection matching, and autocompletion;
+- `@codemirror/lang-sql` configured with the MySQL dialect;
+- `sql-formatter` configured with `language: 'mysql'`;
+- OrcaSQL theme, keymap, statement planner, and bridge code.
+
+Source lives under `tools/sql-editor-web/`; generated assets are committed under `entry/src/main/resources/rawfile/editor/`. Dependencies and bundle output are pinned and reproducible. Third-party MIT notices ship with the app.
+
+> `@codemirror/lang-sql` provides dialect parsing, highlighting, keyword completion, and schema completion. It does **not** provide a MySQL semantic linter or SQL formatter. Formatting is a separate dependency, and diagnostics require an OrcaSQL source.
+
+### 6.2 Dynamic configuration
+
+Use CodeMirror `Compartment`s to change without rebuilding the editor:
+
+- SQL dialect;
+- schema completion snapshot and default schema;
+- light/dark theme;
+- read-only state;
+- keymap/preferences;
+- parser diagnostics.
+
+Keyword completion uses uppercase labels by default. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
+
+### 6.3 Formatting
+
+- `Ctrl+Shift+F` formats the selection, or current statement when no selection exists.
+- Apply formatted text as one CodeMirror transaction so one Undo restores the original.
+- Preserve the original text and show a non-destructive error if formatting fails.
+- `sql-formatter` explicitly does not support stored procedures or alternate delimiters. Detect a `DELIMITER`/stored-program region and disable formatting with a clear reason rather than damage SQL.
+
+### 6.4 Bridge contract
+
+The bridge is structured and versioned. It never builds executable JavaScript strings containing SQL.
+
+**Web → ArkTS events**
+
+| Event | Payload |
+|---|---|
+| `ready` | bridge version, capabilities |
+| `documentChanged` | tab id, document version, dirty flag; full snapshot only on debounce/request |
+| `selectionChanged` | tab id, version, anchor/head, cursor line/column |
+| `executeRequested` | mode (`statement`/`script`), tab id, document version, planned ranges |
+| `completionMetadataRequested` | profile/schema/table context, request id |
+| `diagnosticsChanged` | parser-hint count and diagnostics |
+| `focusChanged` | focused/unfocused |
+| `bridgeError` | operation and sanitized message; no SQL text |
+
+**ArkTS → Web commands**
+
+| Command | Purpose |
+|---|---|
+| `activateTab` | Create/swap to the tab's `EditorState` |
+| `closeTab` | Drop its Web editor state |
+| `replaceDocument` | Open/recover/revert content with a new version |
+| `getSnapshot` | Request text/selection/scroll state for persistence or execution |
+| `setDialectContext` | Reconfigure dialect, schema, and completion snapshot |
+| `formatRange` | Format and replace one source range |
+| `setDiagnostics` | Apply server/parser diagnostics |
+| `revealRange` | Navigate to an error/history source range |
+| `setTheme` | Reconfigure editor theme |
+| `focusEditor` | Restore keyboard focus |
+
+Every request/reply carries a request id and document version. Stale replies are discarded.
+
+### 6.5 Web security
+
+- Load only app-bundled local assets.
+- Restrictive CSP: no remote scripts, styles, fonts, images, frames, or network (`connect-src 'none'`).
+- Do not expose host, user, password, certificates, or connection config to JavaScript.
+- Allowlist the smallest bridge method set.
+- Block external navigation and new windows.
+- Keep user SQL only in the active/recoverable document path; never place it in a URL, log message, or interpolated script.
+- Preserve a keyboard route out of the editor using CodeMirror tab-focus mode.
+
+---
+
+## 7. Dialect architecture
+
+The UI chooses editor behavior through an entry-layer profile keyed by `ConnectionConfig.driverId`.
+
+```typescript
+export class SqlDialectProfile {
+  driverId: string = 'mysql';
+  codeMirrorDialect: string = 'mysql';
+  formatterLanguage: string = 'mysql';
+  identifierOpen: string = '`';
+  identifierClose: string = '`';
+  defaultDelimiter: string = ';';
+  supportsDelimiterCommand: boolean = true;
+  supportsTransactions: boolean = true;
+  supportsGracefulCancel: boolean = true;
+  supportsExplain: boolean = true;
+  keywordCase: string = 'upper';
+}
+```
+
+Only the MySQL profile is executable in v1. Future PostgreSQL support can select `PostgreSQL`, use double-quoted identifiers and PostgreSQL metadata/cancellation behavior, while the workspace, tab, history, and grid components remain unchanged.
+
+Do not prematurely extract `@arkdb/core`. The repository's existing rule still applies: extract shared driver infrastructure when a second wire driver creates real common code.
+
+---
+
+## 8. Runtime architecture and session ownership
+
+### 8.1 Component view
+
+```mermaid
+flowchart LR
+  subgraph UI["entry · UI thread"]
+    WS[WorkspaceViewModel]
+    CE[CodeEditorHost]
+    RG[ResultGrid]
+    OP[Messages / History]
+    MC[MetadataCatalog]
+    ST[Workspace + History stores]
+  end
+
+  subgraph RPC["Worker RPC bridge"]
+    CC[EngineRpcClient]
+    SR[SessionRegistry + per-session queues]
+  end
+
+  subgraph CORE["@arkdb/mysql · Worker thread"]
+    ES[Editor session]
+    MS[Metadata session]
+    CS[Control session]
+    QS[Streaming query parser]
+  end
+
+  DB[(MySQL)]
+
+  CE <--> WS
+  RG <--> WS
+  OP <--> WS
+  WS <--> CC
+  MC <--> CC
+  WS <--> ST
+  CC <--> SR
+  SR --> ES
+  SR --> MS
+  SR --> CS
+  ES --> QS
+  QS <--> DB
+  MS <--> DB
+  CS <--> DB
+```
+
+### 8.2 Session identities
+
+A saved connection profile is not a live session.
+
+| Identifier | Lifetime | Meaning |
+|---|---|---|
+| `profileId` | Persisted | Saved connection/credential identity |
+| `tabId` | Persisted with draft | SQL document identity |
+| `sessionId` | Runtime | One live MySQL connection; editor session ids are derived/generated per tab |
+| `runId` | One script/current run | Groups statement outcomes |
+| `statementId` | One statement | Correlates streaming events, cancellation, errors, and history |
+| `resultSetId` | One returned set | Identifies a grid tab within a statement |
+
+### 8.3 Session types
+
+| Kind | Count | Purpose |
+|---|---|---|
+| Browser/metadata | One per connected profile | Object tree and completion metadata; read-only app-generated SQL |
+| Editor execution | One per open/used tab | User SQL, schema, autocommit, transaction, result stream |
+| Control | One per profile with active editor sessions | `KILL QUERY` for those editor sessions; never runs user SQL |
+
+Editor and control sessions are opened lazily. Control sessions are reference-counted and close after the last editor session/profile workspace no longer needs them.
+
+### 8.4 Strict per-session serialization
+
+The current Worker dispatches asynchronous handlers without awaiting one another. Two operations for the same `MySqlConnection` could therefore overlap and corrupt packet sequence/state.
+
+`SessionRegistry` owns a promise queue per session. Only one command can touch a connection at a time. Different editor sessions and the control session can progress concurrently.
+
+```typescript
+export class SessionRecord {
+  sessionId: string = '';
+  profileId: string = '';
+  kind: string = '';           // browser | editor | control
+  serverThreadId: number = 0;
+  state: string = 'opening';
+  inTransaction: boolean = false;
+  autocommit: boolean = true;
+  // concrete MySqlConnection and queue remain Worker-private
+}
+```
+
+### 8.5 Execution and cancellation sequence
+
+```mermaid
+sequenceDiagram
+  participant UI as Workspace UI
+  participant W as Worker / SessionRegistry
+  participant E as Editor MySQL session
+  participant C as Control MySQL session
+  participant DB as MySQL
+
+  UI->>W: execute(statementId, editorSessionId, sql, limit)
+  W->>E: queued queryStream(sql)
+  E->>DB: COM_QUERY
+  DB-->>E: columns + rows
+  E-->>W: resultStart + bounded rowChunk
+  W-->>UI: stream event
+  UI-->>W: chunkAck
+  UI->>W: cancel(statementId)
+  W->>C: queued KILL QUERY <editor thread id>
+  C->>DB: COM_QUERY KILL QUERY
+  DB-->>E: ERR 1317
+  E-->>W: statementComplete(Cancelled, status)
+  W-->>UI: final response; editor session remains usable
+```
+
+---
+
+## 9. Engine requirements
+
+### 9.1 Recoverable versus fatal errors
+
+`MySqlConnection.query()` currently moves to `ConnectionState.Error` for every exception. That is incorrect for ordinary server ERR packets such as syntax error or duplicate key.
+
+| Error kind | Connection after fully consumed response |
+|---|---|
+| Server ERR packet | Return to `Ready` |
+| Requested cancellation / query timeout | Return to `Ready` when protocol remains synchronized |
+| Client validation | Remain `Ready` |
+| Network/socket failure | Close and enter `Error`/`Closed` |
+| Framing/protocol desynchronization | Close and enter `Error` |
+| Unknown failure while response may remain unread | Close defensively |
+
+The decisive acceptance test is: execute invalid SQL, receive a server error, then execute `SELECT 1` successfully on the same connection.
+
+### 9.2 Status and multiple results
+
+Parse and retain status/warning fields from both classic EOF and `CLIENT_DEPRECATE_EOF` OK terminators.
+
+- `SERVER_STATUS_IN_TRANS` drives transaction state.
+- `SERVER_STATUS_AUTOCOMMIT` drives autocommit state.
+- `SERVER_MORE_RESULTS_EXISTS` causes the parser to consume the next result set from the same statement.
+
+`CALL` and stored programs can return several result sets even though `CLIENT_MULTI_STATEMENTS` remains disabled. Every response must be consumed before the connection returns to Ready.
+
+### 9.3 Streaming API
+
+Keep the public buffered method for compatibility:
+
+```typescript
+query(sql: string): Promise<QueryResult>;
+```
+
+Add a streaming form whose sink applies backpressure:
+
+```typescript
+export interface QueryResultSink {
+  onResultStart(meta: QueryResultMeta): Promise<void>;
+  onRows(chunk: QueryRowChunk): Promise<void>;
+  onResultEnd(summary: QueryResultSummary): Promise<void>;
+}
+
+queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
+```
+
+The buffered `query()` becomes a collector over `queryStream()`. The object browser keeps using it unchanged for small metadata results.
+
+### 9.4 Limits and truncation
+
+The parser reads at most the selected interactive row limit plus one row. If an extra row exists:
+
+1. mark `truncatedByLimit = true`;
+2. request graceful cancellation through the control session so the server stops producing the remaining result;
+3. consume the interruption response and preserve the editor session when possible;
+4. if the memory safety path cannot regain protocol synchronization, close that editor session and explain the fallback.
+
+This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitrary user SQL to append `LIMIT`, because doing so safely across dialect syntax, CTEs, existing limits, compound statements, and procedures is not reliable.
+
+### 9.5 Timing
+
+Expose honest timings:
+
+- queue duration;
+- time to first response/row;
+- fetch/transfer duration;
+- total client-observed duration.
+
+Do not label total elapsed time as pure server execution time; the text protocol does not provide that distinction.
+
+---
+
+## 10. RPC and result streaming
+
+### 10.1 Message model
+
+Keep flat primitive-only `@Sendable` envelopes. Add a protocol version and distinguish final responses from stream events.
+
+```typescript
+@Sendable
+export class RpcEvent {
+  version: number = 1;
+  requestId: number = 0;
+  op: string = '';
+  event: string = '';        // resultStart | rowChunk | resultEnd | progress
+  profileId: string = '';
+  sessionId: string = '';
+  runId: string = '';
+  statementId: string = '';
+  resultSetId: string = '';
+  sequence: number = 0;
+  dataJson: string = '';
+}
+```
+
+`EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
+
+### 10.2 Event lifecycle
+
+1. `resultStart` — columns and result ordinal.
+2. `rowChunk` — encoded rows, sequence number, row offset.
+3. UI decodes/appends and sends `chunkAck`.
+4. `resultEnd` — row count, affected rows, warnings, last insert id, status, truncation.
+5. Repeat 1–4 for additional result sets.
+6. `statementComplete`/final response — success, error, cancel, timeout, and aggregate timings.
+
+Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `EngineRpcClient.terminate()`. Late events are ignored safely.
+
+### 10.3 Typed JSON codec
+
+Raw `JSON.stringify(QueryResult)` is invalid because `bigint` throws and `Uint8Array` does not preserve intended cell semantics.
+
+Use a versioned codec with tagged values:
+
+```json
+{"v":1,"rows":[[
+  {"t":"null"},
+  {"t":"str","v":"125.40"},
+  {"t":"i64","v":"9223372036854775807"},
+  {"t":"bin","v":"3q2+7w=="},
+  {"t":"num","v":42}
+]]}
+```
+
+Rules:
+
+- `NULL` remains distinct from empty string and text `"NULL"`.
+- BIGINT and insert ids use decimal strings.
+- DECIMAL/date/time values stay strings as the engine already defines.
+- Binary uses base64 in transport and a byte array in the UI model.
+- Duplicate column names remain valid because rows are indexed by column ordinal.
+- Reject unknown codec versions/tags as protocol errors.
+
+### 10.4 Budgets
+
+| Budget | Initial value |
+|---|---|
+| Default row limit | 1,000 |
+| User choices | 100, 500, 1k, 5k, 10k, 50k |
+| Rows per chunk | Up to 200 |
+| Encoded chunk target | Approximately 256 KiB |
+| In-flight chunks | 1 by default; tune only after device profiling |
+| One result decoded budget | Approximately 32 MiB |
+| Workspace retained results | Approximately 64 MiB |
+
+Pinned results count toward the workspace budget. When preserving a new result would exceed it, ask the user to close/unpin older results or discard the incoming result; never evict silently.
+
+---
+
+## 11. Result grid specification
+
+### 11.1 Rendering
+
+The v1 grid is read-only and uses vertical virtualization with a stable header/body layout.
+
+- Sticky header with type/nullable indicator.
+- Synchronized horizontal scrolling between header and body.
+- User-resizable columns with deterministic initial widths.
+- Compact and comfortable density.
+- Cell, row, rectangular/multi-cell selection as the ArkUI implementation permits.
+- Keyboard navigation and `Ctrl+C` copy as TSV.
+- Row ordinal gutter independent of result data.
+- Empty result, loading, truncated, cancelled, error, and memory-limit states.
+
+### 11.2 Cell display
+
+| Type/value | Display |
+|---|---|
+| `NULL` | Muted italic `NULL`, never an empty cell |
+| String | Exact text; single-line ellipsis in grid, full detail on activation |
+| Number | Locale-neutral database representation; right aligned |
+| BIGINT/DECIMAL | Preserved string; right aligned |
+| Date/time | Preserved server text; no implicit timezone conversion |
+| Binary/BLOB | Byte count + short hex preview; full hex/text detail view |
+| Long JSON/text | Truncated preview; full scrollable detail view |
+
+### 11.3 Sorting and filtering
+
+Sorting and filtering are client-side over **loaded rows only** in v1. The UI labels this scope. They do not mutate or re-run the user's SQL automatically.
+
+- Click header cycles unsorted/ascending/descending.
+- Filter searches visible formatted values, with optional per-column mode later.
+- Reset restores server-returned order among loaded rows.
+
+### 11.4 Result groups and pinning
+
+A run can produce multiple statements and each statement can produce multiple result sets. The lower pane represents:
+
+```text
+Run
+└─ Statement 1
+   ├─ Result 1
+   └─ Result 2
+└─ Statement 2
+   └─ Update summary
+```
+
+The tab label is derived from statement ordinal/table where safely available, otherwise `Result 1.1`. Unpinned results are replaced by the next normal run in that editor tab. Pinned results stay until explicitly closed, the document closes, or memory pressure requires user action.
+
+### 11.5 Copy and export
+
+- Copy cells/rows as TSV with line breaks normalized appropriately.
+- Export loaded rows as CSV or JSON through the system document picker.
+- CSV options: include headers, UTF-8, delimiter, quote character, line ending, `NULL` representation.
+- CSV quoting follows standard doubled-quote rules.
+- JSON exports an array of objects; duplicate column names require a disambiguation strategy (`name`, `name_2`) recorded in the export summary.
+- A truncated result displays a warning in the export dialog: only N loaded rows will be exported.
+
+Full streaming export, Excel, XML, and SQL INSERT formats are deferred.
+
+---
+
+## 12. Messages, history, and diagnostics
+
+### 12.1 Messages
+
+Each statement entry includes:
+
+- timestamp and statement ordinal;
+- source line range;
+- queued/running/succeeded/failed/cancelled/timed-out state;
+- result-set count and rows loaded;
+- affected rows and last insert id;
+- warning count;
+- first-response/fetch/total timing;
+- MySQL error code and SQLSTATE when present;
+- truncated/limit and unknown-outcome warnings.
+
+Selecting an entry reveals its source range in the editor. Raw SQL is not copied into application diagnostic logs.
+
+### 12.2 Query history
+
+`QueryHistoryStore` keeps executed SQL locally with:
+
+- entry id, run id, and statement ordinal;
+- timestamp;
+- profile id/display name and schema;
+- SQL text;
+- outcome, error code/SQLSTATE;
+- timing, affected rows, and loaded-row count.
+
+Default retention is the first reached of:
+
+- 30 days;
+- 500 statements;
+- 5 MiB serialized history.
+
+Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
+
+### 12.3 Logging privacy
+
+The existing `Logger` remains for operational diagnostics, but SQL text is sensitive and must not be logged. Log only:
+
+- public runtime ids (`runId`, `statementId`, session kind);
+- SQL length and a non-reversible in-process correlation hash if needed;
+- counts, durations, error kind/code/state;
+- no host/user/schema without existing masking;
+- no SQL, result values, credentials, auth material, or file contents.
+
+---
+
+## 13. Metadata catalog and completion
+
+### 13.1 Shared catalog
+
+The editor must not scrape or depend on `ObjectTree`. Add `MetadataCatalog` as the shared model consumed by both the navigator and SQL completion.
+
+```typescript
+export class CatalogColumn {
+  name: string = '';
+  dataType: string = '';
+  nullable: boolean = true;
+  ordinal: number = 0;
+}
+
+export class CatalogObject {
+  profileId: string = '';
+  schema: string = '';
+  name: string = '';
+  kind: string = '';       // table | view
+  columns: CatalogColumn[] = [];
+  columnsLoaded: boolean = false;
+  generation: number = 0;
+}
+```
+
+### 13.2 Loading and invalidation
+
+- Databases and object names reuse existing object-browser metadata operations.
+- Fetch columns lazily/batched from `information_schema.COLUMNS` when completion context or object details need them.
+- Cache by profile/schema/object with generation and TTL.
+- Explicit navigator refresh invalidates the corresponding catalog scope.
+- Successful DDL that may alter metadata invalidates affected/current schema conservatively; it does not block execution while refreshing.
+- Connection/session recreation does not discard useful cached names immediately, but marks them stale until refreshed.
+
+### 13.3 Completion behavior
+
+- `Ctrl+Space` always requests completion.
+- Optional activate-on-typing uses a short delay and cached metadata only; network metadata requests are cancellable and versioned.
+- Suggest keywords/functions, schemas, tables/views, aliases where the parser can infer them, and columns for known tables.
+- Completion items show kind and qualified owner.
+- Insert identifiers with dialect-appropriate quoting only when required.
+- Empty/unavailable metadata falls back to keyword and current-document word completion.
+
+---
+
+## 14. Persistence, backup, and privacy
+
+### 14.1 Workspace recovery
+
+`EditorWorkspaceStore` uses a versioned manifest plus one draft per tab. Writes are debounced and atomic (temporary file then replace). Persist:
+
+- tab id/order/title;
+- SQL text or file URI reference plus unsaved recovery text;
+- profile id and schema binding;
+- dirty state;
+- cursor/selection/scroll information;
+- active tab and layout preferences.
+
+Do not persist:
+
+- result rows or full cell values;
+- live session ids;
+- transaction state as if it could be resumed;
+- passwords or connection configuration duplicates.
+
+### 14.2 Backup exclusion
+
+SQL drafts and history can contain credentials, customer data, or production statements. They are private local working data, not roaming configuration.
+
+The existing `entry/src/main/resources/base/profile/backup_config.json` currently enables backup globally. Before persistent drafts/history ship, the implementation must prove one of:
+
+- storage under a HarmonyOS no-backup directory; or
+- an explicit backup rule excluding workspace/history paths.
+
+A backup/restore acceptance test must demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
+
+### 14.3 Clearing data
+
+Settings expose:
+
+- clear query history;
+- clear recovered drafts (with dirty/open-document confirmation);
+- reset SQL editor preferences;
+- disable persistent history.
+
+Deletion is immediate from the catalog/manifest and completed asynchronously on disk with surfaced failure.
+
+---
+
+## 15. State models
+
+### 15.1 Editor tab
+
+```typescript
+export class EditorTab {
+  id: string = '';
+  title: string = 'Query';
+  fileUri: string = '';
+  profileId: string = '';
+  schema: string = '';
+  dialectId: string = 'mysql';
+  documentVersion: number = 0;
+  dirty: boolean = false;
+  sessionId: string = '';
+  sessionState: string = 'offline';
+  executionState: string = 'idle';
+  activeRunId: string = '';
+  activeStatementId: string = '';
+  inTransaction: boolean = false;
+  autocommit: boolean = true;
+}
+```
+
+Large editor text and result rows should not be copied through ArkUI `@State` on every keystroke/chunk. CodeMirror owns active document state; stores receive debounced snapshots. A result data source owns rows and emits lightweight revision/count state for rendering.
+
+### 15.2 Execution states
+
+```text
+idle
+  └─ planning
+       ├─ validationError → idle
+       └─ queued → running
+                     ├─ streaming → succeeded → idle
+                     ├─ cancelRequested → cancelled → idle
+                     ├─ timeoutRequested → timedOut → idle
+                     ├─ serverError → failed → idle
+                     └─ fatalConnectionError → disconnected
+```
+
+The Run button is disabled from queued through finalization for that tab. Other tabs remain independently runnable on their own sessions.
+
+### 15.3 Result state
+
+```typescript
+export class ResultSetState {
+  id: string = '';
+  statementId: string = '';
+  ordinal: number = 0;
+  rowCount: number = 0;
+  encodedBytes: number = 0;
+  loading: boolean = false;
+  complete: boolean = false;
+  truncatedByLimit: boolean = false;
+  pinned: boolean = false;
+  sortColumn: number = -1;
+  sortDirection: string = 'none';
+  filterText: string = '';
+}
+```
+
+---
+
+## 16. Failure behavior
+
+| Failure | Required behavior |
+|---|---|
+| SQL syntax/server error | Show typed error and source range; editor session remains usable |
+| Permission error | Same as server error; no profile-wide disconnect |
+| Socket drop before response | Mark session disconnected; report failure/possibly unknown outcome |
+| Socket drop after write begins | Never auto-retry; tell user outcome may be unknown |
+| Worker crash | Reject pending requests/streams, keep documents and already decoded results, mark sessions disconnected |
+| Web editor load failure | Show recoverable error with retry and preserve document in ArkTS/store; do not silently replace with a feature-incompatible editor |
+| Completion metadata failure | Keep editing/keyword completion; show non-blocking stale/unavailable state |
+| History/recovery write failure | Keep in-memory document, show storage warning, retry on next flush |
+| Result memory limit | Stop accepting rows, cancel/close safely, retain bounded rows and explain limit |
+| Cancel race | Successful completed statement wins if completion arrived first; no error on late KILL |
+| Graceful cancel denied/fails | Offer force disconnect and explain transaction/session consequence |
+| App backgrounds | Flush drafts; do not promise continued background execution; reconcile/ping on foreground |
+
+On Worker recreation, do not assume previous sessions or transactions survived. Documents remain open offline and reconnect explicitly.
+
+---
+
+## 17. Accessibility and input
+
+- Every toolbar icon has an accessible label and hover/focus tooltip.
+- Tab, result, status, and diagnostic state are not communicated by color alone.
+- Hardware keyboard focus moves predictably among navigator, tabs, editor, result grid, and lower-pane tabs.
+- CodeMirror tab-focus mode provides an escape from the editor.
+- Screen reader announcements cover execution start, completion, failure, cancellation, row truncation, and transaction changes.
+- Result grid exposes row/column semantics and selected-cell coordinates as ArkUI accessibility permits.
+- Touch targets are at least 44 vp; resize handles have an expanded invisible hit region.
+- IME composition must not trigger execution/completion state corruption.
+- Text remains readable under system font scaling without overlapping fixed toolbars or grid headers.
+
+### 17.1 Default shortcuts
+
+| Action | Shortcut |
+|---|---|
+| Execute current statement / selection | `Ctrl+Enter` |
+| Execute script / selected script | `Alt+X` |
+| Stop current statement | `Esc` when running and completion/search is not consuming it; toolbar always available |
+| Save | `Ctrl+S` |
+| Save As | `Ctrl+Shift+S` |
+| Format selection/current statement | `Ctrl+Shift+F` |
+| Completion | `Ctrl+Space` |
+| Toggle line comment | `Ctrl+/` |
+| Find | `Ctrl+F` |
+| Go to line | `Ctrl+G` |
+| Next/previous editor tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Toggle results pane | `Ctrl+6` |
+
+CodeMirror's default `Ctrl+Enter` inserts a blank line, so OrcaSQL's execution binding must have higher precedence.
+
+---
+
+## 18. Security model
+
+- User-authored SQL is intentionally arbitrary and executes with the selected database user's privileges.
+- App-generated metadata/control SQL uses fixed templates, numeric thread ids, and strict identifier/literal escaping.
+- `LOCAL INFILE` remains rejected by the engine.
+- `CLIENT_MULTI_STATEMENTS` remains off.
+- Passwords remain in Asset Store and never enter editor history, Web JavaScript, or logs.
+- The control session is never selectable as an editor target and only accepts a fixed `KILL QUERY <uint>` operation.
+- Result and SQL export use explicit user-selected destinations.
+- History/recovery are local-only, capped, clearable, and excluded from backup/sync.
+- Plain TCP is prominently labeled until TLS is implemented and runtime-verified.
+
+Potential destructive statements are not blocked in v1. A later safety policy may warn on unqualified `UPDATE`/`DELETE`, but naive client-side rules must not create false confidence.
+
+---
+
+## 19. Performance budgets and observability
+
+### 19.1 User-facing budgets
+
+| Scenario | Target |
+|---|---|
+| Open/switch an existing editor tab | No visible Web reload; state appears within one frame after bridge readiness |
+| Typing | No ArkTS round-trip per keystroke; editor remains responsive on large practical scripts |
+| Completion from cache | Popover begins within 100 ms after activation |
+| Result rendering | First chunk visible as soon as decoded; scrolling remains smooth at 10k loaded rows |
+| UI memory | Enforce per-result/workspace budgets from §10.4 |
+| Backgrounding | Draft snapshot queued immediately; no SQL text lost after a completed flush |
+
+Exact thresholds are tuned on target hardware during P0/P6 rather than asserted from desktop-browser behavior.
+
+### 19.2 Operational telemetry
+
+Use existing `LogTag.Query`, `LogTag.Rpc`, `LogTag.Worker`, `LogTag.Store`, and `LogTag.App` for:
+
+- session open/close by kind and public id;
+- queue and execution durations;
+- result set/chunk/row/byte counts;
+- cancellation state transitions;
+- codec and bridge versions;
+- memory-budget/truncation events;
+- history/workspace flush success/failure.
+
+No raw SQL or result data is logged.
+
+---
+
+## 20. Module/file decomposition
+
+### 20.1 Headless engine (`orcasql_core`)
+
+| File/module | Responsibility |
+|---|---|
+| `mysql/MySqlConnection.ets` | Recoverable query state, streaming API, status tracking |
+| `mysql/command/Query.ets` | Parse OK/ERR/result sets, stream rows, consume multiple result sets |
+| `mysql/command/ResultPackets.ets` | Complete OK/EOF status and warning parsing |
+| `core/model/QueryResult.ets` | Database-neutral buffered compatibility model |
+| `core/model/QueryStream.ets` *(new)* | Neutral stream metadata/chunks/summaries/sink contracts |
+| `core/connection/DbConnection.ets` | Connection contract consumed by Worker/session orchestration |
+| `core/driver/DbDriverFactory.ets` | Concrete driver creation contract |
+| `Index.ets` | Export stable public query stream contracts only |
+
+### 20.2 Worker/RPC (`entry`)
+
+| File/module | Responsibility |
+|---|---|
+| `workers/SessionRegistry.ets` *(new)* | Browser/editor/control sessions, per-session queues, lifetimes |
+| `workers/engine.worker.ets` | Neutral RPC dispatch/session host and stream event emission |
+| `infrastructure/driver/DriverRegistry.ets` | Sole application composition root for concrete factories |
+| `infrastructure/rpc/RpcMessages.ets` | Versioned flat requests/responses/events |
+| `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, execution streams, ACK, cancellation, typed errors |
+| `infrastructure/rpc/ResultCodec.ets` *(new)* | Tagged SQL value encode/decode |
+
+### 20.3 Application state/services (`entry`)
+
+| File/module | Responsibility |
+|---|---|
+| `features/sql-editor/services/WorkspaceViewModel.ets` *(new)* | Tabs, active document, layout, session/transaction state |
+| `features/sql-editor/services/SqlExecutionCoordinator.ets` *(new)* | Planning, sequential runs, events, results/messages/history |
+| `features/sql-editor/services/StatementPlanner.ets` *(new)* | MySQL current/selection/script ranges and `DELIMITER` |
+| `features/sql-editor/services/MetadataCatalog.ets` *(new)* | Shared lazy metadata cache over neutral metadata contracts |
+| `features/sql-editor/model/EditorTab.ets` *(new)* | Lightweight tab/session state |
+| `features/sql-editor/model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
+| `features/sql-editor/data/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
+| `features/sql-editor/data/QueryHistoryStore.ets` *(new)* | Capped private history |
+| `features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)* | Limits, formatting, history, layout preferences |
+
+### 20.4 UI (`entry`)
+
+| File/module | Responsibility |
+|---|---|
+| `features/sql-editor/components/SqlWorkspace.ets` *(new)* | Workspace composition and adaptive split |
+| `features/sql-editor/components/EditorTabs.ets` *(new)* | Tab strip and tab actions |
+| `features/sql-editor/components/SqlToolbar.ets` *(new)* | Document/context/execution/transaction controls |
+| `features/sql-editor/components/CodeEditorHost.ets` *(new)* | Local Web component and structured bridge |
+| `features/sql-editor/components/ResultPane.ets` *(new)* | Results/Messages/History lower tabs |
+| `features/sql-editor/components/ResultGrid.ets` *(new)* | Virtualized grid and value interactions |
+| `features/sql-editor/components/OutputPane.ets` *(new)* | Statement messages and navigation |
+| `app/pages/Index.ets` | Shell ownership and delegation; remove single-active-session assumption |
+| `app/shell/Toolbar.ets` | Remains home/browser toolbar or delegates contextually |
+
+### 20.5 Web assets
+
+| Path | Responsibility |
+|---|---|
+| `tools/sql-editor-web/` *(new)* | TypeScript source, pinned npm dependencies, tests, bundle script |
+| `entry/src/main/resources/rawfile/editor/` *(generated)* | Local HTML/JS/CSS bundle and notices |
+
+---
+
+## 21. Acceptance criteria
+
+### 21.1 Authoring and documents
+
+- MySQL SQL highlights correctly, parser hints are non-blocking, completion uses cached/lazy metadata, and formatting is a single undoable edit.
+- Two tabs preserve independent content, selection, scroll, undo history, connection, schema, and dirty state.
+- Open/Save/Save As and crash recovery work on a target device.
+- Stored-program/custom-delimiter SQL plans correctly and is protected from unsupported formatting.
+
+### 21.2 Execution and sessions
+
+- Current statement, selection, and full script execute according to §4/§5.
+- Two tabs on one profile have different MySQL connection ids and independent transactions.
+- Invalid SQL followed by `SELECT 1` succeeds on the same tab session.
+- Multiple result sets from one statement are fully consumed and displayed separately.
+- Commit/Rollback/close prompts affect only the owning tab.
+
+### 21.3 Cancellation and failure
+
+- `SELECT SLEEP(...)` can be stopped through the control session; the same editor session then runs `SELECT 1`.
+- Timeout reports Timeout, user Stop reports Cancelled, and a completion/KILL race does not corrupt the next command.
+- Force disconnect is explicit and warns about transaction loss.
+- Network failure never triggers automatic replay and surfaces unknown write outcome when applicable.
+
+### 21.4 Results and performance
+
+- `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT, dates, duplicate column names, JSON, and BLOB values survive engine → Worker → UI exactly.
+- Empty, wide, 10k+, multi-result, truncated, cancelled, and error results render without UI blocking.
+- Chunks are acknowledged and stay within row/byte/memory budgets.
+- Loaded-row sort/filter/copy and CSV/JSON export are correct and clearly scoped.
+
+### 21.5 Privacy and lifecycle
+
+- SQL and result values never appear in operational logs.
+- History compacts by age/count/bytes and Clear removes it.
+- Drafts/history recover locally but are absent after backup/restore on another device/environment.
+- Results and transaction state are not persisted.
+- Worker/Web failure preserves document text and allows explicit recovery/reconnect.
+
+---
+
+## 22. Open implementation spikes
+
+These are feasibility questions, not unresolved product decisions:
+
+1. Which HarmonyOS Web bridge shape (`javaScriptProxy`, message port, or controller calls) gives reliable structured request/reply, IME, and hardware-key handling on API 24?
+2. Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure on target 2-in-1/tablet hardware?
+3. Which sandbox directory or backup-rule syntax verifiably excludes drafts/history?
+4. How does document-picker URI permission persist across restart on the target API, and what fallback is needed when permission expires?
+5. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
+6. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
+
+These spikes are the first phase of [plan.md](./plan.md); they must be resolved before the dependent UI/persistence promises ship.

@@ -5,16 +5,23 @@
  * CLI, or an ohpm release) import the canonical model + connection API from here.
  */
 
-export { OrcaSqlError, OrcaSqlErrorKind } from './src/main/ets/model/OrcaSqlError';
-export { SslMode, SslConfig, ConnectionConfig } from './src/main/ets/model/ConnectionConfig';
-export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/model/ServerInfo';
-export { ColumnDef, QueryResult } from './src/main/ets/model/QueryResult';
-export type { SqlValue } from './src/main/ets/model/QueryResult';
+export { OrcaSqlError, OrcaSqlErrorKind } from './src/main/ets/core/model/OrcaSqlError';
+export { SslMode, SslConfig, ConnectionConfig } from './src/main/ets/core/model/ConnectionConfig';
+export { DatabaseContext } from './src/main/ets/core/model/DatabaseContext';
+export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/core/model/ServerInfo';
+export { DbValueKind, ColumnDef, QueryResult } from './src/main/ets/core/model/QueryResult';
+export type { SqlValue } from './src/main/ets/core/model/QueryResult';
+export { DriverCapabilities } from './src/main/ets/core/driver/DriverCapabilities';
+export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo } from './src/main/ets/core/metadata/Metadata';
+export type { DbConnection } from './src/main/ets/core/connection/DbConnection';
+export type { DbDriverFactory } from './src/main/ets/core/driver/DbDriverFactory';
+export type { MetadataProvider } from './src/main/ets/core/metadata/MetadataProvider';
 
 // Connection API
-export { MySqlConnection, createMySqlConnection } from './src/main/ets/MySqlConnection';
+export { MySqlConnection, createMySqlConnection } from './src/main/ets/mysql/MySqlConnection';
+export { MySqlDriverFactory } from './src/main/ets/mysql/driver/MySqlDriverFactory';
 
 // Logging & diagnostics
-export { LogLevel, LOG_DOMAIN, LogTag } from './src/main/ets/diag/LogSink';
-export type { LogSink } from './src/main/ets/diag/LogSink';
-export { Logger } from './src/main/ets/diag/Logger';
+export { LogLevel, LOG_DOMAIN, LogTag } from './src/main/ets/core/diagnostics/LogSink';
+export type { LogSink } from './src/main/ets/core/diagnostics/LogSink';
+export { Logger } from './src/main/ets/core/diagnostics/Logger';

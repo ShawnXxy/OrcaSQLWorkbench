@@ -5,7 +5,7 @@
  */
 import { ConnectionProfile } from '../model/ConnectionProfile';
 import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
-import { ObjectRow } from './CoreClient';
+import { ObjectRow } from '../infrastructure/rpc/EngineRpcClient';
 
 export enum TreeKind {
   Connection,
