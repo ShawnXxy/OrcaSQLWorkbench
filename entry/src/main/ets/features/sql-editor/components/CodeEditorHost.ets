@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
@@ -26,6 +27,8 @@ export struct CodeEditorHost {
   @Prop tabId: string;
   @Prop initialText: string;
   @Prop documentVersion: number;
+  @Prop initialSelectionAnchor: number;
+  @Prop initialSelectionHead: number;
   @Prop codeMirrorDialect: string;
   @Prop formatterLanguage: string;
   @Prop defaultSchema: string;
@@ -48,6 +51,9 @@ export struct CodeEditorHost {
   private snapshotSequence: number = 0;
   private contextSequence: number = 0;
   private metadataGeneration: number = 0;
+  private backgroundHandler: () => void = (): void => {
+    this.requestPersistenceSnapshot('persist-background');
+  };
 
   private handleEditorEvent(payload: string): void {
     try {
@@ -156,7 +162,8 @@ export struct CodeEditorHost {
 
   private activateInitialTab(): void {
     this.metadataGeneration = 0;
-    const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion);
+    const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
+      this.initialSelectionAnchor, this.initialSelectionHead);
     this.sendCommand(command);
     this.sendDialectContext('', this.documentVersion);
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
@@ -217,7 +224,20 @@ export struct CodeEditorHost {
     }
   }
 
+  private requestPersistenceSnapshot(requestId: string): void {
+    if (!this.pageReady) return;
+    this.sendCommand(snapshotCommand(this.tabId, this.documentVersion, requestId));
+  }
+
+  aboutToAppear(): void {
+    const ctx = getContext(this) as common.Context;
+    ctx.eventHub.on('orcasql.app.background', this.backgroundHandler);
+  }
+
   aboutToDisappear(): void {
+    this.requestPersistenceSnapshot('persist-disappear');
+    const ctx = getContext(this) as common.Context;
+    ctx.eventHub.off('orcasql.app.background', this.backgroundHandler);
     this.pageReady = false;
     this.pendingExecution = null;
     this.metadataGeneration = 0;

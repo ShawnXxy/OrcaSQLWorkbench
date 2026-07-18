@@ -275,6 +275,7 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and 
 - **TLS verification:** honor `SslMode` strictly — `VERIFY_CA` validates the server certificate chain against the supplied CA; `VERIFY_IDENTITY` additionally checks the hostname. `DISABLED`/`PREFERRED`/`REQUIRED` follow MySQL semantics.
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
 - **SQL injection scope:** the SQL editor runs user-authored SQL by design. For *app-generated* statements (object browser, metrics), use parameter/identifier escaping (sqlstring-style), and prepared statements once the binary protocol lands.
+- **Local SQL privacy:** recoverable drafts live only under `filesDir/sql-editor-private`, which is explicitly excluded from backup/restore. The manifest cannot represent credentials, result rows, runtime sessions, or resumable transaction state; draft text is never logged.
 - **Secrets in logs:** passwords, salts, and key material must never be logged. Protocol tracing (debug) redacts the auth phase.
 
 ---
@@ -286,6 +287,7 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and 
 | `@kit.NetworkKit` (`@ohos.net.socket`) | TCP/TLS transport | system |
 | `@kit.CryptoArchitectureKit` (`cryptoFramework`) | SHA-1/256, RSA for auth | system |
 | `@kit.ArkTS` (`buffer`, `worker`, taskpool) | buffers + threading | system |
+| `@kit.CoreFileKit` (`fileIo`) | atomic private draft recovery and rotating logs | system |
 | Asset Store Kit (`@ohos.security.asset`) | secure credential storage | system |
 | `@ohos.data.preferences` | connection metadata persistence | system |
 | CodeMirror 6 (+ `@codemirror/lang-sql`) | SQL editor (bundled assets) | MIT, vendored into `rawfile` |

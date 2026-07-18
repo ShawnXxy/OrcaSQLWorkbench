@@ -1,0 +1,64 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
+  '../main/ets/features/sql-editor/model/EditorTab';
+
+export default function editorTabTest() {
+  describe('EditorTab', () => {
+    it('roundTripsOnlyDurableDocumentState', 0, () => {
+      const snapshot = new EditorWorkspaceSnapshot();
+      snapshot.activeTabId = 'query-profile-1';
+      const tab = new EditorTab();
+      tab.id = snapshot.activeTabId;
+      tab.title = 'Query 1';
+      tab.text = "SELECT 'draft';";
+      tab.documentVersion = 7;
+      tab.dirty = true;
+      tab.profileId = 'profile-1';
+      tab.schema = 'sales';
+      tab.documentUri = 'file://query.sql';
+      tab.selectionAnchor = 3;
+      tab.selectionHead = 9;
+      snapshot.tabs.push(tab);
+
+      const recovered = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
+      expect(recovered.activeTabId).assertEqual(tab.id);
+      expect(recovered.tabs.length).assertEqual(1);
+      expect(recovered.tabs[0].text).assertEqual(tab.text);
+      expect(recovered.tabs[0].documentVersion).assertEqual(7);
+      expect(recovered.tabs[0].dirty).assertTrue();
+      expect(recovered.tabs[0].selectionHead).assertEqual(9);
+      expect(encodeEditorWorkspace(recovered).includes('sessionId')).assertFalse();
+      expect(encodeEditorWorkspace(recovered).includes('resultRows')).assertFalse();
+      expect(encodeEditorWorkspace(recovered).includes('inTransaction')).assertFalse();
+    });
+
+    it('rejectsCorruptOrAmbiguousManifests', 0, () => {
+      expectRejected('{');
+      expectRejected('{"version":2,"activeTabId":"","tabs":[]}');
+      expectRejected('{"version":1,"activeTabId":"missing","tabs":[]}');
+      expectRejected('{"version":1,"activeTabId":"same","tabs":[' +
+        validRawTab('same') + ',' + validRawTab('same') + ']}');
+    });
+
+    it('rejectsSelectionsOutsideTheRecoveredDocument', 0, () => {
+      expectRejected('{"version":1,"activeTabId":"tab","tabs":[' +
+        validRawTab('tab', 99) + ']}');
+    });
+  });
+}
+
+function validRawTab(id: string, selectionHead: number = 0): string {
+  return '{"id":"' + id + '","title":"Query","text":"SELECT 1;",' +
+    '"documentVersion":1,"dirty":true,"profileId":"profile","schema":"",' +
+    '"documentUri":"","selectionAnchor":0,"selectionHead":' + selectionHead + '}';
+}
+
+function expectRejected(json: string): void {
+  let rejected = false;
+  try {
+    decodeEditorWorkspace(json);
+  } catch (error) {
+    rejected = true;
+  }
+  expect(rejected).assertTrue();
+}

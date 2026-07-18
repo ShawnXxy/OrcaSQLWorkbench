@@ -269,23 +269,23 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 
 ### Tasks
 
-- [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata. Versioned catalog and run/statement/result state are implemented; durable tab and message models remain.
+- [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata. Durable versioned tab, catalog, and run/statement/result models are implemented; message models remain.
 - [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions.
 - [ ] Create `SqlExecutionCoordinator.ets` for planning, sequential script runs, stop-on-error/continue policy, stream events, result groups, messages, history, and cancellation.
 - [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model.
 - [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs.
-- [ ] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
-- [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state.
+- [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
+- [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, and selection recover without execution state; layout/file lifecycle remains.
 - [ ] Implement system Open/Save/Save As and expired document-URI permission fallback.
-- [ ] Add dirty-close and app-background flush behavior.
+- [ ] Add dirty-close and app-background flush behavior. Background and component-disappear snapshots flush immediately; dirty-close decisions remain.
 - [ ] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
 - [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun.
-- [ ] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync.
+- [ ] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Draft storage has no logger path and its private subtree is excluded by the validated backup profile; history remains to be implemented in that subtree.
 - [x] Create `infrastructure/metadata/MetadataCatalog.ets` as the cross-feature source for browser and completion; neither feature depends on the other's model.
 - [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
 - [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, and browser refresh hooks are implemented; stale UI state, request cancellation, open-tab propagation, and DDL invalidation remain.
 - [x] Feed CodeMirror schema completion through strict versioned metadata snapshots; request table/view columns lazily when a known unloaded qualifier is typed.
-- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Metadata cache/deduplication/lazy-column/invalidation tests and current sequential-run coverage exist; persistence/history suites remain.
+- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Version/corruption/duplicate/selection recovery codec tests, metadata cache tests, and current sequential-run coverage exist; filesystem/device recovery, history, and broader tab/session suites remain.
 
 ### Touches
 

@@ -49,6 +49,7 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     // Ability has back to background
+    this.context.eventHub.emit('orcasql.app.background');
     Logger.i(LogTag.Ability, 'onBackground');
   }
 }

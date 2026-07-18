@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, shared P5 metadata, and interactive P6 results/transactions implemented; live graceful-cancel validation, persistence, and virtual grid pending |
+| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 metadata/private draft recovery foundation, and interactive P6 results/transactions implemented; live graceful-cancel validation, remaining workspace/history/files, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic user/timeout/force precedence, concrete interruption classification, timeout progress/fallback states, confirmed direct force disconnect, unknown-outcome state, ordinary RPC deadlines, pending/listener/timer cleanup, and persistent transport status. Live graceful-cancel/timeout/reuse tests, close/context prompts, persistence, remaining orchestration, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic interrupt handling, confirmed force disconnect, pending cleanup, persistent transport status, and versioned private draft recovery with cursor restoration and lifecycle flushing. Live graceful-cancel/timeout/reuse tests, close/context prompts, multi-tab orchestration, history/files, and the virtualized grid remain planned.
 
 ---
 
@@ -878,6 +878,8 @@ export class CatalogObject {
 - cursor/selection/scroll information;
 - active tab and layout preferences.
 
+The implemented foundation persists tab identity/order/title, SQL text, document version, dirty/profile/schema binding, active tab, and cursor/selection. It restores the current profile-bound tab before CodeMirror activation. File URI workflows, scroll/layout persistence, multi-tab UI ownership, and dirty-close prompts remain open.
+
 Do not persist:
 
 - result rows or full cell values;
@@ -889,12 +891,9 @@ Do not persist:
 
 SQL drafts and history can contain credentials, customer data, or production statements. They are private local working data, not roaming configuration.
 
-The existing `entry/src/main/resources/base/profile/backup_config.json` currently enables backup globally. Before persistent drafts/history ship, the implementation must prove one of:
+Drafts are stored under `filesDir/sql-editor-private`. The backup profile keeps backup enabled for unrelated application data and explicitly excludes `file://<files>/sql-editor-private`; future history data must remain inside the same excluded subtree.
 
-- storage under a HarmonyOS no-backup directory; or
-- an explicit backup rule excluding workspace/history paths.
-
-A backup/restore acceptance test must demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
+The Harmony resource/package validator accepts the exclusion. A target-device backup/restore acceptance test must still demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
 
 ### 14.3 Clearing data
 
@@ -1190,9 +1189,10 @@ These are feasibility questions, not unresolved product decisions:
 
 1. Which HarmonyOS Web bridge shape (`javaScriptProxy`, message port, or controller calls) gives reliable structured request/reply, IME, and hardware-key handling on API 24?
 2. Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure on target 2-in-1/tablet hardware?
-3. Which sandbox directory or backup-rule syntax verifiably excludes drafts/history?
-4. How does document-picker URI permission persist across restart on the target API, and what fallback is needed when permission expires?
-5. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
-6. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
+3. How does document-picker URI permission persist across restart on the target API, and what fallback is needed when permission expires?
+4. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
+5. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
+
+The draft/history backup-rule spike is resolved: `filesDir/sql-editor-private` is excluded by the validated backup profile.
 
 These spikes are the first phase of [plan.md](./plan.md); they must be resolved before the dependent UI/persistence promises ship.

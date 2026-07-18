@@ -1,10 +1,14 @@
+import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
-import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement } from '../model/EditorBridgeMessages';
+import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
+import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload } from
+  '../model/EditorBridgeMessages';
+import { EditorTab, EditorWorkspaceSnapshot } from '../model/EditorTab';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
@@ -71,6 +75,13 @@ export struct SqlWorkspace {
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
   private pendingChunkEvent: RpcEvent | null = null;
   private pendingChunkExecution: StatementExecutionHandle | null = null;
+  private workspaceStore: EditorWorkspaceStore | null = null;
+  private workspaceSnapshot: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
+  private initialEditorText: string = '';
+  private initialDocumentVersion: number = 0;
+  private initialSelectionAnchor: number = 0;
+  private initialSelectionHead: number = 0;
+  private editorDirty: boolean = true;
   private timeoutOptions: SelectOption[] = [
     { value: 'Timeout: Off' },
     { value: 'Timeout: 5 s' },
@@ -96,12 +107,77 @@ export struct SqlWorkspace {
     if (event.event === 'ready') {
       this.editorStatus = 'MySQL editor ready';
     } else if (event.event === 'documentChanged') {
+      this.editorDirty = true;
       this.editorStatus = 'Draft changed locally';
+    } else if (event.event === 'snapshot') {
+      this.persistEditorSnapshot(event);
     } else if (event.event === 'executeRequested') {
       this.editorStatus = 'Preparing statement...';
     } else if (event.event === 'bridgeError') {
       this.editorStatus = 'Editor bridge error';
     }
+  }
+
+  private persistEditorSnapshot(event: EditorBridgeEvent): void {
+    if (event.tabId !== this.tabId() || !Number.isSafeInteger(event.documentVersion) ||
+      event.documentVersion < 0) return;
+    const payload = event.payload as EditorSnapshotPayload;
+    if (typeof payload.text !== 'string' || !Number.isSafeInteger(payload.anchor) ||
+      !Number.isSafeInteger(payload.head) || payload.anchor < 0 || payload.head < 0 ||
+      payload.anchor > payload.text.length || payload.head > payload.text.length) return;
+    let tab = this.savedTab();
+    if (tab === null) {
+      tab = new EditorTab();
+      tab.id = this.tabId();
+      this.workspaceSnapshot.tabs.push(tab);
+    }
+    tab.title = this.profileName + ' query';
+    tab.text = payload.text;
+    tab.documentVersion = event.documentVersion;
+    tab.dirty = this.editorDirty;
+    tab.profileId = this.profileId;
+    tab.schema = this.schema;
+    tab.selectionAnchor = payload.anchor;
+    tab.selectionHead = payload.head;
+    this.workspaceSnapshot.activeTabId = tab.id;
+    if (this.workspaceStore === null) return;
+    try {
+      this.workspaceStore.scheduleSave(this.workspaceSnapshot);
+      if ((event.requestId === 'persist-background' || event.requestId === 'persist-disappear') &&
+        !this.workspaceStore.flush()) {
+        this.editorStatus = 'Local draft could not be saved';
+      }
+    } catch (error) {
+      this.editorStatus = 'Local draft could not be saved';
+    }
+  }
+
+  private savedTab(): EditorTab | null {
+    for (const tab of this.workspaceSnapshot.tabs) {
+      if (tab.id === this.tabId()) return tab;
+    }
+    return null;
+  }
+
+  private restoreEditorDraft(): void {
+    const ctx = getContext(this) as common.Context;
+    this.workspaceStore = new EditorWorkspaceStore(ctx.filesDir + '/sql-editor-private');
+    this.workspaceSnapshot = this.workspaceStore.load();
+    const recovered = this.savedTab();
+    if (recovered !== null && recovered.profileId === this.profileId) {
+      this.initialEditorText = recovered.text;
+      this.initialDocumentVersion = recovered.documentVersion;
+      this.initialSelectionAnchor = recovered.selectionAnchor;
+      this.initialSelectionHead = recovered.selectionHead;
+      this.editorDirty = recovered.dirty;
+      this.editorStatus = 'Recovered local draft';
+      return;
+    }
+    this.initialEditorText = this.initialSql();
+    this.initialDocumentVersion = 0;
+    this.initialSelectionAnchor = 0;
+    this.initialSelectionHead = 0;
+    this.editorDirty = true;
   }
 
   private tabId(): string {
@@ -528,10 +604,12 @@ export struct SqlWorkspace {
 
   aboutToAppear(): void {
     this.lifecycleVersion++;
+    this.restoreEditorDraft();
   }
 
   aboutToDisappear(): void {
     this.lifecycleVersion++;
+    if (this.workspaceStore !== null) this.workspaceStore.flush();
     if (this.sessionReady || this.sessionOpening !== null || this.activeExecution !== null) {
       this.closeEditorSession(this.sessionId()).catch((error: Object): void => {});
     }
@@ -694,8 +772,10 @@ export struct SqlWorkspace {
 
       CodeEditorHost({
         tabId: this.tabId(),
-        initialText: this.initialSql(),
-        documentVersion: 0,
+        initialText: this.initialEditorText,
+        documentVersion: this.initialDocumentVersion,
+        initialSelectionAnchor: this.initialSelectionAnchor,
+        initialSelectionHead: this.initialSelectionHead,
         codeMirrorDialect: this.dialectProfile().codeMirrorDialect,
         formatterLanguage: this.dialectProfile().formatterLanguage,
         defaultSchema: this.schema,

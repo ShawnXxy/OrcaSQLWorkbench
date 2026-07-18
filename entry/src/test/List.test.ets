@@ -1,4 +1,5 @@
 import activeStatementRegistryTest from './ActiveStatementRegistry.test';
+import editorTabTest from './EditorTab.test';
 import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
 import metadataRpcCodecTest from './MetadataRpcCodec.test';
@@ -14,6 +15,7 @@ import workspaceResultStoreTest from './WorkspaceResultStore.test';
 
 export default function testsuite() {
   activeStatementRegistryTest();
+  editorTabTest();
   localUnitTest();
   metadataCatalogTest();
   metadataRpcCodecTest();
