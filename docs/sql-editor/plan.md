@@ -7,7 +7,7 @@
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + P3 execution/force fallback + P4 intelligence + shared P5 metadata + interactive P6 results/transactions implemented; live graceful cancellation, persistence, and virtual grid remain |
+| **Status** | P1/P2 foundations + P3 execution/force/timeout infrastructure + P4 intelligence + shared P5 metadata + interactive P6 results/transactions implemented; live graceful-cancel validation, persistence, and virtual grid remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -25,7 +25,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, strict retained results/grid interactions, authoritative transaction state and commands, capability-gated Stop, confirmed direct force disconnect with unknown-outcome state, persistent plain-TCP status, and packet/queue/control/codec/planner/result/grid fixtures.
+- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, user/timeout/force intent precedence, confirmed force fallback, ordinary RPC deadlines, deterministic pending cleanup, persistent transport status, and packet/queue/control/codec/planner/result/grid fixtures.
 - **Known remaining gaps:** live cancellation/timeout validation, force disconnect, remaining bridge commands/compartments, open-tab metadata refresh, full virtualized grid/sort/filter/export, document/history storage, and target-device verification.
 
 ### Phase dependencies
@@ -151,7 +151,7 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 ### Tasks
 
 - [x] Add explicit `profileId`, `sessionId`, session kind, `runId`, `statementId`, and `resultSetId` fields to versioned flat RPC envelopes.
-- [ ] Add `RpcEvent` while retaining one final `RpcResponse` per request. `resultStart`, `rowChunk`, and `resultEnd` are implemented; progress/first-response timing events remain.
+- [ ] Add `RpcEvent` while retaining one final `RpcResponse` per request. Result events plus timeout-requested/cancel-failed progress are implemented; queue/first-response/fetch timing progress remains.
 - [x] Add `core/execution/DbExecutionController.ets` with `cancel(connectionHandle)` and extend `DbDriverFactory` to create a controller from a dedicated control connection.
 - [x] Implement `mysql/execution/MySqlExecutionController.ets`: validate the opaque handle as an unsigned numeric thread id and emit only fixed `KILL QUERY` SQL. No MySQL SQL or `driverId === 'mysql'` branch enters the Worker.
 - [x] Create `workers/SessionRegistry.ets` with keyed browser/editor/control records and per-session queues.
@@ -168,11 +168,11 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [ ] Complete limit precedence from the design. Engine/RPC limits and a 64-MiB workspace decision that withholds ACK until explicit older-result release are implemented; discard/cancel choices and automatic driver cancellation/drain after truncation remain.
 - [x] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
 - [x] Implement the correlated `cancel(statementId)` path through `DbExecutionController`; live capability enablement remains gated below.
-- [ ] Map MySQL interruption 1317 to Cancelled only when user cancellation is pending, and to Timeout when timer cancellation is pending. User-cancel correlation is implemented; timer cancellation remains.
+- [x] Classify interruption errors inside the concrete controller, then map them to Cancelled only for user intent and Timeout only for timer intent; force intent wins. Live MySQL behavior remains a release gate.
 - [x] Handle cancel/completion races as successful no-ops and ignore late stream events/ACKs safely at the RPC/controller layer; live next-query reuse remains an acceptance gate.
 - [x] Implement explicit force-disconnect fallback outside the busy session queue; require an inline destructive confirmation, reject blocked ACKs, close the socket, and mark the statement outcome unknown.
 - [ ] On session/profile close, finalize listeners, reject pending operations, and clear statement/control records.
-- [ ] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected.
+- [ ] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected. Pending promises/listeners/timers drain on error, termination, deadline, response, post failure, and protocol mismatch; a dedicated app-level disconnected-session notification remains.
 - [ ] Set `supportsGracefulCancel` only after the MySQL controller passes cancel/reuse/race tests.
 
 ### Touches
@@ -335,7 +335,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Add Messages entries and navigation back to source ranges.
 - [ ] Add searchable History view and explicit open/rerun actions.
 - [ ] Add desired autocommit mode plus authoritative server transaction status. Active-tab autocommit, manual/no-transaction state, authoritative result/final status, Commit/Rollback gating, and Commit/Rollback/Cancel before enabling autocommit are implemented; connection/context/tab/profile-close prompts remain.
-- [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Running, cancelling, force-disconnected/unknown-outcome, truncation, memory-limit, and reconnect-on-next-run paths are implemented; timeout and dedicated Worker/Web error surfaces remain.
+- [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Running, cancelling, timeout-requested/cancel-failed, timed-out result state, force-disconnected/unknown-outcome, truncation, memory-limit, and reconnect-on-next-run paths are implemented; dedicated Worker/Web error surfaces remain.
 - [ ] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, and transaction-close confirmation.
 - [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.
 - [ ] Add object-browser actions: New query in schema, Select first N, Insert/Copy qualified name, Refresh metadata.
@@ -384,8 +384,8 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [ ] Fatal versus recoverable connection-state tests.
 - [x] Result codec version/tag/exact-value/error tests.
 - [x] Session queue ordering and cross-session concurrency tests.
-- [ ] Stream ACK/backpressure/late-event/listener-cleanup tests.
-- [ ] Cancellation/timeout/completion-race tests.
+- [x] Stream ACK/backpressure/late-event/listener-cleanup tests at the registry/protocol level; live device/Worker failure injection remains.
+- [ ] Cancellation/timeout/completion-race tests. Pure first-intent/force/completion/late-request races, concrete interruption classification, progress decoding, and force teardown are covered; live MySQL cancel/reuse/timeout races remain.
 - [ ] Script sequencing and stop-on-error/continue policy tests.
 - [x] Result budget/truncation/pinning tests.
 - [x] Metadata cache/TTL/generation/invalidation tests.

@@ -27,6 +27,7 @@ export class RpcRequest {
 
   // execute
   sql: string = '';
+  statementTimeoutMs: number = 0;
   maxRows: number = 1000;
   maxChunkRows: number = 200;
   maxChunkBytes: number = 256 * 1024;

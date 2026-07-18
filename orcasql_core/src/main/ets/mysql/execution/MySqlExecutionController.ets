@@ -4,6 +4,7 @@ import { OrcaSqlError, OrcaSqlErrorKind } from '../../core/model/OrcaSqlError';
 
 const MAX_MYSQL_CONNECTION_ID: bigint = 4294967295n;
 const ER_NO_SUCH_THREAD: number = 1094;
+const ER_QUERY_INTERRUPTED: number = 1317;
 
 export class MySqlExecutionController implements DbExecutionController {
   private controlConnection: DbConnection;
@@ -24,6 +25,14 @@ export class MySqlExecutionController implements DbExecutionController {
       throw error as Error;
     }
   }
+
+  isInterruptionError(error: OrcaSqlError): boolean {
+    return isMySqlInterruptionError(error);
+  }
+}
+
+export function isMySqlInterruptionError(error: OrcaSqlError): boolean {
+  return error.kind === OrcaSqlErrorKind.Server && error.code === ER_QUERY_INTERRUPTED;
 }
 
 export function mysqlKillQueryForHandle(connectionHandle: string): string {

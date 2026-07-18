@@ -1,6 +1,8 @@
+import activeStatementRegistryTest from './ActiveStatementRegistry.test';
 import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
 import metadataRpcCodecTest from './MetadataRpcCodec.test';
+import pendingRpcRegistryTest from './PendingRpcRegistry.test';
 import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
 import resultCodecTest from './ResultCodec.test';
@@ -11,9 +13,11 @@ import streamAckRegistryTest from './StreamAckRegistry.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
 
 export default function testsuite() {
+  activeStatementRegistryTest();
   localUnitTest();
   metadataCatalogTest();
   metadataRpcCodecTest();
+  pendingRpcRegistryTest();
   resultEventCodecTest();
   resultGridModelTest();
   resultCodecTest();

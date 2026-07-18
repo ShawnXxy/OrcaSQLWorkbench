@@ -4,6 +4,7 @@ import { ConnectionConfig, DatabaseSessionStatus, QueryOptions,
 import { MetadataCatalogSource, MetadataColumn, MetadataObject } from '../metadata/MetadataModels';
 import { decodeMetadataColumns, decodeMetadataObjects, decodeMetadataSchemas } from
   '../metadata/MetadataRpcCodec';
+import { PendingRpcRegistry, PendingRpcRequest } from './PendingRpcRegistry';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
@@ -20,13 +21,6 @@ export class TestResult {
   autocommit: boolean = true;
   inTransaction: boolean = false;
   errorMessage: string = '';
-}
-
-interface Pending {
-  resolve: (r: RpcResponse) => void;
-  reject: (e: Object) => void;
-  onEvent?: (event: RpcEvent) => void;
-  started: number;
 }
 
 export class StatementExecutionHandle {
@@ -59,8 +53,13 @@ export class StatementExecutionHandle {
  */
 export class EngineRpcClient implements MetadataCatalogSource {
   private w: worker.ThreadWorker;
-  private pending: Map<number, Pending> = new Map();
+  private pending: PendingRpcRegistry = new PendingRpcRegistry();
   private nextId: number = 1;
+  private terminated: boolean = false;
+
+  get pendingRequestCount(): number {
+    return this.pending.size;
+  }
 
   constructor(logDir: string, logLevel: number) {
     this.w = new worker.ThreadWorker('entry/ets/workers/engine.worker.ets');
@@ -71,11 +70,15 @@ export class EngineRpcClient implements MetadataCatalogSource {
         return;
       }
       const resp = e.data as RpcResponse;
-      const p = this.pending.get(resp.id);
-      if (p !== undefined) {
-        this.pending.delete(resp.id);
+      const p = this.pending.take(resp.id);
+      if (p !== null) {
+        if (p.timerId !== 0) clearTimeout(p.timerId);
         if (resp.version !== RPC_PROTOCOL_VERSION) {
-          p.reject(new Error('Unsupported RPC response version: ' + resp.version));
+          const error = new Error('Unsupported RPC response version: ' + resp.version);
+          p.reject(error);
+          this.terminated = true;
+          this.w.terminate();
+          this.rejectAll(error);
           return;
         }
         const dur = Date.now() - p.started;
@@ -106,7 +109,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const req = new RpcRequest();
     req.op = 'test';
     this.fillConn(req, cfg, password);
-    return this.send(req).then((r: RpcResponse): TestResult => toTestResult(r));
+    return this.send(req, undefined, connectionDeadline(cfg)).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openSession(connId: string, cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -143,13 +146,14 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.runId = runId;
     req.statementId = statementId;
     req.sql = sql;
+    req.statementTimeoutMs = options.statementTimeoutMs;
     req.maxRows = options.maxRows;
     req.maxChunkRows = options.maxChunkRows;
     req.maxChunkBytes = options.maxChunkBytes;
     req.maxResultBytes = options.maxResultBytes;
     req.maxResultSets = options.maxResultSets;
     req.maxDrainBytes = options.maxDrainBytes;
-    const finalResponse = this.send(req, onEvent);
+    const finalResponse = this.send(req, onEvent, 0);
     return new StatementExecutionHandle(req.id, finalResponse, (sequence: number): void => {
       this.acknowledgeStatementChunk(req, sequence);
     });
@@ -162,7 +166,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.profileId = connId;
     req.sessionId = connId;
     req.sessionKind = 'browser';
-    return this.send(req).then((r: RpcResponse): string[] => {
+    return this.send(req, undefined, 30000).then((r: RpcResponse): string[] => {
       if (!r.ok) {
         throw rpcError(r, 'Failed to list databases');
       }
@@ -179,7 +183,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionKind = 'browser';
     req.schema = schema;
     req.objectType = objectType;
-    return this.send(req).then((r: RpcResponse): MetadataObject[] => {
+    return this.send(req, undefined, 30000).then((r: RpcResponse): MetadataObject[] => {
       if (!r.ok) {
         throw rpcError(r, 'Failed to list objects');
       }
@@ -196,7 +200,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionKind = 'browser';
     req.schema = schema;
     req.objectName = objectName;
-    return this.send(req).then((r: RpcResponse): MetadataColumn[] => {
+    return this.send(req, undefined, 30000).then((r: RpcResponse): MetadataColumn[] => {
       if (!r.ok) {
         throw rpcError(r, 'Failed to list columns');
       }
@@ -261,7 +265,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   pingSession(profileId: string, sessionId: string): Promise<DatabaseSessionStatus> {
     return this.sendStatusCommand(this.editorSessionRequest('pingSession', profileId, sessionId),
-      'Session ping failed');
+      'Session ping failed', 30000);
   }
 
   cancelStatement(profileId: string, sessionId: string, statementId: string): Promise<void> {
@@ -275,6 +279,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   terminate(): void {
+    if (this.terminated) return;
+    this.terminated = true;
     this.w.terminate();
     this.rejectAll(new Error('Engine Worker terminated.'));
   }
@@ -301,8 +307,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
     return req;
   }
 
-  private sendStatusCommand(req: RpcRequest, fallback: string): Promise<DatabaseSessionStatus> {
-    return this.send(req).then((r: RpcResponse): DatabaseSessionStatus => {
+  private sendStatusCommand(req: RpcRequest, fallback: string, timeoutMs: number = 0): Promise<DatabaseSessionStatus> {
+    return this.send(req, undefined, timeoutMs).then((r: RpcResponse): DatabaseSessionStatus => {
       if (!r.ok) {
         throw rpcError(r, fallback);
       }
@@ -313,7 +319,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
     });
   }
 
-  private send(req: RpcRequest, onEvent?: (event: RpcEvent) => void): Promise<RpcResponse> {
+  private send(req: RpcRequest, onEvent?: (event: RpcEvent) => void,
+    timeoutMs: number = 0): Promise<RpcResponse> {
+    if (this.terminated) return Promise.reject(new Error('Engine Worker is terminated.'));
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
+      return Promise.reject(new Error('RPC timeout must be a non-negative integer.'));
+    }
     const id = this.nextId;
     this.nextId = this.nextId + 1;
     req.id = id;
@@ -321,9 +332,25 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const started = Date.now();
     return new Promise<RpcResponse>(
       (resolve: (r: RpcResponse) => void, reject: (e: Object) => void): void => {
-        this.pending.set(id, { resolve: resolve, reject: reject, onEvent: onEvent, started: started });
-        this.w.postMessage(req);
+        const timerId = timeoutMs > 0 ? setTimeout((): void => {
+          this.timeoutRequest(id);
+        }, timeoutMs) : 0;
+        this.pending.add(new PendingRpcRequest(id, req.op, resolve, reject, started,
+          timerId, onEvent));
+        try {
+          this.w.postMessage(req);
+        } catch (error) {
+          this.pending.take(id);
+          if (timerId !== 0) clearTimeout(timerId);
+          reject(error as Error);
+        }
       });
+  }
+
+  private timeoutRequest(id: number): void {
+    const pending = this.pending.take(id);
+    if (pending === null) return;
+    pending.reject(OrcaSqlError.timeout('RPC request timed out: ' + pending.op));
   }
 
   private acknowledgeStatementChunk(execution: RpcRequest, sequence: number): void {
@@ -336,18 +363,26 @@ export class EngineRpcClient implements MetadataCatalogSource {
     ack.statementId = execution.statementId;
     ack.sequence = sequence;
     ack.targetRequestId = execution.id;
-    this.w.postMessage(ack);
+    try {
+      this.w.postMessage(ack);
+    } catch (error) {
+      this.terminated = true;
+      this.w.terminate();
+      this.rejectAll(error as Error);
+    }
   }
 
   private receiveEvent(event: RpcEvent): void {
     const pending = this.pending.get(event.requestId);
-    if (pending === undefined) {
+    if (pending === null) {
       Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
       return;
     }
     if (event.version !== RPC_PROTOCOL_VERSION) {
-      this.pending.delete(event.requestId);
-      pending.reject(new Error('Unsupported RPC event version: ' + event.version));
+      const error = new Error('Unsupported RPC event version: ' + event.version);
+      this.terminated = true;
+      this.w.terminate();
+      this.rejectAll(error);
       return;
     }
     if (pending.onEvent !== undefined) {
@@ -356,10 +391,10 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   private rejectAll(err: Object): void {
-    this.pending.forEach((p: Pending): void => {
+    for (const p of this.pending.drain()) {
+      if (p.timerId !== 0) clearTimeout(p.timerId);
       p.reject(err);
-    });
-    this.pending.clear();
+    }
   }
 }
 
@@ -407,4 +442,10 @@ function rpcError(r: RpcResponse, fallback: string): OrcaSqlError {
   const code = r.errorCode !== 0 ? r.errorCode : undefined;
   const sqlState = r.errorSqlState.length > 0 ? r.errorSqlState : undefined;
   return new OrcaSqlError(kindFromString(r.errorKind), msg, code, sqlState);
+}
+
+function connectionDeadline(config: ConnectionConfig): number {
+  const requested = Number.isSafeInteger(config.connectTimeoutMs) && config.connectTimeoutMs > 0 ?
+    config.connectTimeoutMs : 10000;
+  return Math.min(120000, requested + 5000);
 }

@@ -9,6 +9,7 @@ import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
 import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
 import { SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
+import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from './ActiveStatementRegistry';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -18,7 +19,7 @@ import { StreamAckRegistry } from './StreamAckRegistry';
 const workerPort: ThreadWorkerGlobalScope = worker.workerPort;
 const sessions: SessionRegistry = new SessionRegistry();
 const streamAcks: StreamAckRegistry = new StreamAckRegistry();
-const activeStatements: Map<string, ActiveStatement> = new Map();
+const activeStatements: ActiveStatementRegistry = new ActiveStatementRegistry();
 
 class ObjRow {
   name: string = '';
@@ -59,22 +60,6 @@ class ExecutionSummaryData {
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   executionTimeMs: number = 0;
-}
-
-class ActiveStatement {
-  requestId: number;
-  profileId: string;
-  sessionId: string;
-  statementId: string;
-  cancelRequested: boolean = false;
-  forceDisconnected: boolean = false;
-
-  constructor(requestId: number, profileId: string, sessionId: string, statementId: string) {
-    this.requestId = requestId;
-    this.profileId = profileId;
-    this.sessionId = sessionId;
-    this.statementId = statementId;
-  }
 }
 
 class WorkerQuerySink implements QueryResultSink {
@@ -404,13 +389,29 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
 
 async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  if (req.statementId.length === 0 || activeStatements.has(req.statementId)) {
+  if (!Number.isSafeInteger(req.statementTimeoutMs) || req.statementTimeoutMs < 0 ||
+    req.statementTimeoutMs > 24 * 60 * 60 * 1000) {
+    applyError(resp, OrcaSqlError.validation('statementTimeoutMs must be between 0 and 86400000.'));
+    workerPort.postMessage(resp);
+    return;
+  }
+  if (req.statementTimeoutMs > 0 && !sessions.hasControl(profileIdFor(req))) {
+    applyError(resp, OrcaSqlError.validation('Statement timeout requires graceful cancellation support.'));
+    workerPort.postMessage(resp);
+    return;
+  }
+  let active: ActiveStatementRecord;
+  try {
+    active = activeStatements.register(req.id, profileIdFor(req), sessionIdFor(req), req.runId, req.statementId);
+  } catch (error) {
     applyError(resp, OrcaSqlError.validation('A unique statementId is required.'));
     workerPort.postMessage(resp);
     return;
   }
-  const active = new ActiveStatement(req.id, profileIdFor(req), sessionIdFor(req), req.statementId);
-  activeStatements.set(req.statementId, active);
+  let timeoutId = 0;
+  if (req.statementTimeoutMs > 0) {
+    timeoutId = setTimeout((): void => { requestStatementTimeout(req.statementId); }, req.statementTimeoutMs);
+  }
   const options = new QueryOptions();
   options.maxRows = req.maxRows;
   options.maxChunkRows = req.maxChunkRows;
@@ -437,16 +438,20 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     resp.dataJson = JSON.stringify(data);
     resp.ok = true;
   } catch (err) {
-    if (active.forceDisconnected) {
+    if (active.interruptKind === StatementInterruptKind.Force) {
       applyError(resp, OrcaSqlError.network('Editor session force-disconnected; statement outcome is unknown.'));
-    } else if (err instanceof OrcaSqlError && err.kind === OrcaSqlErrorKind.Server &&
-      err.code === 1317 && active.cancelRequested) {
+    } else if (err instanceof OrcaSqlError && sessions.isInterruptionError(active.profileId, err) &&
+      active.interruptKind === StatementInterruptKind.User) {
       applyError(resp, OrcaSqlError.cancelled('Statement cancelled.'));
+    } else if (err instanceof OrcaSqlError && sessions.isInterruptionError(active.profileId, err) &&
+      active.interruptKind === StatementInterruptKind.Timeout) {
+      applyError(resp, OrcaSqlError.timeout('Statement timed out.'));
     } else {
       applyError(resp, err);
     }
   } finally {
-    activeStatements.delete(req.statementId);
+    if (timeoutId !== 0) clearTimeout(timeoutId);
+    activeStatements.complete(req.statementId);
     streamAcks.rejectRequest(req.id, 'Statement completed before chunk acknowledgement.');
   }
   workerPort.postMessage(resp);
@@ -467,12 +472,7 @@ async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
 async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
-    activeStatements.forEach((active: ActiveStatement): void => {
-      if (active.profileId === profileIdFor(req) && active.sessionId === sessionIdFor(req) &&
-        (req.statementId.length === 0 || active.statementId === req.statementId)) {
-        active.forceDisconnected = true;
-      }
-    });
+    activeStatements.markForce(profileIdFor(req), sessionIdFor(req), req.statementId);
     streamAcks.rejectSession(sessionIdFor(req), 'Editor session force-disconnected.');
     await sessions.forceCloseEditor(sessionIdFor(req));
     resp.ok = true;
@@ -484,23 +484,51 @@ async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void
 
 async function handleCancelStatement(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const active = activeStatements.get(req.statementId);
-  if (active === undefined || active.profileId !== profileIdFor(req) ||
-    active.sessionId !== sessionIdFor(req)) {
+  const active = activeStatements.requestUser(req.statementId, profileIdFor(req), sessionIdFor(req));
+  if (active === null) {
     resp.ok = true;
     workerPort.postMessage(resp);
     return;
   }
-  active.cancelRequested = true;
   try {
     await sessions.cancel(active.profileId, active.sessionId);
     streamAcks.releaseRequest(active.requestId);
     resp.ok = true;
   } catch (err) {
-    active.cancelRequested = false;
+    activeStatements.clearInterrupt(req.statementId, StatementInterruptKind.User);
     applyError(resp, err);
   }
   workerPort.postMessage(resp);
+}
+
+function requestStatementTimeout(statementId: string): void {
+  const active = activeStatements.requestTimeout(statementId);
+  if (active === null) return;
+  postStatementProgress(active, 'timeoutRequested');
+  sessions.cancel(active.profileId, active.sessionId).then(
+    (): void => {
+      streamAcks.releaseRequest(active.requestId);
+    },
+    (error: Object): void => {
+      activeStatements.clearInterrupt(statementId, StatementInterruptKind.Timeout);
+      postStatementProgress(active, 'timeoutCancelFailed');
+      Logger.w(LogTag.Worker, 'statement timeout cancellation failed statementId=' + statementId);
+    }
+  );
+}
+
+function postStatementProgress(active: ActiveStatementRecord, kind: string): void {
+  const event = new RpcEvent();
+  event.requestId = active.requestId;
+  event.op = 'executeStatement';
+  event.event = 'progress';
+  event.profileId = active.profileId;
+  event.sessionId = active.sessionId;
+  event.sessionKind = 'editor';
+  event.runId = active.runId;
+  event.statementId = active.statementId;
+  event.dataJson = '{"version":1,"kind":"' + kind + '"}';
+  workerPort.postMessage(event);
 }
 
 async function handleSessionOperation(req: RpcRequest): Promise<void> {

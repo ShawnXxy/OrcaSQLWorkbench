@@ -1,6 +1,7 @@
 import { ColumnDef, DbValueKind } from '@arkdb/mysql';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
-import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload } from '../model/QueryExecution';
+import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload,
+  StatementProgressPayload } from '../model/QueryExecution';
 
 const EVENT_VERSION: number = 1;
 const MAX_COLUMNS: number = 4096;
@@ -178,4 +179,25 @@ function nonNegativeInteger(value: number): boolean {
 
 function validText(value: string, emptyAllowed: boolean = false): boolean {
   return typeof value === 'string' && value.length <= MAX_NAME_CHARS && (emptyAllowed || value.length > 0);
+}
+
+interface RawStatementProgress {
+  version: number;
+  kind: string;
+}
+
+export function decodeStatementProgress(json: string): StatementProgressPayload {
+  let raw: RawStatementProgress;
+  try {
+    raw = JSON.parse(json) as RawStatementProgress;
+  } catch (error) {
+    throw new Error('Invalid statement-progress JSON.');
+  }
+  if (raw === null || raw.version !== EVENT_VERSION ||
+    (raw.kind !== 'timeoutRequested' && raw.kind !== 'timeoutCancelFailed')) {
+    throw new Error('Invalid statement-progress payload.');
+  }
+  const payload = new StatementProgressPayload();
+  payload.kind = raw.kind;
+  return payload;
 }

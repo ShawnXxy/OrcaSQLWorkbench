@@ -13,6 +13,7 @@ export class DatabaseSessionStatus {
 }
 
 export class QueryOptions {
+  statementTimeoutMs: number = 0;
   maxRows: number = 0;
   maxChunkRows: number = 200;
   maxChunkBytes: number = 256 * 1024;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { DbValueKind } from '@arkdb/mysql';
-import { decodeExecutionSummary, decodeResultEnd, decodeResultStart } from
+import { decodeExecutionSummary, decodeResultEnd, decodeResultStart, decodeStatementProgress } from
   '../main/ets/features/sql-editor/services/ResultEventCodec';
 
 export default function resultEventCodecTest() {
@@ -18,11 +18,16 @@ export default function resultEventCodecTest() {
       expect(start.columns[0].valueKind).assertEqual(DbValueKind.BigInteger);
       expect(end.lastInsertId.toString()).assertEqual('0');
       expect(summary.executionTimeMs).assertEqual(9);
+      expect(decodeStatementProgress('{"version":1,"kind":"timeoutRequested"}').kind)
+        .assertEqual('timeoutRequested');
     });
 
     it('rejectsUnknownKindsAndMismatchedCounts', 0, () => {
       expectRejected((): void => {
         decodeResultStart('{"version":1,"hasRows":true,"columns":[]}');
+      });
+      expectRejected((): void => {
+        decodeStatementProgress('{"version":1,"kind":"future"}');
       });
       expectRejected((): void => {
         decodeResultEnd('{"version":1,"rowCount":1,"loadedRowCount":2,"loadedBytes":0,' +

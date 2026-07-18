@@ -90,3 +90,7 @@ export class ChunkRetentionDecision {
   availableBytes: number = 0;
   reason: string = '';
 }
+
+export class StatementProgressPayload {
+  kind: string = '';
+}

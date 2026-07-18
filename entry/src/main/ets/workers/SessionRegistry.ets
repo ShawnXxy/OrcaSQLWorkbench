@@ -134,6 +134,17 @@ export class SessionRegistry {
     });
   }
 
+  hasControl(profileId: string): boolean {
+    const record = this.records.get(this.controlSessionId(profileId));
+    return record !== undefined && record.controller !== null;
+  }
+
+  isInterruptionError(profileId: string, error: OrcaSqlError): boolean {
+    const record = this.records.get(this.controlSessionId(profileId));
+    return record !== undefined && record.controller !== null &&
+      record.controller.isInterruptionError(error);
+  }
+
   connectionHandle(sessionId: string): string {
     const record = this.require(sessionId);
     if (record.kind !== 'editor' || record.connectionHandle.length === 0) {

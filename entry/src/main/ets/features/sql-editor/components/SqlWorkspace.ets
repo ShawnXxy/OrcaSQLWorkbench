@@ -6,7 +6,8 @@ import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement } from '../model/EditorBridgeMessages';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
-import { decodeExecutionSummary, decodeResultEnd, decodeResultStart } from '../services/ResultEventCodec';
+import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
+  decodeStatementProgress } from '../services/ResultEventCodec';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
   transactionCommandEnabled } from '../services/SessionControlPolicy';
@@ -35,6 +36,7 @@ export struct SqlWorkspace {
   @State private cancelling: boolean = false;
   @State private showForceDisconnectConfirm: boolean = false;
   @State private showAutocommitResolution: boolean = false;
+  @State private timeoutIndex: number = 0;
   openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
     (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
@@ -69,6 +71,16 @@ export struct SqlWorkspace {
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
   private pendingChunkEvent: RpcEvent | null = null;
   private pendingChunkExecution: StatementExecutionHandle | null = null;
+  private timeoutOptions: SelectOption[] = [
+    { value: 'Timeout: Off' },
+    { value: 'Timeout: 5 s' },
+    { value: 'Timeout: 15 s' },
+    { value: 'Timeout: 30 s' },
+    { value: 'Timeout: 60 s' }
+  ];
+  private timeoutLabels: string[] = ['Timeout: Off', 'Timeout: 5 s', 'Timeout: 15 s',
+    'Timeout: 30 s', 'Timeout: 60 s'];
+  private timeoutValues: number[] = [0, 5000, 15000, 30000, 60000];
 
   private initialSql(): string {
     const context = this.schema.length > 0 ? this.schema : 'your database';
@@ -322,6 +334,7 @@ export struct SqlWorkspace {
       statement.startLine, statement.endLine);
     this.bumpResultRevision();
     const options = new QueryOptions();
+    options.statementTimeoutMs = this.supportsGracefulCancel ? this.timeoutValues[this.timeoutIndex] : 0;
     options.maxRows = 1000;
     let execution: StatementExecutionHandle | null = null;
     execution = this.executeStatement(this.sessionId(), this.runId, statementId, statement.sql, options,
@@ -361,6 +374,16 @@ export struct SqlWorkspace {
         this.applyResultStatus(resultEnd.autocommit, resultEnd.inTransaction);
         this.bumpResultRevision();
         this.editorStatus = this.statementProgress('Finalizing ' + this.loadedRows + ' rows');
+      } else if (event.event === 'progress') {
+        const progress = decodeStatementProgress(event.dataJson);
+        if (progress.kind === 'timeoutRequested') {
+          this.cancelling = true;
+          this.editorStatus = 'Statement timeout reached · cancelling…';
+        } else {
+          this.cancelling = false;
+          this.showForceDisconnectConfirm = true;
+          this.editorStatus = 'Statement timeout cancellation failed; force disconnect is available';
+        }
       }
     } catch (error) {
       this.sessionReady = false;
@@ -516,6 +539,7 @@ export struct SqlWorkspace {
     this.sessionConnected = false;
     this.supportsTransactions = false;
     this.supportsGracefulCancel = false;
+    this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
     this.showAutocommitResolution = false;
     this.sessionCommandPending = false;
@@ -559,6 +583,16 @@ export struct SqlWorkspace {
         Text(this.tlsActive ? 'TLS' : 'Plain TCP')
           .fontSize(AppFonts.xs)
           .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
+        Select(this.timeoutOptions)
+          .selected(this.timeoutIndex)
+          .value(this.timeoutLabels[this.timeoutIndex])
+          .font({ size: AppFonts.xs })
+          .width(112)
+          .enabled(this.sessionConnected && this.supportsGracefulCancel &&
+            !this.running && !this.sessionCommandPending)
+          .onSelect((index: number, value: string): void => {
+            this.timeoutIndex = index;
+          })
         if (this.sessionConnected && this.supportsTransactions) {
           Row({ space: 5 }) {
             Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
