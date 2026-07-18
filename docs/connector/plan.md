@@ -78,13 +78,13 @@ This is the **standalone plan for Milestone 1**: the MySQL connector engine plus
 
 **Tasks**
 - [ ] **Spike (do first):** verify `socket.constructTLSSocketInstance(tcpSocket)` upgrades a connected `TCPSocket` to TLS mid-stream. Record the result; if unsupported, switch to the fallback in [../architecture.md](../architecture.md#8-risks--open-questions). *(Paused — deferred to a device spike.)*
-- [ ] `transport/TlsTransport.ets`: wrap/upgrade to TLS; apply `SslConfig` (CA, client cert/key, TLS versions, cipher); implement verify modes (`VERIFY_CA`, `VERIFY_IDENTITY`). *(Paused with the TLS spike.)*
+- [ ] `core/transport/TlsTransport.ets`: wrap/upgrade to TLS; apply `SslConfig` (CA, client cert/key, TLS versions, cipher); implement verify modes (`VERIFY_CA`, `VERIFY_IDENTITY`). *(Paused with the TLS spike.)*
 - [ ] SSL negotiation in the handshake: send the SSL Request packet, upgrade, then send credentials over TLS, per `SslMode`. *(Paused with the TLS spike.)*
-- [x] `auth/cachingSha2.ets`: fast path (SHA-256 scramble); full path — cleartext over TLS, or request RSA public key + `RSA-OAEP(pwd XOR salt)` over plaintext.
-- [x] `auth/authSwitch.ets`: handle `AuthSwitchRequest` (recompute with new plugin + salt).
+- [x] `mysql/auth/CachingSha2.ets`: fast path (SHA-256 scramble); full path — cleartext over TLS, or request RSA public key + `RSA-OAEP(pwd XOR salt)` over plaintext.
+- [x] MySQL auth-switch handling: recompute with the new plugin + salt in `mysql/MySqlConnection.ets`.
 - [ ] Verify MariaDB native auth + version-string handling end to end. *(Runtime verification — pending a test device. The engine already detects the MariaDB family via the `5.5.5-` prefix.)*
 
-**Touches:** `orcasql_core/transport/**`, `orcasql_core/auth/**`.
+**Touches:** `orcasql_core/src/main/ets/core/transport/**`, `orcasql_core/src/main/ets/mysql/auth/**`, `mysql/MySqlConnection.ets`.
 
 **Deliverable:** successful authenticated connection to MySQL 8 over TLS (caching_sha2 fast + full) and on a plaintext channel (RSA path).
 

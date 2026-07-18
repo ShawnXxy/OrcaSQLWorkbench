@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — MySQL connectivity + object browser implemented (plain TCP); SQL editor specified; TLS paused |
-| **Last updated** | 2026-07-16 |
+| **Status** | v1 in progress — refactored driver foundation + object browser implemented (plain TCP); SQL-editor design revised, implementation not started; TLS paused |
+| **Last updated** | 2026-07-18 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
@@ -29,7 +29,7 @@ The three reference clients (Workbench / DBeaver / Navicat) converge on the same
 2. **Three-pane workspace** — a left object-navigator tree, a center tabbed work area (SQL editor + result grid), and a bottom output/log pane.
 3. **Object browser** — hierarchical tree: *Connection → Databases → Tables / Views / Routines / Triggers / Events*.
 4. **SQL editor** — syntax highlighting, autocomplete, multi-statement execution, formatting, and run / run-selection / stop.
-5. **Result grid** — paginated, sortable, filterable, exportable tabular results with execution statistics.
+5. **Result grid** — bounded, virtualized, sortable, filterable, exportable loaded results with honest execution statistics.
 6. **Server admin/metrics** — status variables, system variables, process list, users & privileges.
 7. **Transaction control** — auto/manual commit and commit/rollback.
 
@@ -174,12 +174,14 @@ OrcaSQL/
 │     │  ├─ app/                # abilities, Index composition, shell chrome
 │     │  ├─ features/
 │     │  │  ├─ connections/     # connection UI, models, persistence, driver descriptors
-│     │  │  └─ object-browser/  # SideNav + tree model
+│     │  │  ├─ object-browser/  # SideNav + tree model
+│     │  │  └─ sql-editor/*      # documents, workspace, result UI, stores (planned)
 │     │  ├─ infrastructure/
 │     │  │  ├─ driver/          # concrete factory composition root
-│     │  │  └─ rpc/             # EngineRpcClient + @Sendable messages
+│     │  │  ├─ rpc/             # EngineRpcClient + @Sendable messages
+│     │  │  └─ metadata/*        # shared cross-feature metadata catalog (planned)
 │     │  ├─ shared/             # cross-feature theme/primitives
-│     │  └─ workers/            # engine.worker.ets (neutral driver host)
+│     │  └─ workers/            # engine.worker.ets + SessionRegistry* (planned)
 │     ├─ resources/rawfile/editor/   # CodeMirror bundle  *(SQL-editor phase)
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
@@ -205,7 +207,8 @@ OrcaSQL/
 
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
-- The UI talks to the Worker through a thin **Promise-based RPC** layer: UI posts `{ id, op, args }`; the Worker replies `{ id, result | error }`. Each request resolves/rejects a pending Promise keyed by `id`.
+- **Implemented now:** the UI talks to the Worker through a thin Promise-based request/response layer. `EngineRpcClient` posts flat `@Sendable` DTOs; `engine.worker.ets` owns `Map<string, DbConnection>` plus matching `MetadataProvider` instances selected through `DriverRegistry`.
+- **Known baseline limitation:** Worker handlers are async but not serialized per connection. SQL-editor work must move ownership behind `SessionRegistry` before allowing overlapping operations.
 
 ```mermaid
 sequenceDiagram
@@ -216,11 +219,22 @@ sequenceDiagram
   W->>DB: TCP connect + handshake + auth
   DB-->>W: OK
   W-->>UI: {id, result:"connected"}
-  UI->>W: postMessage {id2, op:"query", sql}
-  W->>DB: COM_QUERY
+  UI->>W: postMessage {id2, op:"listObjects", session, context}
+  W->>DB: provider-owned metadata query
   DB-->>W: result set
-  W-->>UI: {id2, result:{columns, rows, stats}}
+  W-->>UI: {id2, dataJson, typed error fields}
 ```
+
+#### SQL-editor runtime extension (planned)
+
+The SQL editor extends rather than bypasses this boundary:
+
+1. Neutral `DbConnection` gains bounded `queryStream`, transaction operations, and normalized session status. Buffered `query()` remains as a collector for metadata callers.
+2. `SessionRegistry` owns browser/editor/control sessions and a strict promise queue per session. Different sessions may progress concurrently; one connection never processes overlapping commands.
+3. Versioned RPC events carry result start/chunks/end/progress. Chunk ACKs propagate backpressure into the parser.
+4. A neutral `DbExecutionController` accepts an opaque `ServerInfo.connectionHandle`. `MySqlExecutionController` alone validates the numeric handle and emits fixed `KILL QUERY`; Worker/features contain no MySQL control SQL.
+5. A capability snapshot from `DriverCapabilities` enables transaction, streaming, multiple-result, graceful-cancel, and explain controls. UI code never infers runtime support from `driverId`.
+6. `infrastructure/metadata/MetadataCatalog` exposes the existing neutral provider operations, including columns, to object browser and editor completion without a feature-to-feature dependency.
 
 ### 4.4 Reusability & distribution (portability contract)
 

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Companion docs** | [architecture.md](./architecture.md) (system design), per-module `design.md` / `plan.md` |
-| **Last updated** | 2026-07-16 |
+| **Last updated** | 2026-07-18 |
 | **Near-term goal** | Build the specified **SQL editor + bounded result workspace** on the runtime-verified MySQL connection/browser foundation. |
 
 This roadmap is a **living, additive** document: as functionality is planned it is sketched here, then the detail **graduates** into the relevant module's own `plan.md` when work begins. Milestones are user-visible outcomes; each **functional module owns a standalone phase plan** numbered from **P1** with no cross-module phase dependencies. The **UI has no separate plan** — it grows adaptively, and each module's plan includes the UI work to surface that module.
@@ -14,7 +14,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 |---|---|---|---|
 | **Connector** (engine + connection GUI) | [design](./connector/design.md) · [plan](./connector/plan.md) | **Milestone 1 — core achieved** (P1–P2 done · engine unit tests pending; P3 auth done, **TLS paused**; P4 GUI mostly done) · runtime-verified vs MySQL 8.0.44 plain TCP | P1–P4, standalone in [connector/plan.md](./connector/plan.md) |
 | **Object browser** | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | **Milestone 2 — P1–P4 ✅ implemented & runtime-verified** (browse vs MySQL 8 over plain TCP) | P1–P4, standalone in [object-browser/plan.md](./object-browser/plan.md) |
-| **SQL editor + result grid** | [design/spec](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | **Design complete; implementation planned** | P1–P7, standalone in [sql-editor/plan.md](./sql-editor/plan.md) |
+| **SQL editor + result grid** | [design/spec](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | **Design revised for refactored driver architecture; production implementation not started** | P1–P7, standalone in [sql-editor/plan.md](./sql-editor/plan.md) |
 | **Server metrics** | staged below | Planned | graduates to `server-metrics/` (own P1…) |
 | **UI** (shell + mockup) | [design](./ui/design.md) · [mockup](./ui/mockup.html) | Grows with each module | *no separate plan* — folded into each module's phases |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | ✅ **Implemented** — hilog + rotating PII-free file sink, both threads (builds green) | P1–P6, standalone in [logging/plan.md](./logging/plan.md) |
@@ -23,7 +23,7 @@ This roadmap is a **living, additive** document: as functionality is planned it 
 
 ---
 
-# Milestone 1 — Successful MySQL Connection (current focus)
+# Milestone 1 — Successful MySQL Connection (core achieved)
 
 **Outcome:** from the GUI, a user creates a connection, clicks **Test Connection**, gets a success result, saves it, and connects.
 
@@ -48,7 +48,7 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 
 **Tasks** — ✅ P1–P4 implemented & runtime-verified; detail in [object-browser/plan.md](./object-browser/plan.md).
 - [x] Worker ops: list databases (`SHOW DATABASES` / `information_schema`); per DB list tables · views · routines · triggers · events.
-- [x] `viewmodel/ObjectTree.ets` + `components/SideNav.ets`: lazy-expanding tree with type icons and per-node loading/error states; Refresh re-queries.
+- [x] `features/object-browser/model/ObjectTree.ets` + `features/object-browser/components/SideNav.ets`: lazy-expanding tree with type icons and per-node loading/error states; Refresh re-queries.
 - [ ] Per-table drill-down (columns / indexes / foreign keys) and context actions (data preview, copy name) — not yet built.
 
 **Deliverable:** expandable Connection → Databases → Tables/Views/Routines tree.
@@ -66,13 +66,13 @@ Delivered entirely by the **Connector** module's standalone plan ([connector/pla
 - CodeMirror 6 with MySQL parsing/highlighting/schema completion; `sql-formatter` is a separate formatter. Parser hints never pretend to be authoritative MySQL validation.
 - Client-side MySQL statement planning (including `DELIMITER`), one `COM_QUERY` per statement, and multiple result-set consumption.
 - Acknowledged bounded result chunks, a default 1,000-row limit, exact BIGINT/BLOB/NULL transport, and a read-only virtualized grid.
-- Graceful Stop through `KILL QUERY`, manual transaction controls, messages, private capped history, document open/save/recovery, and loaded-row CSV/JSON export.
+- Graceful Stop through a neutral execution-control contract (MySQL implements `KILL QUERY`), manual transaction controls, messages, private capped history, document open/save/recovery, and loaded-row CSV/JSON export.
 
 **Plan summary**
 
 - [ ] **P1** — platform/Web/file/no-backup feasibility spikes and reproducible editor bundle.
-- [ ] **P2** — recoverable/streaming MySQL query path with status and multiple results.
-- [ ] **P3** — queued session registry, isolated editor/control sessions, stream RPC, exact codec, cancellation/transactions.
+- [ ] **P2** — neutral stream/status contracts plus a recoverable, streaming MySQL implementation with multiple results.
+- [ ] **P3** — queued session registry, neutral execution controller, isolated editor/control sessions, stream RPC, exact codec, cancellation/transactions.
 - [ ] **P4** — statement planner, CodeMirror states/bridge, completion, parser hints, and formatting.
 - [ ] **P5** — workspace orchestration, recovery/history stores, document files, and shared metadata catalog.
 - [ ] **P6** — adaptive ArkUI tabs/toolbars/result/messages/history/transaction workspace.

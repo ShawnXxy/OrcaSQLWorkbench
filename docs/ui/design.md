@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code (when built)** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../connector/plan.md](../connector/plan.md) (build phases — incl. this UI's P4) · [../architecture.md](../architecture.md) (system context) |
-| **Last updated** | 2026-07-16 |
+| **Last updated** | 2026-07-18 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, and object browser are built; the SQL workspace is now specified in [../sql-editor/design.md](../sql-editor/design.md) and planned in [../sql-editor/plan.md](../sql-editor/plan.md). The **object browser** (the post-login navigator tree of databases & objects) has its own design — see [../object-browser/design.md](../object-browser/design.md).
 
@@ -26,7 +26,7 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 │ • Connections│  │ SQL Editor (CodeMirror)                            │  │
 │   • DBs      │  │                                                   │  │
 │     • Tables │  ├───────────────────────────────────────────────────┤  │
-│     • Views  │  │ Result Grid (rows, columns, paging)               │  │
+│     • Views  │  │ Result Grid (bounded rows, columns, filtering)    │  │
 │     • Routines│  └───────────────────────────────────────────────────┘  │
 ├──────────────┴────────────────────────────────────────────────────────┤
 │  Status bar: connection · server version · rows · elapsed · SSL badge  │
@@ -70,6 +70,20 @@ The authoritative behavior, state, security, performance budgets, and module dec
 - Bundle `sql-formatter` separately and disable it for unsupported stored-program/custom-`DELIMITER` regions.
 - Give every query tab an isolated lazy execution session; stream exact, acknowledged, memory-bounded results into a native read-only virtualized grid.
 - Place **Results · Messages · History** in a resizable lower pane. Keep connection, schema, row limit, transaction, and insecure-transport state visible.
-- Adapt the embedded navigator into a drawer and stack/switch panes at tablet portrait or narrow split-screen widths.
+- Enable runtime controls from the selected driver's capability snapshot. `SqlDialectProfile` configures editor syntax only; it does not claim transaction, streaming, cancellation, or explain support.
+- Treat profile autocommit as the desired initial mode and normalized server status as authoritative. Manual mode can have no open transaction; Commit/Rollback enable only while `inTransaction` is true.
+- Adapt the embedded navigator into a drawer and stack/switch panes at tablet portrait or narrow split-screen widths. Toolbar labels collapse to icons before controls disappear, tabs/toolbars remain horizontally scrollable, and coarse-pointer controls expand to 44-vp hit areas.
 
-The **SQL Workspace** screen in [mockup.html](./mockup.html) now demonstrates query tabs, current-statement highlighting, Run/Script/Stop, result pin/filter/export affordances, Messages/History, manual transaction controls, and the plain-TCP warning. Its controls simulate local states and do not contact a database.
+The **SQL Workspace** screen in [mockup.html](./mockup.html) demonstrates query tabs, current-statement highlighting, Run/Script/Stop, sorting/filtering, result pin/value/export affordances, Messages/History, transaction controls, recovery, and the plain-TCP warning. Its controls simulate local states and do not contact a database. The **Workspace preview** selector sits outside the product surface and exposes the required visual state matrix:
+
+| Preview state | Required production meaning |
+|---|---|
+| Running / cancel requested | Progress is announced; repeated Stop is disabled while cancellation resolves |
+| Complete / row-limit / byte-limit | Bounded result identifies whether it is complete and, when truncated, the exact reason and session outcome |
+| Empty / server error | Empty success remains distinct from failure; ordinary server errors preserve a synchronized session |
+| Disconnected / unknown outcome | No automatic replay; reconnect is explicit |
+| Workspace memory pressure | Pause result intake and ask what retained result to close/unpin or whether to discard/cancel |
+| Open transaction / close prompt | Manual mode alone is not a transaction; Commit/Rollback/Cancel protects real server-reported open work |
+| Recovered drafts | Documents return, but sessions, results, and transactions do not |
+
+Desktop keeps the navigator and editor/results split visible. At narrow widths the navigator becomes an explicit drawer and **Editor / Results** becomes a primary-pane switch. Both modes must preserve document/result state rather than recreate the Web editor or result data source.

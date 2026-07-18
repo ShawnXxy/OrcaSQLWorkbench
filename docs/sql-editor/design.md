@@ -5,8 +5,8 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
-| **Last updated** | 2026-07-16 |
-| **Status** | Specification complete; implementation not started |
+| **Last updated** | 2026-07-18 |
+| **Status** | Revised for the refactored driver architecture; implementation not started |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -14,6 +14,8 @@ The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA cre
 This document is the authoritative product and technical specification for the module. The phased implementation checklist is in [plan.md](./plan.md).
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
+
+> **Implemented baseline (2026-07-18).** The refactored application already provides `EngineRpcClient`, flat request/response DTOs, a neutral `engine.worker.ets`, `DriverRegistry`, `DbConnection`, `DbDriverFactory`, `DriverCapabilities`, and `MetadataProvider` (including column metadata). The Worker currently owns unsynchronized connection/provider maps, `DbConnection.query()` is fully buffered, and no SQL-editor feature, stream RPC, session registry, result codec, or CodeMirror bundle exists yet. Sections below specify planned extensions to that baseline; they do not describe shipped APIs.
 
 ---
 
@@ -51,7 +53,7 @@ This document is the authoritative product and technical specification for the m
 | Shared connections | One browser/metadata session and one control session per saved profile |
 | First release | Balanced MVP: tabs, files/recovery, intelligence, execution, results, output/history, export, transactions, and Stop |
 | Query history | Enabled by default in private local storage, capped and clearable |
-| Stop behavior | Graceful `KILL QUERY` through the profile control session; explicit force-disconnect fallback |
+| Stop behavior | Graceful cancellation through a neutral driver control contract; MySQL implements it with `KILL QUERY`; explicit force-disconnect fallback |
 | Default row limit | 1,000 rows; no unbounded **All** choice |
 | Results | Read-only and memory-bounded |
 
@@ -208,18 +210,21 @@ A selection can contain multiple complete statements. They execute sequentially 
 
 ### 4.4 Stop and timeout
 
-1. The active execution session exposes its MySQL server thread id from the handshake.
-2. A separate control session for the same profile sends `KILL QUERY <numericThreadId>`.
-3. Stop enters `cancelRequested`; the button becomes a non-clickable cancelling state.
-4. MySQL interruption error `1317` maps to `Cancelled` only when cancellation was requested. Timer-driven cancellation maps to `Timeout`.
-5. The execution session normally returns to Ready, and an open transaction remains open.
-6. If the statement completes before KILL arrives, treat the late cancellation as a no-op.
-7. If graceful cancellation fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
+1. The active execution session exposes an opaque `ServerInfo.connectionHandle` learned during connect.
+2. A separate control connection for the same profile is wrapped by the driver's neutral `DbExecutionController`.
+3. The Worker asks that controller to cancel the execution handle; the MySQL implementation alone validates its numeric thread id and sends `KILL QUERY <threadId>`.
+4. Stop enters `cancelRequested`; the button becomes a non-clickable cancelling state.
+5. MySQL interruption error `1317` maps to `Cancelled` only when cancellation was requested. Timer-driven cancellation maps to `Timeout`.
+6. The execution session normally returns to Ready, and an open transaction remains open.
+7. If the statement completes before cancellation arrives, treat the late cancellation as a no-op.
+8. If graceful cancellation is unsupported or fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
 
 ### 4.5 Transactions
 
-- Autocommit defaults from the connection profile when the tab session opens.
-- Transaction state comes from server status flags, not from recognizing `BEGIN` text.
+- `ConnectionConfig.autocommit` is the desired initial preference. Persist it in `ConnectionProfile` (migration default `true`) and apply it when an editor session opens.
+- Normalized server status returned after connect and every command is authoritative for `autocommit` and `inTransaction`; the UI never infers transaction state from SQL text.
+- Manual mode does **not** imply an open transaction. Commit/Rollback are enabled only while the server reports `inTransaction = true`.
+- Switching from manual mode to autocommit while a transaction is open prompts **Commit · Rollback · Cancel**, because enabling MySQL autocommit may commit the transaction.
 - Commit/Rollback apply only to the active tab's execution session.
 - Closing a tab, disconnecting a profile, or changing its connection while `IN_TRANS` prompts **Commit · Rollback · Cancel**.
 - Switching tabs never commits or rolls back.
@@ -389,14 +394,13 @@ export class SqlDialectProfile {
   identifierClose: string = '`';
   defaultDelimiter: string = ';';
   supportsDelimiterCommand: boolean = true;
-  supportsTransactions: boolean = true;
-  supportsGracefulCancel: boolean = true;
-  supportsExplain: boolean = true;
   keywordCase: string = 'upper';
 }
 ```
 
-Only the MySQL profile is executable in v1. Future PostgreSQL support can select `PostgreSQL`, use double-quoted identifiers and PostgreSQL metadata/cancellation behavior, while the workspace, tab, history, and grid components remain unchanged.
+`SqlDialectProfile` belongs to `entry/features/sql-editor/` and describes editor-only syntax behavior. Runtime enablement comes from the registered factory's `DriverCapabilities` (`supportsTransactions`, `supportsStreamingResults`, `supportsMultipleResults`, `supportsGracefulCancel`, `supportsExplain`, and related flags), returned to the UI when a session opens. The two sources must not duplicate capability state.
+
+Only the MySQL profile is executable in v1. Future PostgreSQL support can select its CodeMirror dialect, formatter, quoting, and statement-planning rules while its driver supplies PostgreSQL metadata, streaming, and cancellation implementations. The workspace, tabs, history, and grid remain unchanged.
 
 Do not prematurely extract `@arkdb/core`. The repository's existing rule still applies: extract shared driver infrastructure when a second wire driver creates real common code.
 
@@ -417,16 +421,17 @@ flowchart LR
     ST[Workspace + History stores]
   end
 
-  subgraph RPC["Worker RPC bridge"]
+  subgraph RPC["entry · Worker RPC and ownership"]
     CC[EngineRpcClient]
     SR[SessionRegistry + per-session queues]
+    DR[DriverRegistry]
   end
 
-  subgraph CORE["@arkdb/mysql · Worker thread"]
-    ES[Editor session]
-    MS[Metadata session]
-    CS[Control session]
-    QS[Streaming query parser]
+  subgraph CORE["@arkdb/mysql · neutral contracts + MySQL adapters"]
+    DC[DbConnection]
+    MP[MetadataProvider]
+    EC[DbExecutionController]
+    QS[MySQL streaming parser]
   end
 
   DB[(MySQL)]
@@ -438,13 +443,14 @@ flowchart LR
   MC <--> CC
   WS <--> ST
   CC <--> SR
-  SR --> ES
-  SR --> MS
-  SR --> CS
-  ES --> QS
+  SR --> DR
+  DR --> DC
+  DR --> MP
+  DR --> EC
+  DC --> QS
   QS <--> DB
-  MS <--> DB
-  CS <--> DB
+  MP <--> DB
+  EC <--> DB
 ```
 
 ### 8.2 Session identities
@@ -455,7 +461,7 @@ A saved connection profile is not a live session.
 |---|---|---|
 | `profileId` | Persisted | Saved connection/credential identity |
 | `tabId` | Persisted with draft | SQL document identity |
-| `sessionId` | Runtime | One live MySQL connection; editor session ids are derived/generated per tab |
+| `sessionId` | Runtime | One live `DbConnection`; editor session ids are derived/generated per tab |
 | `runId` | One script/current run | Groups statement outcomes |
 | `statementId` | One statement | Correlates streaming events, cancellation, errors, and history |
 | `resultSetId` | One returned set | Identifies a grid tab within a statement |
@@ -464,15 +470,15 @@ A saved connection profile is not a live session.
 
 | Kind | Count | Purpose |
 |---|---|---|
-| Browser/metadata | One per connected profile | Object tree and completion metadata; read-only app-generated SQL |
+| Browser/metadata | One per connected profile | Object tree and completion metadata through the driver's `MetadataProvider` |
 | Editor execution | One per open/used tab | User SQL, schema, autocommit, transaction, result stream |
-| Control | One per profile with active editor sessions | `KILL QUERY` for those editor sessions; never runs user SQL |
+| Control | One per profile with cancelable editor sessions | A driver `DbExecutionController`; MySQL uses a dedicated connection for `KILL QUERY`; never accepts user SQL |
 
-Editor and control sessions are opened lazily. Control sessions are reference-counted and close after the last editor session/profile workspace no longer needs them.
+Editor sessions open lazily on first execution. Before the first cancelable editor execution for a profile, `SessionRegistry` ensures a control connection/controller exists. Each editor session holds one control reference; the reference is released when that editor session closes. The control session closes only after the last reference and in-flight control action finish. Profile disconnect resolves running-query and transaction decisions, then closes browser, editor, and control sessions. If a control session is lost, graceful Stop is unavailable until it is re-established; the UI may offer explicit force disconnect but must never route user SQL through the control connection.
 
 ### 8.4 Strict per-session serialization
 
-The current Worker dispatches asynchronous handlers without awaiting one another. Two operations for the same `MySqlConnection` could therefore overlap and corrupt packet sequence/state.
+The current Worker dispatches asynchronous handlers without awaiting one another. Two operations for the same `DbConnection` could therefore overlap and corrupt driver state or wire sequencing.
 
 `SessionRegistry` owns a promise queue per session. Only one command can touch a connection at a time. Different editor sessions and the control session can progress concurrently.
 
@@ -481,11 +487,11 @@ export class SessionRecord {
   sessionId: string = '';
   profileId: string = '';
   kind: string = '';           // browser | editor | control
-  serverThreadId: number = 0;
+  connectionHandle: string = '';
   state: string = 'opening';
   inTransaction: boolean = false;
   autocommit: boolean = true;
-  // concrete MySqlConnection and queue remain Worker-private
+  // DbConnection/MetadataProvider/DbExecutionController and queue remain Worker-private
 }
 ```
 
@@ -495,8 +501,8 @@ export class SessionRecord {
 sequenceDiagram
   participant UI as Workspace UI
   participant W as Worker / SessionRegistry
-  participant E as Editor MySQL session
-  participant C as Control MySQL session
+  participant E as Editor DbConnection
+  participant C as DbExecutionController
   participant DB as MySQL
 
   UI->>W: execute(statementId, editorSessionId, sql, limit)
@@ -507,11 +513,11 @@ sequenceDiagram
   W-->>UI: stream event
   UI-->>W: chunkAck
   UI->>W: cancel(statementId)
-  W->>C: queued KILL QUERY <editor thread id>
-  C->>DB: COM_QUERY KILL QUERY
+  W->>C: cancel(connectionHandle)
+  C->>DB: MySQL adapter sends KILL QUERY with validated numeric thread id
   DB-->>E: ERR 1317
   E-->>W: statementComplete(Cancelled, status)
-  W-->>UI: final response; editor session remains usable
+  W-->>UI: final response and editor session remains usable
 ```
 
 ---
@@ -545,36 +551,66 @@ Parse and retain status/warning fields from both classic EOF and `CLIENT_DEPRECA
 
 ### 9.3 Streaming API
 
-Keep the public buffered method for compatibility:
+Extend the neutral `DbConnection` contract and keep its buffered method for compatibility:
 
 ```typescript
 query(sql: string): Promise<QueryResult>;
-```
+queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
+setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus>;
+commit(): Promise<DatabaseSessionStatus>;
+rollback(): Promise<DatabaseSessionStatus>;
 
-Add a streaming form whose sink applies backpressure:
-
-```typescript
 export interface QueryResultSink {
   onResultStart(meta: QueryResultMeta): Promise<void>;
   onRows(chunk: QueryRowChunk): Promise<void>;
   onResultEnd(summary: QueryResultSummary): Promise<void>;
 }
 
-queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
+export class DatabaseSessionStatus {
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+}
+
+export interface DbExecutionController {
+  cancel(connectionHandle: string): Promise<void>;
+}
 ```
 
-The buffered `query()` becomes a collector over `queryStream()`. The object browser keeps using it unchanged for small metadata results.
+The buffered `query()` becomes a collector over `queryStream()`. The object browser keeps using it unchanged for small metadata results. Stream/result models and normalized session status live in the neutral `core/` boundary; MySQL status bits, packets, and interruption codes stay under `mysql/`.
+
+`DbDriverFactory.createExecutionController(controlConnection)` creates the neutral controller when `supportsGracefulCancel` is true. `MySqlExecutionController` validates the opaque handle as an unsigned numeric thread id and issues the fixed `KILL QUERY` command. The Worker never constructs database-specific control SQL.
 
 ### 9.4 Limits and truncation
 
-The parser reads at most the selected interactive row limit plus one row. If an extra row exists:
+Limits are enforced in this order:
 
-1. mark `truncatedByLimit = true`;
-2. request graceful cancellation through the control session so the server stops producing the remaining result;
-3. consume the interruption response and preserve the editor session when possible;
-4. if the memory safety path cannot regain protocol synchronization, close that editor session and explain the fallback.
+1. **Transport chunk:** emit at most 200 rows or approximately 256 KiB encoded and wait for ACK before producing another chunk.
+2. **Per-result cap:** stop forwarding when either the selected row limit or decoded-byte budget is reached; record the first limit hit as the truncation reason.
+3. **Workspace retention:** before acknowledging a chunk that would exceed the workspace budget, ask the user to close/unpin retained results, discard the incoming result, or cancel. Never silently evict pinned data.
+
+For row-limit detection, the parser reads at most the selected limit plus one row. If an extra row exists, or a byte cap is reached:
+
+1. mark `truncated = true` and record `truncationReason`;
+2. stop forwarding additional values to the UI;
+3. request cancellation through `DbExecutionController` so the server stops producing the remaining result;
+4. drain/discard only within a documented byte/time synchronization budget;
+5. preserve the editor session when synchronization is proven, otherwise close it and explain the fallback.
 
 This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitrary user SQL to append `LIMIT`, because doing so safely across dialect syntax, CTEs, existing limits, compound statements, and procedures is not reliable.
+
+Truncation is a successful bounded result, not a query failure. If statement completion wins a cancellation race, the late cancel is ignored and the completed result state wins.
+
+| Event | Result state | Stream/session action |
+|---|---|---|
+| Chunk stays within all budgets | `streaming` | ACK and request the next chunk |
+| Row or per-result byte cap is first | `truncated(rowLimit|resultBytes)` | Stop forwarding, request driver cancellation, bounded-drain to synchronization |
+| Workspace budget would be exceeded | `retentionBlocked` | Withhold ACK and ask close/unpin, discard incoming, or cancel |
+| User frees retention budget | `streaming` | Commit the pending chunk, ACK, and continue |
+| User discards incoming result | `discarded` | Release its retained rows and cancel/drain the statement; this is not `workspaceBytes` truncation |
+| User cancels because of workspace pressure | `cancelled` | Use normal cancel semantics; preserve synchronized session when possible |
+| Synchronization cannot be proven within drain budget | `truncated` or `cancelled`, session `closed` | Close the editor session and surface the reason |
+
+`workspaceBytes` is recorded only when the UI intentionally keeps the bounded incoming result after freeing/allocating enough space but the workspace cap itself is the reported stop reason. Discard and Cancel remain distinct terminal outcomes.
 
 ### 9.5 Timing
 
@@ -614,12 +650,14 @@ export class RpcEvent {
 
 `EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
 
+Session-open responses also carry a versioned, non-sensitive capability snapshot derived from the selected factory's `DriverCapabilities`. The UI uses that snapshot to enable streaming, multiple-result, transaction, graceful-cancel, and explain controls; it never infers runtime support from `driverId` or `SqlDialectProfile`.
+
 ### 10.2 Event lifecycle
 
 1. `resultStart` — columns and result ordinal.
 2. `rowChunk` — encoded rows, sequence number, row offset.
 3. UI decodes/appends and sends `chunkAck`.
-4. `resultEnd` — row count, affected rows, warnings, last insert id, status, truncation.
+4. `resultEnd` — row count, affected rows, warnings, last insert id, normalized session status, truncation reason.
 5. Repeat 1–4 for additional result sets.
 6. `statementComplete`/final response — success, error, cancel, timeout, and aggregate timings.
 
@@ -663,6 +701,8 @@ Rules:
 | Workspace retained results | Approximately 64 MiB |
 
 Pinned results count toward the workspace budget. When preserving a new result would exceed it, ask the user to close/unpin older results or discard the incoming result; never evict silently.
+
+The row selector and decoded-byte cap are independent. The first cap reached determines `truncationReason` (`rowLimit`, `resultBytes`, or `workspaceBytes`); summaries expose both loaded rows and decoded bytes.
 
 ---
 
@@ -782,7 +822,7 @@ The existing `Logger` remains for operational diagnostics, but SQL text is sensi
 
 ### 13.1 Shared catalog
 
-The editor must not scrape or depend on `ObjectTree`. Add `MetadataCatalog` as the shared model consumed by both the navigator and SQL completion.
+The editor must not scrape or depend on `ObjectTree`. Add `MetadataCatalog` under `entry/src/main/ets/infrastructure/metadata/` as the shared service consumed by both the navigator and SQL completion. This avoids either feature depending on the other.
 
 ```typescript
 export class CatalogColumn {
@@ -805,8 +845,8 @@ export class CatalogObject {
 
 ### 13.2 Loading and invalidation
 
-- Databases and object names reuse existing object-browser metadata operations.
-- Fetch columns lazily/batched from `information_schema.COLUMNS` when completion context or object details need them.
+- Route schemas, objects, and columns through the already-defined neutral `MetadataProvider` methods. The MySQL provider remains solely responsible for `SHOW`/`information_schema` SQL.
+- Expose `MetadataProvider.listColumns()` through `SessionRegistry`/RPC and fetch columns lazily when completion context or object details need them.
 - Cache by profile/schema/object with generation and TTL.
 - Explicit navigator refresh invalidates the corresponding catalog scope.
 - Successful DDL that may alter metadata invalidates affected/current schema conservatively; it does not block execution while refreshing.
@@ -920,7 +960,8 @@ export class ResultSetState {
   encodedBytes: number = 0;
   loading: boolean = false;
   complete: boolean = false;
-  truncatedByLimit: boolean = false;
+  truncated: boolean = false;
+  truncationReason: string = ''; // rowLimit | resultBytes | workspaceBytes
   pinned: boolean = false;
   sortColumn: number = -1;
   sortDirection: string = 'none';
@@ -987,11 +1028,11 @@ CodeMirror's default `Ctrl+Enter` inserts a blank line, so OrcaSQL's execution b
 ## 18. Security model
 
 - User-authored SQL is intentionally arbitrary and executes with the selected database user's privileges.
-- App-generated metadata/control SQL uses fixed templates, numeric thread ids, and strict identifier/literal escaping.
+- App-generated metadata and execution-control operations go through neutral provider/controller contracts. Concrete drivers own fixed templates, handle validation, and dialect-specific escaping.
 - `LOCAL INFILE` remains rejected by the engine.
 - `CLIENT_MULTI_STATEMENTS` remains off.
 - Passwords remain in Asset Store and never enter editor history, Web JavaScript, or logs.
-- The control session is never selectable as an editor target and only accepts a fixed `KILL QUERY <uint>` operation.
+- The control session is never selectable as an editor target and is reachable only through `DbExecutionController`. For MySQL, that adapter accepts an opaque connection handle, validates it as an unsigned numeric thread id, and emits only fixed `KILL QUERY` SQL.
 - Result and SQL export use explicit user-selected destinations.
 - History/recovery are local-only, capped, clearable, and excluded from backup/sync.
 - Plain TCP is prominently labeled until TLS is implemented and runtime-verified.
@@ -1042,8 +1083,10 @@ No raw SQL or result data is logged.
 | `mysql/command/ResultPackets.ets` | Complete OK/EOF status and warning parsing |
 | `core/model/QueryResult.ets` | Database-neutral buffered compatibility model |
 | `core/model/QueryStream.ets` *(new)* | Neutral stream metadata/chunks/summaries/sink contracts |
-| `core/connection/DbConnection.ets` | Connection contract consumed by Worker/session orchestration |
-| `core/driver/DbDriverFactory.ets` | Concrete driver creation contract |
+| `core/connection/DbConnection.ets` | Buffered/stream execution, context, transaction, and lifecycle contract |
+| `core/execution/DbExecutionController.ets` *(new)* | Neutral graceful-cancellation contract over opaque connection handles |
+| `core/driver/DbDriverFactory.ets` | Connection, metadata-provider, and execution-controller creation contract |
+| `mysql/execution/MySqlExecutionController.ets` *(new)* | Numeric-handle validation and fixed MySQL `KILL QUERY` implementation |
 | `Index.ets` | Export stable public query stream contracts only |
 
 ### 20.2 Worker/RPC (`entry`)
@@ -1064,7 +1107,8 @@ No raw SQL or result data is logged.
 | `features/sql-editor/services/WorkspaceViewModel.ets` *(new)* | Tabs, active document, layout, session/transaction state |
 | `features/sql-editor/services/SqlExecutionCoordinator.ets` *(new)* | Planning, sequential runs, events, results/messages/history |
 | `features/sql-editor/services/StatementPlanner.ets` *(new)* | MySQL current/selection/script ranges and `DELIMITER` |
-| `features/sql-editor/services/MetadataCatalog.ets` *(new)* | Shared lazy metadata cache over neutral metadata contracts |
+| `infrastructure/metadata/MetadataCatalog.ets` *(new)* | Cross-feature lazy metadata cache over neutral provider/RPC contracts |
+| `features/connections/model/ConnectionProfileMapper.ets` *(new)* | Shared profile/config mapping, including autocommit migration/defaults |
 | `features/sql-editor/model/EditorTab.ets` *(new)* | Lightweight tab/session state |
 | `features/sql-editor/model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
 | `features/sql-editor/data/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
@@ -1110,6 +1154,7 @@ No raw SQL or result data is logged.
 - Invalid SQL followed by `SELECT 1` succeeds on the same tab session.
 - Multiple result sets from one statement are fully consumed and displayed separately.
 - Commit/Rollback/close prompts affect only the owning tab.
+- Manual mode alone does not enable Commit/Rollback; normalized server `inTransaction` state does.
 
 ### 21.3 Cancellation and failure
 
@@ -1123,6 +1168,7 @@ No raw SQL or result data is logged.
 - `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT, dates, duplicate column names, JSON, and BLOB values survive engine → Worker → UI exactly.
 - Empty, wide, 10k+, multi-result, truncated, cancelled, and error results render without UI blocking.
 - Chunks are acknowledged and stay within row/byte/memory budgets.
+- Row, per-result byte, and workspace retention limits report deterministic truncation reasons and never silently evict pinned results.
 - Loaded-row sort/filter/copy and CSV/JSON export are correct and clearly scoped.
 
 ### 21.5 Privacy and lifecycle
@@ -1132,6 +1178,7 @@ No raw SQL or result data is logged.
 - Drafts/history recover locally but are absent after backup/restore on another device/environment.
 - Results and transaction state are not persisted.
 - Worker/Web failure preserves document text and allows explicit recovery/reconnect.
+- `entry` contains no concrete-driver imports outside `DriverRegistry`, and no MySQL control/metadata SQL outside the MySQL adapter/provider.
 
 ---
 
