@@ -3,8 +3,8 @@ import type { SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../model/QueryHistory';
-import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex } from
-  '../model/SqlEditorSettings';
+import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
+  nextLowerPaneMode } from '../model/SqlEditorSettings';
 import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
 import { buildResultView, formatSqlValue, nextSortDirection, ResultSortDirection,
   ResultViewOptions, ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
@@ -26,6 +26,7 @@ export struct ResultPane {
   @Prop historyMaxAgeDays: number;
   @Prop historyMaxEntries: number;
   @Prop historyMaxBytesMiB: number;
+  @Prop lowerPaneMode: string;
   @State private selectedResultSetId: string = '';
   @State private selectedPane: string = 'results';
   @State private filterText: string = '';
@@ -44,6 +45,7 @@ export struct ResultPane {
   onHistoryLimitsChanged: (maxAgeDays: number, maxEntries: number,
     maxBytesMiB: number) => boolean =
     (maxAgeDays: number, maxEntries: number, maxBytesMiB: number): boolean => false;
+  onLowerPaneModeChanged: (lowerPaneMode: string) => void = (lowerPaneMode: string): void => {};
   onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
@@ -267,6 +269,14 @@ export struct ResultPane {
   private changeHistoryLimits(maxAgeDays: number, maxEntries: number, maxBytesMiB: number): void {
     this.historyActionStatus = this.onHistoryLimitsChanged(maxAgeDays, maxEntries, maxBytesMiB) ?
       'History retention updated' : 'History setting save failed';
+  }
+
+  private toggleCollapsed(): void {
+    this.onLowerPaneModeChanged(nextLowerPaneMode(this.lowerPaneMode, 'collapse'));
+  }
+
+  private toggleMaximized(): void {
+    this.onLowerPaneModeChanged(nextLowerPaneMode(this.lowerPaneMode, 'maximize'));
   }
 
   private confirmClearHistory(): void {
@@ -545,8 +555,12 @@ export struct ResultPane {
           Text(this.resultLabel(this.selectedResult()!))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
+            .layoutWeight(1)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        } else {
+          Blank()
         }
-        Blank()
         if (this.selectedPane === 'results' && this.selectedRun() !== null) {
           Button(this.selectedRun()!.pinned ? 'Pinned' : 'Pin')
             .width(62)
@@ -556,6 +570,20 @@ export struct ResultPane {
             .backgroundColor(Color.Transparent)
             .onClick((): void => this.onTogglePin(this.selectedRun()!.runId))
         }
+        Button(this.lowerPaneMode === 'collapsed' ? 'Show' : 'Hide')
+          .width(50)
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => this.toggleCollapsed())
+        Button(this.lowerPaneMode === 'maximized' ? 'Restore' : 'Max')
+          .width(58)
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => this.toggleMaximized())
       }
       .width('100%')
       .height(38)
@@ -563,9 +591,10 @@ export struct ResultPane {
       .backgroundColor(AppColors.panel2)
       .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
 
-      if (this.selectedPane === 'history') {
-        this.historyContent()
-      } else {
+      if (this.lowerPaneMode !== 'collapsed') {
+        if (this.selectedPane === 'history') {
+          this.historyContent()
+        } else {
       if (this.resultTabs().length > 0) {
         List({ space: 4 }) {
           ForEach(this.resultTabs(), (result: ResultSetState) => {
@@ -690,11 +719,11 @@ export struct ResultPane {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
         }
+        }
       }
       }
     }
     .width('100%')
-    .height(240)
     .backgroundColor(AppColors.panel)
   }
 }

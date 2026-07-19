@@ -17,8 +17,8 @@ import { EditorTab } from '../model/EditorTab';
 import { QueryExecutionState } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
-import { historyLimitsFromSettings, keywordCaseOptionIndex, SqlEditorSettings } from
-  '../model/SqlEditorSettings';
+import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
+  SqlEditorSettings } from '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
@@ -79,6 +79,7 @@ export struct SqlWorkspace {
   @State private historyMaxEntries: number = 500;
   @State private historyMaxBytesMiB: number = 5;
   @State private keywordCase: string = 'upper';
+  @State private lowerPaneMode: string = 'normal';
   @State private editorActivationRevision: number = 0;
   @State private editorCloseRevision: number = 0;
   @State private closedEditorTabId: string = '';
@@ -1328,6 +1329,7 @@ export struct SqlWorkspace {
     settings.historyMaxEntries = this.historyMaxEntries;
     settings.historyMaxBytesMiB = this.historyMaxBytesMiB;
     settings.keywordCase = this.keywordCase;
+    settings.lowerPaneMode = this.lowerPaneMode;
     return settings;
   }
 
@@ -1337,6 +1339,7 @@ export struct SqlWorkspace {
     this.historyMaxEntries = settings.historyMaxEntries;
     this.historyMaxBytesMiB = settings.historyMaxBytesMiB;
     this.keywordCase = settings.keywordCase;
+    this.lowerPaneMode = settings.lowerPaneMode;
   }
 
   private setHistoryEnabled(enabled: boolean): boolean {
@@ -1381,6 +1384,29 @@ export struct SqlWorkspace {
     } catch (error) {
       return false;
     }
+  }
+
+  private setLowerPaneMode(lowerPaneMode: string): void {
+    if (this.settingsStore === null) return;
+    const settings = this.currentEditorSettings();
+    settings.lowerPaneMode = lowerPaneMode;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      this.editorStatus = lowerPaneMode === 'normal' ? 'Lower pane restored' :
+        lowerPaneMode === 'collapsed' ? 'Lower pane collapsed' : 'Lower pane maximized';
+    } catch (error) {
+      this.editorStatus = 'Editor setting could not be saved';
+    }
+  }
+
+  private hasLowerPaneContent(): boolean {
+    return this.resultRevision >= 0 && (this.resultStore.activeRun() !== null ||
+      this.historyEntries.length > 0 || this.historyStorageFailed || !this.historyEnabled);
+  }
+
+  private lowerPaneMaximized(): boolean {
+    return lowerPaneIsMaximized(this.lowerPaneMode, this.hasLowerPaneContent());
   }
 
   private bumpResultRevision(context: WorkspaceExecutionContext): void {
@@ -1782,11 +1808,11 @@ export struct SqlWorkspace {
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },
         onExecuteRejected: (message: string): void => { this.editorStatus = message; }
       })
-        .layoutWeight(1)
+        .layoutWeight(this.lowerPaneMaximized() ? 0 : 1)
+        .height(this.lowerPaneMaximized() ? 0 : '100%')
         .width('100%')
 
-      if (this.resultRevision >= 0 && (this.resultStore.activeRun() !== null ||
-        this.historyEntries.length > 0 || this.historyStorageFailed || !this.historyEnabled)) {
+      if (this.hasLowerPaneContent()) {
         ResultPane({
           store: this.resultStore,
           activeTabId: this.tabId(),
@@ -1798,6 +1824,7 @@ export struct SqlWorkspace {
           historyMaxAgeDays: this.historyMaxAgeDays,
           historyMaxEntries: this.historyMaxEntries,
           historyMaxBytesMiB: this.historyMaxBytesMiB,
+          lowerPaneMode: this.lowerPaneMode,
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
           onOpenHistory: (entry: QueryHistoryEntry): boolean => this.openHistoryInNewTab(entry),
@@ -1805,8 +1832,11 @@ export struct SqlWorkspace {
           onHistoryEnabledChanged: (enabled: boolean): boolean => this.setHistoryEnabled(enabled),
           onHistoryLimitsChanged: (maxAgeDays: number, maxEntries: number,
             maxBytesMiB: number): boolean => this.setHistoryLimits(maxAgeDays, maxEntries, maxBytesMiB),
+          onLowerPaneModeChanged: (lowerPaneMode: string): void => this.setLowerPaneMode(lowerPaneMode),
           onClearHistory: (): boolean => this.clearHistory()
         })
+          .layoutWeight(this.lowerPaneMaximized() ? 1 : 0)
+          .height(this.lowerPaneMaximized() ? '100%' : this.lowerPaneMode === 'collapsed' ? 38 : 240)
       }
     }
     .width('100%')

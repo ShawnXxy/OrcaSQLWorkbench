@@ -1,7 +1,7 @@
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES, QueryHistoryLimits } from './QueryHistory';
 
-export const SQL_EDITOR_SETTINGS_VERSION: number = 2;
+export const SQL_EDITOR_SETTINGS_VERSION: number = 3;
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 const MIB: number = 1024 * 1024;
@@ -12,6 +12,7 @@ export class SqlEditorSettings {
   historyMaxEntries: number = DEFAULT_HISTORY_MAX_ENTRIES;
   historyMaxBytesMiB: number = DEFAULT_HISTORY_MAX_BYTES / MIB;
   keywordCase: string = 'upper';
+  lowerPaneMode: string = 'normal';
 }
 
 export function encodeSqlEditorSettings(settings: SqlEditorSettings): string {
@@ -26,6 +27,7 @@ export function decodeSqlEditorSettings(json: string): SqlEditorSettings {
     throw new Error('Invalid SQL editor settings JSON.');
   }
   if (raw.version === 1) return migrateVersionOne(raw);
+  if (raw.version === 2) return migrateVersionTwo(raw);
   return validatedSettings(raw);
 }
 
@@ -63,26 +65,48 @@ export function keywordCaseOptionIndex(value: string): number {
   return value === 'lower' ? 1 : 0;
 }
 
+export function nextLowerPaneMode(mode: string, action: string): string {
+  if (!validLowerPaneMode(mode) || (action !== 'collapse' && action !== 'maximize')) {
+    throw new Error('Invalid lower pane transition.');
+  }
+  if (action === 'collapse') return mode === 'collapsed' ? 'normal' : 'collapsed';
+  return mode === 'maximized' ? 'normal' : 'maximized';
+}
+
+export function lowerPaneIsMaximized(mode: string, hasContent: boolean): boolean {
+  return hasContent && mode === 'maximized';
+}
+
 function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
   if (raw === null || raw.version !== SQL_EDITOR_SETTINGS_VERSION ||
-    !validHistorySettings(raw) || (raw.keywordCase !== 'upper' && raw.keywordCase !== 'lower')) {
+    !validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
+    !validLowerPaneMode(raw.lowerPaneMode)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase);
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode);
 }
 
 function migrateVersionOne(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw)) throw new Error('Invalid SQL editor settings.');
-  return copySettings(raw, 'upper');
+  return copySettings(raw, 'upper', 'normal');
 }
 
-function copySettings(raw: SqlEditorSettings, keywordCase: string): SqlEditorSettings {
+function migrateVersionTwo(raw: SqlEditorSettings): SqlEditorSettings {
+  if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase)) {
+    throw new Error('Invalid SQL editor settings.');
+  }
+  return copySettings(raw, raw.keywordCase, 'normal');
+}
+
+function copySettings(raw: SqlEditorSettings, keywordCase: string,
+  lowerPaneMode: string): SqlEditorSettings {
   const settings = new SqlEditorSettings();
   settings.historyEnabled = raw.historyEnabled;
   settings.historyMaxAgeDays = raw.historyMaxAgeDays;
   settings.historyMaxEntries = raw.historyMaxEntries;
   settings.historyMaxBytesMiB = raw.historyMaxBytesMiB;
   settings.keywordCase = keywordCase;
+  settings.lowerPaneMode = lowerPaneMode;
   return settings;
 }
 
@@ -102,4 +126,12 @@ function supportedEntryCount(value: number): boolean {
 
 function supportedSizeMiB(value: number): boolean {
   return value === 1 || value === 5 || value === 10 || value === 16;
+}
+
+function validKeywordCase(value: string): boolean {
+  return value === 'upper' || value === 'lower';
+}
+
+function validLowerPaneMode(value: string): boolean {
+  return value === 'normal' || value === 'collapsed' || value === 'maximized';
 }
