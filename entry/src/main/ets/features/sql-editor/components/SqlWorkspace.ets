@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
+import { picker } from '@kit.CoreFileKit';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
@@ -7,6 +8,7 @@ import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
+import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFileService';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload } from
   '../model/EditorBridgeMessages';
 import { EditorTab } from '../model/EditorTab';
@@ -32,6 +34,13 @@ enum TabCloseResolution {
   None = 'none',
   Transaction = 'transaction',
   Dirty = 'dirty'
+}
+
+class PendingDocumentSave {
+  requestId: string = '';
+  tabId: string = '';
+  saveAs: boolean = false;
+  closeAfterSave: boolean = false;
 }
 
 @Component
@@ -68,6 +77,11 @@ export struct SqlWorkspace {
   @State private closingTabId: string = '';
   @State private closeResolution: TabCloseResolution = TabCloseResolution.None;
   @State private closePending: boolean = false;
+  @State private documentOperationPending: boolean = false;
+  @State private editorSaveRevision: number = 0;
+  @State private editorSaveRequestId: string = '';
+  @State private editorSaveTabId: string = '';
+  @State private editorSaveDocumentVersion: number = 0;
   openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
     (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
@@ -96,6 +110,10 @@ export struct SqlWorkspace {
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
   private workspaceStore: EditorWorkspaceStore | null = null;
   private historyStore: QueryHistoryStore | null = null;
+  private documentFiles: SqlDocumentFileService = new SqlDocumentFileService();
+  private pendingDocumentSave: PendingDocumentSave | null = null;
+  private saveSequence: number = 0;
+  private saveSnapshotTimerId: number = 0;
   workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
   executionRegistry: WorkspaceExecutionRegistry = new WorkspaceExecutionRegistry(
     (): string => util.generateRandomUUID(true), (): number => Date.now());
@@ -168,6 +186,9 @@ export struct SqlWorkspace {
       tab.dirty, payload.anchor, payload.head);
     if (this.workspaceVisible && event.tabId === this.tabId()) this.workspaceModel.activateTab(tab.id);
     this.refreshVisibleTabs();
+    if (this.pendingDocumentSave !== null && event.requestId === this.pendingDocumentSave.requestId) {
+      this.completeDocumentSaveSnapshot(event, payload.text);
+    }
     if (this.workspaceStore === null) return;
     try {
       this.workspaceStore.scheduleSave(this.workspaceModel.snapshot());
@@ -300,6 +321,10 @@ export struct SqlWorkspace {
       this.editorStatus = 'Wait for the tab close operation to finish';
       return true;
     }
+    if (this.closeResolution !== TabCloseResolution.None) {
+      this.editorStatus = 'Resolve the pending tab close first';
+      return true;
+    }
     if (this.sessionCommandPending) {
       this.editorStatus = 'Wait for the transaction command before switching tabs';
       return true;
@@ -333,6 +358,158 @@ export struct SqlWorkspace {
     this.scheduleWorkspaceSave();
   }
 
+  private openDocument(): void {
+    if (this.documentOperationPending || this.tabChangeBlocked()) return;
+    this.documentOperationPending = true;
+    const operationVersion = this.lifecycleVersion;
+    const options = new picker.DocumentSelectOptions();
+    options.fileSuffixFilters = ['SQL and text documents|.sql,.txt'];
+    options.maxSelectNumber = 1;
+    new picker.DocumentViewPicker(getContext(this) as common.Context).select(options).then(
+      (uris: string[]): void => {
+        if (!this.workspaceVisible || operationVersion !== this.lifecycleVersion) return;
+        if (uris.length === 0) {
+          this.finishDocumentOperation('Open canceled');
+          return;
+        }
+        try {
+          const documentUri = uris[0];
+          const tab = new EditorTab();
+          tab.id = 'query-' + util.generateRandomUUID(true);
+          tab.title = sqlDocumentTitle(documentUri);
+          tab.text = this.documentFiles.read(documentUri);
+          tab.documentVersion = 0;
+          tab.dirty = false;
+          tab.profileId = this.profileId;
+          tab.schema = this.schema;
+          tab.documentUri = documentUri;
+          this.workspaceModel.openTab(tab);
+          this.applyActiveTab(tab);
+          this.refreshVisibleTabs();
+          this.resultRevision++;
+          this.editorActivationRevision++;
+          this.scheduleWorkspaceSave();
+          this.finishDocumentOperation('Opened ' + tab.title);
+        } catch (error) {
+          this.finishDocumentOperation((error as Error).message);
+        }
+      },
+      (error: Object): void => {
+        if (this.workspaceVisible && operationVersion === this.lifecycleVersion) {
+          this.finishDocumentOperation('Open canceled');
+        }
+      }
+    );
+  }
+
+  private requestDocumentSave(saveAs: boolean, closeAfterSave: boolean = false): void {
+    if (this.documentOperationPending || this.pendingDocumentSave !== null) return;
+    if (!closeAfterSave && this.closeResolution !== TabCloseResolution.None) return;
+    const tabId = closeAfterSave ? this.closingTabId : this.tabId();
+    const tab = this.workspaceModel.tabById(tabId);
+    if (tab === null || tab.profileId !== this.profileId) return;
+    const pending = new PendingDocumentSave();
+    this.saveSequence++;
+    pending.requestId = 'save-snapshot-' + this.saveSequence;
+    pending.tabId = tab.id;
+    pending.saveAs = saveAs;
+    pending.closeAfterSave = closeAfterSave;
+    this.pendingDocumentSave = pending;
+    this.documentOperationPending = true;
+    this.editorSaveRequestId = pending.requestId;
+    this.editorSaveTabId = tab.id;
+    this.editorSaveDocumentVersion = tab.documentVersion;
+    this.editorStatus = saveAs ? 'Preparing Save As...' : 'Preparing Save...';
+    this.editorSaveRevision++;
+    this.saveSnapshotTimerId = setTimeout((): void => {
+      if (this.pendingDocumentSave === pending) {
+        this.cancelPendingDocumentSave('Editor snapshot timed out; try saving again');
+      }
+    }, 10000);
+  }
+
+  private completeDocumentSaveSnapshot(event: EditorBridgeEvent, text: string): void {
+    const pending = this.pendingDocumentSave;
+    if (pending === null || event.requestId !== pending.requestId || event.tabId !== pending.tabId) return;
+    this.clearSaveSnapshotTimer();
+    const tab = this.workspaceModel.tabById(pending.tabId);
+    if (tab === null) {
+      this.cancelPendingDocumentSave('Document is no longer open');
+      return;
+    }
+    if (!pending.saveAs && tab.documentUri.length > 0) {
+      try {
+        this.documentFiles.write(tab.documentUri, text);
+        this.finishDocumentSave(pending, tab.documentUri);
+        return;
+      } catch (error) {
+        this.editorStatus = 'Document access expired; choose a new save location';
+      }
+    }
+    this.chooseDocumentSaveLocation(pending, tab, text);
+  }
+
+  private chooseDocumentSaveLocation(pending: PendingDocumentSave, tab: EditorTab, text: string): void {
+    const options = new picker.DocumentSaveOptions();
+    options.newFileNames = [this.sqlFileName(tab.title)];
+    options.fileSuffixChoices = ['SQL document|.sql'];
+    new picker.DocumentViewPicker(getContext(this) as common.Context).save(options).then(
+      (uris: string[]): void => {
+        if (this.pendingDocumentSave !== pending) return;
+        if (uris.length === 0) {
+          this.cancelPendingDocumentSave('Save canceled');
+          return;
+        }
+        try {
+          this.documentFiles.write(uris[0], text);
+          this.finishDocumentSave(pending, uris[0]);
+        } catch (error) {
+          this.cancelPendingDocumentSave((error as Error).message);
+        }
+      },
+      (error: Object): void => {
+        if (this.pendingDocumentSave === pending) this.cancelPendingDocumentSave('Save canceled');
+      }
+    );
+  }
+
+  private finishDocumentSave(pending: PendingDocumentSave, documentUri: string): void {
+    if (this.pendingDocumentSave !== pending) return;
+    this.clearSaveSnapshotTimer();
+    const saved = this.workspaceModel.markSaved(pending.tabId, documentUri, sqlDocumentTitle(documentUri));
+    this.pendingDocumentSave = null;
+    this.documentOperationPending = false;
+    this.editorSaveRequestId = '';
+    this.editorDirty = false;
+    this.refreshVisibleTabs();
+    this.scheduleWorkspaceSave();
+    this.editorStatus = 'Saved ' + saved.title;
+    if (pending.closeAfterSave) this.completeCloseTab(pending.tabId, false);
+  }
+
+  private cancelPendingDocumentSave(status: string): void {
+    this.clearSaveSnapshotTimer();
+    this.pendingDocumentSave = null;
+    this.documentOperationPending = false;
+    this.editorSaveRequestId = '';
+    this.editorStatus = status;
+  }
+
+  private finishDocumentOperation(status: string): void {
+    this.documentOperationPending = false;
+    this.editorStatus = status;
+  }
+
+  private clearSaveSnapshotTimer(): void {
+    if (this.saveSnapshotTimerId === 0) return;
+    clearTimeout(this.saveSnapshotTimerId);
+    this.saveSnapshotTimerId = 0;
+  }
+
+  private sqlFileName(title: string): string {
+    return title.toLowerCase().endsWith('.sql') ? title : title + '.sql';
+  }
+
   private requestCloseTab(tabId: string): void {
     if (this.closePending) return;
     if (tabId !== this.tabId()) {
@@ -360,7 +537,7 @@ export struct SqlWorkspace {
   }
 
   private cancelCloseTab(): void {
-    if (this.closePending) return;
+    if (this.closePending || this.documentOperationPending) return;
     this.closingTabId = '';
     this.closeResolution = TabCloseResolution.None;
   }
@@ -399,8 +576,13 @@ export struct SqlWorkspace {
   }
 
   private discardAndCloseTab(): void {
-    if (this.closingTabId.length === 0 || this.closePending) return;
+    if (this.closingTabId.length === 0 || this.closePending || this.documentOperationPending) return;
     this.completeCloseTab(this.closingTabId, true);
+  }
+
+  private saveAndCloseTab(): void {
+    if (this.closingTabId.length === 0 || this.closePending || this.documentOperationPending) return;
+    this.requestDocumentSave(false, true);
   }
 
   private completeCloseTab(tabId: string, discardDirty: boolean): void {
@@ -1119,6 +1301,10 @@ export struct SqlWorkspace {
   aboutToDisappear(): void {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
+    this.clearSaveSnapshotTimer();
+    this.pendingDocumentSave = null;
+    this.documentOperationPending = false;
+    this.editorSaveRequestId = '';
     if (this.workspaceStore !== null) this.workspaceStore.flush();
     this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
@@ -1196,6 +1382,30 @@ export struct SqlWorkspace {
           .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
           .onClick((): void => this.createQueryTab())
+        Button('Open')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.documentOperationPending && !this.closePending)
+          .fontColor(AppColors.text)
+          .backgroundColor(AppColors.panel)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => this.openDocument())
+        Button('Save')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.documentOperationPending && !this.closePending)
+          .fontColor(AppColors.text)
+          .backgroundColor(AppColors.panel)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => this.requestDocumentSave(false))
+        Button('Save As')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.documentOperationPending && !this.closePending)
+          .fontColor(AppColors.text)
+          .backgroundColor(AppColors.panel)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => this.requestDocumentSave(true))
       }
       .width('100%')
       .height(40)
@@ -1212,7 +1422,7 @@ export struct SqlWorkspace {
           Button('Cancel')
             .height(30)
             .fontSize(AppFonts.xs)
-            .enabled(!this.closePending)
+            .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelCloseTab())
@@ -1237,24 +1447,31 @@ export struct SqlWorkspace {
         .backgroundColor(AppColors.warnBg)
       } else if (this.closeResolution === TabCloseResolution.Dirty) {
         Row({ space: 8 }) {
-          Text('Discard unsaved changes to this query?')
+          Text('Save changes before closing this query?')
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.err)
             .layoutWeight(1)
           Button('Cancel')
             .height(30)
             .fontSize(AppFonts.xs)
-            .enabled(!this.closePending)
+            .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelCloseTab())
           Button('Discard')
             .height(30)
             .fontSize(AppFonts.xs)
-            .enabled(!this.closePending)
+            .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.err)
             .fontColor(AppColors.panel)
             .onClick((): void => this.discardAndCloseTab())
+          Button('Save')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.closePending && !this.documentOperationPending)
+            .backgroundColor(AppColors.accent)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.saveAndCloseTab())
         }
         .width('100%')
         .height(44)
@@ -1396,6 +1613,10 @@ export struct SqlWorkspace {
         closedTabId: this.closedEditorTabId,
         closedTabVersion: this.closedEditorTabVersion,
         closeRevision: this.editorCloseRevision,
+        saveRequestId: this.editorSaveRequestId,
+        saveTabId: this.editorSaveTabId,
+        saveDocumentVersion: this.editorSaveDocumentVersion,
+        saveRevision: this.editorSaveRevision,
         initialText: this.initialEditorText,
         documentVersion: this.initialDocumentVersion,
         initialSelectionAnchor: this.initialSelectionAnchor,

@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-19 |
-| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace/private persistence/history, and P6 same-profile tabs/results/transactions/history implemented; live graceful-cancel validation, mixed-profile coordination/files, and virtual grid pending |
+| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace/private persistence/history/files, and P6 same-profile tabs/results/transactions/history implemented; live graceful-cancel validation, mixed-profile coordination, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, close/context dialogs, files/settings/rerun actions, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, settings/rerun actions, and the virtualized grid remain planned.
 
 ---
 
@@ -185,7 +185,7 @@ The lower pane can be hidden, restored, maximized, or moved beside the editor. A
 6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection, and editor text. Do not recover result values or transaction state.
 7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
 
-The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Discard · Cancel** for dirty drafts. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed. File-backed **Save** in the dirty-close prompt remains part of the system document-picker slice.
+The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Save · Discard · Cancel** for dirty drafts. Save requests a fresh tab-addressed Web snapshot before writing. A bound URI is written directly; unavailable or expired access falls back to the system Save As picker. Picker cancellation keeps the dirty tab and close prompt intact. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed.
 
 ### 4.2 Execute current statement or selection
 
@@ -886,7 +886,7 @@ export class CatalogObject {
 - cursor/selection/scroll information;
 - active tab and layout preferences.
 
-The implemented foundation persists tab identity/order/title, SQL text, document version, dirty/profile/schema binding, active tab, and cursor/selection. It restores the current profile-bound tab before CodeMirror activation. File URI workflows, scroll/layout persistence, multi-tab UI ownership, and dirty-close prompts remain open.
+The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, and cursor/selection. It restores the current profile-bound tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Scroll/layout persistence and mixed-profile UI ownership remain open.
 
 Do not persist:
 
@@ -1201,10 +1201,10 @@ These are feasibility questions, not unresolved product decisions:
 
 1. Which HarmonyOS Web bridge shape (`javaScriptProxy`, message port, or controller calls) gives reliable structured request/reply, IME, and hardware-key handling on API 24?
 2. Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure on target 2-in-1/tablet hardware?
-3. How does document-picker URI permission persist across restart on the target API, and what fallback is needed when permission expires?
+3. Does direct access to a previously picked document URI survive restart on each target device? The implemented fallback requests Save As without discarding the recovered private draft when direct access is unavailable or expired.
 4. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
 5. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
 
-The draft/history backup-rule spike is resolved: `filesDir/sql-editor-private` is excluded by the validated backup profile.
+The draft/history backup-rule spike is resolved: `filesDir/sql-editor-private` is excluded by the validated backup profile. The document workflow and expired-access fallback compile against the installed SDK; restart behavior still requires target-device validation.
 
 These spikes are the first phase of [plan.md](./plan.md); they must be resolved before the dependent UI/persistence promises ship.

@@ -25,8 +25,8 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, and protocol/planner/result fixtures.
-- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, open-tab metadata refresh, document file Save/Open/settings, full virtualized grid/detail/export, and target-device verification.
+- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
+- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, open-tab metadata refresh, settings, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
 
@@ -63,7 +63,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - [x] Verify one CodeMirror view can retain and swap 10 independent `EditorState`s (text and selection) without reload in browser tests.
 - [ ] Validate retained scroll/undo state and memory on target hardware.
 - [ ] Benchmark practical large documents (for example 1 MiB/20k lines) and record target-device typing/tab-switch behavior.
-- [ ] Verify HarmonyOS document picker open/save and persisted URI permission across process restart; define the expired-permission fallback.
+- [ ] Verify HarmonyOS document picker open/save and direct URI reuse across process restart on target devices. The implemented expired-access fallback preserves the recovered draft and requests Save As.
 - [ ] Prove a sandbox/no-backup path or backup rule that excludes drafts and query history. Update `backup_config.json` only after testing the platform behavior.
 - [ ] Add a backup/restore spike demonstrating SQL drafts/history do not migrate.
 
@@ -276,8 +276,8 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs. Existing flows remain intact; same-profile tabs create/switch safely and durable tabs retain distinct profile bindings. A global mixed-profile strip and coordinators remain.
 - [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
 - [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, and selection recover without execution state; layout/file lifecycle remains.
-- [ ] Implement system Open/Save/Save As and expired document-URI permission fallback.
-- [ ] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed; tab close blocks execution/commands, resolves transactions, and supports dirty Discard/Cancel with cleanup ordered before model/Web removal. File-backed Save remains with document APIs.
+- [x] Implement system Open/Save/Save As and expired document-URI permission fallback. Documents are bounded to 16 MiB, Save consumes a fresh tab-addressed Web snapshot, and URI/title binding changes only after a flushed write.
+- [x] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed; tab close blocks execution/commands, resolves transactions, and supports Save/Discard/Cancel with cleanup ordered before model/Web removal.
 - [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
 - [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Search, SQL copy, confirmed Clear, and write-failure state are implemented; settings and tab-owned open/rerun remain.
 - [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.
@@ -297,6 +297,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - `entry/src/main/ets/infrastructure/metadata/MetadataCatalog.ets` *(new; consumes neutral provider/RPC contracts)*
 - `entry/src/main/ets/features/sql-editor/data/EditorWorkspaceStore.ets` *(new)*
 - `entry/src/main/ets/features/sql-editor/data/QueryHistoryStore.ets` *(new)*
+- `entry/src/main/ets/features/sql-editor/data/SqlDocumentFileService.ets` *(new)*
 - `entry/src/main/ets/features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)*
 - `entry/src/main/ets/app/pages/Index.ets`
 - metadata Worker/RPC operations

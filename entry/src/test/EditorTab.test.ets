@@ -2,6 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../main/ets/features/sql-editor/model/EditorTab';
 import { closeTabCommand } from '../main/ets/features/sql-editor/model/EditorBridgeMessages';
+import { sqlDocumentTitle } from '../main/ets/features/sql-editor/data/SqlDocumentFileService';
 
 export default function editorTabTest() {
   describe('EditorTab', () => {
@@ -52,6 +53,13 @@ export default function editorTabTest() {
       expect(command.tabId).assertEqual('tab-to-close');
       expect(command.documentVersion).assertEqual(7);
       expect(command.payload.text).assertEqual('');
+    });
+
+    it('derivesDisplayTitlesFromDocumentUris', 0, () => {
+      expect(sqlDocumentTitle('file:///data/Monthly%20Sales.sql')).assertEqual('Monthly Sales.sql');
+      expect(sqlDocumentTitle('datashare:///documents/query.sql?token=1#part')).assertEqual('query.sql');
+      expect(sqlDocumentTitle('file:///data/')).assertEqual('Query.sql');
+      expect(sqlDocumentTitle('file:///data/bad%2.sql')).assertEqual('bad%2.sql');
     });
   });
 }

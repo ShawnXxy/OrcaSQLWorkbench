@@ -30,6 +30,10 @@ export struct CodeEditorHost {
   @Prop closedTabId: string;
   @Prop closedTabVersion: number;
   @Prop @Watch('onCloseChanged') closeRevision: number;
+  @Prop saveRequestId: string;
+  @Prop saveTabId: string;
+  @Prop saveDocumentVersion: number;
+  @Prop @Watch('onSaveChanged') saveRevision: number;
   @Prop initialText: string;
   @Prop documentVersion: number;
   @Prop initialSelectionAnchor: number;
@@ -169,6 +173,11 @@ export struct CodeEditorHost {
     if (this.pageReady) this.activateCurrentTab();
   }
 
+  private onSaveChanged(): void {
+    if (!this.pageReady || this.saveRequestId.length === 0 || this.saveTabId.length === 0) return;
+    this.sendCommand(snapshotCommand(this.saveTabId, this.saveDocumentVersion, this.saveRequestId));
+  }
+
   private onCloseChanged(): void {
     if (!this.pageReady || this.closedTabId.length === 0) return;
     this.pendingExecution = null;
@@ -292,6 +301,7 @@ export struct CodeEditorHost {
       .onPageEnd((): void => {
         this.pageReady = true;
         this.activateCurrentTab();
+        this.onSaveChanged();
       })
   }
 }

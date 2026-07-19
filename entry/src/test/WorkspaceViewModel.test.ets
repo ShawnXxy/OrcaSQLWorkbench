@@ -93,6 +93,16 @@ export default function workspaceViewModelTest() {
       expect(model.tabById('second')!.dirty).assertFalse();
     });
 
+    it('bindsSavedDocumentsAndAllowsCleanClose', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('query', true));
+      const saved = model.markSaved('query', 'file:///documents/saved.sql', 'saved.sql');
+      expect(saved.documentUri).assertEqual('file:///documents/saved.sql');
+      expect(saved.title).assertEqual('saved.sql');
+      expect(saved.dirty).assertFalse();
+      expect(model.closeDecision('query')).assertEqual(WorkspaceCloseDecision.Close);
+    });
+
     it('tracksRuntimeWithoutLeakingItIntoPersistence', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('query', false));
