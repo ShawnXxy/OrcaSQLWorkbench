@@ -1,5 +1,6 @@
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../model/EditorTab';
+import { QueryHistoryEntry } from '../model/QueryHistory';
 
 export enum WorkspaceSessionState {
   Offline = 'offline',
@@ -100,6 +101,17 @@ export class WorkspaceViewModel {
     this.initialized = true;
     this.revision++;
     return this.tabById(tab.id)!;
+  }
+
+  openHistoryTab(tabId: string, title: string, entry: QueryHistoryEntry): EditorTab {
+    const tab = new EditorTab();
+    tab.id = tabId;
+    tab.title = title;
+    tab.text = entry.sql;
+    tab.dirty = true;
+    tab.profileId = entry.profileId;
+    tab.schema = entry.schema;
+    return this.openTab(tab);
   }
 
   activateTab(tabId: string): EditorTab {

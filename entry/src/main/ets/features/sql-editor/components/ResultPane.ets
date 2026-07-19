@@ -32,6 +32,7 @@ export struct ResultPane {
   @Prop store: WorkspaceResultStore = new WorkspaceResultStore();
   onReleaseOlder: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
+  onOpenHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
@@ -224,6 +225,11 @@ export struct ResultPane {
     );
   }
 
+  private openHistory(entry: QueryHistoryEntry): void {
+    this.historyActionStatus = this.onOpenHistory(entry) ?
+      'Opened in a new query' : 'History entry was not opened';
+  }
+
   private confirmClearHistory(): void {
     AlertDialog.show({
       title: 'Clear query history',
@@ -400,6 +406,13 @@ export struct ResultPane {
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Button('Open')
+                    .width(48)
+                    .height(26)
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.accent)
+                    .backgroundColor(Color.Transparent)
+                    .onClick((): void => this.openHistory(entry))
                   Button('Copy SQL')
                     .width(72)
                     .height(26)

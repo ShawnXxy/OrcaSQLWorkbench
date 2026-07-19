@@ -325,6 +325,10 @@ export struct SqlWorkspace {
       this.editorStatus = 'Resolve the pending tab close first';
       return true;
     }
+    if (this.documentOperationPending) {
+      this.editorStatus = 'Wait for the document operation to finish';
+      return true;
+    }
     if (this.sessionCommandPending) {
       this.editorStatus = 'Wait for the transaction command before switching tabs';
       return true;
@@ -356,6 +360,23 @@ export struct SqlWorkspace {
     this.editorActivationRevision++;
     this.editorStatus = 'New query';
     this.scheduleWorkspaceSave();
+  }
+
+  private openHistoryInNewTab(entry: QueryHistoryEntry): boolean {
+    if (entry.profileId !== this.profileId) {
+      this.editorStatus = 'Open ' + entry.profileName + ' to reuse this history entry';
+      return false;
+    }
+    if (this.tabChangeBlocked()) return false;
+    const tab = this.workspaceModel.openHistoryTab('query-' + util.generateRandomUUID(true),
+      this.nextQueryTitle(), entry);
+    this.applyActiveTab(tab);
+    this.refreshVisibleTabs();
+    this.resultRevision++;
+    this.editorActivationRevision++;
+    this.editorStatus = 'Opened history in ' + tab.title;
+    this.scheduleWorkspaceSave();
+    return true;
   }
 
   private openDocument(): void {
@@ -1648,6 +1669,7 @@ export struct SqlWorkspace {
           historyStorageFailed: this.historyStorageFailed,
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
+          onOpenHistory: (entry: QueryHistoryEntry): boolean => this.openHistoryInNewTab(entry),
           onClearHistory: (): boolean => this.clearHistory()
         })
       }

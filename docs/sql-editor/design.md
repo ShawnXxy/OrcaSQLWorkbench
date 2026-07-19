@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, settings/rerun actions, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, settings/explicit rerun actions, and the virtualized grid remain planned.
 
 ---
 
@@ -814,7 +814,7 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
-The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, and confirmed Clear. Enable/retention settings and open-in-new-tab/explicit rerun await workspace tab ownership.
+The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, and opening SQL from the mounted profile as a new dirty query with its original schema binding. Enable/retention settings, mixed-profile history activation, and explicit rerun remain.
 
 ### 12.3 Logging privacy
 

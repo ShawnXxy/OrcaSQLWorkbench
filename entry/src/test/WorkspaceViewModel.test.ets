@@ -1,6 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { encodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot } from
   '../main/ets/features/sql-editor/model/EditorTab';
+import { QueryHistoryEntry } from '../main/ets/features/sql-editor/model/QueryHistory';
 import { WorkspaceCloseDecision, WorkspaceExecutionState, WorkspaceSessionState,
   WorkspaceViewModel } from '../main/ets/features/sql-editor/services/WorkspaceViewModel';
 
@@ -101,6 +102,26 @@ export default function workspaceViewModelTest() {
       expect(saved.title).assertEqual('saved.sql');
       expect(saved.dirty).assertFalse();
       expect(model.closeDecision('query')).assertEqual(WorkspaceCloseDecision.Close);
+    });
+
+    it('opensHistoryAsAnActiveDirtyDocumentWithItsOriginalBinding', 0, () => {
+      const model = new WorkspaceViewModel();
+      const history = new QueryHistoryEntry();
+      history.profileId = 'profile-history';
+      history.schema = 'sales';
+      history.sql = 'SELECT * FROM orders;';
+
+      const opened = model.openHistoryTab('history-tab', 'Query 1', history);
+
+      expect(opened.id).assertEqual('history-tab');
+      expect(opened.title).assertEqual('Query 1');
+      expect(opened.text).assertEqual(history.sql);
+      expect(opened.profileId).assertEqual(history.profileId);
+      expect(opened.schema).assertEqual(history.schema);
+      expect(opened.documentVersion).assertEqual(0);
+      expect(opened.documentUri).assertEqual('');
+      expect(opened.dirty).assertTrue();
+      expect(model.activeTab()!.id).assertEqual(opened.id);
     });
 
     it('tracksRuntimeWithoutLeakingItIntoPersistence', 0, () => {
