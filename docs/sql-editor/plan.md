@@ -26,7 +26,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
 - **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
-- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, remaining editor preferences, full virtualized grid/detail/export, and target-device verification.
+- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, theme/keymap/read-only/layout preferences, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
 

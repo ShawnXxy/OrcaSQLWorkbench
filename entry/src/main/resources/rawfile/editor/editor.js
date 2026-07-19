@@ -46023,15 +46023,15 @@ ${JSON.stringify(results, void 0, 2)}`);
   };
 
   // src/formatting.ts
-  function formatSelectionOrCurrentStatement(document2, selectionFrom, selectionTo, cursor, planner) {
+  function formatSelectionOrCurrentStatement(document2, selectionFrom, selectionTo, cursor, planner, keywordCase = "upper") {
     if (selectionFrom !== selectionTo) {
-      return formatMySqlRange(document2, selectionFrom, selectionTo, planner);
+      return formatMySqlRange(document2, selectionFrom, selectionTo, planner, void 0, keywordCase);
     }
     const statement = planner.statementAt(document2, cursor);
     if (statement === null) throw new Error("No executable statement to format");
-    return formatMySqlRange(document2, statement.range.from, statement.range.to, planner, statement);
+    return formatMySqlRange(document2, statement.range.from, statement.range.to, planner, statement, keywordCase);
   }
-  function formatMySqlRange(document2, from, to, planner, knownStatement) {
+  function formatMySqlRange(document2, from, to, planner, knownStatement, keywordCase = "upper") {
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to > document2.length) {
       throw new Error("Invalid SQL formatting range");
     }
@@ -46043,7 +46043,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return {
       from,
       to,
-      text: format(source, { language: "mysql", keywordCase: "upper" })
+      text: format(source, { language: "mysql", keywordCase })
     };
   }
 
@@ -46434,6 +46434,7 @@ ${JSON.stringify(results, void 0, 2)}`);
   var dialectCompartment = new Compartment();
   var diagnosticsCompartment = new Compartment();
   var completionMetadata = null;
+  var formatterKeywordCase = "upper";
   var requestedCompletionColumns = /* @__PURE__ */ new Set();
   var lastDiagnosticCount = 0;
   var executeKeymap = Prec.highest(keymap.of([
@@ -46595,7 +46596,14 @@ ${JSON.stringify(results, void 0, 2)}`);
     const selection = view.state.selection.main;
     const requestedFrom = optionalNumberPayload(command2, "from");
     const requestedTo = optionalNumberPayload(command2, "to");
-    const edit = requestedFrom !== null && requestedTo !== null ? formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner) : formatSelectionOrCurrentStatement(text, selection.from, selection.to, selection.head, statementPlanner);
+    const edit = requestedFrom !== null && requestedTo !== null ? formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner, void 0, formatterKeywordCase) : formatSelectionOrCurrentStatement(
+      text,
+      selection.from,
+      selection.to,
+      selection.head,
+      statementPlanner,
+      formatterKeywordCase
+    );
     applyFormat(edit);
     bridge.emit(eventFor(command2, "commandComplete", { from: edit.from, to: edit.from + edit.text.length }));
   }
@@ -46607,7 +46615,8 @@ ${JSON.stringify(results, void 0, 2)}`);
         selection.from,
         selection.to,
         selection.head,
-        statementPlanner
+        statementPlanner,
+        formatterKeywordCase
       );
       applyFormat(edit);
       status.textContent = "Formatted current SQL range";
@@ -46699,6 +46708,7 @@ ${JSON.stringify(results, void 0, 2)}`);
       throw new Error("Unsupported SQL editor dialect: " + dialect2);
     }
     if (keywordCase !== "upper" && keywordCase !== "lower") throw new Error("Unsupported keyword case");
+    formatterKeywordCase = keywordCase;
     if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error("Invalid default delimiter");
     completionMetadata = metadataJson.length === 0 ? null : mergeCompletionMetadata(completionMetadata, parseCompletionMetadata(metadataJson));
     requestedCompletionColumns.clear();

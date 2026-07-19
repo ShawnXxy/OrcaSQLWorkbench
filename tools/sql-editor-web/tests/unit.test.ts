@@ -197,6 +197,14 @@ test('formats only the current statement when there is no selection', () => {
   assert.equal(sql.charAt(edit.to), ';');
 });
 
+test('formats keywords using the configured lower case preference', () => {
+  const sql = 'select id from users where active = 1;';
+  const cursor = sql.indexOf('id');
+  const edit = formatSelectionOrCurrentStatement(sql, cursor, cursor, cursor, planner, 'lower');
+  assert.match(edit.text, /^select[\s\S]*from\s+users/);
+  assert.doesNotMatch(edit.text, /SELECT|FROM/);
+});
+
 test('rejects formatting for stored programs and custom delimiters', () => {
   const sql = 'DELIMITER $$\nCREATE PROCEDURE p()\nBEGIN\nSELECT 1;\nEND$$';
   const cursor = sql.indexOf('SELECT 1');

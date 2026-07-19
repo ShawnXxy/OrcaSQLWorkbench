@@ -1,7 +1,7 @@
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES, QueryHistoryLimits } from './QueryHistory';
 
-export const SQL_EDITOR_SETTINGS_VERSION: number = 1;
+export const SQL_EDITOR_SETTINGS_VERSION: number = 2;
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 const MIB: number = 1024 * 1024;
@@ -11,6 +11,7 @@ export class SqlEditorSettings {
   historyMaxAgeDays: number = DEFAULT_HISTORY_MAX_AGE_MS / DAY_MS;
   historyMaxEntries: number = DEFAULT_HISTORY_MAX_ENTRIES;
   historyMaxBytesMiB: number = DEFAULT_HISTORY_MAX_BYTES / MIB;
+  keywordCase: string = 'upper';
 }
 
 export function encodeSqlEditorSettings(settings: SqlEditorSettings): string {
@@ -24,6 +25,7 @@ export function decodeSqlEditorSettings(json: string): SqlEditorSettings {
   } catch (error) {
     throw new Error('Invalid SQL editor settings JSON.');
   }
+  if (raw.version === 1) return migrateVersionOne(raw);
   return validatedSettings(raw);
 }
 
@@ -57,20 +59,37 @@ export function historySizeOptionIndex(value: number): number {
   return 1;
 }
 
+export function keywordCaseOptionIndex(value: string): number {
+  return value === 'lower' ? 1 : 0;
+}
+
 function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
   if (raw === null || raw.version !== SQL_EDITOR_SETTINGS_VERSION ||
-    typeof raw.historyEnabled !== 'boolean' ||
-    !supportedAgeDays(raw.historyMaxAgeDays) ||
-    !supportedEntryCount(raw.historyMaxEntries) ||
-    !supportedSizeMiB(raw.historyMaxBytesMiB)) {
+    !validHistorySettings(raw) || (raw.keywordCase !== 'upper' && raw.keywordCase !== 'lower')) {
     throw new Error('Invalid SQL editor settings.');
   }
+  return copySettings(raw, raw.keywordCase);
+}
+
+function migrateVersionOne(raw: SqlEditorSettings): SqlEditorSettings {
+  if (!validHistorySettings(raw)) throw new Error('Invalid SQL editor settings.');
+  return copySettings(raw, 'upper');
+}
+
+function copySettings(raw: SqlEditorSettings, keywordCase: string): SqlEditorSettings {
   const settings = new SqlEditorSettings();
   settings.historyEnabled = raw.historyEnabled;
   settings.historyMaxAgeDays = raw.historyMaxAgeDays;
   settings.historyMaxEntries = raw.historyMaxEntries;
   settings.historyMaxBytesMiB = raw.historyMaxBytesMiB;
+  settings.keywordCase = keywordCase;
   return settings;
+}
+
+function validHistorySettings(raw: SqlEditorSettings): boolean {
+  return raw !== null && typeof raw.historyEnabled === 'boolean' &&
+    supportedAgeDays(raw.historyMaxAgeDays) && supportedEntryCount(raw.historyMaxEntries) &&
+    supportedSizeMiB(raw.historyMaxBytesMiB);
 }
 
 function supportedAgeDays(value: number): boolean {

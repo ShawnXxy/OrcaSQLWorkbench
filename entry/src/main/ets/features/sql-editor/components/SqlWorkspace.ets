@@ -17,7 +17,8 @@ import { EditorTab } from '../model/EditorTab';
 import { QueryExecutionState } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
-import { historyLimitsFromSettings, SqlEditorSettings } from '../model/SqlEditorSettings';
+import { historyLimitsFromSettings, keywordCaseOptionIndex, SqlEditorSettings } from
+  '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
@@ -77,6 +78,7 @@ export struct SqlWorkspace {
   @State private historyMaxAgeDays: number = 30;
   @State private historyMaxEntries: number = 500;
   @State private historyMaxBytesMiB: number = 5;
+  @State private keywordCase: string = 'upper';
   @State private editorActivationRevision: number = 0;
   @State private editorCloseRevision: number = 0;
   @State private closedEditorTabId: string = '';
@@ -154,6 +156,11 @@ export struct SqlWorkspace {
     ScriptErrorPolicy.StopOnError,
     ScriptErrorPolicy.ContinueAfterError
   ];
+  private keywordCaseOptions: SelectOption[] = [
+    { value: 'Keywords: UPPER' },
+    { value: 'Keywords: lower' }
+  ];
+  private keywordCaseValues: string[] = ['upper', 'lower'];
 
   private initialSql(): string {
     const context = this.schema.length > 0 ? this.schema : 'your database';
@@ -220,7 +227,7 @@ export struct SqlWorkspace {
     this.workspaceStore = new EditorWorkspaceStore(privateDir);
     this.settingsStore = new SqlEditorSettingsStore(ctx);
     const settings = this.settingsStore.load();
-    this.applyHistorySettings(settings);
+    this.applyEditorSettings(settings);
     this.historyStore = new QueryHistoryStore(privateDir, historyLimitsFromSettings(settings));
     this.historyEntries = this.historyStore.load();
     if (!this.workspaceModel.isInitialized) {
@@ -1314,29 +1321,31 @@ export struct SqlWorkspace {
     return cleared;
   }
 
-  private currentHistorySettings(): SqlEditorSettings {
+  private currentEditorSettings(): SqlEditorSettings {
     const settings = new SqlEditorSettings();
     settings.historyEnabled = this.historyEnabled;
     settings.historyMaxAgeDays = this.historyMaxAgeDays;
     settings.historyMaxEntries = this.historyMaxEntries;
     settings.historyMaxBytesMiB = this.historyMaxBytesMiB;
+    settings.keywordCase = this.keywordCase;
     return settings;
   }
 
-  private applyHistorySettings(settings: SqlEditorSettings): void {
+  private applyEditorSettings(settings: SqlEditorSettings): void {
     this.historyEnabled = settings.historyEnabled;
     this.historyMaxAgeDays = settings.historyMaxAgeDays;
     this.historyMaxEntries = settings.historyMaxEntries;
     this.historyMaxBytesMiB = settings.historyMaxBytesMiB;
+    this.keywordCase = settings.keywordCase;
   }
 
   private setHistoryEnabled(enabled: boolean): boolean {
     if (this.settingsStore === null) return false;
-    const settings = this.currentHistorySettings();
+    const settings = this.currentEditorSettings();
     settings.historyEnabled = enabled;
     try {
       this.settingsStore.save(settings);
-      this.applyHistorySettings(settings);
+      this.applyEditorSettings(settings);
       return true;
     } catch (error) {
       return false;
@@ -1345,17 +1354,30 @@ export struct SqlWorkspace {
 
   private setHistoryLimits(maxAgeDays: number, maxEntries: number, maxBytesMiB: number): boolean {
     if (this.settingsStore === null || this.historyStore === null) return false;
-    const settings = this.currentHistorySettings();
+    const settings = this.currentEditorSettings();
     settings.historyMaxAgeDays = maxAgeDays;
     settings.historyMaxEntries = maxEntries;
     settings.historyMaxBytesMiB = maxBytesMiB;
     try {
       this.settingsStore.save(settings);
-      this.applyHistorySettings(settings);
+      this.applyEditorSettings(settings);
       const saved = this.historyStore.updateLimits(historyLimitsFromSettings(settings));
       this.historyEntries = this.historyStore.all();
       this.historyStorageFailed = !saved;
       return saved;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private setKeywordCase(keywordCase: string): boolean {
+    if (this.settingsStore === null) return false;
+    const settings = this.currentEditorSettings();
+    settings.keywordCase = keywordCase;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      return true;
     } catch (error) {
       return false;
     }
@@ -1437,6 +1459,16 @@ export struct SqlWorkspace {
           .fontColor(AppColors.muted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Select(this.keywordCaseOptions)
+          .selected(keywordCaseOptionIndex(this.keywordCase))
+          .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
+          .font({ size: AppFonts.xs })
+          .width(120)
+          .onSelect((index: number, value: string): void => {
+            const keywordCase = this.keywordCaseValues[index];
+            this.editorStatus = this.setKeywordCase(keywordCase) ?
+              'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
+          })
         Blank()
         Text(this.editorStatus)
           .fontSize(AppFonts.xs)
@@ -1740,7 +1772,7 @@ export struct SqlWorkspace {
         defaultSchema: this.activeSchema,
         defaultDelimiter: this.dialectProfile().defaultDelimiter,
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
-        keywordCase: this.dialectProfile().keywordCase,
+        keywordCase: this.keywordCase,
         metadataRefreshToken: metadataRefreshTokenMatchesProfile(this.metadataRefreshToken, this.profileId) ?
           this.metadataRefreshToken : '',
         loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {

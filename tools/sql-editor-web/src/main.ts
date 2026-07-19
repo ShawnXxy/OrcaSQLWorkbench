@@ -9,7 +9,8 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { EditorBridge } from './bridge';
 import { completionNamespace, completionRequestAt, CompletionMetadataSnapshot,
   mergeCompletionMetadata, parseCompletionMetadata } from './completion-metadata';
-import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement } from './formatting';
+import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement,
+  SqlKeywordCase } from './formatting';
 import { parserHintDiagnostics } from './parser-hints';
 import { BRIDGE_VERSION, EditorCommand, eventFor, parseEditorCommand } from './protocol';
 import { MySqlStatementPlanner, planExecution } from './statement-planner';
@@ -37,6 +38,7 @@ const statementPlanner = new MySqlStatementPlanner();
 const dialectCompartment = new Compartment();
 const diagnosticsCompartment = new Compartment();
 let completionMetadata: CompletionMetadataSnapshot | null = null;
+let formatterKeywordCase: SqlKeywordCase = 'upper';
 const requestedCompletionColumns = new Set<string>();
 let lastDiagnosticCount = 0;
 
@@ -185,8 +187,9 @@ function formatCommand(command: EditorCommand): void {
   const requestedFrom = optionalNumberPayload(command, 'from');
   const requestedTo = optionalNumberPayload(command, 'to');
   const edit = requestedFrom !== null && requestedTo !== null ?
-    formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner) :
-    formatSelectionOrCurrentStatement(text, selection.from, selection.to, selection.head, statementPlanner);
+    formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner, undefined, formatterKeywordCase) :
+    formatSelectionOrCurrentStatement(text, selection.from, selection.to, selection.head,
+      statementPlanner, formatterKeywordCase);
   applyFormat(edit);
   bridge.emit(eventFor(command, 'commandComplete', { from: edit.from, to: edit.from + edit.text.length }));
 }
@@ -195,7 +198,7 @@ function requestFormatting(): boolean {
   try {
     const selection = view.state.selection.main;
     const edit = formatSelectionOrCurrentStatement(view.state.doc.toString(),
-      selection.from, selection.to, selection.head, statementPlanner);
+      selection.from, selection.to, selection.head, statementPlanner, formatterKeywordCase);
     applyFormat(edit);
     status.textContent = 'Formatted current SQL range';
   } catch (error) {
@@ -282,6 +285,7 @@ function configureDialect(command: EditorCommand): void {
     throw new Error('Unsupported SQL editor dialect: ' + dialect);
   }
   if (keywordCase !== 'upper' && keywordCase !== 'lower') throw new Error('Unsupported keyword case');
+  formatterKeywordCase = keywordCase;
   if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error('Invalid default delimiter');
   completionMetadata = metadataJson.length === 0 ? null :
     mergeCompletionMetadata(completionMetadata, parseCompletionMetadata(metadataJson));

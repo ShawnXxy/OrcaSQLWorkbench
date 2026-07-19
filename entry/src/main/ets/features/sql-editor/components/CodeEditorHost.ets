@@ -43,7 +43,7 @@ export struct CodeEditorHost {
   @Prop defaultSchema: string;
   @Prop defaultDelimiter: string;
   @Prop supportsDelimiterCommand: boolean;
-  @Prop keywordCase: string;
+  @Prop @Watch('onKeywordCaseChanged') keywordCase: string;
   @Prop @Watch('onMetadataRefreshChanged') metadataRefreshToken: string;
   onEditorEvent: (event: EditorBridgeEvent) => void = (event: EditorBridgeEvent): void => {};
   onExecuteRequested: (request: EditorExecutionRequest) => void =
@@ -178,6 +178,14 @@ export struct CodeEditorHost {
   private onMetadataRefreshChanged(): void {
     if (!this.pageReady || this.metadataRefreshToken.length === 0) return;
     this.metadataRequestEpoch++;
+    this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
+  }
+
+  private onKeywordCaseChanged(): void {
+    if (!this.pageReady) return;
+    this.metadataRequestEpoch++;
+    this.metadataGeneration = 0;
+    this.sendDialectContext('', this.documentVersion);
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
   }
 

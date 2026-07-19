@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history with explicit rerun and retention settings, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, remaining editor preferences, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history with explicit rerun and retention settings, persisted keyword case, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, theme/keymap/read-only/layout preferences, and the virtualized grid remain planned.
 
 ---
 
@@ -332,7 +332,7 @@ Use CodeMirror `Compartment`s to change without rebuilding the editor:
 - keymap/preferences;
 - parser diagnostics.
 
-Keyword completion uses uppercase labels by default. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
+Keyword completion uses uppercase labels by default. A persisted **UPPER/lower** preference reconfigures both CodeMirror keyword completion and `sql-formatter` output through the retained editor context; version-1 settings migrate to uppercase without losing history limits. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
 
 ### 6.3 Formatting
 

@@ -7,18 +7,22 @@ export interface FormatEdit {
   text: string;
 }
 
+export type SqlKeywordCase = 'upper' | 'lower';
+
 export function formatSelectionOrCurrentStatement(document: string, selectionFrom: number,
-  selectionTo: number, cursor: number, planner: StatementPlanner): FormatEdit {
+  selectionTo: number, cursor: number, planner: StatementPlanner,
+  keywordCase: SqlKeywordCase = 'upper'): FormatEdit {
   if (selectionFrom !== selectionTo) {
-    return formatMySqlRange(document, selectionFrom, selectionTo, planner);
+    return formatMySqlRange(document, selectionFrom, selectionTo, planner, undefined, keywordCase);
   }
   const statement = planner.statementAt(document, cursor);
   if (statement === null) throw new Error('No executable statement to format');
-  return formatMySqlRange(document, statement.range.from, statement.range.to, planner, statement);
+  return formatMySqlRange(document, statement.range.from, statement.range.to, planner, statement, keywordCase);
 }
 
 export function formatMySqlRange(document: string, from: number, to: number,
-  planner: StatementPlanner, knownStatement?: PlannedStatement): FormatEdit {
+  planner: StatementPlanner, knownStatement?: PlannedStatement,
+  keywordCase: SqlKeywordCase = 'upper'): FormatEdit {
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to > document.length) {
     throw new Error('Invalid SQL formatting range');
   }
@@ -32,6 +36,6 @@ export function formatMySqlRange(document: string, from: number, to: number,
   return {
     from,
     to,
-    text: format(source, { language: 'mysql', keywordCase: 'upper' })
+    text: format(source, { language: 'mysql', keywordCase })
   };
 }
