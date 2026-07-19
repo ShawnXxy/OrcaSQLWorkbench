@@ -2,7 +2,8 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
-import { activateTabCommand, dialectContextCommand, snapshotCommand, EditorBridgeEvent, EditorCommand,
+import { activateTabCommand, closeTabCommand, dialectContextCommand, snapshotCommand,
+  EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
   EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
@@ -26,6 +27,9 @@ class EditorEventProxy {
 export struct CodeEditorHost {
   @Prop tabId: string;
   @Prop @Watch('onActivationChanged') activationRevision: number;
+  @Prop closedTabId: string;
+  @Prop closedTabVersion: number;
+  @Prop @Watch('onCloseChanged') closeRevision: number;
   @Prop initialText: string;
   @Prop documentVersion: number;
   @Prop initialSelectionAnchor: number;
@@ -165,6 +169,22 @@ export struct CodeEditorHost {
     if (this.pageReady) this.activateCurrentTab();
   }
 
+  private onCloseChanged(): void {
+    if (!this.pageReady || this.closedTabId.length === 0) return;
+    this.pendingExecution = null;
+    this.metadataGeneration = 0;
+    this.contextSequence++;
+    const close = closeTabCommand(this.closedTabId, this.closedTabVersion);
+    const activate = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
+      this.initialSelectionAnchor, this.initialSelectionHead);
+    const dialect = dialectContextCommand('dialect-' + this.tabId + '-' + this.contextSequence,
+      this.tabId, this.documentVersion, this.codeMirrorDialect, this.formatterLanguage,
+      this.defaultSchema, this.defaultDelimiter, this.supportsDelimiterCommand,
+      this.keywordCase, '');
+    this.sendCommands([close, activate, dialect]);
+    this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
+  }
+
   private activateCurrentTab(): void {
     this.metadataGeneration = 0;
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
@@ -214,13 +234,20 @@ export struct CodeEditorHost {
   }
 
   private sendCommand(command: EditorCommand): void {
+    this.sendCommands([command]);
+  }
+
+  private sendCommands(commands: EditorCommand[]): void {
     if (!this.pageReady) {
       return;
     }
     try {
-      const json = JSON.stringify(command);
-      const encoded = new util.Base64Helper().encodeToStringSync(new util.TextEncoder().encodeInto(json));
-      const script = "window.OrcaSqlEditor.receiveBase64('" + encoded + "')";
+      let script = '';
+      for (const command of commands) {
+        const json = JSON.stringify(command);
+        const encoded = new util.Base64Helper().encodeToStringSync(new util.TextEncoder().encodeInto(json));
+        script += "window.OrcaSqlEditor.receiveBase64('" + encoded + "');";
+      }
       this.controller.runJavaScript(script).catch((error: Object): void => {
         Logger.e(LogTag.App, 'editor command failed: ' + (error as Error).message);
       });

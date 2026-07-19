@@ -185,6 +185,8 @@ The lower pane can be hidden, restored, maximized, or moved beside the editor. A
 6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection, and editor text. Do not recover result values or transaction state.
 7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
 
+The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Discard · Cancel** for dirty drafts. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed. File-backed **Save** in the dirty-close prompt remains part of the system document-picker slice.
+
 ### 4.2 Execute current statement or selection
 
 `Ctrl+Enter` follows this rule:
@@ -232,7 +234,7 @@ The implemented toolbar exposes **Stop on error** (default) and **Continue on er
 - Switching tabs never commits or rolls back.
 - A network loss during a write can leave the result unknown. Report **Outcome unknown** and never automatically replay the SQL.
 
-The current implementation safely blocks profile disconnect, profile switching, and connection deletion while any bound editor tab is planning/running/cancelling, executing a session command, or in a transaction. It directs the user to Stop, Commit, or Rollback in the still-visible workspace. The final inline **Commit · Rollback · Cancel** continuation dialog and tab-close flow remain to be added.
+The current implementation safely blocks profile disconnect, profile switching, and connection deletion while any bound editor tab is planning/running/cancelling, executing a session command, or in a transaction. Tab close itself now provides inline **Commit · Rollback · Cancel**, then continues to dirty-draft confirmation when needed. Profile-level continuation dialogs remain to be added.
 
 ### 4.6 Object-browser integration
 

@@ -26,7 +26,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
 - **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, and protocol/planner/result fixtures.
-- **Known remaining gaps:** live cancellation/timeout validation, final close/context resolution dialogs, multi-tab rendering/coordinators, remaining bridge commands/compartments, open-tab metadata refresh, document files/settings, full virtualized grid/detail/export, and target-device verification.
+- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, open-tab metadata refresh, document file Save/Open/settings, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
 
@@ -277,7 +277,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
 - [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, and selection recover without execution state; layout/file lifecycle remains.
 - [ ] Implement system Open/Save/Save As and expired document-URI permission fallback.
-- [ ] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed, delayed Web timers cannot misattribute text, and close decisions are modeled; dirty Save/Discard/Cancel UI remains.
+- [ ] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed; tab close blocks execution/commands, resolves transactions, and supports dirty Discard/Cancel with cleanup ordered before model/Web removal. File-backed Save remains with document APIs.
 - [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
 - [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Search, SQL copy, confirmed Clear, and write-failure state are implemented; settings and tab-owned open/rerun remain.
 - [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.
@@ -323,7 +323,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 ### Tasks
 
 - [ ] Add contextual SQL toolbar with document, context, execution, result-limit, and transaction control groups.
-- [ ] Add scrollable editor tabs with dirty, connection, running, success/error, and close states. The same-profile strip supports New query, switching during execution, dirty/transaction/running labels, retained CodeMirror states, independent sessions/results, and concurrent background queries; close controls, terminal success/error markers, and mixed profiles remain.
+- [ ] Add scrollable editor tabs with dirty, connection, running, success/error, and close states. The same-profile strip supports New query, switching during execution, dirty/transaction/running labels, retained states, independent concurrent sessions/results, and close controls with transaction/dirty safety; terminal success/error markers and mixed profiles remain.
 - [ ] Add connection/schema selectors; require explicit confirmation when switching a tab with an open transaction.
 - [x] Embed `CodeEditorHost` in a stable, non-recreating layout. Native activation revisions switch retained Web `EditorState`s and flush the previous tab without recreating `Web`.
 - [ ] Add resizable editor/lower split with horizontal/vertical orientation, hide/restore/maximize, and per-orientation persistence.
@@ -335,7 +335,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Add loaded-row CSV/JSON export via document picker, including truncation warning and CSV quoting/options.
 - [ ] Add Messages entries and navigation back to source ranges.
 - [ ] Add searchable History view and explicit open/rerun actions. Search/copy/Clear are implemented; open/rerun await multi-tab workspace ownership.
-- [ ] Add desired autocommit mode plus authoritative server transaction status. Active-tab autocommit, manual/no-transaction state, authoritative result/final status, Commit/Rollback gating, and Commit/Rollback/Cancel before enabling autocommit are implemented; connection/context/tab/profile-close prompts remain.
+- [ ] Add desired autocommit mode plus authoritative server transaction status. Active-tab autocommit, authoritative status, Commit/Rollback gating, autocommit resolution, and tab-close Commit/Rollback/Cancel are implemented; connection/profile context continuation prompts remain.
 - [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Running, cancelling, timeout-requested/cancel-failed, timed-out result state, force-disconnected/unknown-outcome, truncation, memory-limit, and reconnect-on-next-run paths are implemented; dedicated Worker/Web error surfaces remain.
 - [ ] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, and transaction-close confirmation.
 - [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.

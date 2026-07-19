@@ -23,10 +23,16 @@ import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorP
 import { WorkspaceExecutionContext, WorkspaceExecutionRegistry } from
   '../services/WorkspaceExecutionRegistry';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
-import { WorkspaceExecutionState, WorkspaceSessionState, WorkspaceViewModel } from
-  '../services/WorkspaceViewModel';
+import { WorkspaceCloseDecision, WorkspaceExecutionState, WorkspaceSessionState,
+  WorkspaceViewModel } from '../services/WorkspaceViewModel';
 import { CodeEditorHost } from './CodeEditorHost';
 import { ResultPane } from './ResultPane';
+
+enum TabCloseResolution {
+  None = 'none',
+  Transaction = 'transaction',
+  Dirty = 'dirty'
+}
 
 @Component
 export struct SqlWorkspace {
@@ -54,8 +60,14 @@ export struct SqlWorkspace {
   @State private historyEntries: QueryHistoryEntry[] = [];
   @State private historyStorageFailed: boolean = false;
   @State private editorActivationRevision: number = 0;
+  @State private editorCloseRevision: number = 0;
+  @State private closedEditorTabId: string = '';
+  @State private closedEditorTabVersion: number = 0;
   @State private activeTabId: string = '';
   @State private visibleTabs: EditorTab[] = [];
+  @State private closingTabId: string = '';
+  @State private closeResolution: TabCloseResolution = TabCloseResolution.None;
+  @State private closePending: boolean = false;
   openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
     (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
@@ -284,6 +296,10 @@ export struct SqlWorkspace {
   }
 
   private tabChangeBlocked(): boolean {
+    if (this.closePending) {
+      this.editorStatus = 'Wait for the tab close operation to finish';
+      return true;
+    }
     if (this.sessionCommandPending) {
       this.editorStatus = 'Wait for the transaction command before switching tabs';
       return true;
@@ -315,6 +331,132 @@ export struct SqlWorkspace {
     this.editorActivationRevision++;
     this.editorStatus = 'New query';
     this.scheduleWorkspaceSave();
+  }
+
+  private requestCloseTab(tabId: string): void {
+    if (this.closePending) return;
+    if (tabId !== this.tabId()) {
+      if (this.tabChangeBlocked()) return;
+      this.activateDocumentTab(tabId);
+      if (this.tabId() !== tabId) return;
+    }
+    const decision = this.workspaceModel.closeDecision(tabId);
+    if (decision === WorkspaceCloseDecision.StopExecution) {
+      this.editorStatus = 'Stop the running statement before closing this tab';
+      return;
+    }
+    if (decision === WorkspaceCloseDecision.WaitForCommand) {
+      this.editorStatus = 'Wait for the session command before closing this tab';
+      return;
+    }
+    this.closingTabId = tabId;
+    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
+      this.closeResolution = TabCloseResolution.Transaction;
+    } else if (decision === WorkspaceCloseDecision.ConfirmDirty) {
+      this.closeResolution = TabCloseResolution.Dirty;
+    } else {
+      this.completeCloseTab(tabId, false);
+    }
+  }
+
+  private cancelCloseTab(): void {
+    if (this.closePending) return;
+    this.closingTabId = '';
+    this.closeResolution = TabCloseResolution.None;
+  }
+
+  private resolveCloseTransaction(commit: boolean): void {
+    const tabId = this.closingTabId;
+    if (tabId.length === 0 || this.closePending) return;
+    const context = this.executionContext(tabId);
+    this.closePending = true;
+    this.setWorkspaceCommandPending(true, context);
+    const operation = commit ? this.commitSession(this.sessionId(tabId)) :
+      this.rollbackSession(this.sessionId(tabId));
+    operation.then(
+      (status: DatabaseSessionStatus): void => {
+        this.applyContextSessionStatus(context, status.autocommit, status.inTransaction);
+        this.setWorkspaceCommandPending(false, context);
+        this.closePending = false;
+        const decision = this.workspaceModel.closeDecision(tabId);
+        if (decision === WorkspaceCloseDecision.ConfirmDirty) {
+          this.closeResolution = TabCloseResolution.Dirty;
+          this.editorStatus = commit ? 'Transaction committed' : 'Transaction rolled back';
+        } else if (decision === WorkspaceCloseDecision.Close) {
+          this.completeCloseTab(tabId, false);
+        } else {
+          this.closeResolution = TabCloseResolution.None;
+          this.closingTabId = '';
+          this.editorStatus = 'Tab close state changed; try again';
+        }
+      },
+      (error: Object): void => {
+        this.setWorkspaceCommandPending(false, context);
+        this.closePending = false;
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private discardAndCloseTab(): void {
+    if (this.closingTabId.length === 0 || this.closePending) return;
+    this.completeCloseTab(this.closingTabId, true);
+  }
+
+  private completeCloseTab(tabId: string, discardDirty: boolean): void {
+    if (this.closePending) return;
+    const closingTab = this.workspaceModel.tabById(tabId);
+    if (closingTab === null || closingTab.profileId !== this.profileId) return;
+    const profileTabs = this.workspaceModel.tabsForProfile(this.profileId);
+    let closingIndex = 0;
+    for (let index = 0; index < profileTabs.length; index++) {
+      if (profileTabs[index].id === tabId) closingIndex = index;
+    }
+    this.closePending = true;
+    this.closeEditorSession(this.sessionId(tabId)).then(
+      (): void => {
+        try {
+          this.workspaceModel.setSessionState(tabId, WorkspaceSessionState.Disconnected, '',
+            false, true, false, false, false);
+          const currentDecision = this.workspaceModel.closeDecision(tabId);
+          if (currentDecision === WorkspaceCloseDecision.ConfirmDirty && !discardDirty) {
+            this.closePending = false;
+            this.closeResolution = TabCloseResolution.Dirty;
+            this.editorStatus = 'Session closed · confirm unsaved changes';
+            return;
+          }
+          this.workspaceModel.closeTab(tabId, discardDirty);
+          this.executionRegistry.remove(tabId);
+          let remaining = this.workspaceModel.tabsForProfile(this.profileId);
+          let next: EditorTab;
+          if (remaining.length === 0) {
+            next = this.workspaceModel.openTab(this.newEditorTab(this.defaultTabId(), 'Query 1'));
+            remaining = [next];
+          } else {
+            next = remaining[Math.min(closingIndex, remaining.length - 1)];
+            this.workspaceModel.activateTab(next.id);
+          }
+          this.applyActiveTab(next);
+          this.refreshVisibleTabs();
+          this.resultRevision++;
+          this.closedEditorTabId = tabId;
+          this.closedEditorTabVersion = closingTab.documentVersion;
+          this.closingTabId = '';
+          this.closeResolution = TabCloseResolution.None;
+          this.closePending = false;
+          this.editorStatus = 'Closed ' + closingTab.title;
+          this.scheduleWorkspaceSave();
+          this.editorCloseRevision++;
+        } catch (error) {
+          this.closePending = false;
+          this.editorStatus = (error as Error).message;
+        }
+      },
+      (error: Object): void => {
+        this.closePending = false;
+        this.editorStatus = (error as Error).message;
+      }
+    );
   }
 
   private nextQueryTitle(): string {
@@ -353,10 +495,11 @@ export struct SqlWorkspace {
     }
   }
 
-  private setWorkspaceCommandPending(pending: boolean): void {
-    this.sessionCommandPending = pending;
-    if (this.workspaceModel.tabById(this.tabId()) !== null) {
-      this.workspaceModel.setCommandPending(this.tabId(), pending);
+  private setWorkspaceCommandPending(pending: boolean,
+    context: WorkspaceExecutionContext = this.executionContext()): void {
+    if (this.isActiveContext(context)) this.sessionCommandPending = pending;
+    if (this.workspaceModel.tabById(context.tabId) !== null) {
+      this.workspaceModel.setCommandPending(context.tabId, pending);
     }
   }
 
@@ -444,6 +587,7 @@ export struct SqlWorkspace {
   }
 
   private requestAutocommit(enabled: boolean): void {
+    if (this.closePending) return;
     const action = autocommitChangeAction(this.sessionConnected, this.supportsTransactions,
       this.running, this.sessionCommandPending, this.autocommit, this.inTransaction, enabled);
     if (action === AutocommitChangeAction.ResolveTransaction) {
@@ -569,6 +713,10 @@ export struct SqlWorkspace {
   private onExecute(request: EditorExecutionRequest): void {
     if (request.tabId !== this.tabId()) {
       this.editorStatus = 'The active tab changed; run the statement again';
+      return;
+    }
+    if (this.closePending) {
+      this.editorStatus = 'Wait for the tab close operation to finish';
       return;
     }
     const context = this.executionContext(request.tabId);
@@ -1006,20 +1154,33 @@ export struct SqlWorkspace {
         List({ space: 4 }) {
           ForEach(this.visibleTabs, (tab: EditorTab) => {
             ListItem() {
-              Button({ type: ButtonType.Normal }) {
-                Text(this.tabLabel(tab))
+              Row({ space: 0 }) {
+                Button({ type: ButtonType.Normal }) {
+                  Text(this.tabLabel(tab))
+                    .fontSize(AppFonts.xs)
+                    .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .width(126)
+                .height(30)
+                .padding({ left: 10, right: 6 })
+                .borderRadius({ topLeft: 6, bottomLeft: 6 })
+                .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
+                .onClick((): void => this.activateDocumentTab(tab.id))
+                Button('×')
+                  .width(28)
+                  .height(30)
                   .fontSize(AppFonts.xs)
                   .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .borderRadius({ topRight: 6, bottomRight: 6 })
+                  .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
+                  .enabled(!this.closePending)
+                  .onClick((): void => this.requestCloseTab(tab.id))
               }
-              .width(150)
-              .height(30)
-              .padding({ left: 10, right: 10 })
+              .width(154)
               .borderRadius(6)
-              .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
               .border({ width: 1, color: tab.id === this.tabId() ? AppColors.accent : AppColors.border })
-              .onClick((): void => this.activateDocumentTab(tab.id))
             }
           }, (tab: EditorTab): string => tab.id)
         }
@@ -1041,6 +1202,65 @@ export struct SqlWorkspace {
       .padding({ left: 8, right: 8, top: 3, bottom: 3 })
       .backgroundColor(AppColors.panel2)
       .border({ width: { bottom: 1 }, color: AppColors.border })
+
+      if (this.closeResolution === TabCloseResolution.Transaction) {
+        Row({ space: 8 }) {
+          Text('Resolve the open transaction before closing this tab.')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.warn)
+            .layoutWeight(1)
+          Button('Cancel')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.closePending)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.cancelCloseTab())
+          Button('Roll back')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.closePending)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.resolveCloseTransaction(false))
+          Button('Commit')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.closePending)
+            .backgroundColor(AppColors.accent)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.resolveCloseTransaction(true))
+        }
+        .width('100%')
+        .height(44)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(AppColors.warnBg)
+      } else if (this.closeResolution === TabCloseResolution.Dirty) {
+        Row({ space: 8 }) {
+          Text('Discard unsaved changes to this query?')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.err)
+            .layoutWeight(1)
+          Button('Cancel')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.closePending)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.cancelCloseTab())
+          Button('Discard')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .enabled(!this.closePending)
+            .backgroundColor(AppColors.err)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.discardAndCloseTab())
+        }
+        .width('100%')
+        .height(44)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(AppColors.errBg)
+      }
 
       Row({ space: 8 }) {
         Text(this.sessionStatusText())
@@ -1173,6 +1393,9 @@ export struct SqlWorkspace {
       CodeEditorHost({
         tabId: this.tabId(),
         activationRevision: this.editorActivationRevision,
+        closedTabId: this.closedEditorTabId,
+        closedTabVersion: this.closedEditorTabVersion,
+        closeRevision: this.editorCloseRevision,
         initialText: this.initialEditorText,
         documentVersion: this.initialDocumentVersion,
         initialSelectionAnchor: this.initialSelectionAnchor,

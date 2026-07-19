@@ -107,6 +107,15 @@ export function snapshotCommand(tabId: string, documentVersion: number, requestI
   return command;
 }
 
+export function closeTabCommand(tabId: string, documentVersion: number): EditorCommand {
+  const command = new EditorCommand();
+  command.requestId = 'close-' + tabId + '-' + documentVersion;
+  command.command = 'closeTab';
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
+  return command;
+}
+
 export function dialectContextCommand(requestId: string, tabId: string, documentVersion: number, dialect: string,
   formatterLanguage: string, defaultSchema: string, defaultDelimiter: string,
   supportsDelimiterCommand: boolean, keywordCase: string, metadataJson: string): EditorCommand {

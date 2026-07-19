@@ -45,6 +45,20 @@ test('snapshots an inactive tab without reading the active editor state', () => 
   assert.equal(first.selectionHead, 12);
 });
 
+test('closes the active tab and activates a chosen retained state', () => {
+  const store = new TabStateStore([]);
+  let active = store.activate({ id: 'first', text: 'SELECT 1;', documentVersion: 1 });
+  active = store.activate({ id: 'second', text: 'SELECT 2;', documentVersion: 2 }, active);
+  active = store.activate({ id: 'third', text: 'SELECT 3;', documentVersion: 3 }, active);
+  active = store.activate({ id: 'second', text: '', documentVersion: 2 }, active);
+
+  assert.equal(store.close('second'), 'first');
+  active = store.activate({ id: 'third', text: '', documentVersion: 3 }, store.state('first'));
+  assert.equal(store.activeTabId, 'third');
+  assert.equal(active.doc.toString(), 'SELECT 3;');
+  assert.equal(store.size, 2);
+});
+
 test('rejects stale document replacement', () => {
   const store = new TabStateStore([]);
   store.activate({ id: 'tab', text: 'SELECT 1;', documentVersion: 3 });

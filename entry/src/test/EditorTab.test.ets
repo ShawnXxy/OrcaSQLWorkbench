@@ -1,6 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../main/ets/features/sql-editor/model/EditorTab';
+import { closeTabCommand } from '../main/ets/features/sql-editor/model/EditorBridgeMessages';
 
 export default function editorTabTest() {
   describe('EditorTab', () => {
@@ -43,6 +44,14 @@ export default function editorTabTest() {
     it('rejectsSelectionsOutsideTheRecoveredDocument', 0, () => {
       expectRejected('{"version":1,"activeTabId":"tab","tabs":[' +
         validRawTab('tab', 99) + ']}');
+    });
+
+    it('buildsAnAddressedCloseCommandWithoutDocumentText', 0, () => {
+      const command = closeTabCommand('tab-to-close', 7);
+      expect(command.command).assertEqual('closeTab');
+      expect(command.tabId).assertEqual('tab-to-close');
+      expect(command.documentVersion).assertEqual(7);
+      expect(command.payload.text).assertEqual('');
     });
   });
 }

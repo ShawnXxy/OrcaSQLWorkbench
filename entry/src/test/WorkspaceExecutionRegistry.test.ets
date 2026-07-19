@@ -68,6 +68,17 @@ export default function workspaceExecutionRegistryTest() {
       expect(second.status).assertEqual('Ready');
       expect(second.resultRevision).assertEqual(0);
     });
+
+    it('removesOnlyIdleContexts', 0, () => {
+      const ids = new TestIds(['run', 'statement']);
+      const registry = new WorkspaceExecutionRegistry((): string => ids.next(), (): number => 10);
+      registry.getOrCreate('idle', 'profile');
+      const active = registry.getOrCreate('active', 'profile');
+      active.coordinator.start([statement('SELECT 1')]);
+      registry.remove('idle');
+      expect(registry.existing('idle') === null).assertTrue();
+      expectRejected((): void => { registry.remove('active'); });
+    });
   });
 }
 
