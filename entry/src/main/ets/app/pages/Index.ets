@@ -824,6 +824,9 @@ struct Index {
         },
         loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {
           return this.metadataCatalogInstance().completionSnapshotJson(p.id, schema, objectName);
+        },
+        invalidateMetadata: (): void => {
+          this.metadataCatalogInstance().invalidateProfile(p.id);
         }
       })
         .layoutWeight(1)

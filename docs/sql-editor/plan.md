@@ -283,7 +283,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.
 - [x] Create `infrastructure/metadata/MetadataCatalog.ets` as the cross-feature source for browser and completion; neither feature depends on the other's model.
 - [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
-- [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, browser refresh hooks, mounted active-tab propagation, inactive-tab refresh-on-activation, and rejection of pre-invalidation completion responses are implemented; stale browser UI state, source-request cancellation, and DDL invalidation remain.
+- [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, browser refresh hooks, mounted active-tab propagation, inactive-tab refresh-on-activation, rejection of pre-invalidation completion responses, and failure-isolated profile-wide invalidation after accepted DDL are implemented; stale browser UI state and source-request cancellation remain.
 - [x] Feed CodeMirror schema completion through strict versioned metadata snapshots; request table/view columns lazily when a known unloaded qualifier is typed.
 - [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Draft/history/metadata/sequential-run coverage plus tab ordering, profile filtering, dirty isolation, capability restoration, close policy, profile disconnect reset, and per-tab transport/ACK/counter/action isolation exist; filesystem/device recovery and live concurrent-tab races remain.
 
@@ -407,7 +407,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [ ] `SELECT SLEEP(...)` user cancel and query timeout followed by session reuse.
 - [ ] Manual transaction begin/write/commit/rollback and isolation between two tabs.
 - [ ] Mid-query socket loss and unknown write outcome without replay.
-- [ ] Metadata refresh after representative DDL.
+- [x] Metadata refresh after representative successful DDL; native leading-token classification covers create/alter/drop/rename/truncate and MySQL executable comments, then conservatively invalidates the profile catalog.
 
 ### Device/manual matrix
 

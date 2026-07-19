@@ -23,6 +23,7 @@ import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
   transactionCommandEnabled } from '../services/SessionControlPolicy';
+import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
 import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
   SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
 import { WorkspaceExecutionContext, WorkspaceExecutionRegistry } from
@@ -113,6 +114,7 @@ export struct SqlWorkspace {
     (sessionId: string): Promise<DatabaseSessionStatus> => Promise.resolve(new DatabaseSessionStatus());
   loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
     (schema: string, objectName: string): Promise<string> => Promise.resolve('');
+  invalidateMetadata: () => void = (): void => {};
 
   private sessionReady: boolean = false;
   private lifecycleVersion: number = 0;
@@ -1180,6 +1182,8 @@ export struct SqlWorkspace {
         const summary = decodeExecutionSummary(response.dataJson);
         context.results.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision(context);
+        const completedStatement = context.coordinator.activeStatement;
+        if (completedStatement !== null) this.invalidateMetadataAfterSuccess(completedStatement.sql);
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
         const advance = context.coordinator.completeSuccess(response.statementId);
         if (advance.kind === ExecutionAdvanceKind.Statement) {
@@ -1209,6 +1213,14 @@ export struct SqlWorkspace {
       }
     }
     this.syncActiveContextUi(context);
+  }
+
+  private invalidateMetadataAfterSuccess(sql: string): void {
+    if (!mayChangeMetadata(sql)) return;
+    try {
+      this.invalidateMetadata();
+    } catch (error) {
+    }
   }
 
   private failExecution(context: WorkspaceExecutionContext,

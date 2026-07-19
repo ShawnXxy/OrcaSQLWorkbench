@@ -859,7 +859,7 @@ export class CatalogObject {
 - Expose `MetadataProvider.listColumns()` through `SessionRegistry`/RPC and fetch columns lazily when completion context or object details need them.
 - Cache by profile/schema/object with generation and TTL.
 - Explicit navigator refresh invalidates the corresponding catalog scope and notifies the mounted editor for that profile. The active tab requests a fresh completion snapshot immediately; retained inactive tabs load current metadata when activated. Completion responses started before invalidation are ignored by a native request epoch.
-- Successful DDL that may alter metadata invalidates affected/current schema conservatively; it does not block execution while refreshing.
+- Server-successful statements whose leading executable verb is `CREATE`, `ALTER`, `DROP`, `RENAME`, or `TRUNCATE` invalidate the full profile catalog. Profile-wide invalidation is intentionally conservative for qualified cross-schema DDL. Non-OK failed, cancelled, timed-out, and protocol-failed responses do not invalidate. If Stop intent races with an already successful DDL response, metadata still invalidates because the database change occurred even though the overall run stops. Refresh remains auxiliary and cannot change that execution outcome.
 - Connection/session recreation does not discard useful cached names immediately, but marks them stale until refreshed.
 
 ### 13.3 Completion behavior

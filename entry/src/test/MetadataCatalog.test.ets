@@ -3,6 +3,8 @@ import { MetadataCatalog, MetadataClock, metadataRefreshToken,
   metadataRefreshTokenMatchesProfile } from '../main/ets/infrastructure/metadata/MetadataCatalog';
 import { MetadataCatalogSource, MetadataColumn, MetadataObject } from
   '../main/ets/infrastructure/metadata/MetadataModels';
+import { mayChangeMetadata } from
+  '../main/ets/features/sql-editor/services/MetadataInvalidationPolicy';
 
 class FakeClock implements MetadataClock {
   value: number = 1000;
@@ -120,6 +122,20 @@ export default function metadataCatalogTest() {
       expect(metadataRefreshTokenMatchesProfile(token, 'profile:child')).assertTrue();
       expect(metadataRefreshTokenMatchesProfile(token, 'profile')).assertFalse();
       expect(metadataRefreshTokenMatchesProfile('malformed', 'profile:child')).assertFalse();
+    });
+
+    it('classifiesOnlyLeadingDdlForConservativeInvalidation', 0, () => {
+      expect(mayChangeMetadata('CREATE TABLE sales.orders (id INT)')).assertTrue();
+      expect(mayChangeMetadata('\n-- migration\nALTER TABLE orders ADD total DECIMAL(10,2)')).assertTrue();
+      expect(mayChangeMetadata('# cleanup\nDROP VIEW active_orders')).assertTrue();
+      expect(mayChangeMetadata('/* maintenance */ TRUNCATE TABLE staging')).assertTrue();
+      expect(mayChangeMetadata('RENAME TABLE old_name TO new_name')).assertTrue();
+      expect(mayChangeMetadata('/*!80000 CREATE TABLE future_table (id INT) */')).assertTrue();
+      expect(mayChangeMetadata("SELECT 'CREATE TABLE ignored' AS sql_text")).assertFalse();
+      expect(mayChangeMetadata('INSERT INTO audit_log(message) VALUES (\'DROP TABLE\')')).assertFalse();
+      expect(mayChangeMetadata('/* CREATE TABLE hidden (id INT) */ SELECT 1')).assertFalse();
+      expect(mayChangeMetadata('')).assertFalse();
+      expect(mayChangeMetadata(' \n\t')).assertFalse();
     });
   });
 }
