@@ -20,6 +20,8 @@ import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
   transactionCommandEnabled } from '../services/SessionControlPolicy';
 import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
   SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
+import { WorkspaceExecutionContext, WorkspaceExecutionRegistry } from
+  '../services/WorkspaceExecutionRegistry';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 import { WorkspaceExecutionState, WorkspaceSessionState, WorkspaceViewModel } from
   '../services/WorkspaceViewModel';
@@ -80,17 +82,16 @@ export struct SqlWorkspace {
   private sessionOpening: Promise<TestResult> | null = null;
   private activeExecution: StatementExecutionHandle | null = null;
   private timeoutStopRequested: boolean = false;
-  private executionCoordinator: SqlExecutionCoordinator = new SqlExecutionCoordinator(
-    (): string => util.generateRandomUUID(true), (): number => Date.now());
   private lifecycleVersion: number = 0;
   private workspaceVisible: boolean = false;
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
-  private resultStores: Map<string, WorkspaceResultStore> = new Map<string, WorkspaceResultStore>();
   private pendingChunkEvent: RpcEvent | null = null;
   private pendingChunkExecution: StatementExecutionHandle | null = null;
   private workspaceStore: EditorWorkspaceStore | null = null;
   private historyStore: QueryHistoryStore | null = null;
   workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
+  executionRegistry: WorkspaceExecutionRegistry = new WorkspaceExecutionRegistry(
+    (): string => util.generateRandomUUID(true), (): number => Date.now());
   private initialEditorText: string = '';
   private initialDocumentVersion: number = 0;
   private initialSelectionAnchor: number = 0;
@@ -221,12 +222,15 @@ export struct SqlWorkspace {
   }
 
   private resultStoreFor(tabId: string): WorkspaceResultStore {
-    let store = this.resultStores.get(tabId);
-    if (store === undefined) {
-      store = new WorkspaceResultStore();
-      this.resultStores.set(tabId, store);
-    }
-    return store;
+    return this.executionContext(tabId).results;
+  }
+
+  private executionContext(tabId: string = this.tabId()): WorkspaceExecutionContext {
+    return this.executionRegistry.getOrCreate(tabId, this.profileId);
+  }
+
+  private coordinator(): SqlExecutionCoordinator {
+    return this.executionContext().coordinator;
   }
 
   private applyActiveTab(tab: EditorTab): void {
@@ -256,7 +260,6 @@ export struct SqlWorkspace {
     this.activeExecution = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
-    this.executionCoordinator.abort();
   }
 
   private loadedRowsFor(store: WorkspaceResultStore): number {
@@ -477,7 +480,7 @@ export struct SqlWorkspace {
   }
 
   private requestStop(): void {
-    const statementId = this.executionCoordinator.activeStatementId;
+    const statementId = this.coordinator().activeStatementId;
     const action = stopAction(this.running, this.cancelling, statementId,
       this.supportsGracefulCancel);
     if (action === StopAction.ConfirmForceDisconnect) {
@@ -485,7 +488,7 @@ export struct SqlWorkspace {
       return;
     }
     if (action !== StopAction.GracefulCancel) return;
-    this.executionCoordinator.requestStop(statementId);
+    this.coordinator().requestStop(statementId);
     this.cancelling = true;
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
     this.editorStatus = 'Cancelling statement…';
@@ -498,9 +501,9 @@ export struct SqlWorkspace {
   }
 
   private forceDisconnect(): void {
-    const statementId = this.executionCoordinator.activeStatementId;
+    const statementId = this.coordinator().activeStatementId;
     if (!this.showForceDisconnectConfirm || statementId.length === 0) return;
-    this.executionCoordinator.requestStop(statementId);
+    this.coordinator().requestStop(statementId);
     this.showForceDisconnectConfirm = false;
     this.cancelling = true;
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
@@ -572,14 +575,14 @@ export struct SqlWorkspace {
   private beginRun(statements: EditorExecutionStatement[]): void {
     try {
       this.timeoutStopRequested = false;
-      const dispatch = this.executionCoordinator.start(statements,
+      const dispatch = this.coordinator().start(statements,
         this.scriptErrorPolicies[this.scriptErrorPolicyIndex]);
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
       this.resultStore.beginRun(dispatch.runId);
       this.bumpResultRevision();
       this.executeDispatch(dispatch);
     } catch (error) {
-      this.executionCoordinator.abort();
+      this.coordinator().abort();
       this.running = false;
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle);
       this.editorStatus = (error as Error).message;
@@ -605,7 +608,7 @@ export struct SqlWorkspace {
         'Execution service is unavailable');
       this.bumpResultRevision();
       this.recordHistory(QueryHistoryOutcome.Failed, 0, '', 0);
-      this.executionCoordinator.completeFailure(dispatch.statementId, false);
+      this.coordinator().completeFailure(dispatch.statementId, false);
       this.failRun('Execution service is unavailable');
       return;
     }
@@ -618,9 +621,9 @@ export struct SqlWorkspace {
   }
 
   private finishCoordinatedRun(advance: ExecutionAdvance): void {
-    const statementCount = this.executionCoordinator.statementCount;
-    const failureCount = this.executionCoordinator.failureCount;
-    const runId = this.executionCoordinator.runId;
+    const statementCount = this.coordinator().statementCount;
+    const failureCount = this.coordinator().failureCount;
+    const runId = this.coordinator().runId;
     if (advance.kind === ExecutionAdvanceKind.Stopped) {
       this.resultStore.stopRun(runId, this.timeoutStopRequested ?
         QueryExecutionState.TimedOut : QueryExecutionState.Cancelled);
@@ -661,7 +664,7 @@ export struct SqlWorkspace {
         const progress = decodeStatementProgress(event.dataJson);
         if (progress.kind === 'timeoutRequested') {
           this.timeoutStopRequested = true;
-          this.executionCoordinator.requestStop(this.executionCoordinator.activeStatementId);
+          this.coordinator().requestStop(this.coordinator().activeStatementId);
           this.cancelling = true;
           this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
           this.editorStatus = 'Statement timeout reached · cancelling…';
@@ -738,7 +741,7 @@ export struct SqlWorkspace {
         this.resultStore.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision();
         this.recordHistory(QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
-        const advance = this.executionCoordinator.completeSuccess(response.statementId);
+        const advance = this.coordinator().completeSuccess(response.statementId);
         if (advance.kind === ExecutionAdvanceKind.Statement) {
           this.executeDispatch(advance.dispatch!);
         } else {
@@ -756,7 +759,7 @@ export struct SqlWorkspace {
       this.bumpResultRevision();
       this.recordHistory(this.historyOutcome(response.errorKind), response.errorCode,
         response.errorSqlState, 0);
-      const advance = this.executionCoordinator.completeFailure(response.statementId,
+      const advance = this.coordinator().completeFailure(response.statementId,
         response.errorKind === 'server');
       if (advance.kind === ExecutionAdvanceKind.Statement) {
         this.editorStatus = 'Statement failed · continuing script';
@@ -779,8 +782,8 @@ export struct SqlWorkspace {
   }
 
   private failActiveStatement(errorKind: string, message: string): void {
-    const runId = this.executionCoordinator.runId;
-    const statementId = this.executionCoordinator.activeStatementId;
+    const runId = this.coordinator().runId;
+    const statementId = this.coordinator().activeStatementId;
     if (runId.length === 0 || statementId.length === 0) return;
     try {
       this.resultStore.failStatement(runId, statementId, errorKind, 0, '', message);
@@ -789,16 +792,16 @@ export struct SqlWorkspace {
     }
     this.recordHistory(this.historyOutcome(errorKind), 0, '', 0);
     try {
-      this.executionCoordinator.completeFailure(statementId, false);
+      this.coordinator().completeFailure(statementId, false);
     } catch (error) {
     }
   }
 
   private recordHistory(outcome: QueryHistoryOutcome, errorCode: number,
     errorSqlState: string, executionTimeMs: number): void {
-    const runId = this.executionCoordinator.runId;
-    const statementId = this.executionCoordinator.activeStatementId;
-    const statement = this.executionCoordinator.activeStatement;
+    const runId = this.coordinator().runId;
+    const statementId = this.coordinator().activeStatementId;
+    const statement = this.coordinator().activeStatement;
     if (this.historyStore === null || runId.length === 0 || statementId.length === 0 ||
       statement === null) return;
     const now = Date.now();
@@ -815,7 +818,7 @@ export struct SqlWorkspace {
     entry.errorCode = errorCode;
     entry.errorSqlState = errorSqlState;
     entry.executionTimeMs = executionTimeMs > 0 ? executionTimeMs :
-      Math.max(0, now - this.executionCoordinator.activeStartedAtMs);
+      Math.max(0, now - this.coordinator().activeStartedAtMs);
     const run = this.resultStore.runById(runId);
     if (run !== null) {
       for (const resultStatement of run.statements) {
@@ -859,8 +862,8 @@ export struct SqlWorkspace {
   }
 
   private statementProgress(action: string): string {
-    return action + ' · statement ' + (this.executionCoordinator.activeStatementIndex + 1) +
-      ' / ' + this.executionCoordinator.statementCount;
+    return action + ' · statement ' + (this.coordinator().activeStatementIndex + 1) +
+      ' / ' + this.coordinator().statementCount;
   }
 
   private sessionStatusText(): string {
@@ -875,8 +878,8 @@ export struct SqlWorkspace {
   }
 
   private failRun(message: string): void {
-    const activeIndex = this.executionCoordinator.lastStatementIndex;
-    const statementCount = this.executionCoordinator.statementCount;
+    const activeIndex = this.coordinator().lastStatementIndex;
+    const statementCount = this.coordinator().statementCount;
     const progress = activeIndex >= 0 && statementCount > 1 ?
       ' · statement ' + (activeIndex + 1) + ' / ' + statementCount : '';
     this.clearRun();
@@ -886,7 +889,7 @@ export struct SqlWorkspace {
 
   private clearRun(): void {
     this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle);
-    this.executionCoordinator.abort();
+    this.coordinator().abort();
     this.activeExecution = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;

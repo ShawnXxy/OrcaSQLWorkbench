@@ -14,6 +14,7 @@ import sqlExecutionCoordinatorTest from './SqlExecutionCoordinator.test';
 import sqlDialectRegistryTest from './SqlDialectRegistry.test';
 import streamAckRegistryTest from './StreamAckRegistry.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
+import workspaceExecutionRegistryTest from './WorkspaceExecutionRegistry.test';
 import workspaceViewModelTest from './WorkspaceViewModel.test';
 
 export default function testsuite() {
@@ -32,6 +33,7 @@ export default function testsuite() {
   sqlExecutionCoordinatorTest();
   sqlDialectRegistryTest();
   streamAckRegistryTest();
+  workspaceExecutionRegistryTest();
   workspaceResultStoreTest();
   workspaceViewModelTest();
 }

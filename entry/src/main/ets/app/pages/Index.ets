@@ -19,6 +19,8 @@ import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
 import { WorkspaceCloseDecision, WorkspaceViewModel } from
   '../../features/sql-editor/services/WorkspaceViewModel';
+import { WorkspaceExecutionRegistry } from
+  '../../features/sql-editor/services/WorkspaceExecutionRegistry';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -48,6 +50,8 @@ struct Index {
   private engineClient: EngineRpcClient | null = null;
   private metadataCatalog: MetadataCatalog | null = null;
   private workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
+  private executionRegistry: WorkspaceExecutionRegistry = new WorkspaceExecutionRegistry(
+    (): string => util.generateRandomUUID(true), (): number => Date.now());
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
@@ -782,6 +786,7 @@ struct Index {
 
       SqlWorkspace({
         workspaceModel: this.workspaceModel,
+        executionRegistry: this.executionRegistry,
         profileId: p.id,
         profileName: p.name,
         driverId: p.driverId,
