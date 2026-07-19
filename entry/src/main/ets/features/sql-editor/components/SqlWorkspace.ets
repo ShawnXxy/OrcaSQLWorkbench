@@ -6,9 +6,11 @@ import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rp
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
+import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload } from
   '../model/EditorBridgeMessages';
 import { EditorTab, EditorWorkspaceSnapshot } from '../model/EditorTab';
+import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
@@ -41,6 +43,8 @@ export struct SqlWorkspace {
   @State private showForceDisconnectConfirm: boolean = false;
   @State private showAutocommitResolution: boolean = false;
   @State private timeoutIndex: number = 0;
+  @State private historyEntries: QueryHistoryEntry[] = [];
+  @State private historyStorageFailed: boolean = false;
   openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
     (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
@@ -71,11 +75,13 @@ export struct SqlWorkspace {
   private nextStatementIndex: number = 0;
   private activeStatementIndex: number = -1;
   private activeStatementId: string = '';
+  private activeStatementStartedAtMs: number = 0;
   private lifecycleVersion: number = 0;
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
   private pendingChunkEvent: RpcEvent | null = null;
   private pendingChunkExecution: StatementExecutionHandle | null = null;
   private workspaceStore: EditorWorkspaceStore | null = null;
+  private historyStore: QueryHistoryStore | null = null;
   private workspaceSnapshot: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
   private initialEditorText: string = '';
   private initialDocumentVersion: number = 0;
@@ -161,7 +167,10 @@ export struct SqlWorkspace {
 
   private restoreEditorDraft(): void {
     const ctx = getContext(this) as common.Context;
-    this.workspaceStore = new EditorWorkspaceStore(ctx.filesDir + '/sql-editor-private');
+    const privateDir = ctx.filesDir + '/sql-editor-private';
+    this.workspaceStore = new EditorWorkspaceStore(privateDir);
+    this.historyStore = new QueryHistoryStore(privateDir);
+    this.historyEntries = this.historyStore.load();
     this.workspaceSnapshot = this.workspaceStore.load();
     const recovered = this.savedTab();
     if (recovered !== null && recovered.profileId === this.profileId) {
@@ -406,6 +415,7 @@ export struct SqlWorkspace {
     const statement = this.runStatements[this.activeStatementIndex];
     const statementId = util.generateRandomUUID(true);
     this.activeStatementId = statementId;
+    this.activeStatementStartedAtMs = Date.now();
     this.resultStore.beginStatement(this.runId, statementId, statement.ordinal,
       statement.startLine, statement.endLine);
     this.bumpResultRevision();
@@ -421,6 +431,7 @@ export struct SqlWorkspace {
       this.resultStore.failStatement(this.runId, statementId, 'protocol', 0, '',
         'Execution service is unavailable');
       this.bumpResultRevision();
+      this.recordHistory(QueryHistoryOutcome.Failed, 0, '', 0);
       this.failRun('Execution service is unavailable');
       return;
     }
@@ -523,9 +534,10 @@ export struct SqlWorkspace {
     this.applyResponseStatus(response);
     if (response.ok) {
       try {
-        this.resultStore.finishStatement(response.runId, response.statementId,
-          decodeExecutionSummary(response.dataJson));
+        const summary = decodeExecutionSummary(response.dataJson);
+        this.resultStore.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision();
+        this.recordHistory(QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
         this.executeNextStatement();
       } catch (error) {
         this.sessionReady = false;
@@ -537,6 +549,8 @@ export struct SqlWorkspace {
       this.resultStore.failStatement(response.runId, response.statementId, response.errorKind,
         response.errorCode, response.errorSqlState, response.errorMessage);
       this.bumpResultRevision();
+      this.recordHistory(this.historyOutcome(response.errorKind), response.errorCode,
+        response.errorSqlState, 0);
       this.failRun(response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed');
     }
   }
@@ -559,6 +573,65 @@ export struct SqlWorkspace {
       this.bumpResultRevision();
     } catch (error) {
     }
+    this.recordHistory(this.historyOutcome(errorKind), 0, '', 0);
+  }
+
+  private recordHistory(outcome: QueryHistoryOutcome, errorCode: number,
+    errorSqlState: string, executionTimeMs: number): void {
+    if (this.historyStore === null || this.runId.length === 0 || this.activeStatementId.length === 0 ||
+      this.activeStatementIndex < 0 || this.activeStatementIndex >= this.runStatements.length) return;
+    const now = Date.now();
+    const statement = this.runStatements[this.activeStatementIndex];
+    const entry = new QueryHistoryEntry();
+    entry.id = this.activeStatementId;
+    entry.runId = this.runId;
+    entry.statementOrdinal = statement.ordinal;
+    entry.timestampMs = now;
+    entry.profileId = this.profileId;
+    entry.profileName = this.profileName;
+    entry.schema = this.schema;
+    entry.sql = statement.sql;
+    entry.outcome = outcome;
+    entry.errorCode = errorCode;
+    entry.errorSqlState = errorSqlState;
+    entry.executionTimeMs = executionTimeMs > 0 ? executionTimeMs :
+      Math.max(0, now - this.activeStatementStartedAtMs);
+    const run = this.resultStore.runById(this.runId);
+    if (run !== null) {
+      for (const resultStatement of run.statements) {
+        if (resultStatement.statementId !== this.activeStatementId) continue;
+        for (const result of resultStatement.results) {
+          entry.affectedRows = this.safeHistoryCount(entry.affectedRows, result.affectedRows);
+          entry.loadedRowCount = this.safeHistoryCount(entry.loadedRowCount, result.loadedRowCount);
+        }
+      }
+    }
+    try {
+      this.historyStorageFailed = !this.historyStore.append(entry, now);
+      this.historyEntries = this.historyStore.all(now);
+    } catch (error) {
+      this.historyStorageFailed = true;
+    }
+  }
+
+  private historyOutcome(errorKind: string): QueryHistoryOutcome {
+    if (errorKind === 'cancelled') return QueryHistoryOutcome.Cancelled;
+    if (errorKind === 'timeout') return QueryHistoryOutcome.TimedOut;
+    if (errorKind === 'unknownOutcome') return QueryHistoryOutcome.UnknownOutcome;
+    return QueryHistoryOutcome.Failed;
+  }
+
+  private safeHistoryCount(current: number, next: number): number {
+    if (next > Number.MAX_SAFE_INTEGER - current) return Number.MAX_SAFE_INTEGER;
+    return current + next;
+  }
+
+  private clearHistory(): boolean {
+    if (this.historyStore === null) return false;
+    const cleared = this.historyStore.clear();
+    this.historyEntries = this.historyStore.all();
+    this.historyStorageFailed = !cleared;
+    return cleared;
   }
 
   private bumpResultRevision(): void {
@@ -600,6 +673,7 @@ export struct SqlWorkspace {
     this.nextStatementIndex = 0;
     this.activeStatementIndex = -1;
     this.activeStatementId = '';
+    this.activeStatementStartedAtMs = 0;
   }
 
   aboutToAppear(): void {
@@ -792,13 +866,17 @@ export struct SqlWorkspace {
         .layoutWeight(1)
         .width('100%')
 
-      if (this.resultRevision >= 0 && this.resultStore.activeRun() !== null) {
+      if (this.resultRevision >= 0 && (this.resultStore.activeRun() !== null ||
+        this.historyEntries.length > 0 || this.historyStorageFailed)) {
         ResultPane({
           store: this.resultStore,
           revision: this.resultRevision,
           retentionBlocked: this.retentionBlocked,
+          historyEntries: this.historyEntries,
+          historyStorageFailed: this.historyStorageFailed,
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
-          onTogglePin: (runId: string): void => { this.toggleRunPin(runId); }
+          onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
+          onClearHistory: (): boolean => this.clearHistory()
         })
       }
     }

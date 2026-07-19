@@ -4,6 +4,7 @@ import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
 import metadataRpcCodecTest from './MetadataRpcCodec.test';
 import pendingRpcRegistryTest from './PendingRpcRegistry.test';
+import queryHistoryTest from './QueryHistory.test';
 import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
 import resultCodecTest from './ResultCodec.test';
@@ -20,6 +21,7 @@ export default function testsuite() {
   metadataCatalogTest();
   metadataRpcCodecTest();
   pendingRpcRegistryTest();
+  queryHistoryTest();
   resultEventCodecTest();
   resultGridModelTest();
   resultCodecTest();

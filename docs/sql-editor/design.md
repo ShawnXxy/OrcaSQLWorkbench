@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 metadata/private draft recovery foundation, and interactive P6 results/transactions implemented; live graceful-cancel validation, remaining workspace/history/files, and virtual grid pending |
+| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 metadata/private draft and bounded history foundations, and interactive P6 results/transactions/history implemented; live graceful-cancel validation, remaining workspace/files, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic interrupt handling, confirmed force disconnect, pending cleanup, persistent transport status, and versioned private draft recovery with cursor restoration and lifecycle flushing. Live graceful-cancel/timeout/reuse tests, close/context prompts, multi-tab orchestration, history/files, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic interrupt handling, confirmed force disconnect, pending cleanup, persistent transport status, versioned private draft recovery, and bounded per-statement history with search/copy/Clear. Live graceful-cancel/timeout/reuse tests, close/context prompts, multi-tab orchestration, files/history settings and rerun actions, and the virtualized grid remain planned.
 
 ---
 
@@ -808,6 +808,8 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
+The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, and confirmed Clear. Enable/retention settings and open-in-new-tab/explicit rerun await workspace tab ownership.
+
 ### 12.3 Logging privacy
 
 The existing `Logger` remains for operational diagnostics, but SQL text is sensitive and must not be logged. Log only:
@@ -891,7 +893,7 @@ Do not persist:
 
 SQL drafts and history can contain credentials, customer data, or production statements. They are private local working data, not roaming configuration.
 
-Drafts are stored under `filesDir/sql-editor-private`. The backup profile keeps backup enabled for unrelated application data and explicitly excludes `file://<files>/sql-editor-private`; future history data must remain inside the same excluded subtree.
+Drafts and bounded query history are stored under `filesDir/sql-editor-private`. The backup profile keeps backup enabled for unrelated application data and explicitly excludes `file://<files>/sql-editor-private`.
 
 The Harmony resource/package validator accepts the exclusion. A target-device backup/restore acceptance test must still demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
 

@@ -2,6 +2,7 @@ import { ColumnDef } from '@arkdb/mysql';
 import type { SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../model/QueryHistory';
 import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
 import { buildResultView, formatSqlValue, nextSortDirection, ResultSortDirection,
   ResultViewOptions, ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
@@ -16,8 +17,13 @@ const MAX_CLIPBOARD_CHARS: number = 8 * 1024 * 1024;
 export struct ResultPane {
   @Prop revision: number;
   @Prop retentionBlocked: boolean;
+  @Prop historyEntries: QueryHistoryEntry[];
+  @Prop historyStorageFailed: boolean;
   @State private selectedResultSetId: string = '';
+  @State private selectedPane: string = 'results';
   @State private filterText: string = '';
+  @State private historySearchText: string = '';
+  @State private historyActionStatus: string = '';
   @State private sortColumn: number = -1;
   @State private sortDirection: ResultSortDirection = ResultSortDirection.None;
   @State private selectedSourceRows: number[] = [];
@@ -25,9 +31,14 @@ export struct ResultPane {
   store: WorkspaceResultStore = new WorkspaceResultStore();
   onReleaseOlder: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
+  onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
   private cachedViewRows: ResultViewRow[] = [];
+
+  aboutToAppear(): void {
+    if (this.activeRun() === null && this.historyEntries.length > 0) this.selectedPane = 'history';
+  }
 
   private activeRun(): RunResultState | null {
     return this.store.activeRun();
@@ -190,6 +201,63 @@ export struct ResultPane {
     return result.loadedRowCount + ' rows loaded';
   }
 
+  private filteredHistory(): QueryHistoryEntry[] {
+    return searchQueryHistory(this.historyEntries, this.historySearchText);
+  }
+
+  private copyHistorySql(entry: QueryHistoryEntry): void {
+    ClipboardService.copyText(entry.sql).then(
+      (): void => { this.historyActionStatus = 'SQL copied'; },
+      (error: Object): void => { this.historyActionStatus = 'Copy failed'; }
+    );
+  }
+
+  private confirmClearHistory(): void {
+    AlertDialog.show({
+      title: 'Clear query history',
+      message: 'Permanently remove all locally stored query history?',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: 'Cancel',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: 'Clear',
+        fontColor: AppColors.err,
+        action: (): void => {
+          this.historyActionStatus = this.onClearHistory() ? 'History cleared' : 'Clear failed';
+          this.historySearchText = '';
+        }
+      }
+    });
+  }
+
+  private historyTimestamp(timestampMs: number): string {
+    return new Date(timestampMs).toISOString().substring(0, 16).replace('T', ' ');
+  }
+
+  private historyOutcomeLabel(entry: QueryHistoryEntry): string {
+    if (entry.outcome === QueryHistoryOutcome.Succeeded) {
+      if (entry.loadedRowCount > 0) return entry.loadedRowCount + ' rows';
+      return entry.affectedRows + ' affected';
+    }
+    if (entry.outcome === QueryHistoryOutcome.Cancelled) return 'Cancelled';
+    if (entry.outcome === QueryHistoryOutcome.TimedOut) return 'Timed out';
+    if (entry.outcome === QueryHistoryOutcome.UnknownOutcome) return 'Outcome unknown';
+    if (entry.errorCode !== 0) {
+      return String(entry.errorCode) + (entry.errorSqlState.length > 0 ? ' / ' + entry.errorSqlState : '');
+    }
+    return 'Failed';
+  }
+
+  private historyOutcomeColor(entry: QueryHistoryEntry): string {
+    if (entry.outcome === QueryHistoryOutcome.Succeeded) return AppColors.ok;
+    if (entry.outcome === QueryHistoryOutcome.Cancelled) return AppColors.muted;
+    if (entry.outcome === QueryHistoryOutcome.TimedOut) return AppColors.warn;
+    return AppColors.err;
+  }
+
   @Builder
   headerRow(result: ResultSetState) {
     Row() {
@@ -245,20 +313,130 @@ export struct ResultPane {
     .onClick((): void => this.toggleRow(row.sourceIndex))
   }
 
+  @Builder
+  historyContent() {
+    Column() {
+      Row({ space: 8 }) {
+        TextInput({ placeholder: 'Search SQL, profile, schema, or outcome', text: this.historySearchText })
+          .height(30)
+          .layoutWeight(1)
+          .fontSize(AppFonts.sm)
+          .onChange((value: string): void => {
+            this.historySearchText = value;
+            this.historyActionStatus = '';
+          })
+        Text(this.filteredHistory().length + ' / ' + this.historyEntries.length)
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+        Button('Clear')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(this.historyEntries.length > 0)
+          .fontColor(AppColors.err)
+          .backgroundColor(AppColors.panel2)
+          .onClick((): void => this.confirmClearHistory())
+      }
+      .width('100%')
+      .height(38)
+      .padding({ left: 8, right: 8 })
+      .border({ width: { bottom: 1 }, color: AppColors.border })
+
+      if (this.historyStorageFailed || this.historyActionStatus.length > 0) {
+        Text(this.historyStorageFailed ?
+          'History is kept in memory but could not be saved locally' : this.historyActionStatus)
+          .width('100%')
+          .height(24)
+          .padding({ left: 10, right: 10 })
+          .fontSize(AppFonts.xs)
+          .fontColor(this.historyStorageFailed || this.historyActionStatus.endsWith('failed') ?
+            AppColors.err : AppColors.muted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+
+      if (this.filteredHistory().length === 0) {
+        Column() {
+          Text(this.historyEntries.length === 0 ? 'No query history yet' : 'No matching history')
+            .fontSize(AppFonts.sm)
+            .fontColor(AppColors.muted)
+        }
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        List({ space: 0 }) {
+          ForEach(this.filteredHistory(), (entry: QueryHistoryEntry) => {
+            ListItem() {
+              Column({ space: 3 }) {
+                Row({ space: 8 }) {
+                  Text(this.historyTimestamp(entry.timestampMs))
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.muted)
+                  Text(entry.profileName + (entry.schema.length > 0 ? ' / ' + entry.schema : ''))
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.text)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.historyOutcomeLabel(entry))
+                    .fontSize(AppFonts.xs)
+                    .fontColor(this.historyOutcomeColor(entry))
+                }
+                Row({ space: 8 }) {
+                  Text(entry.sql.replace(/\s+/g, ' '))
+                    .fontSize(AppFonts.sm)
+                    .fontColor(AppColors.text)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Button('Copy SQL')
+                    .width(72)
+                    .height(26)
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.accent)
+                    .backgroundColor(Color.Transparent)
+                    .onClick((): void => this.copyHistorySql(entry))
+                }
+              }
+              .width('100%')
+              .height(58)
+              .padding({ left: 10, right: 8, top: 5, bottom: 5 })
+              .border({ width: { bottom: 1 }, color: AppColors.border })
+            }
+          }, (entry: QueryHistoryEntry): string => entry.id)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .layoutWeight(1)
+    .width('100%')
+  }
+
   build() {
     Column() {
       Row({ space: 8 }) {
-        Text('Results')
+        Button('Results')
+          .height(30)
           .fontSize(AppFonts.sm)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.text)
-        if (this.selectedResult() !== null) {
+          .fontColor(this.selectedPane === 'results' ? AppColors.panel : AppColors.text)
+          .backgroundColor(this.selectedPane === 'results' ? AppColors.accent : Color.Transparent)
+          .onClick((): void => { this.selectedPane = 'results'; })
+        Button('History ' + this.historyEntries.length)
+          .height(30)
+          .fontSize(AppFonts.sm)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.selectedPane === 'history' ? AppColors.panel : AppColors.text)
+          .backgroundColor(this.selectedPane === 'history' ? AppColors.accent : Color.Transparent)
+          .onClick((): void => { this.selectedPane = 'history'; })
+        if (this.selectedPane === 'results' && this.selectedResult() !== null) {
           Text(this.resultLabel(this.selectedResult()!))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
         }
         Blank()
-        if (this.selectedRun() !== null) {
+        if (this.selectedPane === 'results' && this.selectedRun() !== null) {
           Button(this.selectedRun()!.pinned ? 'Pinned' : 'Pin')
             .width(62)
             .height(30)
@@ -274,6 +452,9 @@ export struct ResultPane {
       .backgroundColor(AppColors.panel2)
       .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
 
+      if (this.selectedPane === 'history') {
+        this.historyContent()
+      } else {
       if (this.resultTabs().length > 0) {
         List({ space: 4 }) {
           ForEach(this.resultTabs(), (result: ResultSetState) => {
@@ -398,6 +579,7 @@ export struct ResultPane {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
         }
+      }
       }
     }
     .width('100%')

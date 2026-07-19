@@ -278,14 +278,14 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, and selection recover without execution state; layout/file lifecycle remains.
 - [ ] Implement system Open/Save/Save As and expired document-URI permission fallback.
 - [ ] Add dirty-close and app-background flush behavior. Background and component-disappear snapshots flush immediately; dirty-close decisions remain.
-- [ ] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
-- [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun.
-- [ ] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Draft storage has no logger path and its private subtree is excluded by the validated backup profile; history remains to be implemented in that subtree.
+- [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
+- [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Search, SQL copy, confirmed Clear, and write-failure state are implemented; settings and tab-owned open/rerun remain.
+- [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.
 - [x] Create `infrastructure/metadata/MetadataCatalog.ets` as the cross-feature source for browser and completion; neither feature depends on the other's model.
 - [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
 - [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, and browser refresh hooks are implemented; stale UI state, request cancellation, open-tab propagation, and DDL invalidation remain.
 - [x] Feed CodeMirror schema completion through strict versioned metadata snapshots; request table/view columns lazily when a known unloaded qualifier is typed.
-- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Version/corruption/duplicate/selection recovery codec tests, metadata cache tests, and current sequential-run coverage exist; filesystem/device recovery, history, and broader tab/session suites remain.
+- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Draft codec, all three history limits/UTF-8/search/validation, metadata cache, and current sequential-run coverage exist; filesystem/device recovery and broader tab/session suites remain.
 
 ### Touches
 
@@ -326,14 +326,14 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Add connection/schema selectors; require explicit confirmation when switching a tab with an open transaction.
 - [ ] Embed `CodeEditorHost` in a stable, non-recreating layout.
 - [ ] Add resizable editor/lower split with horizontal/vertical orientation, hide/restore/maximize, and per-orientation persistence.
-- [ ] Add lower-pane tabs: Results, Messages, History. An initial fixed Results band is implemented; tabbed/resizable composition remains.
+- [ ] Add lower-pane tabs: Results, Messages, History. Fixed Results and searchable History tabs are implemented; Messages and resizable composition remain.
 - [ ] Implement result-set/group tab strip and pin/close behavior under memory budgets. Result-set tabs, selected-run pinning, automatic unpinned replacement, explicit all-older release, and result tombstones are implemented; grouped run labels and individual close controls remain.
 - [ ] Implement virtualized read-only `ResultGrid` with sticky header, synchronized horizontal scroll, stable/resizable columns, row ordinals, and compact/comfortable density. The initial pane previews at most 200 rows and six columns; production virtualization/resizing remains.
 - [ ] Add exact value renderers and a full-value detail pane for long text/JSON/BLOB.
 - [x] Add loaded-row filtering, stable three-state sorting with MySQL NULL order, row selection, and selected/filtered/loaded TSV pasteboard copy with spreadsheet-formula neutralization, 10k-row/8-MiB guards, and clear scope labels. Cell/rectangular selection remains part of the production virtual grid.
 - [ ] Add loaded-row CSV/JSON export via document picker, including truncation warning and CSV quoting/options.
 - [ ] Add Messages entries and navigation back to source ranges.
-- [ ] Add searchable History view and explicit open/rerun actions.
+- [ ] Add searchable History view and explicit open/rerun actions. Search/copy/Clear are implemented; open/rerun await multi-tab workspace ownership.
 - [ ] Add desired autocommit mode plus authoritative server transaction status. Active-tab autocommit, manual/no-transaction state, authoritative result/final status, Commit/Rollback gating, and Commit/Rollback/Cancel before enabling autocommit are implemented; connection/context/tab/profile-close prompts remain.
 - [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Running, cancelling, timeout-requested/cancel-failed, timed-out result state, force-disconnected/unknown-outcome, truncation, memory-limit, and reconnect-on-next-run paths are implemented; dedicated Worker/Web error surfaces remain.
 - [ ] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, and transaction-close confirmation.
