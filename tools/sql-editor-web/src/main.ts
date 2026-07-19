@@ -62,10 +62,11 @@ const extensions: Extension[] = [
     if (store.activeTabId.length === 0) return;
     store.save(store.activeTabId, update.state);
     if (update.docChanged) {
-      const documentVersion = store.bumpVersion(store.activeTabId);
+      const changedTabId = store.activeTabId;
+      const documentVersion = store.bumpVersion(changedTabId);
       emit('documentChanged', '', { dirty: true, length: update.state.doc.length }, documentVersion);
       window.clearTimeout(snapshotTimer);
-      snapshotTimer = window.setTimeout(() => emitSnapshot('', documentVersion), 250);
+      snapshotTimer = window.setTimeout(() => emitTabSnapshot(changedTabId, ''), 250);
     }
     if (update.selectionSet) {
       const main = update.state.selection.main;
@@ -139,6 +140,13 @@ function receive(raw: unknown): void {
 
 function handle(command: EditorCommand): void {
   if (command.command === 'activateTab') {
+    window.clearTimeout(snapshotTimer);
+    window.clearTimeout(completionRequestTimer);
+    snapshotTimer = 0;
+    completionRequestTimer = 0;
+    if (store.activeTabId.length > 0 && store.activeTabId !== command.tabId) {
+      emitTabSnapshot(store.activeTabId, '');
+    }
     const text = stringPayload(command, 'text', '');
     const state = store.activate({
       id: command.tabId,
@@ -159,7 +167,7 @@ function handle(command: EditorCommand): void {
     if (store.activeTabId === command.tabId) view.setState(state);
     bridge.emit(eventFor(command, 'commandComplete', { replaced: true }));
   } else if (command.command === 'getSnapshot') {
-    emitSnapshot(command.requestId, store.version(command.tabId));
+    emitTabSnapshot(command.tabId, command.requestId);
   } else if (command.command === 'formatRange') {
     formatCommand(command);
   } else if (command.command === 'setDialectContext') {
@@ -224,9 +232,20 @@ function requestExecution(mode: 'statement' | 'script'): boolean {
   return true;
 }
 
-function emitSnapshot(requestId: string, documentVersion: number): void {
-  const selection = view.state.selection.main;
-  emit('snapshot', requestId, { text: view.state.doc.toString(), anchor: selection.anchor, head: selection.head }, documentVersion);
+function emitTabSnapshot(tabId: string, requestId: string): void {
+  const snapshot = store.snapshot(tabId);
+  bridge.emit({
+    version: BRIDGE_VERSION,
+    event: 'snapshot',
+    requestId,
+    tabId,
+    documentVersion: snapshot.documentVersion,
+    payload: {
+      text: snapshot.text,
+      anchor: snapshot.selectionAnchor,
+      head: snapshot.selectionHead
+    }
+  });
 }
 
 function emit(event: string, requestId: string, payload: Record<string, unknown>, documentVersion: number): void {

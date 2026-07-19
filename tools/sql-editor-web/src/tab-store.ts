@@ -8,6 +8,13 @@ export interface TabSeed {
   selectionHead?: number;
 }
 
+export interface TabSnapshot {
+  text: string;
+  documentVersion: number;
+  selectionAnchor: number;
+  selectionHead: number;
+}
+
 interface TabRecord {
   state: EditorState;
   documentVersion: number;
@@ -68,6 +75,17 @@ export class TabStateStore {
 
   state(tabId: string): EditorState { return this.require(tabId).state; }
   version(tabId: string): number { return this.require(tabId).documentVersion; }
+
+  snapshot(tabId: string): TabSnapshot {
+    const record = this.require(tabId);
+    const selection = record.state.selection.main;
+    return {
+      text: record.state.doc.toString(),
+      documentVersion: record.documentVersion,
+      selectionAnchor: selection.anchor,
+      selectionHead: selection.head
+    };
+  }
 
   bumpVersion(tabId: string): number {
     const record = this.require(tabId);

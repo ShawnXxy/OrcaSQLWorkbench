@@ -270,14 +270,14 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 ### Tasks
 
 - [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata. Durable versioned tab, catalog, and run/statement/result models are implemented; message models remain.
-- [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions. Deterministic tab order/activation/document updates, defensive persistence snapshots, runtime reset, session/execution/transaction close policy, and shared `Index` ownership are implemented; layout and multi-tab rendering remain.
+- [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions. Deterministic tab lifecycle, profile-filtered projections, defensive snapshots, runtime reset/capabilities, close policy, shared `Index` ownership, and same-profile rendering are implemented; layout and mixed-profile coordination remain.
 - [ ] Create `SqlExecutionCoordinator.ets` for planning, sequential script runs, stop-on-error/continue policy, stream events, result groups, messages, history, and cancellation.
 - [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model. The model is now `Index`-owned and guards disconnect/switch/delete; rendering still follows one `activeConnId`.
-- [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs. Existing flows remain intact and durable tabs can retain distinct profile bindings; mixed-profile tab controls/coordinators remain.
+- [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs. Existing flows remain intact; same-profile tabs create/switch safely and durable tabs retain distinct profile bindings. A global mixed-profile strip and coordinators remain.
 - [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
 - [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, and selection recover without execution state; layout/file lifecycle remains.
 - [ ] Implement system Open/Save/Save As and expired document-URI permission fallback.
-- [ ] Add dirty-close and app-background flush behavior. Background/disappear snapshots flush, late disappearing snapshots cannot steal active-tab identity, and close decisions are modeled; dirty Save/Discard/Cancel UI remains.
+- [ ] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed, delayed Web timers cannot misattribute text, and close decisions are modeled; dirty Save/Discard/Cancel UI remains.
 - [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
 - [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Search, SQL copy, confirmed Clear, and write-failure state are implemented; settings and tab-owned open/rerun remain.
 - [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.
@@ -285,7 +285,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
 - [ ] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, and browser refresh hooks are implemented; stale UI state, request cancellation, open-tab propagation, and DDL invalidation remain.
 - [x] Feed CodeMirror schema completion through strict versioned metadata snapshots; request table/view columns lazily when a known unloaded qualifier is typed.
-- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Draft codec, all three history limits/UTF-8/search/validation, metadata cache, and current sequential-run coverage exist; filesystem/device recovery and broader tab/session suites remain.
+- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Draft/history/metadata/sequential-run coverage plus tab ordering, profile filtering, dirty isolation, capability restoration, close policy, and profile disconnect reset exist; filesystem/device recovery and concurrent-tab suites remain.
 
 ### Touches
 
@@ -322,9 +322,9 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 ### Tasks
 
 - [ ] Add contextual SQL toolbar with document, context, execution, result-limit, and transaction control groups.
-- [ ] Add scrollable editor tabs with dirty, connection, running, success/error, and close states.
+- [ ] Add scrollable editor tabs with dirty, connection, running, success/error, and close states. The same-profile strip supports New query, switching, dirty/transaction/running labels, retained CodeMirror states, idle sessions, and per-tab results; close controls, terminal success/error markers, mixed profiles, and concurrent execution remain.
 - [ ] Add connection/schema selectors; require explicit confirmation when switching a tab with an open transaction.
-- [ ] Embed `CodeEditorHost` in a stable, non-recreating layout.
+- [x] Embed `CodeEditorHost` in a stable, non-recreating layout. Native activation revisions switch retained Web `EditorState`s and flush the previous tab without recreating `Web`.
 - [ ] Add resizable editor/lower split with horizontal/vertical orientation, hide/restore/maximize, and per-orientation persistence.
 - [ ] Add lower-pane tabs: Results, Messages, History. Fixed Results and searchable History tabs are implemented; Messages and resizable composition remain.
 - [ ] Implement result-set/group tab strip and pin/close behavior under memory budgets. Result-set tabs, selected-run pinning, automatic unpinned replacement, explicit all-older release, and result tombstones are implemented; grouped run labels and individual close controls remain.

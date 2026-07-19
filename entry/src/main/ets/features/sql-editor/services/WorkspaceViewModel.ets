@@ -29,6 +29,8 @@ export class WorkspaceTabRuntime {
   sessionState: WorkspaceSessionState = WorkspaceSessionState.Offline;
   executionState: WorkspaceExecutionState = WorkspaceExecutionState.Idle;
   supportsTransactions: boolean = false;
+  supportsGracefulCancel: boolean = false;
+  tlsActive: boolean = false;
   autocommit: boolean = true;
   inTransaction: boolean = false;
   commandPending: boolean = false;
@@ -62,6 +64,14 @@ export class WorkspaceViewModel {
 
   tabs(): EditorTab[] {
     return this.snapshot().tabs;
+  }
+
+  tabsForProfile(profileId: string): EditorTab[] {
+    const tabs: EditorTab[] = [];
+    for (const tab of this.durable.tabs) {
+      if (tab.profileId === profileId) tabs.push(copyTab(tab));
+    }
+    return tabs;
   }
 
   activeTab(): EditorTab | null {
@@ -129,6 +139,13 @@ export class WorkspaceViewModel {
     return this.tabById(tabId)!;
   }
 
+  markDirty(tabId: string, dirty: boolean): EditorTab {
+    const tab = this.requireDurable(tabId);
+    tab.dirty = dirty;
+    this.revision++;
+    return this.tabById(tabId)!;
+  }
+
   markSaved(tabId: string, documentUri: string, title: string): EditorTab {
     const tab = this.requireDurable(tabId);
     tab.documentUri = documentUri;
@@ -140,12 +157,15 @@ export class WorkspaceViewModel {
   }
 
   setSessionState(tabId: string, sessionState: WorkspaceSessionState, sessionId: string,
-    supportsTransactions: boolean, autocommit: boolean, inTransaction: boolean): void {
+    supportsTransactions: boolean, autocommit: boolean, inTransaction: boolean,
+    supportsGracefulCancel: boolean = false, tlsActive: boolean = false): void {
     const runtime = this.requireRuntime(tabId);
     runtime.sessionState = sessionState;
     runtime.sessionId = sessionState === WorkspaceSessionState.Offline ||
       sessionState === WorkspaceSessionState.Disconnected ? '' : sessionId;
     runtime.supportsTransactions = supportsTransactions;
+    runtime.supportsGracefulCancel = supportsGracefulCancel;
+    runtime.tlsActive = tlsActive;
     runtime.autocommit = autocommit;
     runtime.inTransaction = inTransaction;
     this.revision++;
@@ -192,6 +212,23 @@ export class WorkspaceViewModel {
     if (hasPendingCommand) return WorkspaceCloseDecision.WaitForCommand;
     if (hasTransaction) return WorkspaceCloseDecision.ResolveTransaction;
     return WorkspaceCloseDecision.Close;
+  }
+
+  markProfileDisconnected(profileId: string): void {
+    for (const tab of this.durable.tabs) {
+      if (tab.profileId !== profileId) continue;
+      const runtime = this.requireRuntime(tab.id);
+      runtime.sessionId = '';
+      runtime.sessionState = WorkspaceSessionState.Disconnected;
+      runtime.executionState = WorkspaceExecutionState.Idle;
+      runtime.supportsTransactions = false;
+      runtime.supportsGracefulCancel = false;
+      runtime.tlsActive = false;
+      runtime.autocommit = true;
+      runtime.inTransaction = false;
+      runtime.commandPending = false;
+    }
+    this.revision++;
   }
 
   closeTab(tabId: string, discardDirty: boolean = false): string {
@@ -248,6 +285,8 @@ function copyRuntime(source: WorkspaceTabRuntime): WorkspaceTabRuntime {
   runtime.sessionState = source.sessionState;
   runtime.executionState = source.executionState;
   runtime.supportsTransactions = source.supportsTransactions;
+  runtime.supportsGracefulCancel = source.supportsGracefulCancel;
+  runtime.tlsActive = source.tlsActive;
   runtime.autocommit = source.autocommit;
   runtime.inTransaction = source.inTransaction;
   runtime.commandPending = source.commandPending;

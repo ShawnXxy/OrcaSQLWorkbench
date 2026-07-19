@@ -47,6 +47,9 @@ export struct SqlWorkspace {
   @State private timeoutIndex: number = 0;
   @State private historyEntries: QueryHistoryEntry[] = [];
   @State private historyStorageFailed: boolean = false;
+  @State private editorActivationRevision: number = 0;
+  @State private activeTabId: string = '';
+  @State private visibleTabs: EditorTab[] = [];
   openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
     (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
@@ -81,6 +84,7 @@ export struct SqlWorkspace {
   private lifecycleVersion: number = 0;
   private workspaceVisible: boolean = false;
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
+  private resultStores: Map<string, WorkspaceResultStore> = new Map<string, WorkspaceResultStore>();
   private pendingChunkEvent: RpcEvent | null = null;
   private pendingChunkExecution: StatementExecutionHandle | null = null;
   private workspaceStore: EditorWorkspaceStore | null = null;
@@ -116,8 +120,15 @@ export struct SqlWorkspace {
     if (event.event === 'ready') {
       this.editorStatus = 'MySQL editor ready';
     } else if (event.event === 'documentChanged') {
-      this.editorDirty = true;
-      this.editorStatus = 'Draft changed locally';
+      const tab = this.workspaceModel.tabById(event.tabId);
+      if (tab !== null && tab.profileId === this.profileId) {
+        this.workspaceModel.markDirty(event.tabId, true);
+        this.refreshVisibleTabs();
+        if (event.tabId === this.tabId()) {
+          this.editorDirty = true;
+          this.editorStatus = 'Draft changed locally';
+        }
+      }
     } else if (event.event === 'snapshot') {
       this.persistEditorSnapshot(event);
     } else if (event.event === 'executeRequested') {
@@ -128,20 +139,17 @@ export struct SqlWorkspace {
   }
 
   private persistEditorSnapshot(event: EditorBridgeEvent): void {
-    if (event.tabId !== this.tabId() || !Number.isSafeInteger(event.documentVersion) ||
-      event.documentVersion < 0) return;
+    if (!Number.isSafeInteger(event.documentVersion) || event.documentVersion < 0) return;
     const payload = event.payload as EditorSnapshotPayload;
     if (typeof payload.text !== 'string' || !Number.isSafeInteger(payload.anchor) ||
       !Number.isSafeInteger(payload.head) || payload.anchor < 0 || payload.head < 0 ||
       payload.anchor > payload.text.length || payload.head > payload.text.length) return;
-    let tab = this.workspaceModel.tabById(this.tabId());
-    if (tab === null) {
-      tab = this.newEditorTab();
-      this.workspaceModel.openTab(tab);
-    }
+    const tab = this.workspaceModel.tabById(event.tabId);
+    if (tab === null || tab.profileId !== this.profileId) return;
     this.workspaceModel.updateDocument(tab.id, payload.text, event.documentVersion,
-      this.editorDirty, payload.anchor, payload.head);
-    if (this.workspaceVisible) this.workspaceModel.activateTab(tab.id);
+      tab.dirty, payload.anchor, payload.head);
+    if (this.workspaceVisible && event.tabId === this.tabId()) this.workspaceModel.activateTab(tab.id);
+    this.refreshVisibleTabs();
     if (this.workspaceStore === null) return;
     try {
       this.workspaceStore.scheduleSave(this.workspaceModel.snapshot());
@@ -163,32 +171,25 @@ export struct SqlWorkspace {
     if (!this.workspaceModel.isInitialized) {
       this.workspaceModel.restore(this.workspaceStore.load());
     }
-    let recovered = this.workspaceModel.tabById(this.tabId());
+    const active = this.workspaceModel.activeTab();
+    let recovered = active !== null && active.profileId === this.profileId ? active :
+      this.workspaceModel.tabById(this.defaultTabId());
+    const profileTabs = this.workspaceModel.tabsForProfile(this.profileId);
+    if (recovered === null && profileTabs.length > 0) recovered = profileTabs[0];
     if (recovered === null) {
-      recovered = this.workspaceModel.openTab(this.newEditorTab());
+      recovered = this.workspaceModel.openTab(this.newEditorTab(this.defaultTabId(), 'Query 1'));
     } else {
       this.workspaceModel.activateTab(recovered.id);
     }
-    if (recovered !== null && recovered.profileId === this.profileId) {
-      this.initialEditorText = recovered.text;
-      this.initialDocumentVersion = recovered.documentVersion;
-      this.initialSelectionAnchor = recovered.selectionAnchor;
-      this.initialSelectionHead = recovered.selectionHead;
-      this.editorDirty = recovered.dirty;
-      this.editorStatus = 'Recovered local draft';
-      return;
-    }
-    this.initialEditorText = this.initialSql();
-    this.initialDocumentVersion = 0;
-    this.initialSelectionAnchor = 0;
-    this.initialSelectionHead = 0;
-    this.editorDirty = true;
+    this.applyActiveTab(recovered);
+    this.refreshVisibleTabs();
+    this.editorStatus = recovered.documentVersion > 0 ? 'Recovered local draft' : 'MySQL editor ready';
   }
 
-  private newEditorTab(): EditorTab {
+  private newEditorTab(tabId: string, title: string): EditorTab {
     const tab = new EditorTab();
-    tab.id = this.tabId();
-    tab.title = this.profileName + ' query';
+    tab.id = tabId;
+    tab.title = title;
     tab.text = this.initialSql();
     tab.documentVersion = 0;
     tab.dirty = true;
@@ -197,8 +198,130 @@ export struct SqlWorkspace {
     return tab;
   }
 
-  private tabId(): string {
+  private defaultTabId(): string {
     return 'query-' + this.profileId;
+  }
+
+  private tabId(): string {
+    return this.activeTabId.length > 0 ? this.activeTabId : this.defaultTabId();
+  }
+
+  private refreshVisibleTabs(): void {
+    this.visibleTabs = this.workspaceModel.tabsForProfile(this.profileId);
+  }
+
+  private resultStoreFor(tabId: string): WorkspaceResultStore {
+    let store = this.resultStores.get(tabId);
+    if (store === undefined) {
+      store = new WorkspaceResultStore();
+      this.resultStores.set(tabId, store);
+    }
+    return store;
+  }
+
+  private applyActiveTab(tab: EditorTab): void {
+    this.activeTabId = tab.id;
+    this.initialEditorText = tab.text;
+    this.initialDocumentVersion = tab.documentVersion;
+    this.initialSelectionAnchor = tab.selectionAnchor;
+    this.initialSelectionHead = tab.selectionHead;
+    this.editorDirty = tab.dirty;
+    this.resultStore = this.resultStoreFor(tab.id);
+    const runtime = this.workspaceModel.runtime(tab.id);
+    this.sessionReady = runtime.sessionState === WorkspaceSessionState.Ready;
+    this.sessionConnected = this.sessionReady;
+    this.supportsTransactions = runtime.supportsTransactions;
+    this.supportsGracefulCancel = runtime.supportsGracefulCancel;
+    this.tlsActive = runtime.tlsActive;
+    this.autocommit = runtime.autocommit;
+    this.inTransaction = runtime.inTransaction;
+    this.sessionCommandPending = runtime.commandPending;
+    this.loadedRows = this.loadedRowsFor(this.resultStore);
+    this.running = false;
+    this.cancelling = false;
+    this.retentionBlocked = false;
+    this.showForceDisconnectConfirm = false;
+    this.showAutocommitResolution = false;
+    this.sessionOpening = null;
+    this.activeExecution = null;
+    this.pendingChunkEvent = null;
+    this.pendingChunkExecution = null;
+    this.runId = '';
+    this.runStatements = [];
+    this.nextStatementIndex = 0;
+    this.activeStatementIndex = -1;
+    this.activeStatementId = '';
+    this.activeStatementStartedAtMs = 0;
+  }
+
+  private loadedRowsFor(store: WorkspaceResultStore): number {
+    let loaded = 0;
+    for (const result of store.allResults()) {
+      loaded = this.safeHistoryCount(loaded, result.loadedRowCount);
+    }
+    return loaded;
+  }
+
+  private tabChangeBlocked(): boolean {
+    if (this.running || this.activeExecution !== null || this.sessionOpening !== null) {
+      this.editorStatus = 'Wait for the active statement before switching tabs';
+      return true;
+    }
+    if (this.sessionCommandPending) {
+      this.editorStatus = 'Wait for the transaction command before switching tabs';
+      return true;
+    }
+    return false;
+  }
+
+  private activateDocumentTab(tabId: string): void {
+    if (tabId === this.tabId() || this.tabChangeBlocked()) return;
+    const tab = this.workspaceModel.tabById(tabId);
+    if (tab === null || tab.profileId !== this.profileId) return;
+    this.workspaceModel.activateTab(tab.id);
+    this.applyActiveTab(tab);
+    this.refreshVisibleTabs();
+    this.resultRevision++;
+    this.editorActivationRevision++;
+    this.editorStatus = this.inTransaction ? 'Switched tab · transaction open' : 'Switched tab';
+    this.scheduleWorkspaceSave();
+  }
+
+  private createQueryTab(): void {
+    if (this.tabChangeBlocked()) return;
+    const tabId = 'query-' + util.generateRandomUUID(true);
+    const tab = this.newEditorTab(tabId, this.nextQueryTitle());
+    this.workspaceModel.openTab(tab);
+    this.applyActiveTab(tab);
+    this.refreshVisibleTabs();
+    this.resultRevision++;
+    this.editorActivationRevision++;
+    this.editorStatus = 'New query';
+    this.scheduleWorkspaceSave();
+  }
+
+  private nextQueryTitle(): string {
+    let number = 1;
+    const used = new Set<string>();
+    for (const tab of this.workspaceModel.tabsForProfile(this.profileId)) used.add(tab.title);
+    while (used.has('Query ' + number)) number++;
+    return 'Query ' + number;
+  }
+
+  private scheduleWorkspaceSave(): void {
+    if (this.workspaceStore === null) return;
+    try {
+      this.workspaceStore.scheduleSave(this.workspaceModel.snapshot());
+    } catch (error) {
+      this.editorStatus = 'Local draft could not be saved';
+    }
+  }
+
+  private tabLabel(tab: EditorTab): string {
+    const runtime = this.workspaceModel.runtime(tab.id);
+    if (runtime.executionState === WorkspaceExecutionState.Running) return tab.title + ' [running]';
+    if (runtime.inTransaction) return tab.title + ' [transaction]';
+    return tab.title + (tab.dirty ? ' *' : '');
   }
 
   private sessionId(): string {
@@ -221,7 +344,8 @@ export struct SqlWorkspace {
   private setWorkspaceSessionState(state: WorkspaceSessionState): void {
     if (this.workspaceModel.tabById(this.tabId()) !== null) {
       this.workspaceModel.setSessionState(this.tabId(), state, this.sessionId(),
-        this.supportsTransactions, this.autocommit, this.inTransaction);
+        this.supportsTransactions, this.autocommit, this.inTransaction,
+        this.supportsGracefulCancel, this.tlsActive);
     }
   }
 
@@ -396,6 +520,10 @@ export struct SqlWorkspace {
   }
 
   private onExecute(request: EditorExecutionRequest): void {
+    if (request.tabId !== this.tabId()) {
+      this.editorStatus = 'The active tab changed; run the statement again';
+      return;
+    }
     if (this.running) {
       this.editorStatus = 'A statement is already running';
       return;
@@ -777,6 +905,46 @@ export struct SqlWorkspace {
       .backgroundColor(AppColors.panel2)
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
+      Row({ space: 6 }) {
+        List({ space: 4 }) {
+          ForEach(this.visibleTabs, (tab: EditorTab) => {
+            ListItem() {
+              Button({ type: ButtonType.Normal }) {
+                Text(this.tabLabel(tab))
+                  .fontSize(AppFonts.xs)
+                  .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width(150)
+              .height(30)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(6)
+              .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
+              .border({ width: 1, color: tab.id === this.tabId() ? AppColors.accent : AppColors.border })
+              .onClick((): void => this.activateDocumentTab(tab.id))
+            }
+          }, (tab: EditorTab): string => tab.id)
+        }
+        .layoutWeight(1)
+        .height(34)
+        .listDirection(Axis.Horizontal)
+        .scrollBar(BarState.Off)
+
+        Button('+ New query')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.accent)
+          .backgroundColor(AppColors.panel)
+          .border({ width: 1, color: AppColors.border })
+          .onClick((): void => this.createQueryTab())
+      }
+      .width('100%')
+      .height(40)
+      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+      .backgroundColor(AppColors.panel2)
+      .border({ width: { bottom: 1 }, color: AppColors.border })
+
       Row({ space: 8 }) {
         Text(this.sessionStatusText())
           .fontSize(AppFonts.xs)
@@ -895,6 +1063,7 @@ export struct SqlWorkspace {
 
       CodeEditorHost({
         tabId: this.tabId(),
+        activationRevision: this.editorActivationRevision,
         initialText: this.initialEditorText,
         documentVersion: this.initialDocumentVersion,
         initialSelectionAnchor: this.initialSelectionAnchor,
@@ -919,6 +1088,7 @@ export struct SqlWorkspace {
         this.historyEntries.length > 0 || this.historyStorageFailed)) {
         ResultPane({
           store: this.resultStore,
+          activeTabId: this.tabId(),
           revision: this.resultRevision,
           retentionBlocked: this.retentionBlocked,
           historyEntries: this.historyEntries,

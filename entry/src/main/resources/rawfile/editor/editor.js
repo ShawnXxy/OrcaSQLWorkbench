@@ -46397,6 +46397,16 @@ ${JSON.stringify(results, void 0, 2)}`);
     version(tabId) {
       return this.require(tabId).documentVersion;
     }
+    snapshot(tabId) {
+      const record = this.require(tabId);
+      const selection = record.state.selection.main;
+      return {
+        text: record.state.doc.toString(),
+        documentVersion: record.documentVersion,
+        selectionAnchor: selection.anchor,
+        selectionHead: selection.head
+      };
+    }
     bumpVersion(tabId) {
       const record = this.require(tabId);
       record.documentVersion += 1;
@@ -46465,10 +46475,11 @@ ${JSON.stringify(results, void 0, 2)}`);
       if (store.activeTabId.length === 0) return;
       store.save(store.activeTabId, update.state);
       if (update.docChanged) {
-        const documentVersion = store.bumpVersion(store.activeTabId);
+        const changedTabId = store.activeTabId;
+        const documentVersion = store.bumpVersion(changedTabId);
         emit("documentChanged", "", { dirty: true, length: update.state.doc.length }, documentVersion);
         window.clearTimeout(snapshotTimer);
-        snapshotTimer = window.setTimeout(() => emitSnapshot("", documentVersion), 250);
+        snapshotTimer = window.setTimeout(() => emitTabSnapshot(changedTabId, ""), 250);
       }
       if (update.selectionSet) {
         const main = update.state.selection.main;
@@ -46541,6 +46552,13 @@ ${JSON.stringify(results, void 0, 2)}`);
   }
   function handle(command2) {
     if (command2.command === "activateTab") {
+      window.clearTimeout(snapshotTimer);
+      window.clearTimeout(completionRequestTimer);
+      snapshotTimer = 0;
+      completionRequestTimer = 0;
+      if (store.activeTabId.length > 0 && store.activeTabId !== command2.tabId) {
+        emitTabSnapshot(store.activeTabId, "");
+      }
       const text = stringPayload(command2, "text", "");
       const state = store.activate({
         id: command2.tabId,
@@ -46561,7 +46579,7 @@ ${JSON.stringify(results, void 0, 2)}`);
       if (store.activeTabId === command2.tabId) view.setState(state);
       bridge.emit(eventFor(command2, "commandComplete", { replaced: true }));
     } else if (command2.command === "getSnapshot") {
-      emitSnapshot(command2.requestId, store.version(command2.tabId));
+      emitTabSnapshot(command2.tabId, command2.requestId);
     } else if (command2.command === "formatRange") {
       formatCommand(command2);
     } else if (command2.command === "setDialectContext") {
@@ -46630,9 +46648,20 @@ ${JSON.stringify(results, void 0, 2)}`);
     }, store.version(store.activeTabId));
     return true;
   }
-  function emitSnapshot(requestId, documentVersion) {
-    const selection = view.state.selection.main;
-    emit("snapshot", requestId, { text: view.state.doc.toString(), anchor: selection.anchor, head: selection.head }, documentVersion);
+  function emitTabSnapshot(tabId, requestId) {
+    const snapshot = store.snapshot(tabId);
+    bridge.emit({
+      version: BRIDGE_VERSION,
+      event: "snapshot",
+      requestId,
+      tabId,
+      documentVersion: snapshot.documentVersion,
+      payload: {
+        text: snapshot.text,
+        anchor: snapshot.selectionAnchor,
+        head: snapshot.selectionHead
+      }
+    });
   }
   function emit(event, requestId, payload, documentVersion) {
     bridge.emit({ version: BRIDGE_VERSION, event, requestId, tabId: store.activeTabId, documentVersion, payload });

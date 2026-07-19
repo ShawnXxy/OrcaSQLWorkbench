@@ -29,6 +29,22 @@ test('retains independent text and selection for ten tabs', () => {
   }
 });
 
+test('snapshots an inactive tab without reading the active editor state', () => {
+  const store = new TabStateStore([]);
+  let active = store.activate({
+    id: 'first', text: 'SELECT first;', documentVersion: 4,
+    selectionAnchor: 7, selectionHead: 12
+  });
+  active = store.activate({ id: 'second', text: 'SELECT second;', documentVersion: 9 }, active);
+
+  const first = store.snapshot('first');
+  assert.equal(store.activeTabId, 'second');
+  assert.equal(first.text, 'SELECT first;');
+  assert.equal(first.documentVersion, 4);
+  assert.equal(first.selectionAnchor, 7);
+  assert.equal(first.selectionHead, 12);
+});
+
 test('rejects stale document replacement', () => {
   const store = new TabStateStore([]);
   store.activate({ id: 'tab', text: 'SELECT 1;', documentVersion: 3 });

@@ -401,6 +401,7 @@ struct Index {
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
     });
+    this.workspaceModel.markProfileDisconnected(p.id);
     this.metadataCatalogInstance().invalidateProfile(p.id);
     if (this.activeConnId === p.id) {
       this.activeConnId = '';
@@ -563,6 +564,7 @@ struct Index {
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
     });
+    this.workspaceModel.markProfileDisconnected(p.id);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();

@@ -34,6 +34,26 @@ export default function workspaceViewModelTest() {
       expect(model.closeTab('three')).assertEqual('one');
     });
 
+    it('returnsProfileTabsInWorkspaceOrderAsDefensiveCopies', 0, () => {
+      const model = new WorkspaceViewModel();
+      const first = tab('first', false);
+      first.profileId = 'profile-a';
+      const other = tab('other', false);
+      other.profileId = 'profile-b';
+      const second = tab('second', false);
+      second.profileId = 'profile-a';
+      model.openTab(first);
+      model.openTab(other);
+      model.openTab(second);
+
+      const profileTabs = model.tabsForProfile('profile-a');
+      expect(profileTabs.length).assertEqual(2);
+      expect(profileTabs[0].id).assertEqual('first');
+      expect(profileTabs[1].id).assertEqual('second');
+      profileTabs[0].title = 'mutated';
+      expect(model.tabById('first')!.title).assertEqual('Query first');
+    });
+
     it('requiresExecutionTransactionAndDirtyResolutionsInOrder', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('query', true));
@@ -64,13 +84,25 @@ export default function workspaceViewModelTest() {
       expect(model.activeTab()!.text).assertEqual('SELECT 1;');
     });
 
+    it('tracksDirtyStateByTabBeforeDebouncedSnapshotsArrive', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('first', false));
+      model.openTab(tab('second', false));
+      model.markDirty('first', true);
+      expect(model.tabById('first')!.dirty).assertTrue();
+      expect(model.tabById('second')!.dirty).assertFalse();
+    });
+
     it('tracksRuntimeWithoutLeakingItIntoPersistence', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('query', false));
-      model.setSessionState('query', WorkspaceSessionState.Ready, 'runtime-session', true, false, true);
+      model.setSessionState('query', WorkspaceSessionState.Ready, 'runtime-session',
+        true, false, true, true, true);
       model.setCommandPending('query', true);
       expect(model.closeDecision('query')).assertEqual(WorkspaceCloseDecision.WaitForCommand);
       expect(model.runtime('query').sessionId).assertEqual('runtime-session');
+      expect(model.runtime('query').supportsGracefulCancel).assertTrue();
+      expect(model.runtime('query').tlsActive).assertTrue();
       expect(encodeEditorWorkspace(model.snapshot()).includes('runtime-session')).assertFalse();
     });
 
@@ -85,6 +117,27 @@ export default function workspaceViewModelTest() {
       model.setExecutionState('one', WorkspaceExecutionState.Running);
       expect(model.profileDisconnectDecision('profile-one')).assertEqual(WorkspaceCloseDecision.StopExecution);
       expect(model.profileDisconnectDecision('unrelated-profile')).assertEqual(WorkspaceCloseDecision.Close);
+    });
+
+    it('disconnectsEveryRuntimeForAProfileWithoutRemovingDocuments', 0, () => {
+      const model = new WorkspaceViewModel();
+      const first = tab('first', true);
+      first.profileId = 'profile';
+      const second = tab('second', false);
+      second.profileId = 'profile';
+      model.openTab(first);
+      model.openTab(second);
+      model.setSessionState('first', WorkspaceSessionState.Ready, 'session-first', true, false, false, true, true);
+      model.setSessionState('second', WorkspaceSessionState.Ready, 'session-second', true, true, false, true, true);
+
+      model.markProfileDisconnected('profile');
+
+      expect(model.runtime('first').sessionState).assertEqual(WorkspaceSessionState.Disconnected);
+      expect(model.runtime('second').sessionId).assertEqual('');
+      expect(model.runtime('second').supportsGracefulCancel).assertFalse();
+      expect(model.runtime('second').tlsActive).assertFalse();
+      expect(model.tabsForProfile('profile').length).assertEqual(2);
+      expect(model.tabById('first')!.dirty).assertTrue();
     });
   });
 }

@@ -5,8 +5,8 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
-| **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace ownership/metadata/private drafts/history, and interactive P6 results/transactions/history implemented; live graceful-cancel validation, multi-tab UI/files, and virtual grid pending |
+| **Last updated** | 2026-07-19 |
+| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace/private persistence/history, and P6 same-profile tabs/results/transactions/history implemented; live graceful-cancel validation, mixed-profile coordination/files, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic interrupt handling, confirmed force disconnect, shared tab/runtime ownership, guarded profile teardown/context switching, private draft recovery, and bounded per-statement history. Live graceful-cancel/timeout/reuse tests, final close/context resolution dialogs, multi-tab rendering, files/history settings and rerun actions, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, shared tab/runtime ownership, guarded profile teardown, private recovery/history, and a scrollable same-profile query-tab strip. One CodeMirror host retains each tab's text/selection/undo state; idle sessions, capabilities, transactions, and result stores restore when switching. Switching is blocked during an in-flight statement or session command. Live graceful-cancel tests, mixed-profile/concurrent coordinators, close/context dialogs, files/settings/rerun actions, and the virtualized grid remain planned.
 
 ---
 

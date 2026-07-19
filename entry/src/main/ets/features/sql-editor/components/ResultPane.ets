@@ -17,6 +17,7 @@ const MAX_CLIPBOARD_CHARS: number = 8 * 1024 * 1024;
 export struct ResultPane {
   @Prop revision: number;
   @Prop retentionBlocked: boolean;
+  @Prop @Watch('onActiveTabChanged') activeTabId: string;
   @Prop historyEntries: QueryHistoryEntry[];
   @Prop historyStorageFailed: boolean;
   @State private selectedResultSetId: string = '';
@@ -28,13 +29,24 @@ export struct ResultPane {
   @State private sortDirection: ResultSortDirection = ResultSortDirection.None;
   @State private selectedSourceRows: number[] = [];
   @State private copyStatus: string = '';
-  store: WorkspaceResultStore = new WorkspaceResultStore();
+  @Prop store: WorkspaceResultStore = new WorkspaceResultStore();
   onReleaseOlder: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
   onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
   private cachedViewRows: ResultViewRow[] = [];
+
+  private onActiveTabChanged(): void {
+    this.selectedResultSetId = '';
+    this.filterText = '';
+    this.sortColumn = -1;
+    this.sortDirection = ResultSortDirection.None;
+    this.selectedSourceRows = [];
+    this.copyStatus = '';
+    this.cachedViewKey = '';
+    this.cachedViewRows = [];
+  }
 
   aboutToAppear(): void {
     if (this.activeRun() === null && this.historyEntries.length > 0) this.selectedPane = 'history';

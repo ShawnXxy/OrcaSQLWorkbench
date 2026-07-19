@@ -25,6 +25,7 @@ class EditorEventProxy {
 @Component
 export struct CodeEditorHost {
   @Prop tabId: string;
+  @Prop @Watch('onActivationChanged') activationRevision: number;
   @Prop initialText: string;
   @Prop documentVersion: number;
   @Prop initialSelectionAnchor: number;
@@ -160,7 +161,11 @@ export struct CodeEditorHost {
     this.onExecuteRequested(pending);
   }
 
-  private activateInitialTab(): void {
+  private onActivationChanged(): void {
+    if (this.pageReady) this.activateCurrentTab();
+  }
+
+  private activateCurrentTab(): void {
     this.metadataGeneration = 0;
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
       this.initialSelectionAnchor, this.initialSelectionHead);
@@ -259,7 +264,7 @@ export struct CodeEditorHost {
       })
       .onPageEnd((): void => {
         this.pageReady = true;
-        this.activateInitialTab();
+        this.activateCurrentTab();
       })
   }
 }
