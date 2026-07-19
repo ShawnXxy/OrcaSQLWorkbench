@@ -271,7 +271,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 
 - [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata. Durable versioned tab, catalog, and run/statement/result models are implemented; message models remain.
 - [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions. Deterministic tab lifecycle, profile-filtered projections, defensive snapshots, runtime reset/capabilities, close policy, shared `Index` ownership, and same-profile rendering are implemented; layout and mixed-profile coordination remain.
-- [ ] Create `SqlExecutionCoordinator.ets` for planning, sequential script runs, stop-on-error/continue policy, stream events, result groups, messages, history, and cancellation.
+- [ ] Create `SqlExecutionCoordinator.ets` for planning, sequential script runs, stop-on-error/continue policy, stream events, result groups, messages, history, and cancellation. The pure coordinator now owns run/statement IDs, defensive plans, deterministic sequential advancement, Stop/completion races, terminal progress, and both error policies; CodeMirror planning plus stream/result/history/message projection remain at their current boundaries.
 - [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model. The model is now `Index`-owned and guards disconnect/switch/delete; rendering still follows one `activeConnId`.
 - [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs. Existing flows remain intact; same-profile tabs create/switch safely and durable tabs retain distinct profile bindings. A global mixed-profile strip and coordinators remain.
 - [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
@@ -386,7 +386,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [x] Session queue ordering and cross-session concurrency tests.
 - [x] Stream ACK/backpressure/late-event/listener-cleanup tests at the registry/protocol level; live device/Worker failure injection remains.
 - [ ] Cancellation/timeout/completion-race tests. Pure first-intent/force/completion/late-request races, concrete interruption classification, progress decoding, and force teardown are covered; live MySQL cancel/reuse/timeout races remain.
-- [ ] Script sequencing and stop-on-error/continue policy tests.
+- [x] Script sequencing and stop-on-error/continue policy tests, including Stop suppression, stale completion rejection, defensive plans, terminal progress, and continued-run failure aggregation.
 - [x] Result budget/truncation/pinning tests.
 - [x] Metadata cache/TTL/generation/invalidation tests.
 - [ ] Workspace manifest migration/recovery/atomic-write tests.

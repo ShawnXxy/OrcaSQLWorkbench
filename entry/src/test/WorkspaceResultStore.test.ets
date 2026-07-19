@@ -121,6 +121,29 @@ export default function workspaceResultStoreTest() {
       expect(store.activeRun()!.state).assertEqual('unknownOutcome');
       expect(store.activeResult()!.state).assertEqual('unknownOutcome');
     });
+
+    it('retainsEarlierFailureAfterALaterStatementSucceeds', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'failed', 0, 1, 1);
+      store.failStatement('run', 'failed', 'server', 1064, '42000', 'Syntax error');
+      store.beginStatement('run', 'succeeded', 1, 2, 2);
+      const summary = new ExecutionSummaryPayload();
+      store.finishStatement('run', 'succeeded', summary);
+      expect(store.activeRun()!.state).assertEqual('failed');
+      expect(store.activeRun()!.statements[1].state).assertEqual('succeeded');
+    });
+
+    it('marksStoppedRunCancelledWithoutRewritingSuccessfulStatement', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'completed-before-stop', 0, 1, 1);
+      const summary = new ExecutionSummaryPayload();
+      store.finishStatement('run', 'completed-before-stop', summary);
+      store.stopRun('run');
+      expect(store.activeRun()!.state).assertEqual('cancelled');
+      expect(store.activeRun()!.statements[0].state).assertEqual('succeeded');
+    });
   });
 }
 

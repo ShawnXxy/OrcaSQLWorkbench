@@ -137,7 +137,7 @@ export class WorkspaceResultStore {
     }
     statement.executionTimeMs = payload.executionTimeMs;
     statement.state = QueryExecutionState.Succeeded;
-    run.state = QueryExecutionState.Succeeded;
+    run.state = finalRunState(run);
   }
 
   failStatement(runId: string, statementId: string, errorKind: string,
@@ -166,6 +166,14 @@ export class WorkspaceResultStore {
 
   setPinned(runId: string, pinned: boolean): void {
     this.requireRun(runId).pinned = pinned;
+  }
+
+  stopRun(runId: string,
+    state: QueryExecutionState = QueryExecutionState.Cancelled): void {
+    if (state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut) {
+      throw new Error('A stopped run must be cancelled or timed out.');
+    }
+    this.requireRun(runId).state = state;
   }
 
   releaseOtherResults(runId: string, statementId: string, resultSetId: string): number {
@@ -261,4 +269,19 @@ export class WorkspaceResultStore {
     if (result === null) throw new Error('Unknown result set: ' + resultSetId);
     return result;
   }
+}
+
+function finalRunState(run: RunResultState): QueryExecutionState {
+  let state = QueryExecutionState.Succeeded;
+  for (const statement of run.statements) {
+    if (statement.state === QueryExecutionState.UnknownOutcome) return QueryExecutionState.UnknownOutcome;
+    if (statement.state === QueryExecutionState.TimedOut) state = QueryExecutionState.TimedOut;
+    else if (statement.state === QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut) {
+      state = QueryExecutionState.Cancelled;
+    } else if (statement.state === QueryExecutionState.Failed &&
+      state !== QueryExecutionState.TimedOut && state !== QueryExecutionState.Cancelled) {
+      state = QueryExecutionState.Failed;
+    }
+  }
+  return state;
 }

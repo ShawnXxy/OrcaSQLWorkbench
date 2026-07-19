@@ -10,6 +10,7 @@ import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload } from
   '../model/EditorBridgeMessages';
 import { EditorTab } from '../model/EditorTab';
+import { QueryExecutionState } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
@@ -17,6 +18,8 @@ import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
   transactionCommandEnabled } from '../services/SessionControlPolicy';
+import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
+  SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 import { WorkspaceExecutionState, WorkspaceSessionState, WorkspaceViewModel } from
   '../services/WorkspaceViewModel';
@@ -45,6 +48,7 @@ export struct SqlWorkspace {
   @State private showForceDisconnectConfirm: boolean = false;
   @State private showAutocommitResolution: boolean = false;
   @State private timeoutIndex: number = 0;
+  @State private scriptErrorPolicyIndex: number = 0;
   @State private historyEntries: QueryHistoryEntry[] = [];
   @State private historyStorageFailed: boolean = false;
   @State private editorActivationRevision: number = 0;
@@ -75,12 +79,9 @@ export struct SqlWorkspace {
   private sessionReady: boolean = false;
   private sessionOpening: Promise<TestResult> | null = null;
   private activeExecution: StatementExecutionHandle | null = null;
-  private runId: string = '';
-  private runStatements: EditorExecutionStatement[] = [];
-  private nextStatementIndex: number = 0;
-  private activeStatementIndex: number = -1;
-  private activeStatementId: string = '';
-  private activeStatementStartedAtMs: number = 0;
+  private timeoutStopRequested: boolean = false;
+  private executionCoordinator: SqlExecutionCoordinator = new SqlExecutionCoordinator(
+    (): string => util.generateRandomUUID(true), (): number => Date.now());
   private lifecycleVersion: number = 0;
   private workspaceVisible: boolean = false;
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
@@ -105,6 +106,15 @@ export struct SqlWorkspace {
   private timeoutLabels: string[] = ['Timeout: Off', 'Timeout: 5 s', 'Timeout: 15 s',
     'Timeout: 30 s', 'Timeout: 60 s'];
   private timeoutValues: number[] = [0, 5000, 15000, 30000, 60000];
+  private scriptErrorPolicyOptions: SelectOption[] = [
+    { value: 'Stop on error' },
+    { value: 'Continue on error' }
+  ];
+  private scriptErrorPolicyLabels: string[] = ['Stop on error', 'Continue on error'];
+  private scriptErrorPolicies: ScriptErrorPolicy[] = [
+    ScriptErrorPolicy.StopOnError,
+    ScriptErrorPolicy.ContinueAfterError
+  ];
 
   private initialSql(): string {
     const context = this.schema.length > 0 ? this.schema : 'your database';
@@ -246,12 +256,7 @@ export struct SqlWorkspace {
     this.activeExecution = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
-    this.runId = '';
-    this.runStatements = [];
-    this.nextStatementIndex = 0;
-    this.activeStatementIndex = -1;
-    this.activeStatementId = '';
-    this.activeStatementStartedAtMs = 0;
+    this.executionCoordinator.abort();
   }
 
   private loadedRowsFor(store: WorkspaceResultStore): number {
@@ -472,17 +477,19 @@ export struct SqlWorkspace {
   }
 
   private requestStop(): void {
-    const action = stopAction(this.running, this.cancelling, this.activeStatementId,
+    const statementId = this.executionCoordinator.activeStatementId;
+    const action = stopAction(this.running, this.cancelling, statementId,
       this.supportsGracefulCancel);
     if (action === StopAction.ConfirmForceDisconnect) {
       this.showForceDisconnectConfirm = true;
       return;
     }
     if (action !== StopAction.GracefulCancel) return;
+    this.executionCoordinator.requestStop(statementId);
     this.cancelling = true;
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
     this.editorStatus = 'Cancelling statement…';
-    this.cancelStatement(this.sessionId(), this.activeStatementId).catch((error: Object): void => {
+    this.cancelStatement(this.sessionId(), statementId).catch((error: Object): void => {
       this.cancelling = false;
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
       this.showForceDisconnectConfirm = true;
@@ -491,8 +498,9 @@ export struct SqlWorkspace {
   }
 
   private forceDisconnect(): void {
-    if (!this.showForceDisconnectConfirm || this.activeStatementId.length === 0) return;
-    const statementId = this.activeStatementId;
+    const statementId = this.executionCoordinator.activeStatementId;
+    if (!this.showForceDisconnectConfirm || statementId.length === 0) return;
+    this.executionCoordinator.requestStop(statementId);
     this.showForceDisconnectConfirm = false;
     this.cancelling = true;
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
@@ -562,47 +570,42 @@ export struct SqlWorkspace {
   }
 
   private beginRun(statements: EditorExecutionStatement[]): void {
-    this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
-    this.runId = util.generateRandomUUID(true);
-    this.resultStore.beginRun(this.runId);
-    this.bumpResultRevision();
-    this.runStatements = statements;
-    this.nextStatementIndex = 0;
-    this.activeStatementIndex = -1;
-    this.executeNextStatement();
+    try {
+      this.timeoutStopRequested = false;
+      const dispatch = this.executionCoordinator.start(statements,
+        this.scriptErrorPolicies[this.scriptErrorPolicyIndex]);
+      this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
+      this.resultStore.beginRun(dispatch.runId);
+      this.bumpResultRevision();
+      this.executeDispatch(dispatch);
+    } catch (error) {
+      this.executionCoordinator.abort();
+      this.running = false;
+      this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle);
+      this.editorStatus = (error as Error).message;
+    }
   }
 
-  private executeNextStatement(): void {
-    if (this.nextStatementIndex >= this.runStatements.length) {
-      const statementCount = this.runStatements.length;
-      this.clearRun();
-      this.running = false;
-      this.editorStatus = 'Completed ' + statementCount + ' statement' +
-        (statementCount === 1 ? '' : 's') + ' · ' + this.loadedRows + ' rows';
-      return;
-    }
-    this.activeStatementIndex = this.nextStatementIndex;
-    this.nextStatementIndex++;
-    const statement = this.runStatements[this.activeStatementIndex];
-    const statementId = util.generateRandomUUID(true);
-    this.activeStatementId = statementId;
-    this.activeStatementStartedAtMs = Date.now();
-    this.resultStore.beginStatement(this.runId, statementId, statement.ordinal,
+  private executeDispatch(dispatch: ExecutionDispatch): void {
+    const statement = dispatch.statement;
+    this.resultStore.beginStatement(dispatch.runId, dispatch.statementId, statement.ordinal,
       statement.startLine, statement.endLine);
     this.bumpResultRevision();
     const options = new QueryOptions();
     options.statementTimeoutMs = this.supportsGracefulCancel ? this.timeoutValues[this.timeoutIndex] : 0;
     options.maxRows = 1000;
     let execution: StatementExecutionHandle | null = null;
-    execution = this.executeStatement(this.sessionId(), this.runId, statementId, statement.sql, options,
+    execution = this.executeStatement(this.sessionId(), dispatch.runId,
+      dispatch.statementId, statement.sql, options,
       (event: RpcEvent): void => {
         this.onStreamEvent(event, execution);
       });
     if (execution === null) {
-      this.resultStore.failStatement(this.runId, statementId, 'protocol', 0, '',
+      this.resultStore.failStatement(dispatch.runId, dispatch.statementId, 'protocol', 0, '',
         'Execution service is unavailable');
       this.bumpResultRevision();
       this.recordHistory(QueryHistoryOutcome.Failed, 0, '', 0);
+      this.executionCoordinator.completeFailure(dispatch.statementId, false);
       this.failRun('Execution service is unavailable');
       return;
     }
@@ -612,6 +615,28 @@ export struct SqlWorkspace {
       (response: RpcResponse): void => { this.finishExecution(execution!.requestId, response); },
       (error: Object): void => { this.failExecution(execution!.requestId, (error as Error).message); }
     );
+  }
+
+  private finishCoordinatedRun(advance: ExecutionAdvance): void {
+    const statementCount = this.executionCoordinator.statementCount;
+    const failureCount = this.executionCoordinator.failureCount;
+    const runId = this.executionCoordinator.runId;
+    if (advance.kind === ExecutionAdvanceKind.Stopped) {
+      this.resultStore.stopRun(runId, this.timeoutStopRequested ?
+        QueryExecutionState.TimedOut : QueryExecutionState.Cancelled);
+      this.bumpResultRevision();
+    }
+    this.clearRun();
+    this.running = false;
+    if (advance.kind === ExecutionAdvanceKind.Stopped) {
+      this.editorStatus = 'Stopped after current statement · ' + this.loadedRows + ' rows';
+    } else if (advance.kind === ExecutionAdvanceKind.CompletedWithErrors) {
+      this.editorStatus = 'Completed ' + statementCount + ' statements · ' + failureCount +
+        ' failed · ' + this.loadedRows + ' rows';
+    } else {
+      this.editorStatus = 'Completed ' + statementCount + ' statement' +
+        (statementCount === 1 ? '' : 's') + ' · ' + this.loadedRows + ' rows';
+    }
   }
 
   private onStreamEvent(event: RpcEvent, execution: StatementExecutionHandle | null): void {
@@ -635,6 +660,8 @@ export struct SqlWorkspace {
       } else if (event.event === 'progress') {
         const progress = decodeStatementProgress(event.dataJson);
         if (progress.kind === 'timeoutRequested') {
+          this.timeoutStopRequested = true;
+          this.executionCoordinator.requestStop(this.executionCoordinator.activeStatementId);
           this.cancelling = true;
           this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
           this.editorStatus = 'Statement timeout reached · cancelling…';
@@ -711,7 +738,12 @@ export struct SqlWorkspace {
         this.resultStore.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision();
         this.recordHistory(QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
-        this.executeNextStatement();
+        const advance = this.executionCoordinator.completeSuccess(response.statementId);
+        if (advance.kind === ExecutionAdvanceKind.Statement) {
+          this.executeDispatch(advance.dispatch!);
+        } else {
+          this.finishCoordinatedRun(advance);
+        }
       } catch (error) {
         this.sessionReady = false;
         this.failActiveStatement('protocol', (error as Error).message);
@@ -724,7 +756,14 @@ export struct SqlWorkspace {
       this.bumpResultRevision();
       this.recordHistory(this.historyOutcome(response.errorKind), response.errorCode,
         response.errorSqlState, 0);
-      this.failRun(response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed');
+      const advance = this.executionCoordinator.completeFailure(response.statementId,
+        response.errorKind === 'server');
+      if (advance.kind === ExecutionAdvanceKind.Statement) {
+        this.editorStatus = 'Statement failed · continuing script';
+        this.executeDispatch(advance.dispatch!);
+      } else {
+        this.failRun(response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed');
+      }
     }
   }
 
@@ -740,24 +779,32 @@ export struct SqlWorkspace {
   }
 
   private failActiveStatement(errorKind: string, message: string): void {
-    if (this.runId.length === 0 || this.activeStatementId.length === 0) return;
+    const runId = this.executionCoordinator.runId;
+    const statementId = this.executionCoordinator.activeStatementId;
+    if (runId.length === 0 || statementId.length === 0) return;
     try {
-      this.resultStore.failStatement(this.runId, this.activeStatementId, errorKind, 0, '', message);
+      this.resultStore.failStatement(runId, statementId, errorKind, 0, '', message);
       this.bumpResultRevision();
     } catch (error) {
     }
     this.recordHistory(this.historyOutcome(errorKind), 0, '', 0);
+    try {
+      this.executionCoordinator.completeFailure(statementId, false);
+    } catch (error) {
+    }
   }
 
   private recordHistory(outcome: QueryHistoryOutcome, errorCode: number,
     errorSqlState: string, executionTimeMs: number): void {
-    if (this.historyStore === null || this.runId.length === 0 || this.activeStatementId.length === 0 ||
-      this.activeStatementIndex < 0 || this.activeStatementIndex >= this.runStatements.length) return;
+    const runId = this.executionCoordinator.runId;
+    const statementId = this.executionCoordinator.activeStatementId;
+    const statement = this.executionCoordinator.activeStatement;
+    if (this.historyStore === null || runId.length === 0 || statementId.length === 0 ||
+      statement === null) return;
     const now = Date.now();
-    const statement = this.runStatements[this.activeStatementIndex];
     const entry = new QueryHistoryEntry();
-    entry.id = this.activeStatementId;
-    entry.runId = this.runId;
+    entry.id = statementId;
+    entry.runId = runId;
     entry.statementOrdinal = statement.ordinal;
     entry.timestampMs = now;
     entry.profileId = this.profileId;
@@ -768,11 +815,11 @@ export struct SqlWorkspace {
     entry.errorCode = errorCode;
     entry.errorSqlState = errorSqlState;
     entry.executionTimeMs = executionTimeMs > 0 ? executionTimeMs :
-      Math.max(0, now - this.activeStatementStartedAtMs);
-    const run = this.resultStore.runById(this.runId);
+      Math.max(0, now - this.executionCoordinator.activeStartedAtMs);
+    const run = this.resultStore.runById(runId);
     if (run !== null) {
       for (const resultStatement of run.statements) {
-        if (resultStatement.statementId !== this.activeStatementId) continue;
+        if (resultStatement.statementId !== statementId) continue;
         for (const result of resultStatement.results) {
           entry.affectedRows = this.safeHistoryCount(entry.affectedRows, result.affectedRows);
           entry.loadedRowCount = this.safeHistoryCount(entry.loadedRowCount, result.loadedRowCount);
@@ -812,7 +859,8 @@ export struct SqlWorkspace {
   }
 
   private statementProgress(action: string): string {
-    return action + ' · statement ' + (this.activeStatementIndex + 1) + ' / ' + this.runStatements.length;
+    return action + ' · statement ' + (this.executionCoordinator.activeStatementIndex + 1) +
+      ' / ' + this.executionCoordinator.statementCount;
   }
 
   private sessionStatusText(): string {
@@ -827,8 +875,10 @@ export struct SqlWorkspace {
   }
 
   private failRun(message: string): void {
-    const progress = this.activeStatementIndex >= 0 && this.runStatements.length > 1 ?
-      ' · statement ' + (this.activeStatementIndex + 1) + ' / ' + this.runStatements.length : '';
+    const activeIndex = this.executionCoordinator.lastStatementIndex;
+    const statementCount = this.executionCoordinator.statementCount;
+    const progress = activeIndex >= 0 && statementCount > 1 ?
+      ' · statement ' + (activeIndex + 1) + ' / ' + statementCount : '';
     this.clearRun();
     this.running = false;
     this.editorStatus = message + progress;
@@ -836,18 +886,14 @@ export struct SqlWorkspace {
 
   private clearRun(): void {
     this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle);
+    this.executionCoordinator.abort();
     this.activeExecution = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
     this.retentionBlocked = false;
     this.cancelling = false;
     this.showForceDisconnectConfirm = false;
-    this.runId = '';
-    this.runStatements = [];
-    this.nextStatementIndex = 0;
-    this.activeStatementIndex = -1;
-    this.activeStatementId = '';
-    this.activeStatementStartedAtMs = 0;
+    this.timeoutStopRequested = false;
   }
 
   aboutToAppear(): void {
@@ -961,6 +1007,15 @@ export struct SqlWorkspace {
             !this.running && !this.sessionCommandPending)
           .onSelect((index: number, value: string): void => {
             this.timeoutIndex = index;
+          })
+        Select(this.scriptErrorPolicyOptions)
+          .selected(this.scriptErrorPolicyIndex)
+          .value(this.scriptErrorPolicyLabels[this.scriptErrorPolicyIndex])
+          .font({ size: AppFonts.xs })
+          .width(132)
+          .enabled(!this.running && !this.sessionCommandPending)
+          .onSelect((index: number, value: string): void => {
+            this.scriptErrorPolicyIndex = index;
           })
         if (this.sessionConnected && this.supportsTransactions) {
           Row({ space: 5 }) {

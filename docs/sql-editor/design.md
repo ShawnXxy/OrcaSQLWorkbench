@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, shared tab/runtime ownership, guarded profile teardown, private recovery/history, and a scrollable same-profile query-tab strip. One CodeMirror host retains each tab's text/selection/undo state; idle sessions, capabilities, transactions, and result stores restore when switching. Switching is blocked during an in-flight statement or session command. Live graceful-cancel tests, mixed-profile/concurrent coordinators, close/context dialogs, files/settings/rerun actions, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, shared tab/runtime ownership, guarded profile teardown, private recovery/history, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns run/statement IDs, sequential dispatch, terminal advancement, Stop suppression, and stop-on-error/continue-after-error policy. One CodeMirror host retains each tab's text/selection/undo state; idle sessions, capabilities, transactions, and result stores restore when switching. Live graceful-cancel tests, per-tab concurrent coordinator ownership, close/context dialogs, files/settings/rerun actions, and the virtualized grid remain planned.
 
 ---
 
@@ -207,6 +207,8 @@ A selection can contain multiple complete statements. They execute sequentially 
 - Do not automatically wrap the script in a transaction; MySQL DDL can implicitly commit.
 - A script run has one `runId`; every statement has its own `statementId`, source range, result group, and history entry.
 - Progress reports `statement n / total`; Stop targets the currently executing statement and prevents subsequent statements from starting.
+
+The implemented toolbar exposes **Stop on error** (default) and **Continue on error**. Only ordinary server statement errors are continuable; cancellation, timeout, protocol, network, validation, and unknown-outcome failures always terminate the run. Run-level result state retains any earlier failure even when a later statement succeeds.
 
 ### 4.4 Stop and timeout
 
