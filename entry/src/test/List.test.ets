@@ -1,4 +1,5 @@
 import activeStatementRegistryTest from './ActiveStatementRegistry.test';
+import connectionProfileMapperTest from './ConnectionProfileMapper.test';
 import editorTabTest from './EditorTab.test';
 import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
@@ -19,6 +20,7 @@ import workspaceViewModelTest from './WorkspaceViewModel.test';
 
 export default function testsuite() {
   activeStatementRegistryTest();
+  connectionProfileMapperTest();
   editorTabTest();
   localUnitTest();
   metadataCatalogTest();

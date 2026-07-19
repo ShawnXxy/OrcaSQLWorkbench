@@ -9,8 +9,8 @@ import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFileService';
-import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload } from
-  '../model/EditorBridgeMessages';
+import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload,
+  historyExecutionRequest } from '../model/EditorBridgeMessages';
 import { EditorTab } from '../model/EditorTab';
 import { QueryExecutionState } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
@@ -82,8 +82,10 @@ export struct SqlWorkspace {
   @State private editorSaveRequestId: string = '';
   @State private editorSaveTabId: string = '';
   @State private editorSaveDocumentVersion: number = 0;
-  openEditorSession: (sessionId: string, tabId: string) => Promise<TestResult> =
-    (sessionId: string, tabId: string): Promise<TestResult> => Promise.resolve(new TestResult());
+  @State private activeSchema: string = '';
+  openEditorSession: (sessionId: string, tabId: string, schema: string) => Promise<TestResult> =
+    (sessionId: string, tabId: string, schema: string): Promise<TestResult> =>
+      Promise.resolve(new TestResult());
   executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
     options: QueryOptions, onEvent: (event: RpcEvent) => void) => StatementExecutionHandle | null =
     (sessionId: string, runId: string, statementId: string, sql: string,
@@ -282,6 +284,7 @@ export struct SqlWorkspace {
 
   private applyActiveTab(tab: EditorTab): void {
     this.activeTabId = tab.id;
+    this.activeSchema = tab.schema;
     this.initialEditorText = tab.text;
     this.initialDocumentVersion = tab.documentVersion;
     this.initialSelectionAnchor = tab.selectionAnchor;
@@ -362,21 +365,39 @@ export struct SqlWorkspace {
     this.scheduleWorkspaceSave();
   }
 
-  private openHistoryInNewTab(entry: QueryHistoryEntry): boolean {
+  private createHistoryTab(entry: QueryHistoryEntry): EditorTab | null {
     if (entry.profileId !== this.profileId) {
       this.editorStatus = 'Open ' + entry.profileName + ' to reuse this history entry';
-      return false;
+      return null;
     }
-    if (this.tabChangeBlocked()) return false;
+    if (this.tabChangeBlocked()) return null;
     const tab = this.workspaceModel.openHistoryTab('query-' + util.generateRandomUUID(true),
       this.nextQueryTitle(), entry);
     this.applyActiveTab(tab);
     this.refreshVisibleTabs();
     this.resultRevision++;
     this.editorActivationRevision++;
-    this.editorStatus = 'Opened history in ' + tab.title;
     this.scheduleWorkspaceSave();
+    return tab;
+  }
+
+  private openHistoryInNewTab(entry: QueryHistoryEntry): boolean {
+    const tab = this.createHistoryTab(entry);
+    if (tab === null) return false;
+    this.editorStatus = 'Opened history in ' + tab.title;
     return true;
+  }
+
+  private rerunHistory(entry: QueryHistoryEntry): boolean {
+    const tab = this.createHistoryTab(entry);
+    if (tab === null) return false;
+    try {
+      this.onExecute(historyExecutionRequest(tab.id, tab.documentVersion, entry.sql));
+      return true;
+    } catch (error) {
+      this.editorStatus = (error as Error).message;
+      return false;
+    }
   }
 
   private openDocument(): void {
@@ -727,7 +748,8 @@ export struct SqlWorkspace {
       return context.sessionOpening;
     }
     this.setWorkspaceSessionState(WorkspaceSessionState.Opening, context);
-    const opening = this.openEditorSession(this.sessionId(context.tabId), context.tabId);
+    const tab = this.workspaceModel.tabById(context.tabId)!;
+    const opening = this.openEditorSession(this.sessionId(context.tabId), context.tabId, tab.schema);
     context.sessionOpening = opening;
     return opening.then(
       (result: TestResult): TestResult => {
@@ -1223,7 +1245,7 @@ export struct SqlWorkspace {
     entry.timestampMs = now;
     entry.profileId = this.profileId;
     entry.profileName = this.profileName;
-    entry.schema = this.schema;
+    entry.schema = this.workspaceModel.tabById(context.tabId)!.schema;
     entry.sql = statement.sql;
     entry.outcome = outcome;
     entry.errorCode = errorCode;
@@ -1339,7 +1361,7 @@ export struct SqlWorkspace {
           .fontSize(AppFonts.lg)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppColors.ocean)
-        Text(this.profileName + (this.schema.length > 0 ? ' / ' + this.schema : ''))
+        Text(this.profileName + (this.activeSchema.length > 0 ? ' / ' + this.activeSchema : ''))
           .fontSize(AppFonts.sm)
           .fontColor(AppColors.muted)
           .maxLines(1)
@@ -1644,7 +1666,7 @@ export struct SqlWorkspace {
         initialSelectionHead: this.initialSelectionHead,
         codeMirrorDialect: this.dialectProfile().codeMirrorDialect,
         formatterLanguage: this.dialectProfile().formatterLanguage,
-        defaultSchema: this.schema,
+        defaultSchema: this.activeSchema,
         defaultDelimiter: this.dialectProfile().defaultDelimiter,
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
         keywordCase: this.dialectProfile().keywordCase,
@@ -1670,6 +1692,7 @@ export struct SqlWorkspace {
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
           onOpenHistory: (entry: QueryHistoryEntry): boolean => this.openHistoryInNewTab(entry),
+          onRunHistory: (entry: QueryHistoryEntry): boolean => this.rerunHistory(entry),
           onClearHistory: (): boolean => this.clearHistory()
         })
       }

@@ -33,6 +33,7 @@ export struct ResultPane {
   onReleaseOlder: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
   onOpenHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
+  onRunHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
@@ -230,6 +231,11 @@ export struct ResultPane {
       'Opened in a new query' : 'History entry was not opened';
   }
 
+  private runHistory(entry: QueryHistoryEntry): void {
+    this.historyActionStatus = this.onRunHistory(entry) ?
+      'Rerun started' : 'History entry was not run';
+  }
+
   private confirmClearHistory(): void {
     AlertDialog.show({
       title: 'Clear query history',
@@ -413,6 +419,13 @@ export struct ResultPane {
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
                     .onClick((): void => this.openHistory(entry))
+                  Button('Run')
+                    .width(44)
+                    .height(26)
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.accent)
+                    .backgroundColor(Color.Transparent)
+                    .onClick((): void => this.runHistory(entry))
                   Button('Copy SQL')
                     .width(72)
                     .height(26)

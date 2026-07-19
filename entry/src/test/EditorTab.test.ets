@@ -1,7 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../main/ets/features/sql-editor/model/EditorTab';
-import { closeTabCommand } from '../main/ets/features/sql-editor/model/EditorBridgeMessages';
+import { closeTabCommand, historyExecutionRequest } from
+  '../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { sqlDocumentTitle } from '../main/ets/features/sql-editor/data/SqlDocumentFileService';
 
 export default function editorTabTest() {
@@ -60,6 +61,21 @@ export default function editorTabTest() {
       expect(sqlDocumentTitle('datashare:///documents/query.sql?token=1#part')).assertEqual('query.sql');
       expect(sqlDocumentTitle('file:///data/')).assertEqual('Query.sql');
       expect(sqlDocumentTitle('file:///data/bad%2.sql')).assertEqual('bad%2.sql');
+    });
+
+    it('buildsHistoryRerunAsOneExactNativeStatement', 0, () => {
+      const sql = 'CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND';
+      const request = historyExecutionRequest('history-tab', 0, sql);
+      expect(request.tabId).assertEqual('history-tab');
+      expect(request.documentVersion).assertEqual(0);
+      expect(request.mode).assertEqual('statement');
+      expect(request.from).assertEqual(0);
+      expect(request.to).assertEqual(sql.length);
+      expect(request.statements.length).assertEqual(1);
+      expect(request.statements[0].sql).assertEqual(sql);
+      expect(request.statements[0].startLine).assertEqual(1);
+      expect(request.statements[0].endLine).assertEqual(4);
+      expect(request.statements[0].delimiter).assertEqual(';');
     });
   });
 }

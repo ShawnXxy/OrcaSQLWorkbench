@@ -75,10 +75,10 @@ struct Index {
   }
 
   private openSqlEditorSession(profile: ConnectionProfile,
-    sessionId: string, tabId: string): Promise<TestResult> {
+    sessionId: string, tabId: string, schema: string): Promise<TestResult> {
     return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
       return this.engineClientInstance().openEditorSession(
-        profile.id, sessionId, tabId, configFromProfile(profile), password);
+        profile.id, sessionId, tabId, configFromProfile(profile, schema), password);
     });
   }
 
@@ -791,8 +791,8 @@ struct Index {
         profileName: p.name,
         driverId: p.driverId,
         schema: p.schema,
-        openEditorSession: (sessionId: string, tabId: string): Promise<TestResult> => {
-          return this.openSqlEditorSession(p, sessionId, tabId);
+        openEditorSession: (sessionId: string, tabId: string, schema: string): Promise<TestResult> => {
+          return this.openSqlEditorSession(p, sessionId, tabId, schema);
         },
         executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
           options: QueryOptions, onEvent: (event: RpcEvent) => void): StatementExecutionHandle => {

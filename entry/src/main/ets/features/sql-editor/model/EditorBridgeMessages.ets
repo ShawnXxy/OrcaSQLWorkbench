@@ -85,6 +85,29 @@ export class EditorExecutionStatement {
   sql: string = '';
 }
 
+export function historyExecutionRequest(tabId: string, documentVersion: number,
+  sql: string): EditorExecutionRequest {
+  if (tabId.length === 0 || !Number.isSafeInteger(documentVersion) || documentVersion < 0 ||
+    sql.trim().length === 0) {
+    throw new Error('Invalid history execution request.');
+  }
+  const request = new EditorExecutionRequest();
+  request.requestId = 'history-rerun-' + tabId + '-' + documentVersion;
+  request.tabId = tabId;
+  request.documentVersion = documentVersion;
+  request.mode = 'statement';
+  request.to = sql.length;
+  const statement = new EditorExecutionStatement();
+  statement.to = sql.length;
+  statement.delimiter = ';';
+  statement.sql = sql;
+  for (let index = 0; index < sql.length; index++) {
+    if (sql.charCodeAt(index) === 10) statement.endLine++;
+  }
+  request.statements.push(statement);
+  return request;
+}
+
 export function activateTabCommand(tabId: string, text: string, documentVersion: number,
   selectionAnchor: number = 0, selectionHead: number = 0): EditorCommand {
   const command = new EditorCommand();
