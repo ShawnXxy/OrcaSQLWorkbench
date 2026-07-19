@@ -10,7 +10,7 @@ import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
 import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
-import { MetadataCatalog } from '../../infrastructure/metadata/MetadataCatalog';
+import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/metadata/MetadataCatalog';
 import { MetadataObject } from '../../infrastructure/metadata/MetadataModels';
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
@@ -41,6 +41,7 @@ struct Index {
   @State private activeConnId: string = '';
   @State private activeConnState: string = 'disconnected';
   @State private visibleRows: TreeRow[] = [];
+  @State private metadataRefreshToken: string = '';
   private forest: TreeNode[] = [];
   @State private sideBarShown: boolean = true;
   @State private dialogDriverId: string = 'mysql';
@@ -66,6 +67,9 @@ struct Index {
   private metadataCatalogInstance(): MetadataCatalog {
     if (this.metadataCatalog === null) {
       this.metadataCatalog = new MetadataCatalog(this.engineClientInstance());
+      this.metadataCatalog.setInvalidationListener((profileId: string, generation: number): void => {
+        this.metadataRefreshToken = metadataRefreshToken(profileId, generation);
+      });
     }
     return this.metadataCatalog;
   }
@@ -791,6 +795,7 @@ struct Index {
         profileName: p.name,
         driverId: p.driverId,
         schema: p.schema,
+        metadataRefreshToken: this.metadataRefreshToken,
         openEditorSession: (sessionId: string, tabId: string, schema: string): Promise<TestResult> => {
           return this.openSqlEditorSession(p, sessionId, tabId, schema);
         },

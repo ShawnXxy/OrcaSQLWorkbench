@@ -6,6 +6,7 @@ import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
+import { metadataRefreshTokenMatchesProfile } from '../../../infrastructure/metadata/MetadataCatalog';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFileService';
@@ -51,6 +52,7 @@ export struct SqlWorkspace {
   @Prop profileName: string;
   @Prop driverId: string;
   @Prop schema: string;
+  @Prop metadataRefreshToken: string;
   @State private editorStatus: string = 'Loading local editor...';
   @State private loadedRows: number = 0;
   @State private running: boolean = false;
@@ -1727,6 +1729,8 @@ export struct SqlWorkspace {
         defaultDelimiter: this.dialectProfile().defaultDelimiter,
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
         keywordCase: this.dialectProfile().keywordCase,
+        metadataRefreshToken: metadataRefreshTokenMatchesProfile(this.metadataRefreshToken, this.profileId) ?
+          this.metadataRefreshToken : '',
         loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {
           return this.loadCompletionMetadata(schema, objectName);
         },

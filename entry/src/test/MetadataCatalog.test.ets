@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { MetadataCatalog, MetadataClock } from '../main/ets/infrastructure/metadata/MetadataCatalog';
+import { MetadataCatalog, MetadataClock, metadataRefreshToken,
+  metadataRefreshTokenMatchesProfile } from '../main/ets/infrastructure/metadata/MetadataCatalog';
 import { MetadataCatalogSource, MetadataColumn, MetadataObject } from
   '../main/ets/infrastructure/metadata/MetadataModels';
 
@@ -90,6 +91,35 @@ export default function metadataCatalogTest() {
       catalog.invalidateProfile('profile');
       await catalog.listSchemas('profile');
       expect(source.schemaCalls).assertEqual(3);
+    });
+
+    it('notifiesMountedConsumersAfterInvalidation', 0, () => {
+      const catalog = new MetadataCatalog(new FakeMetadataSource());
+      let invalidatedProfile = '';
+      let invalidatedGeneration = 0;
+      let notificationCount = 0;
+      catalog.setInvalidationListener((profileId: string, generation: number): void => {
+        invalidatedProfile = profileId;
+        invalidatedGeneration = generation;
+        notificationCount++;
+      });
+
+      catalog.invalidateSchema('profile', 'app');
+
+      expect(invalidatedProfile).assertEqual('profile');
+      expect(invalidatedGeneration).assertEqual(2);
+      catalog.invalidateColumns('profile', 'app', 'users');
+      expect(invalidatedGeneration).assertEqual(3);
+      catalog.invalidateProfile('profile');
+      expect(invalidatedGeneration).assertEqual(4);
+      expect(notificationCount).assertEqual(3);
+    });
+
+    it('matchesRefreshTokensByExactProfileId', 0, () => {
+      const token = metadataRefreshToken('profile:child', 2);
+      expect(metadataRefreshTokenMatchesProfile(token, 'profile:child')).assertTrue();
+      expect(metadataRefreshTokenMatchesProfile(token, 'profile')).assertFalse();
+      expect(metadataRefreshTokenMatchesProfile('malformed', 'profile:child')).assertFalse();
     });
   });
 }

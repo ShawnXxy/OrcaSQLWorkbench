@@ -858,7 +858,7 @@ export class CatalogObject {
 - Route schemas, objects, and columns through the already-defined neutral `MetadataProvider` methods. The MySQL provider remains solely responsible for `SHOW`/`information_schema` SQL.
 - Expose `MetadataProvider.listColumns()` through `SessionRegistry`/RPC and fetch columns lazily when completion context or object details need them.
 - Cache by profile/schema/object with generation and TTL.
-- Explicit navigator refresh invalidates the corresponding catalog scope.
+- Explicit navigator refresh invalidates the corresponding catalog scope and notifies the mounted editor for that profile. The active tab requests a fresh completion snapshot immediately; retained inactive tabs load current metadata when activated. Completion responses started before invalidation are ignored by a native request epoch.
 - Successful DDL that may alter metadata invalidates affected/current schema conservatively; it does not block execution while refreshing.
 - Connection/session recreation does not discard useful cached names immediately, but marks them stale until refreshed.
 

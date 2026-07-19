@@ -8,6 +8,23 @@ export interface MetadataClock {
   now(): number;
 }
 
+export type MetadataInvalidationListener = (profileId: string, generation: number) => void;
+
+export function metadataRefreshToken(profileId: string, generation: number): string {
+  if (profileId.length === 0 || !Number.isSafeInteger(generation) || generation < 1) {
+    throw new Error('Invalid metadata refresh token.');
+  }
+  return profileId + ':' + generation;
+}
+
+export function metadataRefreshTokenMatchesProfile(token: string, profileId: string): boolean {
+  const separator = token.lastIndexOf(':');
+  if (separator <= 0 || token.substring(0, separator) !== profileId) return false;
+  const encodedGeneration = token.substring(separator + 1);
+  const generation = Number(encodedGeneration);
+  return Number.isSafeInteger(generation) && generation > 0 && String(generation) === encodedGeneration;
+}
+
 class SystemMetadataClock implements MetadataClock {
   now(): number {
     return Date.now();
@@ -49,6 +66,8 @@ export class MetadataCatalog {
   private pendingSchemas: Map<string, Promise<string[]>> = new Map();
   private pendingObjects: Map<string, Promise<MetadataObject[]>> = new Map();
   private pendingColumns: Map<string, Promise<MetadataColumn[]>> = new Map();
+  private invalidationListener: MetadataInvalidationListener =
+    (profileId: string, generation: number): void => {};
 
   constructor(source: MetadataCatalogSource, ttlMs: number = DEFAULT_TTL_MS,
     clock: MetadataClock = new SystemMetadataClock()) {
@@ -60,6 +79,10 @@ export class MetadataCatalog {
   generation(profileId: string): number {
     const generation = this.generations.get(profileId);
     return generation !== undefined ? generation : 1;
+  }
+
+  setInvalidationListener(listener: MetadataInvalidationListener): void {
+    this.invalidationListener = listener;
   }
 
   listSchemas(profileId: string): Promise<string[]> {
@@ -203,7 +226,9 @@ export class MetadataCatalog {
   }
 
   private bumpGeneration(profileId: string): void {
-    this.generations.set(profileId, this.generation(profileId) + 1);
+    const generation = this.generation(profileId) + 1;
+    this.generations.set(profileId, generation);
+    this.invalidationListener(profileId, generation);
   }
 }
 

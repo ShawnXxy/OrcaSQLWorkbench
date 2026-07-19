@@ -44,6 +44,7 @@ export struct CodeEditorHost {
   @Prop defaultDelimiter: string;
   @Prop supportsDelimiterCommand: boolean;
   @Prop keywordCase: string;
+  @Prop @Watch('onMetadataRefreshChanged') metadataRefreshToken: string;
   onEditorEvent: (event: EditorBridgeEvent) => void = (event: EditorBridgeEvent): void => {};
   onExecuteRequested: (request: EditorExecutionRequest) => void =
     (request: EditorExecutionRequest): void => {};
@@ -60,6 +61,7 @@ export struct CodeEditorHost {
   private snapshotSequence: number = 0;
   private contextSequence: number = 0;
   private metadataGeneration: number = 0;
+  private metadataRequestEpoch: number = 0;
   private backgroundHandler: () => void = (): void => {
     this.requestPersistenceSnapshot('persist-background');
   };
@@ -173,6 +175,12 @@ export struct CodeEditorHost {
     if (this.pageReady) this.activateCurrentTab();
   }
 
+  private onMetadataRefreshChanged(): void {
+    if (!this.pageReady || this.metadataRefreshToken.length === 0) return;
+    this.metadataRequestEpoch++;
+    this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
+  }
+
   private onSaveChanged(): void {
     if (!this.pageReady || this.saveRequestId.length === 0 || this.saveTabId.length === 0) return;
     this.sendCommand(snapshotCommand(this.saveTabId, this.saveDocumentVersion, this.saveRequestId));
@@ -180,6 +188,7 @@ export struct CodeEditorHost {
 
   private onCloseChanged(): void {
     if (!this.pageReady || this.closedTabId.length === 0) return;
+    this.metadataRequestEpoch++;
     this.pendingExecution = null;
     this.metadataGeneration = 0;
     this.contextSequence++;
@@ -195,6 +204,7 @@ export struct CodeEditorHost {
   }
 
   private activateCurrentTab(): void {
+    this.metadataRequestEpoch++;
     this.metadataGeneration = 0;
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
       this.initialSelectionAnchor, this.initialSelectionHead);
@@ -204,9 +214,10 @@ export struct CodeEditorHost {
   }
 
   private refreshCompletionMetadata(schema: string, objectName: string, documentVersion: number): void {
+    const requestEpoch = this.metadataRequestEpoch;
     this.loadCompletionMetadata(schema, objectName).then(
       (metadataJson: string): void => {
-        if (!this.pageReady) return;
+        if (!this.pageReady || requestEpoch !== this.metadataRequestEpoch) return;
         if (metadataJson.length > 4 * 1024 * 1024) {
           Logger.w(LogTag.App, 'completion metadata snapshot rejected: payload too large');
           return;
@@ -280,6 +291,7 @@ export struct CodeEditorHost {
     const ctx = getContext(this) as common.Context;
     ctx.eventHub.off('orcasql.app.background', this.backgroundHandler);
     this.pageReady = false;
+    this.metadataRequestEpoch++;
     this.pendingExecution = null;
     this.metadataGeneration = 0;
   }
