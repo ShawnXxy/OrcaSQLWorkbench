@@ -14,8 +14,10 @@ import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/meta
 import { MetadataObject } from '../../infrastructure/metadata/MetadataModels';
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
-import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren,
-  markProfileStale, markSchemaStale, objectGroupNodes, leafNodes } from
+import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancelConnectionLoad,
+  cancelStaleLoads, flatten, findNode, connectionNode, buildDatabaseChildren,
+  isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale, markSchemaStale,
+  objectGroupNodes, leafNodes } from
   '../../features/object-browser/model/ObjectTree';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
@@ -73,7 +75,8 @@ struct Index {
         schema: string): void => {
         const changed = schema.length > 0 ? markSchemaStale(this.forest, profileId, schema) :
           markProfileStale(this.forest, profileId);
-        if (changed) this.refreshRows();
+        const cancelled = cancelStaleLoads(this.forest, profileId, schema);
+        if (changed || cancelled) this.refreshRows();
         this.metadataRefreshToken = metadataRefreshToken(profileId, generation);
       });
     }
@@ -329,8 +332,7 @@ struct Index {
       return;
     }
     const client = this.engineClientInstance();
-    node.connState = 'connecting';
-    node.loading = true;
+    const connectionVersion = beginConnectionLoad(node);
     node.error = '';
     this.selectedId = node.connId;
     this.refreshRows();
@@ -341,8 +343,14 @@ struct Index {
         return '';
       });
     pwdPromise
-      .then((pwd: string): Promise<TestResult> => client.openSession(profile.id, configFromProfile(profile), pwd))
+      .then((pwd: string): Promise<TestResult> => {
+        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
+          throw new Error('Connection request superseded.');
+        }
+        return client.openSession(profile.id, configFromProfile(profile), pwd);
+      })
       .then((res: TestResult): void => {
+        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
         Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId + ' server=' + res.serverVersion + (res.ok ? '' : ' err=' + res.errorMessage));
         node.loading = false;
         if (res.ok) {
@@ -358,6 +366,7 @@ struct Index {
         }
       })
       .catch((e: Object): void => {
+        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
         node.loading = false;
         node.connState = 'error';
         node.error = (e as Error).message;
@@ -367,23 +376,26 @@ struct Index {
 
   private loadDatabases(node: TreeNode): void {
     const catalog = this.metadataCatalogInstance();
-    node.loading = true;
-    node.stale = false;
+    const loadVersion = beginNodeLoad(node);
     node.error = '';
     this.refreshRows();
     Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
     catalog.listSchemas(node.connId)
       .then((names: string[]): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         Logger.d(LogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
         node.loading = false;
+        node.metadataLoading = false;
         node.loaded = true;
         node.children = buildDatabaseChildren(node.connId, names);
         node.expanded = true;
         this.refreshRows();
       })
       .catch((e: Object): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId + ': ' + (e as Error).message);
         node.loading = false;
+        node.metadataLoading = false;
         node.error = (e as Error).message;
         this.refreshRows();
       });
@@ -391,19 +403,22 @@ struct Index {
 
   private loadLeaves(node: TreeNode): void {
     const catalog = this.metadataCatalogInstance();
-    node.loading = true;
-    node.stale = false;
+    const loadVersion = beginNodeLoad(node);
     node.error = '';
     this.refreshRows();
     catalog.listObjects(node.connId, node.schema, node.group)
       .then((rows: MetadataObject[]): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         node.loading = false;
+        node.metadataLoading = false;
         node.loaded = true;
         node.children = leafNodes(node.connId, node.schema, node.group, rows);
         this.refreshRows();
       })
       .catch((e: Object): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         node.loading = false;
+        node.metadataLoading = false;
         node.error = (e as Error).message;
         this.refreshRows();
       });
@@ -416,6 +431,7 @@ struct Index {
       return;
     }
     const node = findNode(this.forest, p.id);
+    if (node !== null) cancelConnectionLoad(node);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
     });
@@ -428,6 +444,8 @@ struct Index {
       node.connState = 'disconnected';
       node.loaded = false;
       node.stale = false;
+      node.loading = false;
+      node.metadataLoading = false;
       node.expanded = false;
       node.error = '';
       node.children = [];
@@ -581,10 +599,14 @@ struct Index {
     }
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
+    const node = findNode(this.forest, p.id);
+    if (node !== null) cancelConnectionLoad(node);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
     });
     this.workspaceModel.markProfileDisconnected(p.id);
+    this.metadataCatalogInstance().invalidateProfile(p.id);
+    if (this.activeConnId === p.id) this.activeConnId = '';
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();

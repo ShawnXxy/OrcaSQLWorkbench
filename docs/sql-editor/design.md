@@ -860,13 +860,14 @@ export class CatalogObject {
 - Cache by profile/schema/object with generation and TTL.
 - Explicit navigator refresh invalidates the corresponding catalog scope and notifies the mounted editor for that profile. The active tab requests a fresh completion snapshot immediately; retained inactive tabs load current metadata when activated. Completion responses started before invalidation are ignored by a native request epoch.
 - Loaded navigator connection/database/object-group nodes retain their children and expansion when invalidated but render a stale indicator. Explicit refresh reloads immediately; otherwise the next collapse/re-expand reloads lazily. Invalidation during an in-flight reload keeps the eventual row stale instead of presenting a pre-invalidation response as current.
+- Navigator metadata loads use per-node versions and exact attached-node identity. Invalidation logically cancels matching schema/object loads and stops their spinners immediately; the underlying Worker operation may finish, but obsolete success/error callbacks are ignored. New generations can start without waiting for superseded source operations.
 - Server-successful statements whose leading executable verb is `CREATE`, `ALTER`, `DROP`, `RENAME`, or `TRUNCATE` invalidate the full profile catalog. Profile-wide invalidation is intentionally conservative for qualified cross-schema DDL. Non-OK failed, cancelled, timed-out, and protocol-failed responses do not invalidate. If Stop intent races with an already successful DDL response, metadata still invalidates because the database change occurred even though the overall run stops. Refresh remains auxiliary and cannot change that execution outcome.
 - Connection/session recreation does not discard useful cached names immediately, but marks them stale until refreshed.
 
 ### 13.3 Completion behavior
 
 - `Ctrl+Space` always requests completion.
-- Optional activate-on-typing uses a short delay and cached metadata only; network metadata requests are cancellable and versioned.
+- Optional activate-on-typing uses a short delay and cached metadata only; requests are generation/version guarded. The current flat RPC has no metadata abort operation, so cancellation is consumer-side result suppression rather than transport interruption.
 - Suggest keywords/functions, schemas, tables/views, aliases where the parser can infer them, and columns for known tables.
 - Completion items show kind and qualified owner.
 - Insert identifiers with dialect-appropriate quoting only when required.

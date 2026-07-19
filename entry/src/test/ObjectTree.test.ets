@@ -1,5 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { flatten, markProfileStale, markSchemaStale, TreeKind, TreeNode } from
+import { beginConnectionLoad, beginNodeLoad, cancelConnectionLoad, cancelStaleLoads,
+  flatten, isAttachedNode, isCurrentConnectionLoad, isCurrentNodeLoad,
+  markProfileStale, markSchemaStale, TreeKind, TreeNode } from
   '../main/ets/features/object-browser/model/ObjectTree';
 
 export default function objectTreeTest() {
@@ -27,7 +29,7 @@ export default function objectTreeTest() {
       const first = node('first', TreeKind.Connection, 'first', '', true);
       const unloaded = node('unloaded', TreeKind.Database, 'first', 'later', false);
       const loading = node('loading', TreeKind.ObjectGroup, 'first', 'sales', false);
-      loading.loading = true;
+      beginNodeLoad(loading);
       const system = node('system', TreeKind.SystemGroup, 'first', '', true);
       const systemDatabase = node('mysql', TreeKind.Database, 'first', 'mysql', true);
       system.children = [systemDatabase];
@@ -42,6 +44,40 @@ export default function objectTreeTest() {
       expect(system.stale).assertFalse();
       expect(systemDatabase.stale).assertTrue();
       expect(second.stale).assertFalse();
+    });
+
+    it('supersedesInvalidatedAndDetachedNodeLoads', 0, () => {
+      const root = node('profile', TreeKind.Connection, 'profile', '', false);
+      const forest = [root];
+      const firstLoad = beginNodeLoad(root);
+      expect(isCurrentNodeLoad(forest, root, firstLoad)).assertTrue();
+
+      markProfileStale(forest, 'profile');
+      expect(cancelStaleLoads(forest, 'profile', '')).assertTrue();
+      expect(root.loading).assertFalse();
+      expect(isCurrentNodeLoad(forest, root, firstLoad)).assertFalse();
+
+      const nextLoad = beginNodeLoad(root);
+      expect(root.stale).assertFalse();
+      expect(isCurrentNodeLoad(forest, root, nextLoad)).assertTrue();
+      const replacement = node('profile', TreeKind.Connection, 'profile', '', false);
+      expect(isCurrentNodeLoad([replacement], root, nextLoad)).assertFalse();
+      expect(isCurrentNodeLoad([], root, nextLoad)).assertFalse();
+      expect(isAttachedNode([replacement], root)).assertFalse();
+    });
+
+    it('doesNotCancelConnectionAuthenticationAsMetadata', 0, () => {
+      const root = node('profile', TreeKind.Connection, 'profile', '', false);
+      const connectionVersion = beginConnectionLoad(root);
+
+      markProfileStale([root], 'profile');
+      expect(cancelStaleLoads([root], 'profile', '')).assertFalse();
+      expect(root.loading).assertTrue();
+      expect(root.stale).assertFalse();
+      expect(isCurrentConnectionLoad([root], root, connectionVersion)).assertTrue();
+      cancelConnectionLoad(root);
+      expect(root.loading).assertFalse();
+      expect(isCurrentConnectionLoad([root], root, connectionVersion)).assertFalse();
     });
   });
 }

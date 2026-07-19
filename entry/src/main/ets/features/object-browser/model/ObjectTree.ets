@@ -38,6 +38,9 @@ export class TreeNode {
   loaded: boolean = false;
   loading: boolean = false;
   stale: boolean = false;
+  loadVersion: number = 0;
+  metadataLoading: boolean = false;
+  connectionVersion: number = 0;
   error: string = '';
   connState: string = 'disconnected';   // meaningful for Connection nodes
   children: TreeNode[] = [];
@@ -267,12 +270,69 @@ export function markSchemaStale(forest: TreeNode[], profileId: string, schema: s
   return changed;
 }
 
+export function beginNodeLoad(node: TreeNode): number {
+  node.loadVersion++;
+  node.loading = true;
+  node.metadataLoading = true;
+  node.stale = false;
+  return node.loadVersion;
+}
+
+export function beginConnectionLoad(node: TreeNode): number {
+  node.connectionVersion++;
+  node.connState = 'connecting';
+  node.loading = true;
+  return node.connectionVersion;
+}
+
+export function cancelConnectionLoad(node: TreeNode): void {
+  node.connectionVersion++;
+  node.connState = 'disconnected';
+  if (!node.metadataLoading) node.loading = false;
+}
+
+export function cancelStaleLoads(forest: TreeNode[], profileId: string, schema: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (cancelStaleLoad(node, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
+export function isCurrentNodeLoad(forest: TreeNode[], node: TreeNode, loadVersion: number): boolean {
+  return node.loading && node.metadataLoading && node.loadVersion === loadVersion &&
+    isAttachedNode(forest, node);
+}
+
+export function isCurrentConnectionLoad(forest: TreeNode[], node: TreeNode,
+  connectionVersion: number): boolean {
+  return node.loading && !node.metadataLoading && node.connState === 'connecting' &&
+    node.connectionVersion === connectionVersion && isAttachedNode(forest, node);
+}
+
+export function isAttachedNode(forest: TreeNode[], node: TreeNode): boolean {
+  return findNode(forest, node.key) === node;
+}
+
+function cancelStaleLoad(node: TreeNode, profileId: string, schema: string): boolean {
+  let changed = false;
+  const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema);
+  if (matches && ownsRefresh(node) && node.metadataLoading && node.stale) {
+    node.loadVersion++;
+    node.loading = false;
+    node.metadataLoading = false;
+    changed = true;
+  }
+  for (const child of node.children) {
+    if (cancelStaleLoad(child, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
 function markStale(node: TreeNode, profileId: string, schema: string): boolean {
   let changed = false;
   const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema);
-  const ownsRefresh = node.kind === TreeKind.Connection || node.kind === TreeKind.Database ||
-    node.kind === TreeKind.ObjectGroup;
-  if (matches && ownsRefresh && (node.loaded || node.loading) && !node.stale) {
+  if (matches && ownsRefresh(node) && (node.loaded || node.metadataLoading) && !node.stale) {
     node.stale = true;
     changed = true;
   }
@@ -280,6 +340,11 @@ function markStale(node: TreeNode, profileId: string, schema: string): boolean {
     if (markStale(child, profileId, schema)) changed = true;
   }
   return changed;
+}
+
+function ownsRefresh(node: TreeNode): boolean {
+  return node.kind === TreeKind.Connection || node.kind === TreeKind.Database ||
+    node.kind === TreeKind.ObjectGroup;
 }
 
 function findIn(node: TreeNode, key: string): TreeNode | null {
