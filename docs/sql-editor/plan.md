@@ -25,8 +25,8 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, user/timeout/force intent precedence, confirmed force fallback, ordinary RPC deadlines, deterministic pending cleanup, persistent transport status, and packet/queue/control/codec/planner/result/grid fixtures.
-- **Known remaining gaps:** live cancellation/timeout validation, force disconnect, remaining bridge commands/compartments, open-tab metadata refresh, full virtualized grid/sort/filter/export, document/history storage, and target-device verification.
+- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, and protocol/planner/result fixtures.
+- **Known remaining gaps:** live cancellation/timeout validation, final close/context resolution dialogs, multi-tab rendering/coordinators, remaining bridge commands/compartments, open-tab metadata refresh, document files/settings, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
 
@@ -270,14 +270,14 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 ### Tasks
 
 - [ ] Add lightweight models for `EditorTab`, run/statement/result state, messages, and catalog metadata. Durable versioned tab, catalog, and run/statement/result models are implemented; message models remain.
-- [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions.
+- [ ] Create `WorkspaceViewModel.ets` for tab lifecycle, active tab, layout, session/transaction state, and lightweight render revisions. Deterministic tab order/activation/document updates, defensive persistence snapshots, runtime reset, session/execution/transaction close policy, and shared `Index` ownership are implemented; layout and multi-tab rendering remain.
 - [ ] Create `SqlExecutionCoordinator.ets` for planning, sequential script runs, stop-on-error/continue policy, stream events, result groups, messages, history, and cancellation.
-- [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model.
-- [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs.
+- [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model. The model is now `Index`-owned and guards disconnect/switch/delete; rendering still follows one `activeConnId`.
+- [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs. Existing flows remain intact and durable tabs can retain distinct profile bindings; mixed-profile tab controls/coordinators remain.
 - [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
 - [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, and selection recover without execution state; layout/file lifecycle remains.
 - [ ] Implement system Open/Save/Save As and expired document-URI permission fallback.
-- [ ] Add dirty-close and app-background flush behavior. Background and component-disappear snapshots flush immediately; dirty-close decisions remain.
+- [ ] Add dirty-close and app-background flush behavior. Background/disappear snapshots flush, late disappearing snapshots cannot steal active-tab identity, and close decisions are modeled; dirty Save/Discard/Cancel UI remains.
 - [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
 - [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Search, SQL copy, confirmed Clear, and write-failure state are implemented; settings and tab-owned open/rerun remain.
 - [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.

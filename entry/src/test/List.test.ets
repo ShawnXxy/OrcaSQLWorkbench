@@ -13,6 +13,7 @@ import sessionControlPolicyTest from './SessionControlPolicy.test';
 import sqlDialectRegistryTest from './SqlDialectRegistry.test';
 import streamAckRegistryTest from './StreamAckRegistry.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
+import workspaceViewModelTest from './WorkspaceViewModel.test';
 
 export default function testsuite() {
   activeStatementRegistryTest();
@@ -30,4 +31,5 @@ export default function testsuite() {
   sqlDialectRegistryTest();
   streamAckRegistryTest();
   workspaceResultStoreTest();
+  workspaceViewModelTest();
 }

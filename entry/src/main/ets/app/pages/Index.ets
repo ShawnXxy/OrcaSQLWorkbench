@@ -17,6 +17,8 @@ import { ConnectionStore } from '../../features/connections/data/ConnectionStore
 import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes } from '../../features/object-browser/model/ObjectTree';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
+import { WorkspaceCloseDecision, WorkspaceViewModel } from
+  '../../features/sql-editor/services/WorkspaceViewModel';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -45,6 +47,7 @@ struct Index {
   @State private dialogInitialPassword: string = '';
   private engineClient: EngineRpcClient | null = null;
   private metadataCatalog: MetadataCatalog | null = null;
+  private workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
@@ -296,6 +299,7 @@ struct Index {
     if (profile === null) {
       return;
     }
+    if (!this.canActivateProfile(profile.id)) return;
     if (node.connState === 'connected') {
       this.activeConnId = node.connId;
       if (!node.loaded) {
@@ -388,6 +392,11 @@ struct Index {
   }
 
   private disconnectProfile(p: ConnectionProfile): void {
+    const decision = this.workspaceModel.profileDisconnectDecision(p.id);
+    if (decision !== WorkspaceCloseDecision.Close) {
+      this.showWorkspaceChangeBlocked('disconnecting this profile', decision);
+      return;
+    }
     const node = findNode(this.forest, p.id);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
@@ -404,6 +413,33 @@ struct Index {
       node.children = [];
     }
     this.refreshRows();
+  }
+
+  private canActivateProfile(profileId: string): boolean {
+    if (this.activeConnId.length === 0 || this.activeConnId === profileId) return true;
+    const decision = this.workspaceModel.profileDisconnectDecision(this.activeConnId);
+    if (decision === WorkspaceCloseDecision.Close) return true;
+    this.showWorkspaceChangeBlocked('switching profiles', decision);
+    return false;
+  }
+
+  private showWorkspaceChangeBlocked(action: string, decision: WorkspaceCloseDecision): void {
+    let message = 'Wait for the active editor operation to finish before ' + action + '.';
+    if (decision === WorkspaceCloseDecision.StopExecution) {
+      message = 'Stop the running statement before ' + action + '.';
+    } else if (decision === WorkspaceCloseDecision.ResolveTransaction) {
+      message = 'Commit or roll back the open transaction before ' + action + '.';
+    }
+    AlertDialog.show({
+      title: 'Cannot continue yet',
+      message: message,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: 'OK',
+        action: (): void => {}
+      }
+    });
   }
 
   private refreshSelected(): void {
@@ -517,6 +553,11 @@ struct Index {
   }
 
   private deleteConn(p: ConnectionProfile): void {
+    const decision = this.workspaceModel.profileDisconnectDecision(p.id);
+    if (decision !== WorkspaceCloseDecision.Close) {
+      this.showWorkspaceChangeBlocked('deleting this connection', decision);
+      return;
+    }
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
@@ -738,6 +779,7 @@ struct Index {
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
       SqlWorkspace({
+        workspaceModel: this.workspaceModel,
         profileId: p.id,
         profileName: p.name,
         driverId: p.driverId,

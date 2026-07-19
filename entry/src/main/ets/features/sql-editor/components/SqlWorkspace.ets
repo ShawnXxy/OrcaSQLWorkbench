@@ -9,7 +9,7 @@ import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload } from
   '../model/EditorBridgeMessages';
-import { EditorTab, EditorWorkspaceSnapshot } from '../model/EditorTab';
+import { EditorTab } from '../model/EditorTab';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
@@ -18,6 +18,8 @@ import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
   transactionCommandEnabled } from '../services/SessionControlPolicy';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
+import { WorkspaceExecutionState, WorkspaceSessionState, WorkspaceViewModel } from
+  '../services/WorkspaceViewModel';
 import { CodeEditorHost } from './CodeEditorHost';
 import { ResultPane } from './ResultPane';
 
@@ -77,12 +79,13 @@ export struct SqlWorkspace {
   private activeStatementId: string = '';
   private activeStatementStartedAtMs: number = 0;
   private lifecycleVersion: number = 0;
+  private workspaceVisible: boolean = false;
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
   private pendingChunkEvent: RpcEvent | null = null;
   private pendingChunkExecution: StatementExecutionHandle | null = null;
   private workspaceStore: EditorWorkspaceStore | null = null;
   private historyStore: QueryHistoryStore | null = null;
-  private workspaceSnapshot: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
+  workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
   private initialEditorText: string = '';
   private initialDocumentVersion: number = 0;
   private initialSelectionAnchor: number = 0;
@@ -131,24 +134,17 @@ export struct SqlWorkspace {
     if (typeof payload.text !== 'string' || !Number.isSafeInteger(payload.anchor) ||
       !Number.isSafeInteger(payload.head) || payload.anchor < 0 || payload.head < 0 ||
       payload.anchor > payload.text.length || payload.head > payload.text.length) return;
-    let tab = this.savedTab();
+    let tab = this.workspaceModel.tabById(this.tabId());
     if (tab === null) {
-      tab = new EditorTab();
-      tab.id = this.tabId();
-      this.workspaceSnapshot.tabs.push(tab);
+      tab = this.newEditorTab();
+      this.workspaceModel.openTab(tab);
     }
-    tab.title = this.profileName + ' query';
-    tab.text = payload.text;
-    tab.documentVersion = event.documentVersion;
-    tab.dirty = this.editorDirty;
-    tab.profileId = this.profileId;
-    tab.schema = this.schema;
-    tab.selectionAnchor = payload.anchor;
-    tab.selectionHead = payload.head;
-    this.workspaceSnapshot.activeTabId = tab.id;
+    this.workspaceModel.updateDocument(tab.id, payload.text, event.documentVersion,
+      this.editorDirty, payload.anchor, payload.head);
+    if (this.workspaceVisible) this.workspaceModel.activateTab(tab.id);
     if (this.workspaceStore === null) return;
     try {
-      this.workspaceStore.scheduleSave(this.workspaceSnapshot);
+      this.workspaceStore.scheduleSave(this.workspaceModel.snapshot());
       if ((event.requestId === 'persist-background' || event.requestId === 'persist-disappear') &&
         !this.workspaceStore.flush()) {
         this.editorStatus = 'Local draft could not be saved';
@@ -158,21 +154,21 @@ export struct SqlWorkspace {
     }
   }
 
-  private savedTab(): EditorTab | null {
-    for (const tab of this.workspaceSnapshot.tabs) {
-      if (tab.id === this.tabId()) return tab;
-    }
-    return null;
-  }
-
   private restoreEditorDraft(): void {
     const ctx = getContext(this) as common.Context;
     const privateDir = ctx.filesDir + '/sql-editor-private';
     this.workspaceStore = new EditorWorkspaceStore(privateDir);
     this.historyStore = new QueryHistoryStore(privateDir);
     this.historyEntries = this.historyStore.load();
-    this.workspaceSnapshot = this.workspaceStore.load();
-    const recovered = this.savedTab();
+    if (!this.workspaceModel.isInitialized) {
+      this.workspaceModel.restore(this.workspaceStore.load());
+    }
+    let recovered = this.workspaceModel.tabById(this.tabId());
+    if (recovered === null) {
+      recovered = this.workspaceModel.openTab(this.newEditorTab());
+    } else {
+      this.workspaceModel.activateTab(recovered.id);
+    }
     if (recovered !== null && recovered.profileId === this.profileId) {
       this.initialEditorText = recovered.text;
       this.initialDocumentVersion = recovered.documentVersion;
@@ -189,12 +185,44 @@ export struct SqlWorkspace {
     this.editorDirty = true;
   }
 
+  private newEditorTab(): EditorTab {
+    const tab = new EditorTab();
+    tab.id = this.tabId();
+    tab.title = this.profileName + ' query';
+    tab.text = this.initialSql();
+    tab.documentVersion = 0;
+    tab.dirty = true;
+    tab.profileId = this.profileId;
+    tab.schema = this.schema;
+    return tab;
+  }
+
   private tabId(): string {
     return 'query-' + this.profileId;
   }
 
   private sessionId(): string {
     return 'editor:' + this.profileId + ':' + this.tabId();
+  }
+
+  private setWorkspaceExecutionState(state: WorkspaceExecutionState): void {
+    if (this.workspaceModel.tabById(this.tabId()) !== null) {
+      this.workspaceModel.setExecutionState(this.tabId(), state);
+    }
+  }
+
+  private setWorkspaceCommandPending(pending: boolean): void {
+    this.sessionCommandPending = pending;
+    if (this.workspaceModel.tabById(this.tabId()) !== null) {
+      this.workspaceModel.setCommandPending(this.tabId(), pending);
+    }
+  }
+
+  private setWorkspaceSessionState(state: WorkspaceSessionState): void {
+    if (this.workspaceModel.tabById(this.tabId()) !== null) {
+      this.workspaceModel.setSessionState(this.tabId(), state, this.sessionId(),
+        this.supportsTransactions, this.autocommit, this.inTransaction);
+    }
   }
 
   private ensureSession(): Promise<TestResult> {
@@ -206,6 +234,7 @@ export struct SqlWorkspace {
     if (this.sessionOpening !== null) {
       return this.sessionOpening;
     }
+    this.setWorkspaceSessionState(WorkspaceSessionState.Opening);
     const opening = this.openEditorSession(this.sessionId(), this.tabId());
     this.sessionOpening = opening;
     return opening.then(
@@ -213,10 +242,12 @@ export struct SqlWorkspace {
         this.sessionOpening = null;
         this.sessionReady = result.ok;
         if (result.ok) this.applySessionOpen(result);
+        else this.setWorkspaceSessionState(WorkspaceSessionState.Disconnected);
         return result;
       },
       (error: Object): TestResult => {
         this.sessionOpening = null;
+        this.setWorkspaceSessionState(WorkspaceSessionState.Disconnected);
         throw error as Error;
       }
     );
@@ -229,21 +260,25 @@ export struct SqlWorkspace {
     this.autocommit = result.autocommit;
     this.inTransaction = result.inTransaction;
     this.tlsActive = result.tlsActive;
+    this.setWorkspaceSessionState(WorkspaceSessionState.Ready);
   }
 
   private applySessionStatus(status: DatabaseSessionStatus): void {
     this.autocommit = status.autocommit;
     this.inTransaction = status.inTransaction;
+    this.setWorkspaceSessionState(WorkspaceSessionState.Ready);
   }
 
   private applyResponseStatus(response: RpcResponse): void {
     this.autocommit = response.autocommit;
     this.inTransaction = response.inTransaction;
+    this.setWorkspaceSessionState(WorkspaceSessionState.Ready);
   }
 
   private applyResultStatus(autocommit: boolean, inTransaction: boolean): void {
     this.autocommit = autocommit;
     this.inTransaction = inTransaction;
+    this.setWorkspaceSessionState(WorkspaceSessionState.Ready);
   }
 
   private requestAutocommit(enabled: boolean): void {
@@ -257,15 +292,15 @@ export struct SqlWorkspace {
   }
 
   private applyAutocommit(enabled: boolean): void {
-    this.sessionCommandPending = true;
+    this.setWorkspaceCommandPending(true);
     this.setSessionAutocommit(this.sessionId(), enabled).then(
       (status: DatabaseSessionStatus): void => {
         this.applySessionStatus(status);
-        this.sessionCommandPending = false;
+        this.setWorkspaceCommandPending(false);
         this.editorStatus = enabled ? 'Autocommit enabled' : 'Manual transaction mode';
       },
       (error: Object): void => {
-        this.sessionCommandPending = false;
+        this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
     );
@@ -274,16 +309,16 @@ export struct SqlWorkspace {
   private runTransactionCommand(commit: boolean): void {
     if (!transactionCommandEnabled(this.sessionConnected, this.supportsTransactions,
       this.running, this.sessionCommandPending, this.inTransaction)) return;
-    this.sessionCommandPending = true;
+    this.setWorkspaceCommandPending(true);
     const operation = commit ? this.commitSession(this.sessionId()) : this.rollbackSession(this.sessionId());
     operation.then(
       (status: DatabaseSessionStatus): void => {
         this.applySessionStatus(status);
-        this.sessionCommandPending = false;
+        this.setWorkspaceCommandPending(false);
         this.editorStatus = commit ? 'Transaction committed' : 'Transaction rolled back';
       },
       (error: Object): void => {
-        this.sessionCommandPending = false;
+        this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
     );
@@ -292,7 +327,7 @@ export struct SqlWorkspace {
   private resolveTransactionAndEnableAutocommit(commit: boolean): void {
     if (!this.showAutocommitResolution || this.sessionCommandPending) return;
     this.showAutocommitResolution = false;
-    this.sessionCommandPending = true;
+    this.setWorkspaceCommandPending(true);
     const resolution = commit ? this.commitSession(this.sessionId()) : this.rollbackSession(this.sessionId());
     resolution.then(
       (status: DatabaseSessionStatus): Promise<DatabaseSessionStatus> => {
@@ -302,11 +337,11 @@ export struct SqlWorkspace {
     ).then(
       (status: DatabaseSessionStatus): void => {
         this.applySessionStatus(status);
-        this.sessionCommandPending = false;
+        this.setWorkspaceCommandPending(false);
         this.editorStatus = commit ? 'Committed; autocommit enabled' : 'Rolled back; autocommit enabled';
       },
       (error: Object): void => {
-        this.sessionCommandPending = false;
+        this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
     );
@@ -321,9 +356,11 @@ export struct SqlWorkspace {
     }
     if (action !== StopAction.GracefulCancel) return;
     this.cancelling = true;
+    this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
     this.editorStatus = 'Cancelling statement…';
     this.cancelStatement(this.sessionId(), this.activeStatementId).catch((error: Object): void => {
       this.cancelling = false;
+      this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
       this.showForceDisconnectConfirm = true;
       this.editorStatus = 'Graceful Stop failed; force disconnect is available';
     });
@@ -334,6 +371,7 @@ export struct SqlWorkspace {
     const statementId = this.activeStatementId;
     this.showForceDisconnectConfirm = false;
     this.cancelling = true;
+    this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
     this.editorStatus = 'Force disconnecting editor session…';
     this.forceDisconnectEditorSession(this.sessionId(), statementId).then(
       (): void => {
@@ -343,6 +381,7 @@ export struct SqlWorkspace {
         this.supportsTransactions = false;
         this.supportsGracefulCancel = false;
         this.inTransaction = false;
+        this.setWorkspaceSessionState(WorkspaceSessionState.Disconnected);
         this.clearRun();
         this.running = false;
         this.cancelling = false;
@@ -350,6 +389,7 @@ export struct SqlWorkspace {
       },
       (error: Object): void => {
         this.cancelling = false;
+        this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
         this.editorStatus = (error as Error).message;
       }
     );
@@ -370,6 +410,7 @@ export struct SqlWorkspace {
     }
     const lifecycle = this.lifecycleVersion;
     this.running = true;
+    this.setWorkspaceExecutionState(WorkspaceExecutionState.Planning);
     this.loadedRows = 0;
     this.editorStatus = 'Opening editor session...';
     this.ensureSession()
@@ -387,11 +428,13 @@ export struct SqlWorkspace {
           return;
         }
         this.running = false;
+        this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle);
         this.editorStatus = (error as Error).message;
       });
   }
 
   private beginRun(statements: EditorExecutionStatement[]): void {
+    this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
     this.runId = util.generateRandomUUID(true);
     this.resultStore.beginRun(this.runId);
     this.bumpResultRevision();
@@ -465,9 +508,11 @@ export struct SqlWorkspace {
         const progress = decodeStatementProgress(event.dataJson);
         if (progress.kind === 'timeoutRequested') {
           this.cancelling = true;
+          this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested);
           this.editorStatus = 'Statement timeout reached · cancelling…';
         } else {
           this.cancelling = false;
+          this.setWorkspaceExecutionState(WorkspaceExecutionState.Running);
           this.showForceDisconnectConfirm = true;
           this.editorStatus = 'Statement timeout cancellation failed; force disconnect is available';
         }
@@ -662,6 +707,7 @@ export struct SqlWorkspace {
   }
 
   private clearRun(): void {
+    this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle);
     this.activeExecution = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
@@ -678,11 +724,13 @@ export struct SqlWorkspace {
 
   aboutToAppear(): void {
     this.lifecycleVersion++;
+    this.workspaceVisible = true;
     this.restoreEditorDraft();
   }
 
   aboutToDisappear(): void {
     this.lifecycleVersion++;
+    this.workspaceVisible = false;
     if (this.workspaceStore !== null) this.workspaceStore.flush();
     if (this.sessionReady || this.sessionOpening !== null || this.activeExecution !== null) {
       this.closeEditorSession(this.sessionId()).catch((error: Object): void => {});
@@ -694,13 +742,14 @@ export struct SqlWorkspace {
     this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
     this.showAutocommitResolution = false;
-    this.sessionCommandPending = false;
+    this.setWorkspaceCommandPending(false);
     this.sessionOpening = null;
     this.pendingChunkEvent = null;
     this.pendingChunkExecution = null;
     this.retentionBlocked = false;
     this.clearRun();
     this.running = false;
+    this.setWorkspaceSessionState(WorkspaceSessionState.Offline);
   }
 
   build() {

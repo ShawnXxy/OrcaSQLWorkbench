@@ -6,7 +6,7 @@
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
 | **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 metadata/private draft and bounded history foundations, and interactive P6 results/transactions/history implemented; live graceful-cancel validation, remaining workspace/files, and virtual grid pending |
+| **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace ownership/metadata/private drafts/history, and interactive P6 results/transactions/history implemented; live graceful-cancel validation, multi-tab UI/files, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic interrupt handling, confirmed force disconnect, pending cleanup, persistent transport status, versioned private draft recovery, and bounded per-statement history with search/copy/Clear. Live graceful-cancel/timeout/reuse tests, close/context prompts, multi-tab orchestration, files/history settings and rerun actions, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-18).** The app now includes the editor/runtime/result foundations plus authoritative transactions, capability-gated Stop and timeout selection, deterministic interrupt handling, confirmed force disconnect, shared tab/runtime ownership, guarded profile teardown/context switching, private draft recovery, and bounded per-statement history. Live graceful-cancel/timeout/reuse tests, final close/context resolution dialogs, multi-tab rendering, files/history settings and rerun actions, and the virtualized grid remain planned.
 
 ---
 
@@ -229,6 +229,8 @@ A selection can contain multiple complete statements. They execute sequentially 
 - Closing a tab, disconnecting a profile, or changing its connection while `IN_TRANS` prompts **Commit · Rollback · Cancel**.
 - Switching tabs never commits or rolls back.
 - A network loss during a write can leave the result unknown. Report **Outcome unknown** and never automatically replay the SQL.
+
+The current implementation safely blocks profile disconnect, profile switching, and connection deletion while any bound editor tab is planning/running/cancelling, executing a session command, or in a transaction. It directs the user to Stop, Commit, or Rollback in the still-visible workspace. The final inline **Commit · Rollback · Cancel** continuation dialog and tab-close flow remain to be added.
 
 ### 4.6 Object-browser integration
 
@@ -935,6 +937,8 @@ export class EditorTab {
 ```
 
 Large editor text and result rows should not be copied through ArkUI `@State` on every keystroke/chunk. CodeMirror owns active document state; stores receive debounced snapshots. A result data source owns rows and emits lightweight revision/count state for rendering.
+
+`WorkspaceViewModel` now separates durable tab order/document metadata from runtime-only session, execution, command-pending, autocommit, and transaction state. `Index` owns the shared instance across profile workspace remounts. Recovery resets all runtime state, and persistence cannot serialize it. The current ArkUI surface still renders one deterministic profile tab; multi-tab controls and per-tab result/session coordinators remain.
 
 ### 15.2 Execution states
 

@@ -175,7 +175,7 @@ OrcaSQL/
 │     │  ├─ features/
 │     │  │  ├─ connections/     # connection UI, models, persistence, driver descriptors
 │     │  │  ├─ object-browser/  # SideNav + tree model
-│     │  │  └─ sql-editor/*      # documents, workspace, result UI, stores (planned)
+│     │  │  └─ sql-editor/*      # documents, workspace, result/history UI, private stores
 │     │  ├─ infrastructure/
 │     │  │  ├─ driver/          # concrete factory composition root
 │     │  │  ├─ rpc/             # EngineRpcClient + @Sendable messages
@@ -208,8 +208,8 @@ OrcaSQL/
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
 - **Implemented now:** the UI talks to the Worker through a Promise-based request/response layer. `EngineRpcClient` posts flat `@Sendable` DTOs; `SessionRegistry` owns queued browser connections and matching `MetadataProvider` instances selected through `DriverRegistry`.
-- **SQL-authoring foundation:** the connected workspace mounts a generated local CodeMirror bundle through `CodeEditorHost`; Web events use one allowlisted proxy method and ArkTS commands use base64 JSON.
-- **Engine foundation:** neutral `DbConnection` exposes streaming and transaction methods, and MySQL streams bounded chunks, consumes multiple results, and normalizes transaction status. UI stream events/ACK/cancel are not wired yet.
+- **SQL-authoring foundation:** the connected workspace mounts a generated local CodeMirror bundle through `CodeEditorHost`; Web events use one allowlisted proxy method and ArkTS commands use base64 JSON. An `Index`-owned `WorkspaceViewModel` separates durable tabs from runtime session/execution/transaction state across profile remounts.
+- **Engine foundation:** neutral `DbConnection` exposes streaming and transaction methods, and MySQL streams bounded acknowledged chunks, consumes multiple results, and normalizes transaction status. UI stream events, ACK backpressure, transaction commands, timeout intent, and guarded force disconnect are wired through the Worker RPC layer.
 
 ```mermaid
 sequenceDiagram
