@@ -52,6 +52,9 @@ export struct SideNav {
         if (row.kind === TreeKind.Connection && row.connState === 'connected') {
           Text('●').fontSize(9).fontColor(AppColors.ok)
         }
+        if (row.stale) {
+          Text('stale').fontSize(AppFonts.xs).fontColor(AppColors.warn)
+        }
       }
     }
     .width('100%')
@@ -91,7 +94,8 @@ export struct SideNav {
           ListItem() {
             this.rowItem(row)
           }
-        }, (row: TreeRow): string => row.key + '|' + row.connState + (row.loading ? '|L' : '') + (row.expanded ? '|E' : '') + (row.isError ? '|X' : ''))
+        }, (row: TreeRow): string => row.key + '|' + row.connState + (row.loading ? '|L' : '') +
+          (row.expanded ? '|E' : '') + (row.stale ? '|S' : '') + (row.isError ? '|X' : ''))
       }
       .layoutWeight(1)
       .width('100%')

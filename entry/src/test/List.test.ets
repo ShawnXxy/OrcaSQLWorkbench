@@ -4,6 +4,7 @@ import editorTabTest from './EditorTab.test';
 import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
 import metadataRpcCodecTest from './MetadataRpcCodec.test';
+import objectTreeTest from './ObjectTree.test';
 import pendingRpcRegistryTest from './PendingRpcRegistry.test';
 import queryHistoryTest from './QueryHistory.test';
 import resultEventCodecTest from './ResultEventCodec.test';
@@ -26,6 +27,7 @@ export default function testsuite() {
   localUnitTest();
   metadataCatalogTest();
   metadataRpcCodecTest();
+  objectTreeTest();
   pendingRpcRegistryTest();
   queryHistoryTest();
   resultEventCodecTest();

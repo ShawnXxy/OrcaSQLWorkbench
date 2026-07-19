@@ -37,6 +37,7 @@ export class TreeNode {
   expanded: boolean = false;
   loaded: boolean = false;
   loading: boolean = false;
+  stale: boolean = false;
   error: string = '';
   connState: string = 'disconnected';   // meaningful for Connection nodes
   children: TreeNode[] = [];
@@ -54,6 +55,7 @@ export class TreeRow {
   expandable: boolean = false;
   expanded: boolean = false;
   loading: boolean = false;
+  stale: boolean = false;
   isPlaceholder: boolean = false;
   isError: boolean = false;
   message: string = '';
@@ -249,6 +251,37 @@ export function findNode(forest: TreeNode[], key: string): TreeNode | null {
   return null;
 }
 
+export function markProfileStale(forest: TreeNode[], profileId: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (markStale(node, profileId, '')) changed = true;
+  }
+  return changed;
+}
+
+export function markSchemaStale(forest: TreeNode[], profileId: string, schema: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (markStale(node, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
+function markStale(node: TreeNode, profileId: string, schema: string): boolean {
+  let changed = false;
+  const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema);
+  const ownsRefresh = node.kind === TreeKind.Connection || node.kind === TreeKind.Database ||
+    node.kind === TreeKind.ObjectGroup;
+  if (matches && ownsRefresh && (node.loaded || node.loading) && !node.stale) {
+    node.stale = true;
+    changed = true;
+  }
+  for (const child of node.children) {
+    if (markStale(child, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
 function findIn(node: TreeNode, key: string): TreeNode | null {
   if (node.key === key) {
     return node;
@@ -283,6 +316,7 @@ function appendNode(node: TreeNode, depth: number, out: TreeRow[]): void {
   row.expandable = node.expandable;
   row.expanded = node.expanded;
   row.loading = node.loading;
+  row.stale = node.stale;
   out.push(row);
 
   if (!node.expanded) {

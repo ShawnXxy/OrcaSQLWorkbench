@@ -8,7 +8,7 @@ export interface MetadataClock {
   now(): number;
 }
 
-export type MetadataInvalidationListener = (profileId: string, generation: number) => void;
+export type MetadataInvalidationListener = (profileId: string, generation: number, schema: string) => void;
 
 export function metadataRefreshToken(profileId: string, generation: number): string {
   if (profileId.length === 0 || !Number.isSafeInteger(generation) || generation < 1) {
@@ -67,7 +67,7 @@ export class MetadataCatalog {
   private pendingObjects: Map<string, Promise<MetadataObject[]>> = new Map();
   private pendingColumns: Map<string, Promise<MetadataColumn[]>> = new Map();
   private invalidationListener: MetadataInvalidationListener =
-    (profileId: string, generation: number): void => {};
+    (profileId: string, generation: number, schema: string): void => {};
 
   constructor(source: MetadataCatalogSource, ttlMs: number = DEFAULT_TTL_MS,
     clock: MetadataClock = new SystemMetadataClock()) {
@@ -207,28 +207,28 @@ export class MetadataCatalog {
   }
 
   invalidateColumns(profileId: string, schema: string, objectName: string): void {
-    this.bumpGeneration(profileId);
+    this.bumpGeneration(profileId, schema);
     this.columnCache.delete(columnKey(profileId, schema, objectName));
   }
 
   invalidateSchema(profileId: string, schema: string): void {
-    this.bumpGeneration(profileId);
+    this.bumpGeneration(profileId, schema);
     deleteMatching(this.objectCache, profileSchemaPrefix(profileId, schema));
     deleteMatching(this.columnCache, profileSchemaPrefix(profileId, schema));
   }
 
   invalidateProfile(profileId: string): void {
-    this.bumpGeneration(profileId);
+    this.bumpGeneration(profileId, '');
     const prefix = profilePrefix(profileId);
     this.schemaCache.delete(profileId);
     deleteMatching(this.objectCache, prefix);
     deleteMatching(this.columnCache, prefix);
   }
 
-  private bumpGeneration(profileId: string): void {
+  private bumpGeneration(profileId: string, schema: string): void {
     const generation = this.generation(profileId) + 1;
     this.generations.set(profileId, generation);
-    this.invalidationListener(profileId, generation);
+    this.invalidationListener(profileId, generation, schema);
   }
 }
 

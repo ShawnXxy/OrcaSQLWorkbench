@@ -99,10 +99,12 @@ export default function metadataCatalogTest() {
       const catalog = new MetadataCatalog(new FakeMetadataSource());
       let invalidatedProfile = '';
       let invalidatedGeneration = 0;
+      let invalidatedSchema = '';
       let notificationCount = 0;
-      catalog.setInvalidationListener((profileId: string, generation: number): void => {
+      catalog.setInvalidationListener((profileId: string, generation: number, schema: string): void => {
         invalidatedProfile = profileId;
         invalidatedGeneration = generation;
+        invalidatedSchema = schema;
         notificationCount++;
       });
 
@@ -110,10 +112,12 @@ export default function metadataCatalogTest() {
 
       expect(invalidatedProfile).assertEqual('profile');
       expect(invalidatedGeneration).assertEqual(2);
+      expect(invalidatedSchema).assertEqual('app');
       catalog.invalidateColumns('profile', 'app', 'users');
       expect(invalidatedGeneration).assertEqual(3);
       catalog.invalidateProfile('profile');
       expect(invalidatedGeneration).assertEqual(4);
+      expect(invalidatedSchema).assertEqual('');
       expect(notificationCount).assertEqual(3);
     });
 

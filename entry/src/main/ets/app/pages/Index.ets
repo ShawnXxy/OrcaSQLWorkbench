@@ -14,7 +14,9 @@ import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/meta
 import { MetadataObject } from '../../infrastructure/metadata/MetadataModels';
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
-import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes } from '../../features/object-browser/model/ObjectTree';
+import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren,
+  markProfileStale, markSchemaStale, objectGroupNodes, leafNodes } from
+  '../../features/object-browser/model/ObjectTree';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
 import { WorkspaceCloseDecision, WorkspaceViewModel } from
@@ -67,7 +69,11 @@ struct Index {
   private metadataCatalogInstance(): MetadataCatalog {
     if (this.metadataCatalog === null) {
       this.metadataCatalog = new MetadataCatalog(this.engineClientInstance());
-      this.metadataCatalog.setInvalidationListener((profileId: string, generation: number): void => {
+      this.metadataCatalog.setInvalidationListener((profileId: string, generation: number,
+        schema: string): void => {
+        const changed = schema.length > 0 ? markSchemaStale(this.forest, profileId, schema) :
+          markProfileStale(this.forest, profileId);
+        if (changed) this.refreshRows();
         this.metadataRefreshToken = metadataRefreshToken(profileId, generation);
       });
     }
@@ -270,7 +276,7 @@ struct Index {
       return;
     }
     node.expanded = !node.expanded;
-    if (node.expanded && !node.loaded && !node.loading) {
+    if (node.expanded && (!node.loaded || node.stale) && !node.loading) {
       this.loadChildren(node);
     } else {
       this.refreshRows();
@@ -283,11 +289,13 @@ struct Index {
     } else if (node.kind === TreeKind.Database) {
       node.children = objectGroupNodes(node.connId, node.schema);
       node.loaded = true;
+      node.stale = false;
       this.refreshRows();
     } else if (node.kind === TreeKind.ObjectGroup) {
       this.loadLeaves(node);
     } else {
       node.loaded = true;
+      node.stale = false;
       this.refreshRows();
     }
   }
@@ -310,7 +318,7 @@ struct Index {
     if (!this.canActivateProfile(profile.id)) return;
     if (node.connState === 'connected') {
       this.activeConnId = node.connId;
-      if (!node.loaded) {
+      if (!node.loaded || node.stale) {
         this.loadDatabases(node);
       } else {
         this.refreshRows();
@@ -360,6 +368,7 @@ struct Index {
   private loadDatabases(node: TreeNode): void {
     const catalog = this.metadataCatalogInstance();
     node.loading = true;
+    node.stale = false;
     node.error = '';
     this.refreshRows();
     Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
@@ -383,6 +392,7 @@ struct Index {
   private loadLeaves(node: TreeNode): void {
     const catalog = this.metadataCatalogInstance();
     node.loading = true;
+    node.stale = false;
     node.error = '';
     this.refreshRows();
     catalog.listObjects(node.connId, node.schema, node.group)
@@ -417,6 +427,7 @@ struct Index {
     if (node !== null) {
       node.connState = 'disconnected';
       node.loaded = false;
+      node.stale = false;
       node.expanded = false;
       node.error = '';
       node.children = [];
@@ -459,7 +470,7 @@ struct Index {
     if (node === null) {
       return;
     }
-    if (node.kind === TreeKind.ObjectGroup && node.connState !== 'connecting') {
+    if (node.kind === TreeKind.ObjectGroup) {
       this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.loaded = false;
       node.children = [];
@@ -473,6 +484,7 @@ struct Index {
       this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.children = objectGroupNodes(node.connId, node.schema);
       node.loaded = true;
+      node.stale = false;
       this.refreshRows();
     }
   }
