@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator and retained result store across workspace remounts. One CodeMirror host retains each tab's text/selection/undo state. Live graceful-cancel tests, per-tab active RPC/ACK ownership for background concurrency, close/context dialogs, files/settings/rerun actions, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, close/context dialogs, files/settings/rerun actions, and the virtualized grid remain planned.
 
 ---
 
@@ -942,7 +942,7 @@ Large editor text and result rows should not be copied through ArkUI `@State` on
 
 `WorkspaceViewModel` now separates durable tab order/document metadata from runtime-only session, execution, command-pending, autocommit, and transaction state. `Index` owns the shared instance across profile workspace remounts. Recovery resets all runtime state, and persistence cannot serialize it. The current ArkUI surface renders a same-profile tab strip; global mixed-profile controls remain.
 
-`WorkspaceExecutionRegistry`, also owned by `Index`, binds each tab id immutably to its profile and retains its `SqlExecutionCoordinator` plus `WorkspaceResultStore`. This preserves idle result groups and sequencing ownership across profile workspace remounts. Active `StatementExecutionHandle`, pending chunk ACK state, and stream callbacks remain in `SqlWorkspace`; moving those into the registry context is the remaining gate for switching tabs while queries continue in the background.
+`WorkspaceExecutionRegistry`, also owned by `Index`, binds each tab id immutably to its profile and retains its `SqlExecutionCoordinator`, `WorkspaceResultStore`, session-opening Promise, active `StatementExecutionHandle`, pending row-chunk/ACK state, counters, cancellation/timeout fallback, force-disconnect action, and status. Stream callbacks capture their originating context and update ArkUI only when that tab is active. This permits same-profile background execution and concurrent work on different editor sessions. The callback implementation and history projection still live in `SqlWorkspace`; mixed-profile rendering/remount validation remains.
 
 ### 15.2 Execution states
 

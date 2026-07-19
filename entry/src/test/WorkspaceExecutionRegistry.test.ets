@@ -1,6 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { EditorExecutionStatement } from
   '../main/ets/features/sql-editor/model/EditorBridgeMessages';
+import { StatementExecutionHandle, TestResult } from
+  '../main/ets/infrastructure/rpc/EngineRpcClient';
+import { RpcEvent, RpcResponse } from '../main/ets/infrastructure/rpc/RpcMessages';
 import { WorkspaceExecutionRegistry } from
   '../main/ets/features/sql-editor/services/WorkspaceExecutionRegistry';
 
@@ -32,6 +35,38 @@ export default function workspaceExecutionRegistryTest() {
       expect(registry.forProfile('profile-a').length).assertEqual(2);
       expect(registry.forProfile('profile-a')[0].tabId).assertEqual('tab-a');
       expectRejected((): void => { registry.getOrCreate('tab-a', 'profile-b'); });
+    });
+
+    it('isolatesTransportAckCountersAndStatusPerTab', 0, () => {
+      const ids = new TestIds([]);
+      const registry = new WorkspaceExecutionRegistry((): string => ids.next(), (): number => 10);
+      const first = registry.getOrCreate('tab-a', 'profile');
+      const second = registry.getOrCreate('tab-b', 'profile');
+      first.sessionOpening = Promise.resolve(new TestResult());
+      first.activeExecution = new StatementExecutionHandle(7, Promise.resolve(new RpcResponse()),
+        (sequence: number): void => {});
+      first.pendingChunkEvent = new RpcEvent();
+      first.pendingChunkExecution = first.activeExecution;
+      first.loadedRows = 12;
+      first.retentionBlocked = true;
+      first.cancelling = true;
+      first.timeoutStopRequested = true;
+      first.forceDisconnectAvailable = true;
+      first.statementTimeoutMs = 15000;
+      first.status = 'Streaming rows';
+      first.resultRevision = 4;
+
+      expect(second.sessionOpening === null).assertTrue();
+      expect(second.activeExecution === null).assertTrue();
+      expect(second.pendingChunkEvent === null).assertTrue();
+      expect(second.loadedRows).assertEqual(0);
+      expect(second.retentionBlocked).assertFalse();
+      expect(second.cancelling).assertFalse();
+      expect(second.timeoutStopRequested).assertFalse();
+      expect(second.forceDisconnectAvailable).assertFalse();
+      expect(second.statementTimeoutMs).assertEqual(0);
+      expect(second.status).assertEqual('Ready');
+      expect(second.resultRevision).assertEqual(0);
     });
   });
 }

@@ -1,3 +1,5 @@
+import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
+import { RpcEvent } from '../../../infrastructure/rpc/RpcMessages';
 import { SqlExecutionCoordinator } from './SqlExecutionCoordinator';
 import { WorkspaceResultStore } from './WorkspaceResultStore';
 
@@ -6,6 +8,18 @@ export class WorkspaceExecutionContext {
   readonly profileId: string;
   readonly coordinator: SqlExecutionCoordinator;
   readonly results: WorkspaceResultStore;
+  sessionOpening: Promise<TestResult> | null = null;
+  activeExecution: StatementExecutionHandle | null = null;
+  pendingChunkEvent: RpcEvent | null = null;
+  pendingChunkExecution: StatementExecutionHandle | null = null;
+  loadedRows: number = 0;
+  retentionBlocked: boolean = false;
+  cancelling: boolean = false;
+  timeoutStopRequested: boolean = false;
+  forceDisconnectAvailable: boolean = false;
+  statementTimeoutMs: number = 0;
+  status: string = 'Ready';
+  resultRevision: number = 0;
 
   constructor(tabId: string, profileId: string, idFactory: () => string, clock: () => number) {
     this.tabId = tabId;

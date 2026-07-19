@@ -152,7 +152,7 @@ The documentation **mirrors the code**, with three kinds of document:
 |---|---|---|---|
 | **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done (engine unit tests pending), P3 partial (auth done, **TLS paused**), P4 GUI mostly done · **runtime-verified vs MySQL 8.0.44 over plain TCP** |
 | **Object browser** — navigator tree | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | `entry/` (HAP) | ✅ Implemented — P1–P4, runtime-verified (browse over plain TCP) |
-| **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + neutral engine/RPC extensions | Streamed execution, per-tab coordinator/result ownership, stop/continue policy, intelligence, same-profile retained tabs, transactions, private recovery/history, and guarded context changes implemented · live graceful cancellation, active-handle concurrency/mixed-profile rendering/files, and virtual grid pending |
+| **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + neutral engine/RPC extensions | Streamed execution, per-tab coordinator/result/RPC/ACK ownership, same-profile background concurrency, stop/continue policy, intelligence, transactions, private recovery/history, and guarded context changes implemented · live graceful cancellation, mixed-profile rendering/files, and virtual grid pending |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | `orcasql_core/.../core/diagnostics/` · wired across `entry/` | ✅ Implemented — P1–P6 (hilog + rotating PII-free file sink) |
 | **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Shell + connection + browser built · *no separate plan* |
 
@@ -173,7 +173,7 @@ The current implementation target is the **SQL editor + result workspace**; **se
 
 **Milestone 1 — Successful MySQL Connection:** the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect** are built and **runtime-verified against MySQL 8.0.44 over plain TCP**. Outstanding to fully close: **TLS/SSL** (paused — see [connector/plan.md](./connector/plan.md) P3), engine **unit tests**, and connection-form input validation.
 
-**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented. The SQL editor executes bounded scripts through acknowledged Worker streams, switches same-profile query tabs through one retained CodeMirror host, restores idle tab sessions/results/transactions, recovers private drafts, and keeps bounded searchable history. Live graceful cancellation/timeout, mixed-profile/concurrent coordination, files/settings, virtualized results, and target-device validation remain.
+**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented. The SQL editor executes bounded scripts through acknowledged Worker streams, switches same-profile tabs through one retained CodeMirror host while other tabs continue querying, retains independent sessions/results/ACK state, recovers private drafts, and keeps bounded searchable history. Live graceful cancellation/timeout, mixed-profile rendering, files/settings, virtualized results, and target-device validation remain.
 
 See the [roadmap](./roadmap.md) for full milestone context.
 
