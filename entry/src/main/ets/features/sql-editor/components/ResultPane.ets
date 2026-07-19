@@ -3,6 +3,8 @@ import type { SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../model/QueryHistory';
+import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex } from
+  '../model/SqlEditorSettings';
 import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
 import { buildResultView, formatSqlValue, nextSortDirection, ResultSortDirection,
   ResultViewOptions, ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
@@ -20,6 +22,10 @@ export struct ResultPane {
   @Prop @Watch('onActiveTabChanged') activeTabId: string;
   @Prop historyEntries: QueryHistoryEntry[];
   @Prop historyStorageFailed: boolean;
+  @Prop historyEnabled: boolean;
+  @Prop historyMaxAgeDays: number;
+  @Prop historyMaxEntries: number;
+  @Prop historyMaxBytesMiB: number;
   @State private selectedResultSetId: string = '';
   @State private selectedPane: string = 'results';
   @State private filterText: string = '';
@@ -34,10 +40,27 @@ export struct ResultPane {
   onTogglePin: (runId: string) => void = (runId: string): void => {};
   onOpenHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onRunHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
+  onHistoryEnabledChanged: (enabled: boolean) => boolean = (enabled: boolean): boolean => false;
+  onHistoryLimitsChanged: (maxAgeDays: number, maxEntries: number,
+    maxBytesMiB: number) => boolean =
+    (maxAgeDays: number, maxEntries: number, maxBytesMiB: number): boolean => false;
   onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
   private cachedViewRows: ResultViewRow[] = [];
+  private historyAgeOptions: SelectOption[] = [
+    { value: '7 days' }, { value: '30 days' }, { value: '90 days' }, { value: '1 year' }
+  ];
+  private historyAgeValues: number[] = [7, 30, 90, 365];
+  private historyEntryOptions: SelectOption[] = [
+    { value: '100 queries' }, { value: '500 queries' },
+    { value: '1,000 queries' }, { value: '5,000 queries' }
+  ];
+  private historyEntryValues: number[] = [100, 500, 1000, 5000];
+  private historySizeOptions: SelectOption[] = [
+    { value: '1 MiB' }, { value: '5 MiB' }, { value: '10 MiB' }, { value: '16 MiB' }
+  ];
+  private historySizeValues: number[] = [1, 5, 10, 16];
 
   private onActiveTabChanged(): void {
     this.selectedResultSetId = '';
@@ -236,6 +259,16 @@ export struct ResultPane {
       'Rerun started' : 'History entry was not run';
   }
 
+  private changeHistoryEnabled(enabled: boolean): void {
+    this.historyActionStatus = this.onHistoryEnabledChanged(enabled) ?
+      (enabled ? 'History enabled' : 'History paused') : 'History setting save failed';
+  }
+
+  private changeHistoryLimits(maxAgeDays: number, maxEntries: number, maxBytesMiB: number): void {
+    this.historyActionStatus = this.onHistoryLimitsChanged(maxAgeDays, maxEntries, maxBytesMiB) ?
+      'History retention updated' : 'History setting save failed';
+  }
+
   private confirmClearHistory(): void {
     AlertDialog.show({
       title: 'Clear query history',
@@ -359,6 +392,46 @@ export struct ResultPane {
           .fontColor(AppColors.err)
           .backgroundColor(AppColors.panel2)
           .onClick((): void => this.confirmClearHistory())
+      }
+      .width('100%')
+      .height(38)
+      .padding({ left: 8, right: 8 })
+      .border({ width: { bottom: 1 }, color: AppColors.border })
+
+      Row({ space: 8 }) {
+        Toggle({ type: ToggleType.Switch, isOn: this.historyEnabled })
+          .onChange((enabled: boolean): void => this.changeHistoryEnabled(enabled))
+        Text('Record history')
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.text)
+        Blank()
+        Select(this.historyAgeOptions)
+          .selected(historyAgeOptionIndex(this.historyMaxAgeDays))
+          .value(this.historyAgeOptions[historyAgeOptionIndex(this.historyMaxAgeDays)].value)
+          .font({ size: AppFonts.xs })
+          .width(88)
+          .onSelect((index: number, value: string): void => {
+            this.changeHistoryLimits(this.historyAgeValues[index], this.historyMaxEntries,
+              this.historyMaxBytesMiB);
+          })
+        Select(this.historyEntryOptions)
+          .selected(historyEntryOptionIndex(this.historyMaxEntries))
+          .value(this.historyEntryOptions[historyEntryOptionIndex(this.historyMaxEntries)].value)
+          .font({ size: AppFonts.xs })
+          .width(104)
+          .onSelect((index: number, value: string): void => {
+            this.changeHistoryLimits(this.historyMaxAgeDays, this.historyEntryValues[index],
+              this.historyMaxBytesMiB);
+          })
+        Select(this.historySizeOptions)
+          .selected(historySizeOptionIndex(this.historyMaxBytesMiB))
+          .value(this.historySizeOptions[historySizeOptionIndex(this.historyMaxBytesMiB)].value)
+          .font({ size: AppFonts.xs })
+          .width(76)
+          .onSelect((index: number, value: string): void => {
+            this.changeHistoryLimits(this.historyMaxAgeDays, this.historyMaxEntries,
+              this.historySizeValues[index]);
+          })
       }
       .width('100%')
       .height(38)

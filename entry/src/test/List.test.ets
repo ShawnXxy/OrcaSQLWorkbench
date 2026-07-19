@@ -11,6 +11,7 @@ import resultGridModelTest from './ResultGridModel.test';
 import resultCodecTest from './ResultCodec.test';
 import sessionRegistryTest from './SessionRegistry.test';
 import sessionControlPolicyTest from './SessionControlPolicy.test';
+import sqlEditorSettingsTest from './SqlEditorSettings.test';
 import sqlExecutionCoordinatorTest from './SqlExecutionCoordinator.test';
 import sqlDialectRegistryTest from './SqlDialectRegistry.test';
 import streamAckRegistryTest from './StreamAckRegistry.test';
@@ -32,6 +33,7 @@ export default function testsuite() {
   resultCodecTest();
   sessionRegistryTest();
   sessionControlPolicyTest();
+  sqlEditorSettingsTest();
   sqlExecutionCoordinatorTest();
   sqlDialectRegistryTest();
   streamAckRegistryTest();

@@ -67,6 +67,18 @@ export class QueryHistoryStore {
     return searchQueryHistory(this.all(nowMs), text);
   }
 
+  updateLimits(limits: QueryHistoryLimits, nowMs: number = Date.now()): boolean {
+    this.ensureLoaded(nowMs);
+    this.limits = limits;
+    this.snapshot = compactQueryHistory(this.snapshot.entries, limits, nowMs);
+    try {
+      this.writeAtomic(this.snapshot);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
   clear(): boolean {
     this.snapshot = new QueryHistorySnapshot();
     this.loaded = true;

@@ -9,12 +9,14 @@ import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFileService';
+import { SqlEditorSettingsStore } from '../data/SqlEditorSettingsStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload,
   historyExecutionRequest } from '../model/EditorBridgeMessages';
 import { EditorTab } from '../model/EditorTab';
 import { QueryExecutionState } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
+import { historyLimitsFromSettings, SqlEditorSettings } from '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
@@ -68,6 +70,10 @@ export struct SqlWorkspace {
   @State private scriptErrorPolicyIndex: number = 0;
   @State private historyEntries: QueryHistoryEntry[] = [];
   @State private historyStorageFailed: boolean = false;
+  @State private historyEnabled: boolean = true;
+  @State private historyMaxAgeDays: number = 30;
+  @State private historyMaxEntries: number = 500;
+  @State private historyMaxBytesMiB: number = 5;
   @State private editorActivationRevision: number = 0;
   @State private editorCloseRevision: number = 0;
   @State private closedEditorTabId: string = '';
@@ -112,6 +118,7 @@ export struct SqlWorkspace {
   private resultStore: WorkspaceResultStore = new WorkspaceResultStore();
   private workspaceStore: EditorWorkspaceStore | null = null;
   private historyStore: QueryHistoryStore | null = null;
+  private settingsStore: SqlEditorSettingsStore | null = null;
   private documentFiles: SqlDocumentFileService = new SqlDocumentFileService();
   private pendingDocumentSave: PendingDocumentSave | null = null;
   private saveSequence: number = 0;
@@ -207,7 +214,10 @@ export struct SqlWorkspace {
     const ctx = getContext(this) as common.Context;
     const privateDir = ctx.filesDir + '/sql-editor-private';
     this.workspaceStore = new EditorWorkspaceStore(privateDir);
-    this.historyStore = new QueryHistoryStore(privateDir);
+    this.settingsStore = new SqlEditorSettingsStore(ctx);
+    const settings = this.settingsStore.load();
+    this.applyHistorySettings(settings);
+    this.historyStore = new QueryHistoryStore(privateDir, historyLimitsFromSettings(settings));
     this.historyEntries = this.historyStore.load();
     if (!this.workspaceModel.isInitialized) {
       this.workspaceModel.restore(this.workspaceStore.load());
@@ -1235,7 +1245,7 @@ export struct SqlWorkspace {
     const runId = context.coordinator.runId;
     const statementId = context.coordinator.activeStatementId;
     const statement = context.coordinator.activeStatement;
-    if (this.historyStore === null || runId.length === 0 || statementId.length === 0 ||
+    if (!this.historyEnabled || this.historyStore === null || runId.length === 0 || statementId.length === 0 ||
       statement === null) return;
     const now = Date.now();
     const entry = new QueryHistoryEntry();
@@ -1288,6 +1298,53 @@ export struct SqlWorkspace {
     this.historyEntries = this.historyStore.all();
     this.historyStorageFailed = !cleared;
     return cleared;
+  }
+
+  private currentHistorySettings(): SqlEditorSettings {
+    const settings = new SqlEditorSettings();
+    settings.historyEnabled = this.historyEnabled;
+    settings.historyMaxAgeDays = this.historyMaxAgeDays;
+    settings.historyMaxEntries = this.historyMaxEntries;
+    settings.historyMaxBytesMiB = this.historyMaxBytesMiB;
+    return settings;
+  }
+
+  private applyHistorySettings(settings: SqlEditorSettings): void {
+    this.historyEnabled = settings.historyEnabled;
+    this.historyMaxAgeDays = settings.historyMaxAgeDays;
+    this.historyMaxEntries = settings.historyMaxEntries;
+    this.historyMaxBytesMiB = settings.historyMaxBytesMiB;
+  }
+
+  private setHistoryEnabled(enabled: boolean): boolean {
+    if (this.settingsStore === null) return false;
+    const settings = this.currentHistorySettings();
+    settings.historyEnabled = enabled;
+    try {
+      this.settingsStore.save(settings);
+      this.applyHistorySettings(settings);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private setHistoryLimits(maxAgeDays: number, maxEntries: number, maxBytesMiB: number): boolean {
+    if (this.settingsStore === null || this.historyStore === null) return false;
+    const settings = this.currentHistorySettings();
+    settings.historyMaxAgeDays = maxAgeDays;
+    settings.historyMaxEntries = maxEntries;
+    settings.historyMaxBytesMiB = maxBytesMiB;
+    try {
+      this.settingsStore.save(settings);
+      this.applyHistorySettings(settings);
+      const saved = this.historyStore.updateLimits(historyLimitsFromSettings(settings));
+      this.historyEntries = this.historyStore.all();
+      this.historyStorageFailed = !saved;
+      return saved;
+    } catch (error) {
+      return false;
+    }
   }
 
   private bumpResultRevision(context: WorkspaceExecutionContext): void {
@@ -1681,7 +1738,7 @@ export struct SqlWorkspace {
         .width('100%')
 
       if (this.resultRevision >= 0 && (this.resultStore.activeRun() !== null ||
-        this.historyEntries.length > 0 || this.historyStorageFailed)) {
+        this.historyEntries.length > 0 || this.historyStorageFailed || !this.historyEnabled)) {
         ResultPane({
           store: this.resultStore,
           activeTabId: this.tabId(),
@@ -1689,10 +1746,17 @@ export struct SqlWorkspace {
           retentionBlocked: this.retentionBlocked,
           historyEntries: this.historyEntries,
           historyStorageFailed: this.historyStorageFailed,
+          historyEnabled: this.historyEnabled,
+          historyMaxAgeDays: this.historyMaxAgeDays,
+          historyMaxEntries: this.historyMaxEntries,
+          historyMaxBytesMiB: this.historyMaxBytesMiB,
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
           onOpenHistory: (entry: QueryHistoryEntry): boolean => this.openHistoryInNewTab(entry),
           onRunHistory: (entry: QueryHistoryEntry): boolean => this.rerunHistory(entry),
+          onHistoryEnabledChanged: (enabled: boolean): boolean => this.setHistoryEnabled(enabled),
+          onHistoryLimitsChanged: (maxAgeDays: number, maxEntries: number,
+            maxBytesMiB: number): boolean => this.setHistoryLimits(maxAgeDays, maxEntries, maxBytesMiB),
           onClearHistory: (): boolean => this.clearHistory()
         })
       }

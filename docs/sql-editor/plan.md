@@ -26,7 +26,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
 - **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
-- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, open-tab metadata refresh, settings, full virtualized grid/detail/export, and target-device verification.
+- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, open-tab metadata refresh, remaining editor preferences, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
 
@@ -279,7 +279,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [x] Implement system Open/Save/Save As and expired document-URI permission fallback. Documents are bounded to 16 MiB, Save consumes a fresh tab-addressed Web snapshot, and URI/title binding changes only after a flushed write.
 - [x] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed; tab close blocks execution/commands, resolves transactions, and supports Save/Discard/Cancel with cleanup ordered before model/Web removal.
 - [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
-- [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Search, SQL copy, confirmed Clear, write-failure state, same-profile Open in new query, and exact-statement rerun are implemented; settings and mixed-profile activation remain.
+- [ ] Add history enable/disable, retention settings, Clear, search, open-in-new-tab, copy, and explicit rerun. Capture enablement, strict age/count/size retention controls, immediate recompaction, search, SQL copy, confirmed Clear, write-failure state, same-profile Open in new query, and exact-statement rerun are implemented; mixed-profile activation remains.
 - [x] Ensure SQL/history/drafts never enter `Logger` and remain excluded from backup/sync. Both stores have no logger path and live under the backup-excluded private subtree.
 - [x] Create `infrastructure/metadata/MetadataCatalog.ets` as the cross-feature source for browser and completion; neither feature depends on the other's model.
 - [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
