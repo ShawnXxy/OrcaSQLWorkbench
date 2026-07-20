@@ -1,7 +1,7 @@
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES, QueryHistoryLimits } from './QueryHistory';
 
-export const SQL_EDITOR_SETTINGS_VERSION: number = 4;
+export const SQL_EDITOR_SETTINGS_VERSION: number = 5;
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 const MIB: number = 1024 * 1024;
@@ -18,6 +18,7 @@ export class SqlEditorSettings {
   keywordCase: string = 'upper';
   lowerPaneMode: string = 'normal';
   lowerPaneHeight: number = 240;
+  narrowPrimaryPane: string = 'editor';
 }
 
 export function encodeSqlEditorSettings(settings: SqlEditorSettings): string {
@@ -34,6 +35,7 @@ export function decodeSqlEditorSettings(json: string): SqlEditorSettings {
   if (raw.version === 1) return migrateVersionOne(raw);
   if (raw.version === 2) return migrateVersionTwo(raw);
   if (raw.version === 3) return migrateVersionThree(raw);
+  if (raw.version === 4) return migrateVersionFour(raw);
   return validatedSettings(raw);
 }
 
@@ -98,25 +100,39 @@ export function resizedLowerPaneHeight(startHeight: number, offsetY: number,
     Math.min(maximum, startHeight - offsetY)));
 }
 
+export function narrowPrimaryLayout(width: number, height: number): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) {
+    throw new Error('Invalid workspace body geometry.');
+  }
+  return (width > 0 && width <= 720) || (height > 0 && height < 340);
+}
+
+export function narrowResultsVisible(primaryPane: string, hasContent: boolean): boolean {
+  if (!validNarrowPrimaryPane(primaryPane)) throw new Error('Invalid narrow primary pane.');
+  return hasContent && primaryPane === 'results';
+}
+
 function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
   if (raw === null || raw.version !== SQL_EDITOR_SETTINGS_VERSION ||
     !validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
-    !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight)) {
+    !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight) ||
+    !validNarrowPrimaryPane(raw.narrowPrimaryPane)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight);
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
+    raw.narrowPrimaryPane);
 }
 
 function migrateVersionOne(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw)) throw new Error('Invalid SQL editor settings.');
-  return copySettings(raw, 'upper', 'normal', 240);
+  return copySettings(raw, 'upper', 'normal', 240, 'editor');
 }
 
 function migrateVersionTwo(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, 'normal', 240);
+  return copySettings(raw, raw.keywordCase, 'normal', 240, 'editor');
 }
 
 function migrateVersionThree(raw: SqlEditorSettings): SqlEditorSettings {
@@ -124,11 +140,19 @@ function migrateVersionThree(raw: SqlEditorSettings): SqlEditorSettings {
     !validLowerPaneMode(raw.lowerPaneMode)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, 240);
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, 240, 'editor');
+}
+
+function migrateVersionFour(raw: SqlEditorSettings): SqlEditorSettings {
+  if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
+    !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight)) {
+    throw new Error('Invalid SQL editor settings.');
+  }
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight, 'editor');
 }
 
 function copySettings(raw: SqlEditorSettings, keywordCase: string,
-  lowerPaneMode: string, lowerPaneHeight: number): SqlEditorSettings {
+  lowerPaneMode: string, lowerPaneHeight: number, narrowPrimaryPane: string): SqlEditorSettings {
   const settings = new SqlEditorSettings();
   settings.historyEnabled = raw.historyEnabled;
   settings.historyMaxAgeDays = raw.historyMaxAgeDays;
@@ -137,6 +161,7 @@ function copySettings(raw: SqlEditorSettings, keywordCase: string,
   settings.keywordCase = keywordCase;
   settings.lowerPaneMode = lowerPaneMode;
   settings.lowerPaneHeight = lowerPaneHeight;
+  settings.narrowPrimaryPane = narrowPrimaryPane;
   return settings;
 }
 
@@ -169,4 +194,8 @@ function validLowerPaneMode(value: string): boolean {
 function validLowerPaneHeight(value: number): boolean {
   return Number.isSafeInteger(value) && value >= MIN_LOWER_PANE_HEIGHT &&
     value <= MAX_LOWER_PANE_HEIGHT;
+}
+
+function validNarrowPrimaryPane(value: string): boolean {
+  return value === 'editor' || value === 'results';
 }

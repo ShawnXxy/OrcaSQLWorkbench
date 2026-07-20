@@ -26,7 +26,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
 - **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
-- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, theme/keymap/read-only/orientation preferences, full virtualized grid/detail/export, and target-device verification.
+- **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, theme/keymap/read-only/beside-orientation preferences, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
 
@@ -275,7 +275,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [ ] Replace `Index.ets`'s single `activeConnId` assumption with profile/runtime session coordination delegated to the workspace view-model. The model is now `Index`-owned and guards disconnect/switch/delete; rendering still follows one `activeConnId`.
 - [ ] Preserve existing connection list/detail/object-browser flows while allowing mixed-profile open query tabs. Existing flows remain intact; same-profile tabs create/switch safely and durable tabs retain distinct profile bindings. A global mixed-profile strip and coordinators remain.
 - [x] Create `EditorWorkspaceStore.ets`: versioned manifest, one private draft per tab, debounced atomic writes, recovery, and cleanup.
-- [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, selection, lower-pane normal/collapsed/maximized mode, and vertical divider height recover without execution state; editor scroll and per-orientation layout persistence remain.
+- [ ] Persist document/tab/layout state but never result rows, runtime session ids, or resumable transaction state. Current profile-bound document/tab metadata, text, dirty state, binding, version, active id, selection, lower-pane mode/height, and narrow Editor/Results primary choice recover without execution state; editor scroll and independent per-orientation layout persistence remain.
 - [x] Implement system Open/Save/Save As and expired document-URI permission fallback. Documents are bounded to 16 MiB, Save consumes a fresh tab-addressed Web snapshot, and URI/title binding changes only after a flushed write.
 - [x] Add dirty-close and app-background flush behavior. Background/disappear/tab-switch snapshots are tab-addressed; tab close blocks execution/commands, resolves transactions, and supports Save/Discard/Cancel with cleanup ordered before model/Web removal.
 - [x] Create `QueryHistoryStore.ets` with 30-day/500-entry/5-MiB default compaction.
@@ -341,7 +341,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [ ] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, and transaction-close confirmation.
 - [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.
 - [ ] Add object-browser actions: New query in schema, Select first N, Insert/Copy qualified name, Refresh metadata.
-- [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets.
+- [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets. Persisted one-pane switching is implemented at width ≤720 vp or compact body height, with both panes retained at zero size when inactive; navigator drawer, toolbar collapse, accessibility, and target-device interaction remain.
 - [ ] Ensure all parent reactive inputs use the correct `@Prop`/`@Link`/`@ObjectLink` pattern.
 
 ### Touches

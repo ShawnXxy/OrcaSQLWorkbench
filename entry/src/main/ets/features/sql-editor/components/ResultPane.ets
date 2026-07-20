@@ -27,6 +27,7 @@ export struct ResultPane {
   @Prop historyMaxEntries: number;
   @Prop historyMaxBytesMiB: number;
   @Prop lowerPaneMode: string;
+  @Prop primaryPaneMode: boolean;
   @State private selectedResultSetId: string = '';
   @State private selectedPane: string = 'results';
   @State private filterText: string = '';
@@ -570,20 +571,22 @@ export struct ResultPane {
             .backgroundColor(Color.Transparent)
             .onClick((): void => this.onTogglePin(this.selectedRun()!.runId))
         }
-        Button(this.lowerPaneMode === 'collapsed' ? 'Show' : 'Hide')
-          .width(50)
-          .height(30)
-          .fontSize(AppFonts.xs)
-          .fontColor(AppColors.muted)
-          .backgroundColor(Color.Transparent)
-          .onClick((): void => this.toggleCollapsed())
-        Button(this.lowerPaneMode === 'maximized' ? 'Restore' : 'Max')
-          .width(58)
-          .height(30)
-          .fontSize(AppFonts.xs)
-          .fontColor(AppColors.muted)
-          .backgroundColor(Color.Transparent)
-          .onClick((): void => this.toggleMaximized())
+        if (!this.primaryPaneMode) {
+          Button(this.lowerPaneMode === 'collapsed' ? 'Show' : 'Hide')
+            .width(50)
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.muted)
+            .backgroundColor(Color.Transparent)
+            .onClick((): void => this.toggleCollapsed())
+          Button(this.lowerPaneMode === 'maximized' ? 'Restore' : 'Max')
+            .width(58)
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.muted)
+            .backgroundColor(Color.Transparent)
+            .onClick((): void => this.toggleMaximized())
+        }
       }
       .width('100%')
       .height(38)
@@ -591,7 +594,7 @@ export struct ResultPane {
       .backgroundColor(AppColors.panel2)
       .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
 
-      if (this.lowerPaneMode !== 'collapsed') {
+      if (this.primaryPaneMode || this.lowerPaneMode !== 'collapsed') {
         if (this.selectedPane === 'history') {
           this.historyContent()
         } else {

@@ -134,7 +134,7 @@ The title/menu shell and navigator remain the existing app frame. The SQL worksp
 | Tablet portrait | Navigator becomes a drawer; editor and lower pane stack vertically |
 | Split-screen/narrow window | One primary pane at a time with explicit Editor/Results toggle; tabs remain scrollable |
 
-Pane orientation, divider position, navigator visibility, and result density are persisted per orientation. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
+The implemented primary-pane fallback activates at measured body width ≤720 vp or height <340 vp. It persists the user's Editor/Results choice, but Results is effective only when lower-pane content exists; otherwise the editor remains visible. Both the Web editor and native ResultPane stay mounted at zero size while inactive, preserving their retained state. Pane orientation, per-orientation divider position, navigator visibility, and result density remain to be persisted. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
 
 ### 3.3 Editor tabs
 
@@ -169,7 +169,7 @@ Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visib
 - **Messages** — one entry per statement plus run summary, warnings, typed errors, cancellation, and timing.
 - **History** — searchable local execution history with rerun/open-in-new-tab actions.
 
-The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The implemented retained-host layout persists normal, collapsed-header, and maximized modes plus the normal vertical divider height. A vertical pan gesture previews resizing and persists once on gesture end; cancellation restores the starting height. The 160–600 vp lower-pane range reserves 160 vp for the editor when the vertical body is at least 340 vp. Below that floor, the still-pending narrow Editor/Results primary-pane mode is required to satisfy both minima. Maximizing assigns the lower pane the remaining flex space while keeping the single Web editor mounted at zero height; beside-editor orientation and independent per-orientation sizing remain.
+The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The implemented retained-host layout persists normal, collapsed-header, and maximized modes plus the normal vertical divider height. A vertical pan gesture previews resizing and persists once on gesture end; cancellation restores the starting height. The 160–600 vp lower-pane range reserves 160 vp for the editor when the vertical body is at least 340 vp; below that floor, the Editor/Results primary-pane fallback replaces simultaneous tracks. Maximizing assigns the lower pane the remaining flex space while keeping the single Web editor mounted at zero height; beside-editor orientation and independent per-orientation sizing remain.
 
 ---
 

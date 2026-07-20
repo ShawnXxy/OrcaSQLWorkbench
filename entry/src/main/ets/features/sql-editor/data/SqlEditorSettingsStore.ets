@@ -24,6 +24,6 @@ export class SqlEditorSettingsStore {
 
   save(settings: SqlEditorSettings): void {
     this.store.putSync(SETTINGS_KEY, encodeSqlEditorSettings(settings));
-    this.store.flush();
+    this.store.flushSync();
   }
 }

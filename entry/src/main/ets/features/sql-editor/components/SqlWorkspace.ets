@@ -18,7 +18,8 @@ import { QueryExecutionState } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
-  resizedLowerPaneHeight, SqlEditorSettings } from '../model/SqlEditorSettings';
+  narrowPrimaryLayout, narrowResultsVisible, resizedLowerPaneHeight, SqlEditorSettings } from
+  '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
@@ -81,6 +82,8 @@ export struct SqlWorkspace {
   @State private keywordCase: string = 'upper';
   @State private lowerPaneMode: string = 'normal';
   @State private lowerPaneHeight: number = 240;
+  @State private narrowPrimaryPane: string = 'editor';
+  @State private workspaceBodyWidth: number = 0;
   @State private workspaceBodyHeight: number = 0;
   @State private editorActivationRevision: number = 0;
   @State private editorCloseRevision: number = 0;
@@ -1334,6 +1337,7 @@ export struct SqlWorkspace {
     settings.keywordCase = this.keywordCase;
     settings.lowerPaneMode = this.lowerPaneMode;
     settings.lowerPaneHeight = this.lowerPaneHeight;
+    settings.narrowPrimaryPane = this.narrowPrimaryPane;
     return settings;
   }
 
@@ -1345,6 +1349,7 @@ export struct SqlWorkspace {
     this.keywordCase = settings.keywordCase;
     this.lowerPaneMode = settings.lowerPaneMode;
     this.lowerPaneHeight = settings.lowerPaneHeight;
+    this.narrowPrimaryPane = settings.narrowPrimaryPane;
   }
 
   private setHistoryEnabled(enabled: boolean): boolean {
@@ -1405,6 +1410,19 @@ export struct SqlWorkspace {
     }
   }
 
+  private setNarrowPrimaryPane(primaryPane: string): void {
+    if (this.settingsStore === null) return;
+    const settings = this.currentEditorSettings();
+    settings.narrowPrimaryPane = primaryPane;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      this.editorStatus = primaryPane === 'editor' ? 'Editor pane active' : 'Results pane active';
+    } catch (error) {
+      this.editorStatus = 'Editor setting could not be saved';
+    }
+  }
+
   private beginLowerPaneResize(): void {
     this.resizeStartHeight = this.lowerPaneHeight;
   }
@@ -1438,7 +1456,25 @@ export struct SqlWorkspace {
   }
 
   private lowerPaneMaximized(): boolean {
-    return lowerPaneIsMaximized(this.lowerPaneMode, this.hasLowerPaneContent());
+    return !this.narrowPrimaryMode() &&
+      lowerPaneIsMaximized(this.lowerPaneMode, this.hasLowerPaneContent());
+  }
+
+  private narrowPrimaryMode(): boolean {
+    return narrowPrimaryLayout(this.workspaceBodyWidth, this.workspaceBodyHeight);
+  }
+
+  private narrowResultsActive(): boolean {
+    return this.narrowPrimaryMode() &&
+      narrowResultsVisible(this.narrowPrimaryPane, this.hasLowerPaneContent());
+  }
+
+  private editorTrackHidden(): boolean {
+    return this.lowerPaneMaximized() || this.narrowResultsActive();
+  }
+
+  private resultTrackExpanded(): boolean {
+    return this.lowerPaneMaximized() || this.narrowResultsActive();
   }
 
   private bumpResultRevision(context: WorkspaceExecutionContext): void {
@@ -1812,6 +1848,29 @@ export struct SqlWorkspace {
       }
 
       Column() {
+        if (this.narrowPrimaryMode()) {
+          Row({ space: 4 }) {
+            Button('Editor')
+              .height(30)
+              .fontSize(AppFonts.sm)
+              .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+              .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
+              .onClick((): void => this.setNarrowPrimaryPane('editor'))
+            Button('Results')
+              .height(30)
+              .fontSize(AppFonts.sm)
+              .enabled(this.hasLowerPaneContent())
+              .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+              .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
+              .onClick((): void => this.setNarrowPrimaryPane('results'))
+          }
+          .width('100%')
+          .height(36)
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .backgroundColor(AppColors.panel2)
+          .border({ width: { bottom: 1 }, color: AppColors.border })
+        }
+
         CodeEditorHost({
         tabId: this.tabId(),
         activationRevision: this.editorActivationRevision,
@@ -1841,11 +1900,12 @@ export struct SqlWorkspace {
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },
         onExecuteRejected: (message: string): void => { this.editorStatus = message; }
         })
-          .layoutWeight(this.lowerPaneMaximized() ? 0 : 1)
-          .height(this.lowerPaneMaximized() ? 0 : '100%')
+          .layoutWeight(this.editorTrackHidden() ? 0 : 1)
+          .height(this.editorTrackHidden() ? 0 : '100%')
           .width('100%')
 
-        if (this.hasLowerPaneContent() && this.lowerPaneMode === 'normal') {
+        if (this.hasLowerPaneContent() && !this.narrowPrimaryMode() &&
+          this.lowerPaneMode === 'normal') {
           Row({ space: 6 }) {
             Divider().width(36).color(AppColors.border)
             Text('↕')
@@ -1884,6 +1944,7 @@ export struct SqlWorkspace {
           historyMaxEntries: this.historyMaxEntries,
           historyMaxBytesMiB: this.historyMaxBytesMiB,
           lowerPaneMode: this.lowerPaneMode,
+          primaryPaneMode: this.narrowPrimaryMode(),
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
           onOpenHistory: (entry: QueryHistoryEntry): boolean => this.openHistoryInNewTab(entry),
@@ -1894,18 +1955,24 @@ export struct SqlWorkspace {
           onLowerPaneModeChanged: (lowerPaneMode: string): void => this.setLowerPaneMode(lowerPaneMode),
           onClearHistory: (): boolean => this.clearHistory()
           })
-            .layoutWeight(this.lowerPaneMaximized() ? 1 : 0)
-            .height(this.lowerPaneMaximized() ? '100%' :
-              this.lowerPaneMode === 'collapsed' ? 38 : this.lowerPaneHeight)
+            .layoutWeight(this.resultTrackExpanded() ? 1 : 0)
+            .height(this.resultTrackExpanded() ? '100%' :
+              this.narrowPrimaryMode() ? 0 :
+                this.lowerPaneMode === 'collapsed' ? 38 : this.lowerPaneHeight)
         }
       }
       .layoutWeight(1)
       .width('100%')
       .onAreaChange((oldValue: Area, newValue: Area): void => {
+        const width = typeof newValue.width === 'number' ? newValue.width : Number(newValue.width);
         const height = typeof newValue.height === 'number' ? newValue.height : Number(newValue.height);
+        if (Number.isFinite(width) && width > 0) this.workspaceBodyWidth = width;
         if (Number.isFinite(height) && height > 0) {
           this.workspaceBodyHeight = height;
-          this.lowerPaneHeight = resizedLowerPaneHeight(this.lowerPaneHeight, 0, height);
+          const effectiveWidth = Number.isFinite(width) && width > 0 ? width : this.workspaceBodyWidth;
+          if (!narrowPrimaryLayout(effectiveWidth, height)) {
+            this.lowerPaneHeight = resizedLowerPaneHeight(this.lowerPaneHeight, 0, height);
+          }
         }
       })
     }
