@@ -169,7 +169,7 @@ Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visib
 - **Messages** — one entry per statement plus run summary, warnings, typed errors, cancellation, and timing.
 - **History** — searchable local execution history with rerun/open-in-new-tab actions.
 
-The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The implemented retained-host layout persists normal, collapsed-header, and maximized modes. Maximizing assigns the lower pane the remaining flex space while keeping the single Web editor mounted at zero height; divider dragging, beside-editor orientation, and per-orientation sizing remain.
+The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The implemented retained-host layout persists normal, collapsed-header, and maximized modes plus the normal vertical divider height. A vertical pan gesture previews resizing and persists once on gesture end; cancellation restores the starting height. The 160–600 vp lower-pane range reserves 160 vp for the editor when the vertical body is at least 340 vp. Below that floor, the still-pending narrow Editor/Results primary-pane mode is required to satisfy both minima. Maximizing assigns the lower pane the remaining flex space while keeping the single Web editor mounted at zero height; beside-editor orientation and independent per-orientation sizing remain.
 
 ---
 
@@ -888,7 +888,7 @@ export class CatalogObject {
 - cursor/selection/scroll information;
 - active tab and layout preferences.
 
-The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection, and lower-pane mode. It restores the current profile-bound tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Scroll/divider/orientation persistence and mixed-profile UI ownership remain open.
+The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection, lower-pane mode, and vertical divider height. It restores the current profile-bound tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Editor scroll, beside-editor orientation, per-orientation divider positions, and mixed-profile UI ownership remain open.
 
 Do not persist:
 

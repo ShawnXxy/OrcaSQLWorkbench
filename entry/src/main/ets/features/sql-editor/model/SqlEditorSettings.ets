@@ -1,10 +1,14 @@
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES, QueryHistoryLimits } from './QueryHistory';
 
-export const SQL_EDITOR_SETTINGS_VERSION: number = 3;
+export const SQL_EDITOR_SETTINGS_VERSION: number = 4;
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 const MIB: number = 1024 * 1024;
+const MIN_LOWER_PANE_HEIGHT: number = 160;
+const MAX_LOWER_PANE_HEIGHT: number = 600;
+const MIN_EDITOR_HEIGHT: number = 160;
+const DIVIDER_HEIGHT: number = 20;
 export class SqlEditorSettings {
   version: number = SQL_EDITOR_SETTINGS_VERSION;
   historyEnabled: boolean = true;
@@ -13,6 +17,7 @@ export class SqlEditorSettings {
   historyMaxBytesMiB: number = DEFAULT_HISTORY_MAX_BYTES / MIB;
   keywordCase: string = 'upper';
   lowerPaneMode: string = 'normal';
+  lowerPaneHeight: number = 240;
 }
 
 export function encodeSqlEditorSettings(settings: SqlEditorSettings): string {
@@ -28,6 +33,7 @@ export function decodeSqlEditorSettings(json: string): SqlEditorSettings {
   }
   if (raw.version === 1) return migrateVersionOne(raw);
   if (raw.version === 2) return migrateVersionTwo(raw);
+  if (raw.version === 3) return migrateVersionThree(raw);
   return validatedSettings(raw);
 }
 
@@ -77,29 +83,52 @@ export function lowerPaneIsMaximized(mode: string, hasContent: boolean): boolean
   return hasContent && mode === 'maximized';
 }
 
+export function resizedLowerPaneHeight(startHeight: number, offsetY: number,
+  availableHeight: number): number {
+  if (!Number.isFinite(startHeight) || !Number.isFinite(offsetY) ||
+    !Number.isFinite(availableHeight) || availableHeight < 0) {
+    throw new Error('Invalid lower pane resize.');
+  }
+  let maximum = MAX_LOWER_PANE_HEIGHT;
+  if (availableHeight > 0) {
+    maximum = Math.max(MIN_LOWER_PANE_HEIGHT,
+      Math.min(MAX_LOWER_PANE_HEIGHT, Math.floor(availableHeight) - MIN_EDITOR_HEIGHT - DIVIDER_HEIGHT));
+  }
+  return Math.round(Math.max(MIN_LOWER_PANE_HEIGHT,
+    Math.min(maximum, startHeight - offsetY)));
+}
+
 function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
   if (raw === null || raw.version !== SQL_EDITOR_SETTINGS_VERSION ||
     !validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
-    !validLowerPaneMode(raw.lowerPaneMode)) {
+    !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode);
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight);
 }
 
 function migrateVersionOne(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw)) throw new Error('Invalid SQL editor settings.');
-  return copySettings(raw, 'upper', 'normal');
+  return copySettings(raw, 'upper', 'normal', 240);
 }
 
 function migrateVersionTwo(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, 'normal');
+  return copySettings(raw, raw.keywordCase, 'normal', 240);
+}
+
+function migrateVersionThree(raw: SqlEditorSettings): SqlEditorSettings {
+  if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
+    !validLowerPaneMode(raw.lowerPaneMode)) {
+    throw new Error('Invalid SQL editor settings.');
+  }
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, 240);
 }
 
 function copySettings(raw: SqlEditorSettings, keywordCase: string,
-  lowerPaneMode: string): SqlEditorSettings {
+  lowerPaneMode: string, lowerPaneHeight: number): SqlEditorSettings {
   const settings = new SqlEditorSettings();
   settings.historyEnabled = raw.historyEnabled;
   settings.historyMaxAgeDays = raw.historyMaxAgeDays;
@@ -107,6 +136,7 @@ function copySettings(raw: SqlEditorSettings, keywordCase: string,
   settings.historyMaxBytesMiB = raw.historyMaxBytesMiB;
   settings.keywordCase = keywordCase;
   settings.lowerPaneMode = lowerPaneMode;
+  settings.lowerPaneHeight = lowerPaneHeight;
   return settings;
 }
 
@@ -134,4 +164,9 @@ function validKeywordCase(value: string): boolean {
 
 function validLowerPaneMode(value: string): boolean {
   return value === 'normal' || value === 'collapsed' || value === 'maximized';
+}
+
+function validLowerPaneHeight(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= MIN_LOWER_PANE_HEIGHT &&
+    value <= MAX_LOWER_PANE_HEIGHT;
 }
