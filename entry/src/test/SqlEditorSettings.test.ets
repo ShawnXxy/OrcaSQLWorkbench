@@ -4,7 +4,7 @@ import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
 import { decodeSqlEditorSettings, encodeSqlEditorSettings, historyAgeOptionIndex,
   historyEntryOptionIndex, historyLimitsFromSettings, historySizeOptionIndex, keywordCaseOptionIndex,
   lowerPaneIsMaximized, narrowPrimaryLayout, narrowResultsVisible, nextLowerPaneMode,
-  resizedLowerPaneHeight, SqlEditorSettings } from
+  resizedLowerPaneHeight, SqlEditorSettings, sqlToolbarLayout, SqlToolbarLayout } from
   '../main/ets/features/sql-editor/model/SqlEditorSettings';
 
 export default function sqlEditorSettingsTest() {
@@ -139,6 +139,15 @@ export default function sqlEditorSettingsTest() {
       expect(narrowResultsVisible('results', true)).assertTrue();
       expect(narrowResultsVisible('results', false)).assertFalse();
       expect(narrowResultsVisible('editor', true)).assertFalse();
+    });
+
+    it('selectsStableToolbarLayoutsAtMeasuredBreakpoints', 0, () => {
+      expect(sqlToolbarLayout(0)).assertEqual(SqlToolbarLayout.Compact);
+      expect(sqlToolbarLayout(1101)).assertEqual(SqlToolbarLayout.Full);
+      expect(sqlToolbarLayout(1100)).assertEqual(SqlToolbarLayout.Compact);
+      expect(sqlToolbarLayout(721)).assertEqual(SqlToolbarLayout.Compact);
+      expect(sqlToolbarLayout(720)).assertEqual(SqlToolbarLayout.Narrow);
+      expect(sqlToolbarLayout(480)).assertEqual(SqlToolbarLayout.Narrow);
     });
 
     it('fallsBackToDefaultSelectorIndicesForTransientInvalidState', 0, () => {

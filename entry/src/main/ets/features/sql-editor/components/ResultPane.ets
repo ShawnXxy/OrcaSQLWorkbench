@@ -939,21 +939,24 @@ export struct ResultPane {
             .fontColor(this.detailCopyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
         }
         Button('Copy')
-          .height(28)
+          .height(44)
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel2)
+          .accessibilityText('Copy full cell value')
           .onClick((): void => this.copyCellDetail())
         Button('×')
-          .width(28)
-          .height(28)
+          .width(44)
+          .height(44)
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
           .backgroundColor(Color.Transparent)
+          .accessibilityText('Close cell detail')
+          .bindTips('Close cell detail')
           .onClick((): void => this.clearCellDetail())
       }
       .width('100%')
-      .height(34)
+      .height(52)
       .padding({ left: 10, right: 8 })
 
       Scroll() {
@@ -969,7 +972,7 @@ export struct ResultPane {
       .align(Alignment.TopStart)
     }
     .width('100%')
-    .height(104)
+    .height(122)
     .backgroundColor(AppColors.panel2)
     .border({ width: { top: 1 }, color: AppColors.border })
   }
@@ -1015,11 +1018,12 @@ export struct ResultPane {
                     .fontSize(AppFonts.xs)
                     .fontColor(this.messageStateColor(message))
                   Button('Reveal')
-                    .height(26)
+                    .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
                     .enabled(message.sourceTo > message.sourceFrom)
+                    .accessibilityText('Reveal statement source')
                     .onClick((): void => this.revealMessage(message))
                 }
                 Text(this.messageSummary(message))
@@ -1057,9 +1061,10 @@ export struct ResultPane {
     Column() {
       Row({ space: 8 }) {
         TextInput({ placeholder: 'Search SQL, profile, schema, or outcome', text: this.historySearchText })
-          .height(30)
+          .height(44)
           .layoutWeight(1)
           .fontSize(AppFonts.sm)
+          .accessibilityText('Search query history')
           .onChange((value: string): void => {
             this.historySearchText = value;
             this.historyActionStatus = '';
@@ -1068,56 +1073,69 @@ export struct ResultPane {
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
         Button('Clear')
-          .height(30)
+          .height(44)
           .fontSize(AppFonts.xs)
           .enabled(this.historyEntries.length > 0)
           .fontColor(AppColors.err)
           .backgroundColor(AppColors.panel2)
+          .accessibilityText('Clear query history')
           .onClick((): void => this.confirmClearHistory())
       }
       .width('100%')
-      .height(38)
+      .height(52)
       .padding({ left: 8, right: 8 })
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
-      Row({ space: 8 }) {
-        Toggle({ type: ToggleType.Switch, isOn: this.historyEnabled })
-          .onChange((enabled: boolean): void => this.changeHistoryEnabled(enabled))
-        Text('Record history')
-          .fontSize(AppFonts.xs)
-          .fontColor(AppColors.text)
-        Blank()
-        Select(this.historyAgeOptions)
+      Scroll() {
+        Row({ space: 8 }) {
+          Toggle({ type: ToggleType.Switch, isOn: this.historyEnabled })
+            .accessibilityText('Record query history')
+            .onChange((enabled: boolean): void => this.changeHistoryEnabled(enabled))
+          Text('Record history')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.text)
+            .accessibilityLevel('no')
+          Select(this.historyAgeOptions)
           .selected(historyAgeOptionIndex(this.historyMaxAgeDays))
           .value(this.historyAgeOptions[historyAgeOptionIndex(this.historyMaxAgeDays)].value)
           .font({ size: AppFonts.xs })
           .width(88)
+          .height(44)
+          .accessibilityText('History age limit')
           .onSelect((index: number, value: string): void => {
             this.changeHistoryLimits(this.historyAgeValues[index], this.historyMaxEntries,
               this.historyMaxBytesMiB);
           })
-        Select(this.historyEntryOptions)
+          Select(this.historyEntryOptions)
           .selected(historyEntryOptionIndex(this.historyMaxEntries))
           .value(this.historyEntryOptions[historyEntryOptionIndex(this.historyMaxEntries)].value)
           .font({ size: AppFonts.xs })
           .width(104)
+          .height(44)
+          .accessibilityText('History entry limit')
           .onSelect((index: number, value: string): void => {
             this.changeHistoryLimits(this.historyMaxAgeDays, this.historyEntryValues[index],
               this.historyMaxBytesMiB);
           })
-        Select(this.historySizeOptions)
+          Select(this.historySizeOptions)
           .selected(historySizeOptionIndex(this.historyMaxBytesMiB))
           .value(this.historySizeOptions[historySizeOptionIndex(this.historyMaxBytesMiB)].value)
           .font({ size: AppFonts.xs })
           .width(76)
+          .height(44)
+          .accessibilityText('History storage limit')
           .onSelect((index: number, value: string): void => {
             this.changeHistoryLimits(this.historyMaxAgeDays, this.historyMaxEntries,
               this.historySizeValues[index]);
           })
+        }
+        .height(52)
+        .padding({ left: 8, right: 8 })
       }
       .width('100%')
-      .height(38)
-      .padding({ left: 8, right: 8 })
+      .height(52)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
       if (this.historyStorageFailed || this.historyActionStatus.length > 0) {
@@ -1169,29 +1187,32 @@ export struct ResultPane {
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Button('Open')
                     .width(48)
-                    .height(26)
+                    .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
+                    .accessibilityText('Open history SQL in a new query')
                     .onClick((): void => this.openHistory(entry))
                   Button('Run')
                     .width(44)
-                    .height(26)
+                    .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
+                    .accessibilityText('Run history SQL')
                     .onClick((): void => this.runHistory(entry))
                   Button('Copy SQL')
                     .width(72)
-                    .height(26)
+                    .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
+                    .accessibilityText('Copy history SQL')
                     .onClick((): void => this.copyHistorySql(entry))
                 }
               }
               .width('100%')
-              .height(58)
+              .height(76)
               .padding({ left: 10, right: 8, top: 5, bottom: 5 })
               .border({ width: { bottom: 1 }, color: AppColors.border })
             }
@@ -1208,67 +1229,80 @@ export struct ResultPane {
 
   build() {
     Column() {
-      Row({ space: 8 }) {
-        Button('Results')
-          .height(30)
+      Scroll() {
+        Row({ space: 8 }) {
+          Button('Results')
+          .height(44)
           .fontSize(AppFonts.sm)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.selectedPane === 'results' ? AppColors.panel : AppColors.text)
           .backgroundColor(this.selectedPane === 'results' ? AppColors.accent : Color.Transparent)
+          .accessibilityText('Show query results')
+          .accessibilityDescription(this.selectedPane === 'results' ? 'Selected lower pane' : 'Show results pane')
           .onClick((): void => { this.selectedPane = 'results'; })
-        Button('Messages ' + this.messages().length)
-          .height(30)
+          Button('Messages ' + this.messages().length)
+          .height(44)
           .fontSize(AppFonts.sm)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.selectedPane === 'messages' ? AppColors.panel : AppColors.text)
           .backgroundColor(this.selectedPane === 'messages' ? AppColors.accent : Color.Transparent)
+          .accessibilityText('Show execution messages, ' + this.messages().length)
+          .accessibilityDescription(this.selectedPane === 'messages' ? 'Selected lower pane' : 'Show messages pane')
           .onClick((): void => { this.selectedPane = 'messages'; })
-        Button('History ' + this.historyEntries.length)
-          .height(30)
+          Button('History ' + this.historyEntries.length)
+          .height(44)
           .fontSize(AppFonts.sm)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.selectedPane === 'history' ? AppColors.panel : AppColors.text)
           .backgroundColor(this.selectedPane === 'history' ? AppColors.accent : Color.Transparent)
+          .accessibilityText('Show query history, ' + this.historyEntries.length)
+          .accessibilityDescription(this.selectedPane === 'history' ? 'Selected lower pane' : 'Show history pane')
           .onClick((): void => { this.selectedPane = 'history'; })
-        if (this.selectedPane === 'results' && this.selectedResult() !== null) {
-          Text(this.resultLabel(this.selectedResult()!))
+          if (this.selectedPane === 'results' && this.selectedResult() !== null) {
+            Text(this.resultLabel(this.selectedResult()!))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
             .layoutWeight(1)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-        } else {
-          Blank()
-        }
-        if (this.selectedPane === 'results' && this.selectedRun() !== null) {
-          Button(this.selectedRun()!.pinned ? 'Pinned' : 'Pin')
+          }
+          if (this.selectedPane === 'results' && this.selectedRun() !== null) {
+            Button(this.selectedRun()!.pinned ? 'Pinned' : 'Pin')
             .width(62)
-            .height(30)
+            .height(44)
             .fontSize(15)
             .fontColor(this.selectedRun()!.pinned ? AppColors.accent : AppColors.muted)
             .backgroundColor(Color.Transparent)
+            .accessibilityText(this.selectedRun()!.pinned ? 'Unpin selected result run' : 'Pin selected result run')
             .onClick((): void => this.onTogglePin(this.selectedRun()!.runId))
-        }
-        if (!this.primaryPaneMode) {
-          Button(this.lowerPaneMode === 'collapsed' ? 'Show' : 'Hide')
+          }
+          if (!this.primaryPaneMode) {
+            Button(this.lowerPaneMode === 'collapsed' ? 'Show' : 'Hide')
             .width(50)
-            .height(30)
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
             .backgroundColor(Color.Transparent)
+            .accessibilityText(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
             .onClick((): void => this.toggleCollapsed())
-          Button(this.lowerPaneMode === 'maximized' ? 'Restore' : 'Max')
+            Button(this.lowerPaneMode === 'maximized' ? 'Restore' : 'Max')
             .width(58)
-            .height(30)
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
             .backgroundColor(Color.Transparent)
+            .accessibilityText(this.lowerPaneMode === 'maximized' ?
+              'Restore lower pane size' : 'Maximize lower pane')
             .onClick((): void => this.toggleMaximized())
+          }
         }
+        .height(52)
+        .padding({ left: 12, right: 8 })
       }
       .width('100%')
-      .height(38)
-      .padding({ left: 12, right: 8 })
+      .height(52)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
       .backgroundColor(AppColors.panel2)
       .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
 
@@ -1284,17 +1318,18 @@ export struct ResultPane {
             ListItem() {
               Row({ space: 0 }) {
                 Button(this.resultTabLabel(result))
-                  .height(30)
+                  .height(44)
                   .fontSize(AppFonts.xs)
                   .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.panel : AppColors.text)
                   .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.accent : AppColors.panel2)
                   .borderRadius({ topLeft: 6, bottomLeft: 6 })
+                  .accessibilityText('Show ' + this.resultTabLabel(result))
                   .onClick((): void => this.selectResult(result.resultSetId))
                 Button('×')
-                  .width(28)
-                  .height(30)
+                  .width(44)
+                  .height(44)
                   .fontSize(AppFonts.xs)
                   .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.panel : AppColors.muted)
@@ -1302,9 +1337,11 @@ export struct ResultPane {
                     AppColors.accent : AppColors.panel2)
                   .borderRadius({ topRight: 6, bottomRight: 6 })
                   .enabled(this.store.canCloseResult(result.resultSetId))
+                    .accessibilityText('Close ' + this.resultTabLabel(result))
+                    .bindTips('Close result')
                   .onClick((): void => this.closeResult(result.resultSetId))
               }
-              .height(30)
+                  .height(44)
               .borderRadius(6)
               .border({ width: 1, color: this.selectedResult()!.resultSetId === result.resultSetId ?
                 AppColors.accent : AppColors.border })
@@ -1312,18 +1349,20 @@ export struct ResultPane {
           }, (result: ResultSetState): string => result.resultSetId)
         }
         .width('100%')
-        .height(36)
+        .height(52)
         .padding({ left: 8, right: 8, top: 3, bottom: 3 })
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)
       }
 
       if (this.selectedResult() !== null && this.selectedResult()!.hasRows && !this.selectedResult()!.released) {
-        Row({ space: 8 }) {
-          TextInput({ placeholder: 'Filter loaded rows', text: this.filterText })
+        Scroll() {
+          Row({ space: 8 }) {
+            TextInput({ placeholder: 'Filter loaded rows', text: this.filterText })
             .width(190)
-            .height(30)
+            .height(44)
             .fontSize(AppFonts.sm)
+            .accessibilityText('Filter loaded result rows')
             .onChange((value: string): void => {
               this.filterText = value;
               this.copyStatus = '';
@@ -1332,44 +1371,52 @@ export struct ResultPane {
               this.cachedViewKey = '';
               this.refreshGridRows();
             })
-          Text(this.resultViewRows().length + ' visible / ' + this.selectedResult()!.rows.length + ' loaded')
+            Text(this.resultViewRows().length + ' visible / ' + this.selectedResult()!.rows.length + ' loaded')
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
-          Blank()
-          if (this.copyStatus.length > 0) {
-            Text(this.copyStatus)
+            if (this.copyStatus.length > 0) {
+              Text(this.copyStatus)
               .fontSize(AppFonts.xs)
               .fontColor(this.copyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
               .maxLines(1)
-          }
-          Button(this.copyButtonLabel())
-            .height(30)
+            }
+            Button(this.copyButtonLabel())
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.text)
             .backgroundColor(AppColors.panel2)
+            .accessibilityText(this.copyButtonLabel())
             .onClick((): void => this.copyRows())
-          Button('Range')
-            .height(30)
+            Button('Range')
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(this.rangeMode ? AppColors.panel : AppColors.text)
             .backgroundColor(this.rangeMode ? AppColors.accent : AppColors.panel2)
+            .accessibilityText('Toggle cell range selection')
             .onClick((): void => this.toggleRangeMode())
-          Button(this.compactDensity ? 'Compact' : 'Comfortable')
-            .height(30)
+            Button(this.compactDensity ? 'Compact' : 'Comfortable')
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.text)
             .backgroundColor(AppColors.panel2)
+            .accessibilityText('Result row density, ' +
+              (this.compactDensity ? 'compact' : 'comfortable'))
             .onClick((): void => { this.compactDensity = !this.compactDensity; })
-          Button('Export')
-            .height(30)
+            Button('Export')
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(this.showExportOptions ? AppColors.panel : AppColors.text)
             .backgroundColor(this.showExportOptions ? AppColors.accent : AppColors.panel2)
+            .accessibilityText(this.showExportOptions ? 'Hide export options' : 'Show export options')
             .onClick((): void => { this.showExportOptions = !this.showExportOptions; })
+          }
+          .height(52)
+          .padding({ left: 8, right: 8 })
         }
         .width('100%')
-        .height(38)
-        .padding({ left: 8, right: 8 })
+        .height(52)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
         .border({ width: { bottom: 1 }, color: AppColors.border })
       }
 
@@ -1379,61 +1426,68 @@ export struct ResultPane {
             .selected(this.exportFormatIndex)
             .value(this.exportFormatOptions[this.exportFormatIndex].value)
             .width(76)
-            .height(30)
+            .height(44)
             .font({ size: AppFonts.xs })
+            .accessibilityText('Export format')
             .margin({ right: 6, bottom: 4 })
             .onSelect((index: number, value: string): void => { this.exportFormatIndex = index; })
           if (this.exportFormatIndex === 0) {
             Row({ space: 4 }) {
               Toggle({ type: ToggleType.Checkbox, isOn: this.exportIncludeHeaders })
+                .accessibilityText('Include column headers')
                 .onChange((enabled: boolean): void => { this.exportIncludeHeaders = enabled; })
-              Text('Headers').fontSize(AppFonts.xs).fontColor(AppColors.text)
+              Text('Headers').fontSize(AppFonts.xs).fontColor(AppColors.text).accessibilityLevel('no')
             }
-            .height(30)
+            .height(44)
             .margin({ right: 8, bottom: 4 })
             Select(this.exportDelimiterOptions)
               .selected(this.exportDelimiterIndex)
               .value(this.exportDelimiterOptions[this.exportDelimiterIndex].value)
               .width(92)
-              .height(30)
+              .height(44)
               .font({ size: AppFonts.xs })
+              .accessibilityText('CSV delimiter')
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportDelimiterIndex = index; })
             Select(this.exportQuoteOptions)
               .selected(this.exportQuoteIndex)
               .value(this.exportQuoteOptions[this.exportQuoteIndex].value)
               .width(108)
-              .height(30)
+              .height(44)
               .font({ size: AppFonts.xs })
+              .accessibilityText('CSV quote character')
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportQuoteIndex = index; })
             Select(this.exportLineEndingOptions)
               .selected(this.exportLineEndingIndex)
               .value(this.exportLineEndingOptions[this.exportLineEndingIndex].value)
               .width(72)
-              .height(30)
+              .height(44)
               .font({ size: AppFonts.xs })
+              .accessibilityText('CSV line ending')
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportLineEndingIndex = index; })
             Select(this.exportNullOptions)
               .selected(this.exportNullIndex)
               .value(this.exportNullOptions[this.exportNullIndex].value)
               .width(72)
-              .height(30)
+              .height(44)
               .font({ size: AppFonts.xs })
+              .accessibilityText('CSV null representation')
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportNullIndex = index; })
           }
           Button('Save loaded')
-            .height(30)
+            .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.panel)
             .backgroundColor(AppColors.accent)
+            .accessibilityText('Save loaded result rows')
             .margin({ bottom: 4 })
             .onClick((): void => this.requestExport())
         }
         .width('100%')
-        .height(72)
+        .height(104)
         .padding({ left: 8, right: 8, top: 4 })
         .backgroundColor(AppColors.panel2)
         .border({ width: { bottom: 1 }, color: AppColors.border })
@@ -1446,14 +1500,15 @@ export struct ResultPane {
             .fontColor(AppColors.warn)
             .layoutWeight(1)
           Button('Release all older')
-            .height(32)
+            .height(44)
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.panel)
             .backgroundColor(AppColors.warn)
+            .accessibilityText('Release all older results')
             .onClick((): void => this.onReleaseOlder())
         }
         .width('100%')
-        .height(44)
+        .height(56)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.warnBg)
       }

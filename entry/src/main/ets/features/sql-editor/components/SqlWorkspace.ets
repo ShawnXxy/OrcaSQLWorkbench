@@ -20,13 +20,13 @@ import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
-  narrowPrimaryLayout, narrowResultsVisible, resizedLowerPaneHeight, SqlEditorSettings } from
-  '../model/SqlEditorSettings';
+  narrowPrimaryLayout, narrowResultsVisible, resizedLowerPaneHeight, SqlEditorSettings,
+  sqlToolbarLayout, SqlToolbarLayout } from '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
-import { queryTabStatusMarker } from '../services/QueryTabStatus';
+import { queryTabStatusDescription, queryTabStatusMarker } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
@@ -999,6 +999,47 @@ export struct SqlWorkspace {
       return AppColors.warn;
     }
     return AppColors.muted;
+  }
+
+  private toolbarLayout(): SqlToolbarLayout {
+    return sqlToolbarLayout(this.workspaceBodyWidth);
+  }
+
+  private compactToolbar(): boolean {
+    return this.toolbarLayout() !== SqlToolbarLayout.Full;
+  }
+
+  private connectionToolbarWidth(): number {
+    if (this.toolbarLayout() === SqlToolbarLayout.Full) return 170;
+    return this.toolbarLayout() === SqlToolbarLayout.Narrow ? 122 : 150;
+  }
+
+  private schemaToolbarWidth(): number {
+    if (this.toolbarLayout() === SqlToolbarLayout.Full) return 150;
+    return this.toolbarLayout() === SqlToolbarLayout.Narrow ? 112 : 130;
+  }
+
+  private documentCommandText(label: string, symbol: string): string {
+    return this.compactToolbar() ? symbol : label;
+  }
+
+  private documentCommandWidth(label: string): number {
+    if (this.compactToolbar()) return 44;
+    return label === 'New query' || label === 'Save As' ? 82 : 62;
+  }
+
+  private editorTabWidth(): number {
+    if (this.toolbarLayout() === SqlToolbarLayout.Full) return 240;
+    return this.toolbarLayout() === SqlToolbarLayout.Narrow ? 200 : 220;
+  }
+
+  private tabAccessibilityText(tab: EditorTab): string {
+    const parts: string[] = [this.tabLabel(tab)];
+    const status = queryTabStatusDescription(this.tabStatusMarker(tab));
+    if (status.length > 0) parts.push(status);
+    if (this.tabInTransaction(tab.id)) parts.push('transaction open');
+    if (tab.dirty) parts.push('unsaved changes');
+    return parts.join(', ');
   }
 
   private tabInTransaction(tabId: string): boolean {
@@ -2171,16 +2212,21 @@ export struct SqlWorkspace {
   build() {
     Column() {
       Row({ space: 10 }) {
-        Text('SQL Editor')
-          .fontSize(AppFonts.lg)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.ocean)
+        if (this.toolbarLayout() === SqlToolbarLayout.Full) {
+          Text('SQL Editor')
+            .fontSize(AppFonts.lg)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppColors.ocean)
+        }
         if (this.connectionOptions.length > 0) {
           Select(this.connectionOptions)
             .selected(this.connectionSelectionIndex())
             .value(this.connectionOptions[this.connectionSelectionIndex()].value)
             .font({ size: AppFonts.xs })
-            .width(170)
+            .width(this.connectionToolbarWidth())
+            .height(44)
+            .accessibilityText('Active database connection')
+            .accessibilityDescription('Changes the connection used by the active query tab')
             .enabled(this.connectionOptions.length > 1 && !this.running &&
               !this.sessionCommandPending && !this.closePending &&
               !this.profileOperationActive &&
@@ -2197,7 +2243,10 @@ export struct SqlWorkspace {
           .value(this.schemasLoading ? 'Loading schemas...' :
             this.schemaOptions[this.schemaSelectionIndex()].value)
           .font({ size: AppFonts.xs })
-          .width(150)
+          .width(this.schemaToolbarWidth())
+          .height(44)
+          .accessibilityText('Active database schema')
+          .accessibilityDescription('Changes the default schema used by the active query tab')
           .enabled(!this.running && !this.sessionCommandPending && !this.schemasLoading &&
             !this.profileOperationActive && !this.showConnectionResolution && !this.showSchemaResolution &&
             !this.showAutocommitResolution)
@@ -2206,25 +2255,29 @@ export struct SqlWorkspace {
               this.requestSchemaChange(this.schemaValues[index]);
             }
           })
-        Select(this.keywordCaseOptions)
-          .selected(keywordCaseOptionIndex(this.keywordCase))
-          .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
-          .font({ size: AppFonts.xs })
-          .width(120)
-          .onSelect((index: number, value: string): void => {
-            const keywordCase = this.keywordCaseValues[index];
-            this.editorStatus = this.setKeywordCase(keywordCase) ?
-              'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
-          })
-        Blank()
+        if (this.toolbarLayout() === SqlToolbarLayout.Full) {
+          Select(this.keywordCaseOptions)
+            .selected(keywordCaseOptionIndex(this.keywordCase))
+            .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
+            .font({ size: AppFonts.xs })
+            .width(120)
+            .height(44)
+            .accessibilityText('SQL keyword case')
+            .onSelect((index: number, value: string): void => {
+              const keywordCase = this.keywordCaseValues[index];
+              this.editorStatus = this.setKeywordCase(keywordCase) ?
+                'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
+            })
+        }
         Text(this.editorStatus)
+          .layoutWeight(1)
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width('100%')
-      .height(38)
+      .height(52)
       .padding({ left: 12, right: 12 })
       .backgroundColor(AppColors.panel2)
       .border({ width: { bottom: 1 }, color: AppColors.border })
@@ -2263,67 +2316,83 @@ export struct SqlWorkspace {
                   }
                   .width('100%')
                 }
-                .width(212)
-                .height(30)
+                .width(this.editorTabWidth() - 44)
+                .height(44)
                 .padding({ left: 8, right: 5 })
                 .borderRadius({ topLeft: 6, bottomLeft: 6 })
                 .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
+                .accessibilityText(this.tabAccessibilityText(tab))
+                .accessibilityDescription('Activate query tab')
                 .onClick((): void => this.activateDocumentTab(tab.id))
                 Button('×')
-                  .width(28)
-                  .height(30)
+                  .width(44)
+                  .height(44)
                   .fontSize(AppFonts.xs)
                   .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
                   .borderRadius({ topRight: 6, bottomRight: 6 })
                   .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
                   .enabled(!this.closePending)
+                    .accessibilityText('Close ' + tab.title)
+                    .bindTips('Close query tab')
                   .onClick((): void => this.requestCloseTab(tab.id))
               }
-              .width(240)
+                  .width(this.editorTabWidth())
               .borderRadius(6)
               .border({ width: 1, color: tab.id === this.tabId() ? AppColors.accent : AppColors.border })
             }
           }, (tab: EditorTab): string => tab.id)
         }
         .layoutWeight(1)
-        .height(34)
+        .height(48)
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)
 
-        Button('+ New query')
-          .height(30)
-          .fontSize(AppFonts.xs)
+        Button(this.documentCommandText('New query', '+'))
+          .width(this.documentCommandWidth('New query'))
+          .height(44)
+          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .fontColor(AppColors.accent)
           .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
+          .accessibilityText('New query')
+          .bindTips('New query')
           .onClick((): void => this.createQueryTab())
-        Button('Open')
-          .height(30)
-          .fontSize(AppFonts.xs)
+        Button(this.documentCommandText('Open', '↥'))
+          .width(this.documentCommandWidth('Open'))
+          .height(44)
+          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .enabled(!this.documentOperationPending && !this.closePending)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
+          .accessibilityText('Open SQL document')
+          .bindTips('Open SQL document')
           .onClick((): void => this.openDocument())
-        Button('Save')
-          .height(30)
-          .fontSize(AppFonts.xs)
+        Button(this.documentCommandText('Save', '↓'))
+          .width(this.documentCommandWidth('Save'))
+          .height(44)
+          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .enabled(!this.documentOperationPending && !this.closePending)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
+          .accessibilityText('Save SQL document')
+          .bindTips('Save SQL document')
           .onClick((): void => this.requestDocumentSave(false))
-        Button('Save As')
-          .height(30)
-          .fontSize(AppFonts.xs)
+        Button(this.documentCommandText('Save As', '⇩'))
+          .width(this.documentCommandWidth('Save As'))
+          .height(44)
+          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .enabled(!this.documentOperationPending && !this.closePending)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
+          .accessibilityText('Save SQL document as')
+          .bindTips('Save SQL document as')
           .onClick((): void => this.requestDocumentSave(true))
       }
       .width('100%')
-      .height(40)
+      .height(52)
       .padding({ left: 8, right: 8, top: 3, bottom: 3 })
       .backgroundColor(AppColors.panel2)
       .border({ width: { bottom: 1 }, color: AppColors.border })
@@ -2334,22 +2403,27 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('Cancel')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelCloseTab())
           Button('Roll back')
-            .height(30)
+            .width(88)
+            .height(44)
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveCloseTransaction(false))
           Button('Commit')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending)
             .backgroundColor(AppColors.accent)
@@ -2357,7 +2431,7 @@ export struct SqlWorkspace {
             .onClick((): void => this.resolveCloseTransaction(true))
         }
         .width('100%')
-        .height(44)
+        .height(64)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.warnBg)
       } else if (this.closeResolution === TabCloseResolution.Dirty) {
@@ -2366,22 +2440,27 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.err)
             .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('Cancel')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelCloseTab())
           Button('Discard')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.err)
             .fontColor(AppColors.panel)
             .onClick((): void => this.discardAndCloseTab())
           Button('Save')
-            .height(30)
+            .width(64)
+            .height(44)
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.accent)
@@ -2389,77 +2468,109 @@ export struct SqlWorkspace {
             .onClick((): void => this.saveAndCloseTab())
         }
         .width('100%')
-        .height(44)
+        .height(64)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.errBg)
       }
 
-      Row({ space: 8 }) {
-        Text(this.sessionStatusText())
-          .fontSize(AppFonts.xs)
-          .fontColor(this.inTransaction ? AppColors.warn : AppColors.muted)
-        Text(this.tlsActive ? 'TLS' : 'Plain TCP')
-          .fontSize(AppFonts.xs)
-          .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
-        Select(this.timeoutOptions)
-          .selected(this.timeoutIndex)
-          .value(this.timeoutLabels[this.timeoutIndex])
-          .font({ size: AppFonts.xs })
-          .width(112)
-          .enabled(this.sessionConnected && this.supportsGracefulCancel &&
-            !this.running && !this.sessionCommandPending && !this.profileOperationActive)
-          .onSelect((index: number, value: string): void => {
-            this.timeoutIndex = index;
-          })
-        Select(this.scriptErrorPolicyOptions)
-          .selected(this.scriptErrorPolicyIndex)
-          .value(this.scriptErrorPolicyLabels[this.scriptErrorPolicyIndex])
-          .font({ size: AppFonts.xs })
-          .width(132)
-          .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
-          .onSelect((index: number, value: string): void => {
-            this.scriptErrorPolicyIndex = index;
-          })
-        if (this.sessionConnected && this.supportsTransactions) {
-          Row({ space: 5 }) {
-            Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
-              .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
-              .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
-            Text('Autocommit')
+      Scroll() {
+        Row({ space: 8 }) {
+          Text(this.sessionStatusText())
+            .fontSize(AppFonts.xs)
+            .fontColor(this.inTransaction ? AppColors.warn : AppColors.muted)
+          Text(this.tlsActive ? 'TLS' : 'Plain TCP')
+            .fontSize(AppFonts.xs)
+            .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
+          if (this.running) {
+            Button(this.cancelling ? 'Cancelling…' : 'Stop')
+              .width(this.cancelling ? 92 : 60)
+              .height(44)
               .fontSize(AppFonts.xs)
-              .fontColor(AppColors.text)
+              .enabled(!this.cancelling)
+              .fontColor(AppColors.panel)
+              .backgroundColor(this.cancelling ? AppColors.muted : AppColors.err)
+              .accessibilityText(this.cancelling ? 'Query cancellation in progress' : 'Stop query')
+              .onClick((): void => this.requestStop())
           }
-          Button('Commit')
-            .height(30)
-            .fontSize(AppFonts.xs)
-            .enabled(this.transactionActionsEnabled())
-            .fontColor(AppColors.text)
-            .backgroundColor(AppColors.panel)
-            .border({ width: 1, color: AppColors.border })
-            .onClick((): void => this.runTransactionCommand(true))
-          Button('Rollback')
-            .height(30)
-            .fontSize(AppFonts.xs)
-            .enabled(this.transactionActionsEnabled())
-            .fontColor(AppColors.text)
-            .backgroundColor(AppColors.panel)
-            .border({ width: 1, color: AppColors.border })
-            .onClick((): void => this.runTransactionCommand(false))
+          Select(this.timeoutOptions)
+            .selected(this.timeoutIndex)
+            .value(this.timeoutLabels[this.timeoutIndex])
+            .font({ size: AppFonts.xs })
+            .width(112)
+            .height(44)
+            .accessibilityText('Statement timeout')
+            .enabled(this.sessionConnected && this.supportsGracefulCancel &&
+              !this.running && !this.sessionCommandPending && !this.profileOperationActive)
+            .onSelect((index: number, value: string): void => {
+              this.timeoutIndex = index;
+            })
+          Select(this.scriptErrorPolicyOptions)
+            .selected(this.scriptErrorPolicyIndex)
+            .value(this.scriptErrorPolicyLabels[this.scriptErrorPolicyIndex])
+            .font({ size: AppFonts.xs })
+            .width(132)
+            .height(44)
+            .accessibilityText('Script error policy')
+            .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
+            .onSelect((index: number, value: string): void => {
+              this.scriptErrorPolicyIndex = index;
+            })
+          if (this.compactToolbar()) {
+            Select(this.keywordCaseOptions)
+              .selected(keywordCaseOptionIndex(this.keywordCase))
+              .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
+              .font({ size: AppFonts.xs })
+              .width(120)
+              .height(44)
+              .accessibilityText('SQL keyword case')
+              .onSelect((index: number, value: string): void => {
+                const keywordCase = this.keywordCaseValues[index];
+                this.editorStatus = this.setKeywordCase(keywordCase) ?
+                  'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
+              })
+          }
+          if (this.sessionConnected && this.supportsTransactions) {
+            Row({ space: 5 }) {
+              Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
+                .accessibilityText('Autocommit')
+                .accessibilityDescription(this.autocommit ? 'Autocommit enabled' : 'Manual transactions')
+                .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
+                .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
+              Text('Autocommit')
+                .fontSize(AppFonts.xs)
+                .fontColor(AppColors.text)
+                .accessibilityLevel('no')
+            }
+            .height(44)
+            Button('Commit')
+              .width(72)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .enabled(this.transactionActionsEnabled())
+              .fontColor(AppColors.text)
+              .backgroundColor(AppColors.panel)
+              .border({ width: 1, color: AppColors.border })
+              .accessibilityText('Commit active transaction')
+              .onClick((): void => this.runTransactionCommand(true))
+            Button('Rollback')
+              .width(80)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .enabled(this.transactionActionsEnabled())
+              .fontColor(AppColors.text)
+              .backgroundColor(AppColors.panel)
+              .border({ width: 1, color: AppColors.border })
+              .accessibilityText('Roll back active transaction')
+              .onClick((): void => this.runTransactionCommand(false))
+          }
         }
-        Blank()
-        if (this.running) {
-          Button(this.cancelling ? 'Cancelling…' : 'Stop')
-            .height(30)
-            .fontSize(AppFonts.xs)
-            .enabled(!this.cancelling)
-            .fontColor(AppColors.panel)
-            .backgroundColor(this.cancelling ? AppColors.muted : AppColors.err)
-            .onClick((): void => this.requestStop())
-        }
+        .height(52)
+        .padding({ left: 12, right: 12 })
       }
       .width('100%')
-      .height(40)
-      .padding({ left: 12, right: 12 })
+      .height(52)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
       .backgroundColor(AppColors.panel2)
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
@@ -2469,8 +2580,11 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.err)
             .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('Cancel')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
@@ -2479,14 +2593,15 @@ export struct SqlWorkspace {
               this.showForceDisconnectConfirm = false;
             })
           Button('Force disconnect')
-            .height(30)
+            .width(124)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.err)
             .fontColor(AppColors.panel)
             .onClick((): void => this.forceDisconnect())
         }
         .width('100%')
-        .height(48)
+        .height(64)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.errBg)
       }
@@ -2497,27 +2612,32 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('Cancel')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => { this.showAutocommitResolution = false; })
           Button('Roll back')
-            .height(30)
+            .width(88)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveTransactionAndEnableAutocommit(false))
           Button('Commit')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
             .fontColor(AppColors.panel)
             .onClick((): void => this.resolveTransactionAndEnableAutocommit(true))
         }
         .width('100%')
-        .height(48)
+        .height(64)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.warnBg)
       }
@@ -2528,27 +2648,32 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('Cancel')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelSchemaResolution())
           Button('Roll back')
-            .height(30)
+            .width(88)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveTransactionAndChangeSchema(false))
           Button('Commit')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
             .fontColor(AppColors.panel)
             .onClick((): void => this.resolveTransactionAndChangeSchema(true))
         }
         .width('100%')
-        .height(48)
+        .height(64)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.warnBg)
       }
@@ -2560,27 +2685,32 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
           Button('Cancel')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelConnectionResolution())
           Button('Roll back')
-            .height(30)
+            .width(88)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveTransactionAndChangeConnection(false))
           Button('Commit')
-            .height(30)
+            .width(72)
+            .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
             .fontColor(AppColors.panel)
             .onClick((): void => this.resolveTransactionAndChangeConnection(true))
         }
         .width('100%')
-        .height(48)
+        .height(64)
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.warnBg)
       }
@@ -2589,21 +2719,27 @@ export struct SqlWorkspace {
         if (this.narrowPrimaryMode()) {
           Row({ space: 4 }) {
             Button('Editor')
-              .height(30)
+              .layoutWeight(1)
+              .height(44)
               .fontSize(AppFonts.sm)
               .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
               .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
+              .accessibilityText('Show SQL editor')
+              .accessibilityDescription(!this.narrowResultsActive() ? 'Selected pane' : 'Show editor pane')
               .onClick((): void => this.setNarrowPrimaryPane('editor'))
             Button('Results')
-              .height(30)
+              .layoutWeight(1)
+              .height(44)
               .fontSize(AppFonts.sm)
               .enabled(this.hasLowerPaneContent())
               .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
               .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
+              .accessibilityText('Show query results')
+              .accessibilityDescription(this.narrowResultsActive() ? 'Selected pane' : 'Show results pane')
               .onClick((): void => this.setNarrowPrimaryPane('results'))
           }
           .width('100%')
-          .height(36)
+          .height(52)
           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
           .backgroundColor(AppColors.panel2)
           .border({ width: { bottom: 1 }, color: AppColors.border })
@@ -2710,7 +2846,7 @@ export struct SqlWorkspace {
             .layoutWeight(this.resultTrackExpanded() ? 1 : 0)
             .height(this.resultTrackExpanded() ? '100%' :
               this.narrowPrimaryMode() ? 0 :
-                this.lowerPaneMode === 'collapsed' ? 38 : this.lowerPaneHeight)
+                this.lowerPaneMode === 'collapsed' ? 52 : this.lowerPaneHeight)
         }
       }
       .layoutWeight(1)

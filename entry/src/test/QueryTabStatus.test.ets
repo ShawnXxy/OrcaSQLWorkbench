@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { QueryExecutionState } from
   '../main/ets/features/sql-editor/model/QueryExecution';
-import { queryTabStatusMarker } from
+import { queryTabStatusDescription, queryTabStatusMarker } from
   '../main/ets/features/sql-editor/services/QueryTabStatus';
 import { WorkspaceExecutionState } from
   '../main/ets/features/sql-editor/services/WorkspaceViewModel';
@@ -27,6 +27,18 @@ export default function queryTabStatusTest() {
         .assertEqual('?');
       expect(queryTabStatusMarker(WorkspaceExecutionState.Idle, QueryExecutionState.Pending))
         .assertEqual('');
+    });
+
+    it('expandsCompactMarkersForAccessibility', 0, () => {
+      expect(queryTabStatusDescription('OPEN')).assertEqual('opening session');
+      expect(queryTabStatusDescription('RUN')).assertEqual('query running');
+      expect(queryTabStatusDescription('STOP')).assertEqual('query cancelling');
+      expect(queryTabStatusDescription('OK')).assertEqual('last query succeeded');
+      expect(queryTabStatusDescription('ERR')).assertEqual('last query failed');
+      expect(queryTabStatusDescription('CXL')).assertEqual('last query cancelled');
+      expect(queryTabStatusDescription('TIME')).assertEqual('last query timed out');
+      expect(queryTabStatusDescription('?')).assertEqual('last query outcome unknown');
+      expect(queryTabStatusDescription('')).assertEqual('');
     });
   });
 }

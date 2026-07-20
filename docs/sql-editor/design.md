@@ -163,13 +163,15 @@ A single `Web`/CodeMirror view owns one `EditorState` per tab and swaps states. 
 
 Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visible control can remain compact while its hit target stays accessible.
 
+The implemented toolbar uses measured, deterministic modes: **Full** above 1100 vp, **Compact** from 721–1100 vp (and before the first measurement), and **Narrow** at 720 vp or below. Connection/schema selectors remain visible in every mode. Document labels collapse to 44-vp symbol controls with native API-24 tips and semantic names; status text ellipsizes in the remaining context width. Session, transaction, lower-pane, filter/export, and history settings use horizontally scrollable fixed-height tracks instead of wrapping or overlapping, with Stop placed before secondary options. SQL workspace and result-pane actions use at least 44-vp targets; abbreviated query states expand to full screen-reader descriptions. Breakpoint changes never recreate the retained `CodeEditorHost`.
+
 ### 3.5 Lower pane
 
 - **Results** — result-set tabs, read-only grid, copy/export/filter/sort, value details.
 - **Messages** — one entry per statement plus run summary, warnings, typed errors, cancellation, and timing.
 - **History** — searchable local execution history with rerun/open-in-new-tab actions.
 
-The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The implemented retained-host layout persists normal, collapsed-header, and maximized modes plus the normal vertical divider height. A vertical pan gesture previews resizing and persists once on gesture end; cancellation restores the starting height. The 160–600 vp lower-pane range reserves 160 vp for the editor when the vertical body is at least 340 vp; below that floor, the Editor/Results primary-pane fallback replaces simultaneous tracks. Maximizing assigns the lower pane the remaining flex space while keeping the single Web editor mounted at zero height; beside-editor orientation and independent per-orientation sizing remain.
+The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The implemented retained-host layout persists normal, 52-vp collapsed-header, and maximized modes plus the normal vertical divider height. A vertical pan gesture previews resizing and persists once on gesture end; cancellation restores the starting height. The 160–600 vp lower-pane range reserves 160 vp for the editor when the vertical body is at least 340 vp; below that floor, the Editor/Results primary-pane fallback replaces simultaneous tracks. Maximizing assigns the lower pane the remaining flex space while keeping the single Web editor mounted at zero height; beside-editor orientation and independent per-orientation sizing remain.
 
 ---
 
@@ -1029,6 +1031,8 @@ On Worker recreation, do not assume previous sessions or transactions survived. 
 - Touch targets are at least 44 vp; resize handles have an expanded invisible hit region.
 - IME composition must not trigger execution/completion state corruption.
 - Text remains readable under system font scaling without overlapping fixed toolbars or grid headers.
+
+Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live announcements remain release gates.
 
 ### 17.1 Default shortcuts
 

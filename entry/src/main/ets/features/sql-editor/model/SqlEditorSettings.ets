@@ -9,6 +9,13 @@ const MIN_LOWER_PANE_HEIGHT: number = 160;
 const MAX_LOWER_PANE_HEIGHT: number = 600;
 const MIN_EDITOR_HEIGHT: number = 160;
 const DIVIDER_HEIGHT: number = 20;
+
+export enum SqlToolbarLayout {
+  Full = 'full',
+  Compact = 'compact',
+  Narrow = 'narrow'
+}
+
 export class SqlEditorSettings {
   version: number = SQL_EDITOR_SETTINGS_VERSION;
   historyEnabled: boolean = true;
@@ -105,6 +112,13 @@ export function narrowPrimaryLayout(width: number, height: number): boolean {
     throw new Error('Invalid workspace body geometry.');
   }
   return (width > 0 && width <= 720) || (height > 0 && height < 340);
+}
+
+export function sqlToolbarLayout(width: number): SqlToolbarLayout {
+  if (!Number.isFinite(width) || width < 0) throw new Error('Invalid toolbar width.');
+  if (width > 1100) return SqlToolbarLayout.Full;
+  if (width > 0 && width <= 720) return SqlToolbarLayout.Narrow;
+  return SqlToolbarLayout.Compact;
 }
 
 export function narrowResultsVisible(primaryPane: string, hasContent: boolean): boolean {
