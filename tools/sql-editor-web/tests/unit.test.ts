@@ -5,11 +5,14 @@ import { EditorState } from '@codemirror/state';
 import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
   parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
-import { parserHintDiagnostics } from '../src/parser-hints';
-import { BRIDGE_VERSION, commandErrorEvent, executionModePayload, insertTextPayload,
-  parseEditorCommand, revealRangePayload } from '../src/protocol';
+import { editorKeymap, editorReadOnly, editorTheme } from '../src/editor-preferences';
+import { parserHintDiagnostics, parserHintDiagnosticsFromView } from '../src/parser-hints';
+import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, executionModePayload, insertTextPayload,
+  keymapPreferencePayload, parseEditorCommand, readOnlyPreferencePayload,
+  revealRangePayload, serverDiagnosticsPayload, themePreferencePayload } from '../src/protocol';
 import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
+import { EditorView, keymap } from '@codemirror/view';
 
 const planner = new MySqlStatementPlanner();
 
@@ -44,6 +47,20 @@ test('snapshots an inactive tab without reading the active editor state', () => 
   assert.equal(first.documentVersion, 4);
   assert.equal(first.selectionAnchor, 7);
   assert.equal(first.selectionHead, 12);
+});
+
+test('retains independent viewport offsets for inactive tabs', () => {
+  const store = new TabStateStore([]);
+  let active = store.activate({ id: 'first', text: 'SELECT first;', documentVersion: 4 });
+  store.save('first', active, 18, 420);
+  active = store.activate({ id: 'second', text: 'SELECT second;', documentVersion: 9 },
+    active, 18, 420);
+  store.save('second', active, 4, 80);
+
+  assert.equal(store.snapshot('first').scrollLeft, 18);
+  assert.equal(store.snapshot('first').scrollTop, 420);
+  assert.equal(store.snapshot('second').scrollLeft, 4);
+  assert.equal(store.snapshot('second').scrollTop, 80);
 });
 
 test('closes the active tab and activates a chosen retained state', () => {
@@ -122,6 +139,49 @@ test('validates toolbar execution against the active tab and document version', 
   assert.throws(() => executionModePayload(command, 'other', 3), /active tab/);
   assert.throws(() => executionModePayload(command, 'tab', 4), /version/);
   assert.throws(() => executionModePayload({ ...command, payload: { mode: 'all' } }, 'tab', 3), /mode/);
+});
+
+test('validates editor preference commands against active tab and version', () => {
+  const base = {
+    version: BRIDGE_VERSION,
+    requestId: 'preference-1',
+    tabId: 'tab',
+    documentVersion: 3
+  };
+  const theme = parseEditorCommand({ ...base, command: 'setTheme', payload: { theme: 'dark' } });
+  assert.equal(themePreferencePayload(theme, 'tab', 3), 'dark');
+  const readOnly = parseEditorCommand({ ...base, command: 'setReadOnly', payload: { readOnly: true } });
+  assert.equal(readOnlyPreferencePayload(readOnly, 'tab', 3), true);
+  const keymap = parseEditorCommand({ ...base, command: 'setKeymap', payload: { tabKeyBehavior: 'focus' } });
+  assert.equal(keymapPreferencePayload(keymap, 'tab', 3), 'focus');
+  assert.throws(() => themePreferencePayload(theme, 'other', 3), /active tab/);
+  assert.throws(() => keymapPreferencePayload({ ...keymap, payload: { tabKeyBehavior: 'vim' } }, 'tab', 3), /Tab key/);
+});
+
+test('builds theme read-only and Tab-key compartments', () => {
+  const dark = EditorState.create({ extensions: [editorTheme('dark')] });
+  assert.equal(dark.facet(EditorView.darkTheme), true);
+  const locked = EditorState.create({ extensions: [editorReadOnly(true)] });
+  assert.equal(locked.readOnly, true);
+  const indent = EditorState.create({ extensions: [editorKeymap('indent')] });
+  const focus = EditorState.create({ extensions: [editorKeymap('focus')] });
+  assert.equal(indent.facet(keymap).flat().some(binding => binding.key === 'Tab'), true);
+  assert.equal(focus.facet(keymap).flat().some(binding => binding.key === 'Tab'), false);
+});
+
+test('validates bounded server diagnostics against active document context', () => {
+  const command = parseEditorCommand({
+    version: BRIDGE_VERSION,
+    requestId: 'diagnostics-1',
+    command: 'setDiagnostics',
+    tabId: 'tab',
+    documentVersion: 3,
+    payload: { diagnosticsJson: '[{"from":0,"to":8,"severity":"error","source":"MySQL","message":"Syntax error"}]' }
+  });
+  assert.equal(serverDiagnosticsPayload(command, 'tab', 3, 20)[0]?.message, 'Syntax error');
+  assert.throws(() => serverDiagnosticsPayload(command, 'other', 3, 20), /active tab/);
+  assert.throws(() => serverDiagnosticsPayload(command, 'tab', 4, 20), /version/);
+  assert.throws(() => serverDiagnosticsPayload({ ...command, payload: { diagnosticsJson: '[{"from":0,"to":21,"severity":"error","source":"MySQL","message":"x"}]' } }, 'tab', 3, 20), /range/);
 });
 
 test('plans the statement at cursor and treats its delimiter as the previous boundary', () => {
@@ -354,4 +414,23 @@ test('labels Lezer errors as non-blocking parser hints', () => {
   assert.ok(diagnostics.every(diagnostic => diagnostic.severity === 'hint'));
   assert.ok(diagnostics.every(diagnostic => diagnostic.source === 'Parser hint'));
   assert.ok(diagnostics.every(diagnostic => diagnostic.message.includes('editor parser')));
+  assert.deepEqual(parserHintDiagnosticsFromView({ state: invalid }), diagnostics);
+});
+
+test('validates bounded activation viewport offsets', () => {
+  const command = parseEditorCommand({
+    version: BRIDGE_VERSION,
+    requestId: 'activate-tab-1',
+    command: 'activateTab',
+    tabId: 'tab',
+    documentVersion: 0,
+    payload: { text: 'SELECT 1;', scrollLeft: 12, scrollTop: 240 }
+  });
+  assert.deepEqual(activationViewportPayload(command), { scrollLeft: 12, scrollTop: 240 });
+  assert.throws(() => activationViewportPayload({
+    ...command, payload: { scrollLeft: -1, scrollTop: 0 }
+  }), /viewport/);
+  assert.throws(() => activationViewportPayload({
+    ...command, payload: { scrollLeft: 0, scrollTop: 1_000_000_001 }
+  }), /viewport/);
 });

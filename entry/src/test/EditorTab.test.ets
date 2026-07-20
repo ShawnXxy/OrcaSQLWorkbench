@@ -1,9 +1,14 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../main/ets/features/sql-editor/model/EditorTab';
-import { closeTabCommand, historyExecutionRequest, insertTextCommand, revealRangeCommand } from
+import { activateTabCommand, closeTabCommand, historyExecutionRequest, insertTextCommand,
+  revealRangeCommand } from
   '../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { requestExecutionCommand } from
+  '../main/ets/features/sql-editor/model/EditorBridgeMessages';
+import { keymapCommand, readOnlyCommand, themeCommand } from
+  '../main/ets/features/sql-editor/model/EditorBridgeMessages';
+import { diagnosticsCommand } from
   '../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { sqlDocumentTitle } from '../main/ets/features/sql-editor/data/SqlDocumentFileService';
 
@@ -23,6 +28,8 @@ export default function editorTabTest() {
       tab.documentUri = 'file://query.sql';
       tab.selectionAnchor = 3;
       tab.selectionHead = 9;
+      tab.scrollLeft = 12;
+      tab.scrollTop = 480;
       snapshot.tabs.push(tab);
 
       const recovered = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
@@ -32,6 +39,8 @@ export default function editorTabTest() {
       expect(recovered.tabs[0].documentVersion).assertEqual(7);
       expect(recovered.tabs[0].dirty).assertTrue();
       expect(recovered.tabs[0].selectionHead).assertEqual(9);
+      expect(recovered.tabs[0].scrollLeft).assertEqual(12);
+      expect(recovered.tabs[0].scrollTop).assertEqual(480);
       expect(encodeEditorWorkspace(recovered).includes('sessionId')).assertFalse();
       expect(encodeEditorWorkspace(recovered).includes('resultRows')).assertFalse();
       expect(encodeEditorWorkspace(recovered).includes('inTransaction')).assertFalse();
@@ -39,10 +48,25 @@ export default function editorTabTest() {
 
     it('rejectsCorruptOrAmbiguousManifests', 0, () => {
       expectRejected('{');
-      expectRejected('{"version":2,"activeTabId":"","tabs":[]}');
+      expectRejected('{"version":3,"activeTabId":"","tabs":[]}');
       expectRejected('{"version":1,"activeTabId":"missing","tabs":[]}');
       expectRejected('{"version":1,"activeTabId":"same","tabs":[' +
         validRawTab('same') + ',' + validRawTab('same') + ']}');
+    });
+
+    it('migratesVersionOneWorkspacesToZeroScrollOffsets', 0, () => {
+      const recovered = decodeEditorWorkspace('{"version":1,"activeTabId":"tab","tabs":[' +
+        validRawTab('tab') + ']}');
+      expect(recovered.version).assertEqual(2);
+      expect(recovered.tabs[0].scrollLeft).assertEqual(0);
+      expect(recovered.tabs[0].scrollTop).assertEqual(0);
+    });
+
+    it('rejectsInvalidRecoveredScrollOffsets', 0, () => {
+      expectRejected('{"version":2,"activeTabId":"tab","tabs":[' +
+        validRawTab('tab', 0, -1, 0) + ']}');
+      expectRejected('{"version":2,"activeTabId":"tab","tabs":[' +
+        validRawTab('tab', 0, 0, 1000000001) + ']}');
     });
 
     it('rejectsSelectionsOutsideTheRecoveredDocument', 0, () => {
@@ -56,6 +80,14 @@ export default function editorTabTest() {
       expect(command.tabId).assertEqual('tab-to-close');
       expect(command.documentVersion).assertEqual(7);
       expect(command.payload.text).assertEqual('');
+    });
+
+    it('buildsActivationWithRecoveredSelectionAndViewport', 0, () => {
+      const command = activateTabCommand('tab', 'SELECT 1;', 7, 2, 5, 14, 320);
+      expect(command.payload.selectionAnchor).assertEqual(2);
+      expect(command.payload.selectionHead).assertEqual(5);
+      expect(command.payload.scrollLeft).assertEqual(14);
+      expect(command.payload.scrollTop).assertEqual(320);
     });
 
     it('derivesDisplayTitlesFromDocumentUris', 0, () => {
@@ -106,13 +138,30 @@ export default function editorTabTest() {
       expect(command.documentVersion).assertEqual(10);
       expect(command.payload.mode).assertEqual('script');
     });
+
+    it('buildsAddressedEditorPreferenceCommands', 0, () => {
+      expect(themeCommand('theme-1', 'tab', 10, 'dark').payload.theme).assertEqual('dark');
+      expect(readOnlyCommand('read-1', 'tab', 10, true).payload.readOnly).assertTrue();
+      expect(keymapCommand('keys-1', 'tab', 10, 'focus').payload.tabKeyBehavior)
+        .assertEqual('focus');
+    });
+
+    it('buildsAnAddressedServerDiagnosticsCommand', 0, () => {
+      const command = diagnosticsCommand('diagnostics-1', 'tab', 10,
+        '[{"from":0,"to":8,"severity":"error","source":"MySQL","message":"Syntax error"}]');
+      expect(command.command).assertEqual('setDiagnostics');
+      expect(command.payload.diagnosticsJson.includes('Syntax error')).assertTrue();
+    });
   });
 }
 
-function validRawTab(id: string, selectionHead: number = 0): string {
+function validRawTab(id: string, selectionHead: number = 0,
+  scrollLeft?: number, scrollTop?: number): string {
+  const scroll = scrollLeft === undefined || scrollTop === undefined ? '' :
+    ',"scrollLeft":' + scrollLeft + ',"scrollTop":' + scrollTop;
   return '{"id":"' + id + '","title":"Query","text":"SELECT 1;",' +
     '"documentVersion":1,"dirty":true,"profileId":"profile","schema":"",' +
-    '"documentUri":"","selectionAnchor":0,"selectionHead":' + selectionHead + '}';
+    '"documentUri":"","selectionAnchor":0,"selectionHead":' + selectionHead + scroll + '}';
 }
 
 function expectRejected(json: string): void {

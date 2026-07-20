@@ -3,8 +3,9 @@ import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES } from '../main/ets/features/sql-editor/model/QueryHistory';
 import { decodeSqlEditorSettings, encodeSqlEditorSettings, historyAgeOptionIndex,
   historyEntryOptionIndex, historyLimitsFromSettings, historySizeOptionIndex, keywordCaseOptionIndex,
-  lowerPaneIsMaximized, narrowPrimaryLayout, narrowResultsVisible, nextLowerPaneMode,
-  resizedLowerPaneHeight, SqlEditorSettings, sqlToolbarLayout, SqlToolbarLayout } from
+  besidePaneLayout, lowerPaneIsMaximized, narrowPrimaryLayout, narrowResultsVisible,
+  nextLowerPaneMode, resizedBesidePaneWidth, resizedLowerPaneHeight, SqlEditorSettings,
+  sqlToolbarLayout, SqlToolbarLayout } from
   '../main/ets/features/sql-editor/model/SqlEditorSettings';
 
 export default function sqlEditorSettingsTest() {
@@ -17,6 +18,11 @@ export default function sqlEditorSettingsTest() {
       expect(settings.lowerPaneMode).assertEqual('normal');
       expect(settings.lowerPaneHeight).assertEqual(240);
       expect(settings.narrowPrimaryPane).assertEqual('editor');
+      expect(settings.editorTheme).assertEqual('light');
+      expect(settings.tabKeyBehavior).assertEqual('indent');
+      expect(settings.readOnly).assertFalse();
+      expect(settings.paneOrientation).assertEqual('beside');
+      expect(settings.besidePaneWidth).assertEqual(420);
       expect(limits.maxAgeMs).assertEqual(DEFAULT_HISTORY_MAX_AGE_MS);
       expect(limits.maxEntries).assertEqual(DEFAULT_HISTORY_MAX_ENTRIES);
       expect(limits.maxBytes).assertEqual(DEFAULT_HISTORY_MAX_BYTES);
@@ -32,6 +38,11 @@ export default function sqlEditorSettingsTest() {
       settings.lowerPaneMode = 'maximized';
       settings.lowerPaneHeight = 360;
       settings.narrowPrimaryPane = 'results';
+      settings.editorTheme = 'dark';
+      settings.tabKeyBehavior = 'focus';
+      settings.readOnly = true;
+      settings.paneOrientation = 'beside';
+      settings.besidePaneWidth = 520;
       const recovered = decodeSqlEditorSettings(encodeSqlEditorSettings(settings));
       expect(recovered.historyEnabled).assertFalse();
       expect(recovered.historyMaxAgeDays).assertEqual(90);
@@ -41,6 +52,11 @@ export default function sqlEditorSettingsTest() {
       expect(recovered.lowerPaneMode).assertEqual('maximized');
       expect(recovered.lowerPaneHeight).assertEqual(360);
       expect(recovered.narrowPrimaryPane).assertEqual('results');
+      expect(recovered.editorTheme).assertEqual('dark');
+      expect(recovered.tabKeyBehavior).assertEqual('focus');
+      expect(recovered.readOnly).assertTrue();
+      expect(recovered.paneOrientation).assertEqual('beside');
+      expect(recovered.besidePaneWidth).assertEqual(520);
       expect(historyLimitsFromSettings(recovered).maxAgeMs)
         .assertEqual(90 * 24 * 60 * 60 * 1000);
     });
@@ -66,12 +82,16 @@ export default function sqlEditorSettingsTest() {
       expectRejected('{"version":5,"historyEnabled":true,"historyMaxAgeDays":30,' +
         '"historyMaxEntries":500,"historyMaxBytesMiB":5,"keywordCase":"upper",' +
         '"lowerPaneMode":"normal","lowerPaneHeight":240,"narrowPrimaryPane":"both"}');
+      expectRejected('{"version":6,"historyEnabled":true,"historyMaxAgeDays":30,' +
+        '"historyMaxEntries":500,"historyMaxBytesMiB":5,"keywordCase":"upper",' +
+        '"lowerPaneMode":"normal","lowerPaneHeight":240,"narrowPrimaryPane":"editor",' +
+        '"editorTheme":"neon","tabKeyBehavior":"indent","readOnly":false}');
     });
 
     it('migratesVersionOneSettingsToUppercaseKeywords', 0, () => {
       const recovered = decodeSqlEditorSettings('{"version":1,"historyEnabled":false,' +
         '"historyMaxAgeDays":90,"historyMaxEntries":1000,"historyMaxBytesMiB":10}');
-      expect(recovered.version).assertEqual(5);
+      expect(recovered.version).assertEqual(7);
       expect(recovered.historyEnabled).assertFalse();
       expect(recovered.keywordCase).assertEqual('upper');
       expect(recovered.lowerPaneMode).assertEqual('normal');
@@ -83,7 +103,7 @@ export default function sqlEditorSettingsTest() {
       const recovered = decodeSqlEditorSettings('{"version":2,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower"}');
-      expect(recovered.version).assertEqual(5);
+      expect(recovered.version).assertEqual(7);
       expect(recovered.keywordCase).assertEqual('lower');
       expect(recovered.lowerPaneMode).assertEqual('normal');
       expect(recovered.lowerPaneHeight).assertEqual(240);
@@ -94,7 +114,7 @@ export default function sqlEditorSettingsTest() {
       const recovered = decodeSqlEditorSettings('{"version":3,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower","lowerPaneMode":"collapsed"}');
-      expect(recovered.version).assertEqual(5);
+      expect(recovered.version).assertEqual(7);
       expect(recovered.keywordCase).assertEqual('lower');
       expect(recovered.lowerPaneMode).assertEqual('collapsed');
       expect(recovered.lowerPaneHeight).assertEqual(240);
@@ -105,9 +125,35 @@ export default function sqlEditorSettingsTest() {
       const recovered = decodeSqlEditorSettings('{"version":4,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower","lowerPaneMode":"normal","lowerPaneHeight":360}');
-      expect(recovered.version).assertEqual(5);
+      expect(recovered.version).assertEqual(7);
       expect(recovered.lowerPaneHeight).assertEqual(360);
       expect(recovered.narrowPrimaryPane).assertEqual('editor');
+    });
+
+    it('migratesVersionFiveLayoutSettingsToEditableLightIndentMode', 0, () => {
+      const recovered = decodeSqlEditorSettings('{"version":5,"historyEnabled":true,' +
+        '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
+        '"keywordCase":"lower","lowerPaneMode":"normal","lowerPaneHeight":360,' +
+        '"narrowPrimaryPane":"results"}');
+      expect(recovered.version).assertEqual(7);
+      expect(recovered.lowerPaneHeight).assertEqual(360);
+      expect(recovered.narrowPrimaryPane).assertEqual('results');
+      expect(recovered.editorTheme).assertEqual('light');
+      expect(recovered.tabKeyBehavior).assertEqual('indent');
+      expect(recovered.readOnly).assertFalse();
+    });
+
+    it('migratesVersionSixPreferencesToBelowWithDefaultBesideWidth', 0, () => {
+      const recovered = decodeSqlEditorSettings('{"version":6,"historyEnabled":true,' +
+        '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
+        '"keywordCase":"lower","lowerPaneMode":"normal","lowerPaneHeight":360,' +
+        '"narrowPrimaryPane":"results","editorTheme":"dark",' +
+        '"tabKeyBehavior":"focus","readOnly":true}');
+      expect(recovered.version).assertEqual(7);
+      expect(recovered.editorTheme).assertEqual('dark');
+      expect(recovered.readOnly).assertTrue();
+      expect(recovered.paneOrientation).assertEqual('below');
+      expect(recovered.besidePaneWidth).assertEqual(420);
     });
 
     it('appliesDirectionalPaneModeTransitionsAndContentGuard', 0, () => {
@@ -129,6 +175,17 @@ export default function sqlEditorSettingsTest() {
       expect(resizedLowerPaneHeight(240, -500, 700)).assertEqual(520);
       expect(resizedLowerPaneHeight(240, -500, 300)).assertEqual(160);
       expect(resizedLowerPaneHeight(240, -500, 0)).assertEqual(600);
+    });
+
+    it('clampsHorizontalDividerResizeAndUsesBesideOnlyWhenWide', 0, () => {
+      expect(resizedBesidePaneWidth(420, -80, 1200)).assertEqual(500);
+      expect(resizedBesidePaneWidth(420, 500, 1200)).assertEqual(280);
+      expect(resizedBesidePaneWidth(420, -800, 1000)).assertEqual(660);
+      expect(resizedBesidePaneWidth(420, -800, 0)).assertEqual(800);
+      expect(besidePaneLayout('beside', 1200, 700)).assertTrue();
+      expect(besidePaneLayout('beside', 899, 700)).assertFalse();
+      expect(besidePaneLayout('beside', 1200, 339)).assertFalse();
+      expect(besidePaneLayout('below', 1200, 700)).assertFalse();
     });
 
     it('selectsOnePrimaryPaneForNarrowWidthOrCompactHeight', 0, () => {

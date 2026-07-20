@@ -1,9 +1,10 @@
-export const BRIDGE_VERSION = 1;
+export const BRIDGE_VERSION = 2;
+const MAX_EDITOR_SCROLL_OFFSET = 1_000_000_000;
 
 export type EditorCommandName =
   'activateTab' | 'closeTab' | 'replaceDocument' | 'getSnapshot' |
   'setDialectContext' | 'formatRange' | 'focusEditor' | 'revealRange' | 'insertText' |
-  'requestExecution';
+  'requestExecution' | 'setTheme' | 'setReadOnly' | 'setKeymap' | 'setDiagnostics';
 
 export interface EditorCommand {
   version: number;
@@ -26,7 +27,7 @@ export interface EditorEvent {
 const COMMAND_NAMES = new Set<EditorCommandName>([
   'activateTab', 'closeTab', 'replaceDocument', 'getSnapshot',
   'setDialectContext', 'formatRange', 'focusEditor', 'revealRange', 'insertText',
-  'requestExecution'
+  'requestExecution', 'setTheme', 'setReadOnly', 'setKeymap', 'setDiagnostics'
 ]);
 
 export interface EditorRange {
@@ -99,4 +100,91 @@ export function executionModePayload(command: EditorCommand, activeTabId: string
   }
   if (mode !== 'statement' && mode !== 'script') throw new Error('Invalid toolbar execution mode');
   return mode;
+}
+
+export function themePreferencePayload(command: EditorCommand, activeTabId: string,
+  documentVersion: number): 'light' | 'dark' {
+  validatePreferenceContext(command, activeTabId, documentVersion);
+  const theme = command.payload?.theme;
+  if (theme !== 'light' && theme !== 'dark') throw new Error('Invalid editor theme');
+  return theme;
+}
+
+export function readOnlyPreferencePayload(command: EditorCommand, activeTabId: string,
+  documentVersion: number): boolean {
+  validatePreferenceContext(command, activeTabId, documentVersion);
+  const readOnly = command.payload?.readOnly;
+  if (typeof readOnly !== 'boolean') throw new Error('Invalid read-only state');
+  return readOnly;
+}
+
+export function keymapPreferencePayload(command: EditorCommand, activeTabId: string,
+  documentVersion: number): 'indent' | 'focus' {
+  validatePreferenceContext(command, activeTabId, documentVersion);
+  const behavior = command.payload?.tabKeyBehavior;
+  if (behavior !== 'indent' && behavior !== 'focus') throw new Error('Invalid Tab key behavior');
+  return behavior;
+}
+
+function validatePreferenceContext(command: EditorCommand, activeTabId: string,
+  documentVersion: number): void {
+  if (command.tabId !== activeTabId) throw new Error('Editor preference requires the active tab');
+  if (command.documentVersion !== documentVersion) throw new Error('Editor preference version is stale');
+}
+
+export interface ServerDiagnostic {
+  from: number;
+  to: number;
+  severity: 'error' | 'warning' | 'info';
+  source: string;
+  message: string;
+}
+
+export function serverDiagnosticsPayload(command: EditorCommand, activeTabId: string,
+  documentVersion: number, documentLength: number): ServerDiagnostic[] {
+  validatePreferenceContext(command, activeTabId, documentVersion);
+  const json = command.payload?.diagnosticsJson;
+  if (typeof json !== 'string' || json.length === 0 || json.length > 64 * 1024 ||
+    !Number.isSafeInteger(documentLength) || documentLength < 0) {
+    throw new Error('Invalid server diagnostics payload');
+  }
+  let raw: unknown;
+  try { raw = JSON.parse(json); } catch { throw new Error('Invalid server diagnostics JSON'); }
+  if (!Array.isArray(raw) || raw.length > 20) throw new Error('Invalid server diagnostics list');
+  return raw.map(value => validateServerDiagnostic(value, documentLength));
+}
+
+function validateServerDiagnostic(value: unknown, documentLength: number): ServerDiagnostic {
+  if (typeof value !== 'object' || value === null) throw new Error('Invalid server diagnostic');
+  const diagnostic = value as Partial<ServerDiagnostic>;
+  if (!Number.isSafeInteger(diagnostic.from) || !Number.isSafeInteger(diagnostic.to) ||
+    (diagnostic.from as number) < 0 || (diagnostic.to as number) <= (diagnostic.from as number) ||
+    (diagnostic.to as number) > documentLength) throw new Error('Invalid server diagnostic range');
+  if (diagnostic.severity !== 'error' && diagnostic.severity !== 'warning' &&
+    diagnostic.severity !== 'info') throw new Error('Invalid server diagnostic severity');
+  if (typeof diagnostic.source !== 'string' || diagnostic.source.length === 0 ||
+    diagnostic.source.length > 128 || typeof diagnostic.message !== 'string' ||
+    diagnostic.message.length === 0 || diagnostic.message.length > 4096) {
+    throw new Error('Invalid server diagnostic text');
+  }
+  return diagnostic as ServerDiagnostic;
+}
+
+export interface EditorViewport {
+  scrollLeft: number;
+  scrollTop: number;
+}
+
+export function activationViewportPayload(command: EditorCommand): EditorViewport {
+  const scrollLeft = command.payload?.scrollLeft;
+  const scrollTop = command.payload?.scrollTop;
+  if (!validScrollOffset(scrollLeft) || !validScrollOffset(scrollTop)) {
+    throw new Error('Invalid editor viewport');
+  }
+  return { scrollLeft: scrollLeft as number, scrollTop: scrollTop as number };
+}
+
+function validScrollOffset(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 0 &&
+    (value as number) <= MAX_EDITOR_SCROLL_OFFSET;
 }

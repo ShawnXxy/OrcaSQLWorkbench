@@ -46047,6 +46047,51 @@ ${JSON.stringify(results, void 0, 2)}`);
     };
   }
 
+  // tools/sql-editor-web/src/editor-preferences.ts
+  function editorKeymap(behavior) {
+    const bindings = [
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...searchKeymap,
+      ...historyKeymap,
+      ...foldKeymap,
+      ...completionKeymap,
+      ...lintKeymap
+    ];
+    if (behavior === "indent") bindings.push(indentWithTab);
+    return keymap.of(bindings);
+  }
+  function editorReadOnly(readOnly2) {
+    return [EditorState.readOnly.of(readOnly2), EditorView.editable.of(!readOnly2)];
+  }
+  function editorTheme(theme2) {
+    const dark = theme2 === "dark";
+    return EditorView.theme({
+      "&": {
+        fontSize: "13px",
+        color: dark ? "#E8EDF2" : "#1F2D3D",
+        backgroundColor: dark ? "#151D24" : "#FFFFFF"
+      },
+      ".cm-content": { lineHeight: "1.65", caretColor: dark ? "#63C5DA" : "#0A7EA4" },
+      ".cm-gutters": {
+        color: dark ? "#9AA8B6" : "#6B7A8D",
+        backgroundColor: dark ? "#1B252E" : "#F7F9FB",
+        borderRightColor: dark ? "#33414D" : "#D8DEE6"
+      },
+      ".cm-gutterElement": { paddingLeft: "8px", paddingRight: "8px" },
+      ".cm-activeLine": { backgroundColor: dark ? "#202E38" : "#F3F8FB" },
+      ".cm-activeLineGutter": { backgroundColor: dark ? "#263640" : "#EAF3F7" },
+      ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
+        backgroundColor: dark ? "#31536A !important" : "#CFE5EF !important"
+      },
+      ".cm-lintRange-hint": {
+        backgroundImage: "none !important",
+        borderBottom: "1px dotted #6677cc",
+        paddingBottom: "0"
+      }
+    }, { dark });
+  }
+
   // tools/sql-editor-web/src/parser-hints.ts
   var MAX_PARSER_HINTS = 100;
   function parserHintDiagnostics(state) {
@@ -46076,9 +46121,13 @@ ${JSON.stringify(results, void 0, 2)}`);
     });
     return diagnostics;
   }
+  function parserHintDiagnosticsFromView(view2) {
+    return parserHintDiagnostics(view2.state);
+  }
 
   // tools/sql-editor-web/src/protocol.ts
-  var BRIDGE_VERSION = 1;
+  var BRIDGE_VERSION = 2;
+  var MAX_EDITOR_SCROLL_OFFSET = 1e9;
   var COMMAND_NAMES = /* @__PURE__ */ new Set([
     "activateTab",
     "closeTab",
@@ -46089,7 +46138,11 @@ ${JSON.stringify(results, void 0, 2)}`);
     "focusEditor",
     "revealRange",
     "insertText",
-    "requestExecution"
+    "requestExecution",
+    "setTheme",
+    "setReadOnly",
+    "setKeymap",
+    "setDiagnostics"
   ]);
   function parseEditorCommand(value) {
     if (typeof value !== "object" || value === null) throw new Error("Command must be an object");
@@ -46146,6 +46199,64 @@ ${JSON.stringify(results, void 0, 2)}`);
     }
     if (mode !== "statement" && mode !== "script") throw new Error("Invalid toolbar execution mode");
     return mode;
+  }
+  function themePreferencePayload(command2, activeTabId, documentVersion) {
+    validatePreferenceContext(command2, activeTabId, documentVersion);
+    const theme2 = command2.payload?.theme;
+    if (theme2 !== "light" && theme2 !== "dark") throw new Error("Invalid editor theme");
+    return theme2;
+  }
+  function readOnlyPreferencePayload(command2, activeTabId, documentVersion) {
+    validatePreferenceContext(command2, activeTabId, documentVersion);
+    const readOnly2 = command2.payload?.readOnly;
+    if (typeof readOnly2 !== "boolean") throw new Error("Invalid read-only state");
+    return readOnly2;
+  }
+  function keymapPreferencePayload(command2, activeTabId, documentVersion) {
+    validatePreferenceContext(command2, activeTabId, documentVersion);
+    const behavior = command2.payload?.tabKeyBehavior;
+    if (behavior !== "indent" && behavior !== "focus") throw new Error("Invalid Tab key behavior");
+    return behavior;
+  }
+  function validatePreferenceContext(command2, activeTabId, documentVersion) {
+    if (command2.tabId !== activeTabId) throw new Error("Editor preference requires the active tab");
+    if (command2.documentVersion !== documentVersion) throw new Error("Editor preference version is stale");
+  }
+  function serverDiagnosticsPayload(command2, activeTabId, documentVersion, documentLength) {
+    validatePreferenceContext(command2, activeTabId, documentVersion);
+    const json = command2.payload?.diagnosticsJson;
+    if (typeof json !== "string" || json.length === 0 || json.length > 64 * 1024 || !Number.isSafeInteger(documentLength) || documentLength < 0) {
+      throw new Error("Invalid server diagnostics payload");
+    }
+    let raw;
+    try {
+      raw = JSON.parse(json);
+    } catch {
+      throw new Error("Invalid server diagnostics JSON");
+    }
+    if (!Array.isArray(raw) || raw.length > 20) throw new Error("Invalid server diagnostics list");
+    return raw.map((value) => validateServerDiagnostic(value, documentLength));
+  }
+  function validateServerDiagnostic(value, documentLength) {
+    if (typeof value !== "object" || value === null) throw new Error("Invalid server diagnostic");
+    const diagnostic = value;
+    if (!Number.isSafeInteger(diagnostic.from) || !Number.isSafeInteger(diagnostic.to) || diagnostic.from < 0 || diagnostic.to <= diagnostic.from || diagnostic.to > documentLength) throw new Error("Invalid server diagnostic range");
+    if (diagnostic.severity !== "error" && diagnostic.severity !== "warning" && diagnostic.severity !== "info") throw new Error("Invalid server diagnostic severity");
+    if (typeof diagnostic.source !== "string" || diagnostic.source.length === 0 || diagnostic.source.length > 128 || typeof diagnostic.message !== "string" || diagnostic.message.length === 0 || diagnostic.message.length > 4096) {
+      throw new Error("Invalid server diagnostic text");
+    }
+    return diagnostic;
+  }
+  function activationViewportPayload(command2) {
+    const scrollLeft = command2.payload?.scrollLeft;
+    const scrollTop = command2.payload?.scrollTop;
+    if (!validScrollOffset(scrollLeft) || !validScrollOffset(scrollTop)) {
+      throw new Error("Invalid editor viewport");
+    }
+    return { scrollLeft, scrollTop };
+  }
+  function validScrollOffset(value) {
+    return Number.isSafeInteger(value) && value >= 0 && value <= MAX_EDITOR_SCROLL_OFFSET;
   }
 
   // tools/sql-editor-web/src/statement-planner.ts
@@ -46388,14 +46499,18 @@ ${JSON.stringify(results, void 0, 2)}`);
     has(tabId) {
       return this.tabs.has(tabId);
     }
-    activate(seed, currentState) {
-      if (this.activeId.length > 0 && currentState !== void 0) this.save(this.activeId, currentState);
+    activate(seed, currentState, currentScrollLeft, currentScrollTop) {
+      if (this.activeId.length > 0 && currentState !== void 0) {
+        this.save(this.activeId, currentState, currentScrollLeft, currentScrollTop);
+      }
       let record = this.tabs.get(seed.id);
       if (record === void 0) {
         const anchor = clamp(seed.selectionAnchor ?? 0, seed.text.length);
         const head = clamp(seed.selectionHead ?? anchor, seed.text.length);
         record = {
           documentVersion: seed.documentVersion,
+          scrollLeft: normalizeScrollOffset(seed.scrollLeft),
+          scrollTop: normalizeScrollOffset(seed.scrollTop),
           state: EditorState.create({
             doc: seed.text,
             selection: EditorSelection.single(anchor, head),
@@ -46407,15 +46522,19 @@ ${JSON.stringify(results, void 0, 2)}`);
       this.activeId = seed.id;
       return record.state;
     }
-    save(tabId, state) {
+    save(tabId, state, scrollLeft, scrollTop) {
       const record = this.require(tabId);
       record.state = state;
+      if (scrollLeft !== void 0) record.scrollLeft = normalizeScrollOffset(scrollLeft);
+      if (scrollTop !== void 0) record.scrollTop = normalizeScrollOffset(scrollTop);
     }
     replace(tabId, text, documentVersion) {
       const current = this.require(tabId);
       if (documentVersion < current.documentVersion) throw new Error("Stale document version");
       current.state = EditorState.create({ doc: text, extensions: this.extensions });
       current.documentVersion = documentVersion;
+      current.scrollLeft = 0;
+      current.scrollTop = 0;
       return current.state;
     }
     close(tabId) {
@@ -46429,6 +46548,10 @@ ${JSON.stringify(results, void 0, 2)}`);
     version(tabId) {
       return this.require(tabId).documentVersion;
     }
+    viewport(tabId) {
+      const record = this.require(tabId);
+      return { scrollLeft: record.scrollLeft, scrollTop: record.scrollTop };
+    }
     snapshot(tabId) {
       const record = this.require(tabId);
       const selection = record.state.selection.main;
@@ -46436,7 +46559,9 @@ ${JSON.stringify(results, void 0, 2)}`);
         text: record.state.doc.toString(),
         documentVersion: record.documentVersion,
         selectionAnchor: selection.anchor,
-        selectionHead: selection.head
+        selectionHead: selection.head,
+        scrollLeft: record.scrollLeft,
+        scrollTop: record.scrollTop
       };
     }
     bumpVersion(tabId) {
@@ -46453,6 +46578,10 @@ ${JSON.stringify(results, void 0, 2)}`);
   function clamp(value, max) {
     return Math.max(0, Math.min(value, max));
   }
+  function normalizeScrollOffset(value) {
+    if (value === void 0 || !Number.isFinite(value)) return 0;
+    return Math.min(1e9, Math.max(0, Math.round(value)));
+  }
 
   // tools/sql-editor-web/src/main.ts
   var root = document.getElementById("editor");
@@ -46465,6 +46594,9 @@ ${JSON.stringify(results, void 0, 2)}`);
   var statementPlanner = new MySqlStatementPlanner();
   var dialectCompartment = new Compartment();
   var diagnosticsCompartment = new Compartment();
+  var themeCompartment = new Compartment();
+  var readOnlyCompartment = new Compartment();
+  var keymapCompartment = new Compartment();
   var completionMetadata = null;
   var formatterKeywordCase = "upper";
   var requestedCompletionColumns = /* @__PURE__ */ new Set();
@@ -46490,20 +46622,10 @@ ${JSON.stringify(results, void 0, 2)}`);
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })),
     executeKeymap,
-    diagnosticsCompartment.of([
-      linter((view2) => parserHintDiagnostics(view2.state), { delay: 450 }),
-      lintGutter({ hoverTime: 250 })
-    ]),
-    keymap.of([
-      ...closeBracketsKeymap,
-      ...defaultKeymap,
-      ...searchKeymap,
-      ...historyKeymap,
-      ...foldKeymap,
-      ...completionKeymap,
-      ...lintKeymap,
-      indentWithTab
-    ]),
+    themeCompartment.of(editorTheme("light")),
+    readOnlyCompartment.of(editorReadOnly(false)),
+    keymapCompartment.of(editorKeymap("indent")),
+    diagnosticsCompartment.of(diagnosticsExtension("", 0, [])),
     EditorView.updateListener.of((update) => {
       if (store.activeTabId.length === 0) return;
       store.save(store.activeTabId, update.state);
@@ -46511,8 +46633,7 @@ ${JSON.stringify(results, void 0, 2)}`);
         const changedTabId = store.activeTabId;
         const documentVersion = store.bumpVersion(changedTabId);
         emit("documentChanged", "", { dirty: true, length: update.state.doc.length }, documentVersion);
-        window.clearTimeout(snapshotTimer);
-        snapshotTimer = window.setTimeout(() => emitTabSnapshot(changedTabId, ""), 250);
+        scheduleTabSnapshot(changedTabId);
       }
       if (update.selectionSet) {
         const main = update.state.selection.main;
@@ -46529,16 +46650,6 @@ ${JSON.stringify(results, void 0, 2)}`);
           store.version(store.activeTabId)
         );
       }
-    }),
-    EditorView.theme({
-      "&": { fontSize: "13px" },
-      ".cm-content": { lineHeight: "1.65" },
-      ".cm-gutterElement": { paddingLeft: "8px", paddingRight: "8px" },
-      ".cm-lintRange-hint": {
-        backgroundImage: "none !important",
-        borderBottom: "1px dotted #6677cc",
-        paddingBottom: "0"
-      }
     })
   ];
   var store = new TabStateStore(extensions);
@@ -46548,6 +46659,11 @@ ${JSON.stringify(results, void 0, 2)}`);
   });
   view = new EditorView({ state: firstState, parent: root });
   bridge = new EditorBridge(receive);
+  view.scrollDOM.addEventListener("scroll", () => {
+    if (store.activeTabId.length === 0) return;
+    captureActiveViewport();
+    scheduleTabSnapshot(store.activeTabId);
+  });
   window.OrcaSqlEditor = {
     receive,
     receiveBase64(encoded) {
@@ -46568,7 +46684,11 @@ ${JSON.stringify(results, void 0, 2)}`);
         activeTabId: store.activeTabId,
         tabCount: store.size,
         text: view.state.doc.toString(),
-        selection: { anchor: view.state.selection.main.anchor, head: view.state.selection.main.head }
+        selection: { anchor: view.state.selection.main.anchor, head: view.state.selection.main.head },
+        viewport: {
+          scrollLeft: Math.round(view.scrollDOM.scrollLeft),
+          scrollTop: Math.round(view.scrollDOM.scrollTop)
+        }
       };
     }
   };
@@ -46593,23 +46713,34 @@ ${JSON.stringify(results, void 0, 2)}`);
         emitTabSnapshot(store.activeTabId, "");
       }
       const text = stringPayload(command2, "text", "");
+      const viewport = activationViewportPayload(command2);
       const state = store.activate({
         id: command2.tabId,
         text,
         documentVersion: command2.documentVersion,
         selectionAnchor: numberPayload(command2, "selectionAnchor", 0),
-        selectionHead: numberPayload(command2, "selectionHead", 0)
-      }, view.state);
+        selectionHead: numberPayload(command2, "selectionHead", 0),
+        scrollLeft: viewport.scrollLeft,
+        scrollTop: viewport.scrollTop
+      }, view.state, view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop);
       view.setState(state);
+      restoreTabViewport(command2.tabId);
       status.textContent = "Active tab: " + command2.tabId;
       bridge.emit(eventFor(command2, "commandComplete", { active: true }));
     } else if (command2.command === "closeTab") {
+      if (store.activeTabId === command2.tabId) captureActiveViewport();
       const nextId = store.close(command2.tabId);
-      if (nextId.length > 0) view.setState(store.state(nextId));
+      if (nextId.length > 0) {
+        view.setState(store.state(nextId));
+        restoreTabViewport(nextId);
+      }
       bridge.emit(eventFor(command2, "commandComplete", { nextTabId: nextId }));
     } else if (command2.command === "replaceDocument") {
       const state = store.replace(command2.tabId, stringPayload(command2, "text", ""), command2.documentVersion);
-      if (store.activeTabId === command2.tabId) view.setState(state);
+      if (store.activeTabId === command2.tabId) {
+        view.setState(state);
+        restoreTabViewport(command2.tabId);
+      }
       bridge.emit(eventFor(command2, "commandComplete", { replaced: true }));
     } else if (command2.command === "getSnapshot") {
       emitTabSnapshot(command2.tabId, command2.requestId);
@@ -46626,9 +46757,18 @@ ${JSON.stringify(results, void 0, 2)}`);
       insertText(command2);
     } else if (command2.command === "requestExecution") {
       requestExecution(executionModePayload(command2, store.activeTabId, store.version(command2.tabId)));
+    } else if (command2.command === "setTheme") {
+      configureTheme(command2);
+    } else if (command2.command === "setReadOnly") {
+      configureReadOnly(command2);
+    } else if (command2.command === "setKeymap") {
+      configureKeymap(command2);
+    } else if (command2.command === "setDiagnostics") {
+      configureServerDiagnostics(command2);
     }
   }
   function insertText(command2) {
+    if (view.state.readOnly) throw new Error("Editor is read-only");
     const text = insertTextPayload(command2, store.activeTabId, store.version(command2.tabId));
     const selection = view.state.selection.main;
     view.dispatch({
@@ -46659,6 +46799,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     if (store.activeTabId !== command2.tabId) throw new Error("Formatting requires the active tab");
     const text = view.state.doc.toString();
     const selection = view.state.selection.main;
+    if (view.state.readOnly) throw new Error("Formatting is unavailable in read-only mode");
     const requestedFrom = optionalNumberPayload(command2, "from");
     const requestedTo = optionalNumberPayload(command2, "to");
     const edit = requestedFrom !== null && requestedTo !== null ? formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner, void 0, formatterKeywordCase) : formatSelectionOrCurrentStatement(
@@ -46674,6 +46815,7 @@ ${JSON.stringify(results, void 0, 2)}`);
   }
   function requestFormatting() {
     try {
+      if (view.state.readOnly) throw new Error("Formatting is unavailable in read-only mode");
       const selection = view.state.selection.main;
       const edit = formatSelectionOrCurrentStatement(
         view.state.doc.toString(),
@@ -46723,6 +46865,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return true;
   }
   function emitTabSnapshot(tabId, requestId) {
+    if (tabId === store.activeTabId) captureActiveViewport();
     const snapshot = store.snapshot(tabId);
     bridge.emit({
       version: BRIDGE_VERSION,
@@ -46733,7 +46876,9 @@ ${JSON.stringify(results, void 0, 2)}`);
       payload: {
         text: snapshot.text,
         anchor: snapshot.selectionAnchor,
-        head: snapshot.selectionHead
+        head: snapshot.selectionHead,
+        scrollLeft: snapshot.scrollLeft,
+        scrollTop: snapshot.scrollTop
       }
     });
   }
@@ -46825,5 +46970,70 @@ ${JSON.stringify(results, void 0, 2)}`);
   function optionalNumberPayload(command2, key) {
     const value = command2.payload?.[key];
     return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+  }
+  function configureTheme(command2) {
+    const theme2 = themePreferencePayload(command2, store.activeTabId, store.version(command2.tabId));
+    view.dispatch({ effects: themeCompartment.reconfigure(editorTheme(theme2)) });
+    document.documentElement.dataset.theme = theme2;
+    bridge.emit(eventFor(command2, "commandComplete", { theme: theme2 }));
+  }
+  function configureReadOnly(command2) {
+    const readOnly2 = readOnlyPreferencePayload(command2, store.activeTabId, store.version(command2.tabId));
+    view.dispatch({ effects: readOnlyCompartment.reconfigure(editorReadOnly(readOnly2)) });
+    bridge.emit(eventFor(command2, "commandComplete", { readOnly: readOnly2 }));
+  }
+  function configureKeymap(command2) {
+    const tabKeyBehavior = keymapPreferencePayload(
+      command2,
+      store.activeTabId,
+      store.version(command2.tabId)
+    );
+    view.dispatch({ effects: keymapCompartment.reconfigure(editorKeymap(tabKeyBehavior)) });
+    bridge.emit(eventFor(command2, "commandComplete", { tabKeyBehavior }));
+  }
+  function configureServerDiagnostics(command2) {
+    const diagnostics = serverDiagnosticsPayload(
+      command2,
+      store.activeTabId,
+      store.version(command2.tabId),
+      view.state.doc.length
+    );
+    view.dispatch({ effects: diagnosticsCompartment.reconfigure(
+      diagnosticsExtension(command2.tabId, command2.documentVersion, diagnostics)
+    ) });
+    bridge.emit(eventFor(command2, "commandComplete", { count: diagnostics.length }));
+  }
+  function diagnosticsExtension(tabId, documentVersion, serverDiagnostics) {
+    const mapped = serverDiagnostics.map((diagnostic) => ({
+      from: diagnostic.from,
+      to: diagnostic.to,
+      severity: diagnostic.severity,
+      source: diagnostic.source,
+      message: diagnostic.message
+    }));
+    return [
+      linter((view2) => {
+        const parser2 = parserHintDiagnosticsFromView(view2);
+        if (tabId.length === 0 || !store.has(tabId) || store.activeTabId !== tabId || store.version(tabId) !== documentVersion) return parser2;
+        return parser2.concat(mapped);
+      }, { delay: 450 }),
+      lintGutter({ hoverTime: 250 })
+    ];
+  }
+  function scheduleTabSnapshot(tabId) {
+    window.clearTimeout(snapshotTimer);
+    snapshotTimer = window.setTimeout(() => emitTabSnapshot(tabId, ""), 250);
+  }
+  function captureActiveViewport() {
+    if (store.activeTabId.length === 0) return;
+    store.save(store.activeTabId, view.state, view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop);
+  }
+  function restoreTabViewport(tabId) {
+    const viewport = store.viewport(tabId);
+    window.requestAnimationFrame(() => {
+      if (store.activeTabId !== tabId) return;
+      view.scrollDOM.scrollLeft = viewport.scrollLeft;
+      view.scrollDOM.scrollTop = viewport.scrollTop;
+    });
   }
 })();

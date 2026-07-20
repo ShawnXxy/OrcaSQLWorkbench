@@ -1,6 +1,7 @@
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
+import { navigatorShownAfterResize, navigatorUsesDrawer } from '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
@@ -74,6 +75,8 @@ struct Index {
   @State private profileContextError: string = '';
   private forest: TreeNode[] = [];
   @State private sideBarShown: boolean = true;
+  @State private shellWidth: number = 0;
+  @State private shellHeight: number = 0;
   @State private dialogDriverId: string = 'mysql';
   @State private dialogStartAtForm: boolean = false;
   @State private dialogEditTarget: ConnectionProfile | null = null;
@@ -155,6 +158,21 @@ struct Index {
 
   private markEngineAvailable(): void {
     this.engineFailureVisible = false;
+  }
+
+  private navigatorDrawer(): boolean {
+    return navigatorUsesDrawer(this.shellWidth, this.shellHeight);
+  }
+
+  private updateShellArea(area: Area): void {
+    const width = typeof area.width === 'number' ? area.width : Number(area.width);
+    const height = typeof area.height === 'number' ? area.height : Number(area.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    const wasDrawer = this.navigatorDrawer();
+    const usesDrawer = navigatorUsesDrawer(width, height);
+    this.sideBarShown = navigatorShownAfterResize(this.sideBarShown, wasDrawer, usesDrawer);
+    this.shellWidth = width;
+    this.shellHeight = height;
   }
 
   private openSqlEditorSessionById(profileId: string, sessionId: string,
@@ -1286,7 +1304,7 @@ struct Index {
         onRefresh: (): void => { this.refreshSelected(); }
       })
 
-      SideBarContainer(SideBarContainerType.Embed) {
+      SideBarContainer(this.navigatorDrawer() ? SideBarContainerType.Overlay : SideBarContainerType.Embed) {
         SideNav({
           rows: this.visibleRows,
           selectedKey: this.selectedKey,
@@ -1301,10 +1319,11 @@ struct Index {
         this.contentArea()
       }
       .showSideBar(this.sideBarShown)
+      .onChange((shown: boolean): void => { this.sideBarShown = shown; })
       .sideBarWidth(AppDimens.sideBarW)
       .minSideBarWidth(200)
       .maxSideBarWidth(330)
-      .showControlButton(false)
+      .showControlButton(this.navigatorDrawer())
       .layoutWeight(1)
       .width('100%')
 
@@ -1319,5 +1338,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(AppColors.bg)
+    .onAreaChange((oldValue: Area, newValue: Area): void => { this.updateShellArea(newValue); })
   }
 }

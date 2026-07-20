@@ -5,6 +5,12 @@
   color: #1f2d3d;
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  background: #151d24;
+  color: #e8edf2;
+}
+
 * { box-sizing: border-box; }
 
 html, body, #editor { width: 100%; height: 100%; margin: 0; }
@@ -28,6 +34,12 @@ body { overflow: hidden; }
   pointer-events: none;
 }
 
+:root[data-theme="dark"] #editor-status {
+  border-color: #33414d;
+  background: rgba(27, 37, 46, .94);
+  color: #aebbc7;
+}
+
 .cm-editor { height: 100%; background: #fbfcfe; }
 .cm-scroller { overflow: auto; font-family: "HarmonyOS Sans Mono", "Cascadia Code", Consolas, monospace; }
 .cm-content { padding: 8px 0 28px; caret-color: #0a7ea4; }
@@ -35,3 +47,14 @@ body { overflow: hidden; }
 .cm-activeLine, .cm-activeLineGutter { background: #eaf5f9; }
 .cm-selectionBackground, ::selection { background: #cfe5ef !important; }
 .cm-focused { outline: none; }
+
+:root[data-theme="dark"] .cm-editor { background: #151d24; }
+:root[data-theme="dark"] .cm-gutters {
+  background: #1b252e;
+  color: #9aa8b6;
+  border-right-color: #33414d;
+}
+:root[data-theme="dark"] .cm-activeLine,
+:root[data-theme="dark"] .cm-activeLineGutter { background: #202e38; }
+:root[data-theme="dark"] .cm-selectionBackground,
+:root[data-theme="dark"] ::selection { background: #31536a !important; }

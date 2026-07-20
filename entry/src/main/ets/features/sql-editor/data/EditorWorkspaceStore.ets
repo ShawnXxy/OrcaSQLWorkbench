@@ -19,6 +19,8 @@ class StoredEditorTab {
   documentUri: string = '';
   selectionAnchor: number = 0;
   selectionHead: number = 0;
+  scrollLeft: number = 0;
+  scrollTop: number = 0;
 }
 
 class StoredWorkspaceManifest {
@@ -48,7 +50,7 @@ export class EditorWorkspaceStore {
         return new EditorWorkspaceSnapshot();
       }
       const raw = JSON.parse(fileIo.readTextSync(this.manifestPath)) as StoredWorkspaceManifest;
-      if (raw === null || raw.version !== EDITOR_WORKSPACE_VERSION ||
+      if (raw === null || (raw.version !== 1 && raw.version !== EDITOR_WORKSPACE_VERSION) ||
         typeof raw.activeTabId !== 'string' || !Array.isArray(raw.tabs)) {
         return new EditorWorkspaceSnapshot();
       }
@@ -77,6 +79,8 @@ export class EditorWorkspaceStore {
         tab.documentUri = stored.documentUri;
         tab.selectionAnchor = stored.selectionAnchor;
         tab.selectionHead = stored.selectionHead;
+        tab.scrollLeft = raw.version === 1 ? 0 : stored.scrollLeft;
+        tab.scrollTop = raw.version === 1 ? 0 : stored.scrollTop;
         snapshot.tabs.push(tab);
       }
       return decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
@@ -130,6 +134,8 @@ export class EditorWorkspaceStore {
       stored.documentUri = tab.documentUri;
       stored.selectionAnchor = tab.selectionAnchor;
       stored.selectionHead = tab.selectionHead;
+      stored.scrollLeft = tab.scrollLeft;
+      stored.scrollTop = tab.scrollTop;
       this.writeAtomic(this.dir + '/' + stored.draftFile, tab.text);
       retainedFiles.add(stored.draftFile);
       manifest.tabs.push(stored);

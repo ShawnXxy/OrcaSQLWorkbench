@@ -4,10 +4,12 @@ import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { activateTabCommand, closeTabCommand, dialectContextCommand, insertTextCommand,
-  requestExecutionCommand, snapshotCommand, revealRangeCommand, EditorBridgeEvent, EditorCommand,
+  diagnosticsCommand, keymapCommand, readOnlyCommand, requestExecutionCommand, snapshotCommand,
+  revealRangeCommand, themeCommand, EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
-  EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
+  EditorPlannedStatementPayload, EditorSnapshotPayload, EDITOR_BRIDGE_VERSION } from
+  '../model/EditorBridgeMessages';
 import { EditorFailureKind, editorFailureMessage } from '../services/WorkspaceFailurePolicy';
 
 const EDITOR_PROXY_NAME: string = 'orcasqlHost';
@@ -56,6 +58,8 @@ export struct CodeEditorHost {
   @Prop documentVersion: number;
   @Prop initialSelectionAnchor: number;
   @Prop initialSelectionHead: number;
+  @Prop initialScrollLeft: number;
+  @Prop initialScrollTop: number;
   @Prop codeMirrorDialect: string;
   @Prop formatterLanguage: string;
   @Prop @Watch('onDefaultSchemaChanged') defaultSchema: string;
@@ -63,6 +67,11 @@ export struct CodeEditorHost {
   @Prop supportsDelimiterCommand: boolean;
   @Prop @Watch('onKeywordCaseChanged') keywordCase: string;
   @Prop @Watch('onMetadataRefreshChanged') metadataRefreshToken: string;
+  @Prop @Watch('onThemeChanged') editorTheme: string;
+  @Prop @Watch('onReadOnlyChanged') readOnly: boolean;
+  @Prop @Watch('onKeymapChanged') tabKeyBehavior: string;
+  @Prop diagnosticsJson: string;
+  @Prop @Watch('onDiagnosticsChanged') diagnosticsRevision: number;
   onEditorEvent: (event: EditorBridgeEvent) => void = (event: EditorBridgeEvent): void => {};
   onExecuteRequested: (request: EditorExecutionRequest) => void =
     (request: EditorExecutionRequest): void => {};
@@ -70,6 +79,8 @@ export struct CodeEditorHost {
   onEditorUnavailable: (message: string) => void = (message: string): void => {};
   onInsertRejected: (message: string) => void = (message: string): void => {};
   onToolbarExecutionRejected: (message: string) => void = (message: string): void => {};
+  onEditorPreferenceRejected: (message: string) => void = (message: string): void => {};
+  onServerDiagnosticsRejected: (message: string) => void = (message: string): void => {};
   loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
     (schema: string, objectName: string): Promise<string> => Promise.resolve('');
 
@@ -98,6 +109,7 @@ export struct CodeEditorHost {
   private handleEditorEvent(payload: string): void {
     try {
       const event = JSON.parse(payload) as EditorBridgeEvent;
+      if (event.version !== EDITOR_BRIDGE_VERSION) throw new Error('Unsupported editor bridge version.');
       if (event.event === 'ready') {
         if (!this.editorRecovering) this.clearEditorFailure();
       } else if (event.event === 'executeRequested') {
@@ -118,6 +130,10 @@ export struct CodeEditorHost {
         this.clearToolbarExecutionTimer();
         this.pendingToolbarExecutionRequestId = '';
         this.onToolbarExecutionRejected('SQL execution could not be planned');
+      } else if (event.event === 'bridgeError' && event.requestId.startsWith('preference-')) {
+        this.onEditorPreferenceRejected('Editor preference could not be applied');
+      } else if (event.event === 'bridgeError' && event.requestId.startsWith('diagnostics-')) {
+        this.onServerDiagnosticsRejected('Server diagnostic could not be displayed');
       }
       this.onEditorEvent(event);
     } catch (error) {
@@ -276,6 +292,22 @@ export struct CodeEditorHost {
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
   }
 
+  private onThemeChanged(): void {
+    if (this.pageReady) this.sendThemePreference();
+  }
+
+  private onReadOnlyChanged(): void {
+    if (this.pageReady) this.sendReadOnlyPreference();
+  }
+
+  private onKeymapChanged(): void {
+    if (this.pageReady) this.sendKeymapPreference();
+  }
+
+  private onDiagnosticsChanged(): void {
+    if (this.pageReady) this.sendServerDiagnostics();
+  }
+
   private onDefaultSchemaChanged(): void {
     if (!this.pageReady) return;
     this.metadataRequestEpoch++;
@@ -345,12 +377,15 @@ export struct CodeEditorHost {
     this.contextSequence++;
     const close = closeTabCommand(this.closedTabId, this.closedTabVersion);
     const activate = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
-      this.initialSelectionAnchor, this.initialSelectionHead);
+      this.initialSelectionAnchor, this.initialSelectionHead,
+      this.initialScrollLeft, this.initialScrollTop);
     const dialect = dialectContextCommand('dialect-' + this.tabId + '-' + this.contextSequence,
       this.tabId, this.documentVersion, this.codeMirrorDialect, this.formatterLanguage,
       this.defaultSchema, this.defaultDelimiter, this.supportsDelimiterCommand,
       this.keywordCase, '');
     this.sendCommands([close, activate, dialect]);
+    this.sendEditorPreferences();
+    this.sendServerDiagnostics();
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
   }
 
@@ -358,13 +393,50 @@ export struct CodeEditorHost {
     this.metadataRequestEpoch++;
     this.metadataGeneration = 0;
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
-      this.initialSelectionAnchor, this.initialSelectionHead);
+      this.initialSelectionAnchor, this.initialSelectionHead,
+      this.initialScrollLeft, this.initialScrollTop);
     this.activationSequence++;
     command.requestId = command.requestId + '-' + this.activationSequence;
     if (this.editorRecovering) this.recoveryRequestId = command.requestId;
     this.sendCommand(command);
     this.sendDialectContext('', this.documentVersion);
+    this.sendEditorPreferences();
+    this.sendServerDiagnostics();
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
+  }
+
+  private sendEditorPreferences(): void {
+    this.sendThemePreference();
+    this.sendReadOnlyPreference();
+    this.sendKeymapPreference();
+  }
+
+  private sendThemePreference(): void {
+    this.contextSequence++;
+    this.sendCommand(themeCommand('preference-theme-' + this.contextSequence, this.tabId,
+      this.documentVersion, this.editorTheme));
+  }
+
+  private sendReadOnlyPreference(): void {
+    this.contextSequence++;
+    this.sendCommand(readOnlyCommand('preference-readonly-' + this.contextSequence, this.tabId,
+      this.documentVersion, this.readOnly));
+  }
+
+  private sendKeymapPreference(): void {
+    this.contextSequence++;
+    this.sendCommand(keymapCommand('preference-keymap-' + this.contextSequence, this.tabId,
+      this.documentVersion, this.tabKeyBehavior));
+  }
+
+  private sendServerDiagnostics(): void {
+    this.contextSequence++;
+    try {
+      this.sendCommand(diagnosticsCommand('diagnostics-' + this.contextSequence, this.tabId,
+        this.documentVersion, this.diagnosticsJson));
+    } catch (error) {
+      this.onServerDiagnosticsRejected('Server diagnostic could not be displayed');
+    }
   }
 
   private refreshCompletionMetadata(schema: string, objectName: string, documentVersion: number): void {

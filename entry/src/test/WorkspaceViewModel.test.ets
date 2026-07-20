@@ -73,9 +73,12 @@ export default function workspaceViewModelTest() {
       const seed = tab('query', false);
       seed.documentVersion = 4;
       model.openTab(seed);
+      const updated = model.updateDocument('query', 'SELECT 1;', 4, true, 2, 4, 16, 240);
+      expect(updated.scrollLeft).assertEqual(16);
+      expect(updated.scrollTop).assertEqual(240);
       let rejected = false;
       try {
-        model.updateDocument('query', 'SELECT 2;', 3, true, 0, 0);
+        model.updateDocument('query', 'SELECT 2;', 3, true, 0, 0, 0, 0);
       } catch (error) {
         rejected = true;
       }

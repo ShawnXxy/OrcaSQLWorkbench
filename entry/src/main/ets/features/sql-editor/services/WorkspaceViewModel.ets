@@ -1,4 +1,5 @@
-import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
+import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace,
+  isValidEditorScrollOffset } from
   '../model/EditorTab';
 import { QueryHistoryEntry } from '../model/QueryHistory';
 
@@ -124,12 +125,13 @@ export class WorkspaceViewModel {
   }
 
   updateDocument(tabId: string, text: string, documentVersion: number, dirty: boolean,
-    selectionAnchor: number, selectionHead: number): EditorTab {
+    selectionAnchor: number, selectionHead: number, scrollLeft: number, scrollTop: number): EditorTab {
     const tab = this.requireDurable(tabId);
     if (!Number.isSafeInteger(documentVersion) || documentVersion < tab.documentVersion ||
       !Number.isSafeInteger(selectionAnchor) || !Number.isSafeInteger(selectionHead) ||
       selectionAnchor < 0 || selectionHead < 0 || selectionAnchor > text.length ||
-      selectionHead > text.length) {
+      selectionHead > text.length || !isValidEditorScrollOffset(scrollLeft) ||
+      !isValidEditorScrollOffset(scrollTop)) {
       throw new Error('Invalid editor document snapshot.');
     }
     tab.text = text;
@@ -137,6 +139,8 @@ export class WorkspaceViewModel {
     tab.dirty = dirty;
     tab.selectionAnchor = selectionAnchor;
     tab.selectionHead = selectionHead;
+    tab.scrollLeft = scrollLeft;
+    tab.scrollTop = scrollTop;
     this.validateDurable();
     this.revision++;
     return this.tabById(tabId)!;
@@ -337,5 +341,7 @@ function copyTab(source: EditorTab): EditorTab {
   tab.documentUri = source.documentUri;
   tab.selectionAnchor = source.selectionAnchor;
   tab.selectionHead = source.selectionHead;
+  tab.scrollLeft = source.scrollLeft;
+  tab.scrollTop = source.scrollTop;
   return tab;
 }

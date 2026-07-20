@@ -16,17 +16,19 @@ import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFil
 import { SqlEditorSettingsStore } from '../data/SqlEditorSettingsStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload,
   historyExecutionRequest } from '../model/EditorBridgeMessages';
-import { EditorTab } from '../model/EditorTab';
+import { EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
 import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
-  narrowPrimaryLayout, narrowResultsVisible, resizedLowerPaneHeight, SqlEditorSettings,
-  sqlToolbarLayout, SqlToolbarLayout } from '../model/SqlEditorSettings';
+  besidePaneLayout, narrowPrimaryLayout, narrowResultsVisible, resizedBesidePaneWidth,
+  resizedLowerPaneHeight, SqlEditorSettings, sqlToolbarLayout, SqlToolbarLayout } from
+  '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
+import { serverDiagnosticsJson } from '../services/ServerDiagnostics';
 import { queryTabStatusDescription, queryTabStatusMarker } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
@@ -103,8 +105,13 @@ export struct SqlWorkspace {
   @State private historyMaxEntries: number = 500;
   @State private historyMaxBytesMiB: number = 5;
   @State private keywordCase: string = 'upper';
+  @State private editorTheme: string = 'light';
+  @State private tabKeyBehavior: string = 'indent';
+  @State private readOnly: boolean = false;
   @State private lowerPaneMode: string = 'normal';
   @State private lowerPaneHeight: number = 240;
+  @State private paneOrientation: string = 'below';
+  @State private besidePaneWidth: number = 420;
   @State private narrowPrimaryPane: string = 'editor';
   @State private workspaceBodyWidth: number = 0;
   @State private workspaceBodyHeight: number = 0;
@@ -198,6 +205,7 @@ export struct SqlWorkspace {
   private revealPendingTimerId: number = 0;
   private saveSnapshotTimerId: number = 0;
   private resizeStartHeight: number = 240;
+  private resizeStartWidth: number = 420;
   private schemaValues: string[] = [''];
   private schemaLoadEpoch: number = 0;
   private connectionValues: string[] = [];
@@ -208,6 +216,8 @@ export struct SqlWorkspace {
   private initialDocumentVersion: number = 0;
   private initialSelectionAnchor: number = 0;
   private initialSelectionHead: number = 0;
+  private initialScrollLeft: number = 0;
+  private initialScrollTop: number = 0;
   private editorDirty: boolean = true;
   private timeoutOptions: SelectOption[] = [
     { value: 'Timeout: Off' },
@@ -240,6 +250,18 @@ export struct SqlWorkspace {
     { value: 'Keywords: lower' }
   ];
   private keywordCaseValues: string[] = ['upper', 'lower'];
+  private editorThemeOptions: SelectOption[] = [
+    { value: 'Theme: Light' },
+    { value: 'Theme: Dark' }
+  ];
+  private tabKeyOptions: SelectOption[] = [
+    { value: 'Tab: Indent' },
+    { value: 'Tab: Move focus' }
+  ];
+  private paneOrientationOptions: SelectOption[] = [
+    { value: 'Pane: Below' },
+    { value: 'Pane: Beside' }
+  ];
 
   private dialectProfile(): SqlDialectProfile {
     return requireSqlDialectProfile(this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId);
@@ -367,16 +389,20 @@ export struct SqlWorkspace {
     const payload = event.payload as EditorSnapshotPayload;
     if (typeof payload.text !== 'string' || !Number.isSafeInteger(payload.anchor) ||
       !Number.isSafeInteger(payload.head) || payload.anchor < 0 || payload.head < 0 ||
-      payload.anchor > payload.text.length || payload.head > payload.text.length) return;
+      payload.anchor > payload.text.length || payload.head > payload.text.length ||
+      !isValidEditorScrollOffset(payload.scrollLeft) ||
+      !isValidEditorScrollOffset(payload.scrollTop)) return;
     const tab = this.workspaceModel.tabById(event.tabId);
     if (tab === null) return;
     this.workspaceModel.updateDocument(tab.id, payload.text, event.documentVersion,
-      tab.dirty, payload.anchor, payload.head);
+      tab.dirty, payload.anchor, payload.head, payload.scrollLeft, payload.scrollTop);
     if (event.tabId === this.tabId()) {
       this.initialEditorText = payload.text;
       this.initialDocumentVersion = event.documentVersion;
       this.initialSelectionAnchor = payload.anchor;
       this.initialSelectionHead = payload.head;
+      this.initialScrollLeft = payload.scrollLeft;
+      this.initialScrollTop = payload.scrollTop;
       if (this.workspaceVisible) this.workspaceModel.activateTab(tab.id);
     }
     this.refreshVisibleTabs();
@@ -476,6 +502,10 @@ export struct SqlWorkspace {
     return this.executionContext(tabId).results;
   }
 
+  private activeServerDiagnosticsJson(): string {
+    return serverDiagnosticsJson(this.resultStore.activeRun(), this.initialDocumentVersion);
+  }
+
   private executionContext(tabId: string = this.tabId()): WorkspaceExecutionContext {
     const tab = this.workspaceModel.tabById(tabId);
     if (tab === null) throw new Error('Unknown workspace tab: ' + tabId);
@@ -517,6 +547,8 @@ export struct SqlWorkspace {
     this.initialDocumentVersion = tab.documentVersion;
     this.initialSelectionAnchor = tab.selectionAnchor;
     this.initialSelectionHead = tab.selectionHead;
+    this.initialScrollLeft = tab.scrollLeft;
+    this.initialScrollTop = tab.scrollTop;
     this.editorDirty = tab.dirty;
     const context = this.executionContext(tab.id);
     this.resultStore = context.results;
@@ -1169,6 +1201,7 @@ export struct SqlWorkspace {
     if (status.length > 0) parts.push(status);
     if (this.tabInTransaction(tab.id)) parts.push('transaction open');
     if (tab.dirty) parts.push('unsaved changes');
+    if (this.readOnly) parts.push('read only');
     return parts.join(', ');
   }
 
@@ -2148,6 +2181,11 @@ export struct SqlWorkspace {
     settings.lowerPaneMode = this.lowerPaneMode;
     settings.lowerPaneHeight = this.lowerPaneHeight;
     settings.narrowPrimaryPane = this.narrowPrimaryPane;
+    settings.editorTheme = this.editorTheme;
+    settings.tabKeyBehavior = this.tabKeyBehavior;
+    settings.readOnly = this.readOnly;
+    settings.paneOrientation = this.paneOrientation;
+    settings.besidePaneWidth = this.besidePaneWidth;
     return settings;
   }
 
@@ -2160,6 +2198,11 @@ export struct SqlWorkspace {
     this.lowerPaneMode = settings.lowerPaneMode;
     this.lowerPaneHeight = settings.lowerPaneHeight;
     this.narrowPrimaryPane = settings.narrowPrimaryPane;
+    this.editorTheme = settings.editorTheme;
+    this.tabKeyBehavior = settings.tabKeyBehavior;
+    this.readOnly = settings.readOnly;
+    this.paneOrientation = settings.paneOrientation;
+    this.besidePaneWidth = settings.besidePaneWidth;
   }
 
   private setHistoryEnabled(enabled: boolean): boolean {
@@ -2197,6 +2240,58 @@ export struct SqlWorkspace {
     if (this.settingsStore === null) return false;
     const settings = this.currentEditorSettings();
     settings.keywordCase = keywordCase;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private setEditorTheme(editorTheme: string): boolean {
+    if (this.settingsStore === null) return false;
+    const settings = this.currentEditorSettings();
+    settings.editorTheme = editorTheme;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private setTabKeyBehavior(tabKeyBehavior: string): boolean {
+    if (this.settingsStore === null) return false;
+    const settings = this.currentEditorSettings();
+    settings.tabKeyBehavior = tabKeyBehavior;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private setEditorReadOnly(readOnly: boolean): boolean {
+    if (this.settingsStore === null) return false;
+    const settings = this.currentEditorSettings();
+    settings.readOnly = readOnly;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private setPaneOrientation(paneOrientation: string): boolean {
+    if (this.settingsStore === null) return false;
+    const settings = this.currentEditorSettings();
+    settings.paneOrientation = paneOrientation;
     try {
       this.settingsStore.save(settings);
       this.applyEditorSettings(settings);
@@ -2260,6 +2355,34 @@ export struct SqlWorkspace {
     this.lowerPaneHeight = this.resizeStartHeight;
   }
 
+  private beginBesidePaneResize(): void {
+    this.resizeStartWidth = this.besidePaneWidth;
+  }
+
+  private updateBesidePaneResize(offsetX: number): void {
+    if (!this.besidePaneMode()) return;
+    this.besidePaneWidth = resizedBesidePaneWidth(this.resizeStartWidth, offsetX,
+      this.workspaceBodyWidth);
+  }
+
+  private finishBesidePaneResize(): void {
+    if (this.settingsStore === null || !this.besidePaneMode()) return;
+    const settings = this.currentEditorSettings();
+    settings.besidePaneWidth = this.besidePaneWidth;
+    try {
+      this.settingsStore.save(settings);
+      this.applyEditorSettings(settings);
+      this.editorStatus = 'Beside pane width saved';
+    } catch (error) {
+      this.besidePaneWidth = this.resizeStartWidth;
+      this.editorStatus = 'Editor setting could not be saved';
+    }
+  }
+
+  private cancelBesidePaneResize(): void {
+    this.besidePaneWidth = this.resizeStartWidth;
+  }
+
   private hasLowerPaneContent(): boolean {
     return this.resultRevision >= 0 && (this.resultStore.activeRun() !== null ||
       this.historyEntries.length > 0 || this.historyStorageFailed || !this.historyEnabled);
@@ -2274,6 +2397,12 @@ export struct SqlWorkspace {
     return narrowPrimaryLayout(this.workspaceBodyWidth, this.workspaceBodyHeight);
   }
 
+  private besidePaneMode(): boolean {
+    return this.hasLowerPaneContent() && this.lowerPaneMode === 'normal' &&
+      !this.narrowPrimaryMode() &&
+      besidePaneLayout(this.paneOrientation, this.workspaceBodyWidth, this.workspaceBodyHeight);
+  }
+
   private narrowResultsActive(): boolean {
     return this.narrowPrimaryMode() &&
       narrowResultsVisible(this.narrowPrimaryPane, this.hasLowerPaneContent());
@@ -2285,6 +2414,16 @@ export struct SqlWorkspace {
 
   private resultTrackExpanded(): boolean {
     return this.lowerPaneMaximized() || this.narrowResultsActive();
+  }
+
+  private resultTrackHidden(): boolean {
+    return this.narrowPrimaryMode() && !this.narrowResultsActive();
+  }
+
+  private resultTrackBasis(): number {
+    if (this.resultTrackExpanded() || this.resultTrackHidden()) return 0;
+    if (this.besidePaneMode()) return this.besidePaneWidth;
+    return this.lowerPaneMode === 'collapsed' ? 52 : this.lowerPaneHeight;
   }
 
   private bumpResultRevision(context: WorkspaceExecutionContext): void {
@@ -2470,6 +2609,12 @@ export struct SqlWorkspace {
                         .fontSize(AppFonts.sm)
                         .fontWeight(FontWeight.Bold)
                         .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                    }
+                    if (this.readOnly) {
+                      Text('RO')
+                        .fontSize(9)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.muted)
                     }
                   }
                   .width('100%')
@@ -2726,6 +2871,62 @@ export struct SqlWorkspace {
                   'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
               })
           }
+          Select(this.editorThemeOptions)
+            .selected(this.editorTheme === 'dark' ? 1 : 0)
+            .value(this.editorThemeOptions[this.editorTheme === 'dark' ? 1 : 0].value)
+            .width(108)
+            .height(44)
+            .font({ size: AppFonts.xs })
+            .accessibilityText('SQL editor theme')
+            .onSelect((index: number, value: string): void => {
+              const theme = index === 1 ? 'dark' : 'light';
+              this.editorStatus = this.setEditorTheme(theme) ?
+                'Editor theme set to ' + theme : 'Editor setting could not be saved';
+            })
+          Select(this.tabKeyOptions)
+            .selected(this.tabKeyBehavior === 'focus' ? 1 : 0)
+            .value(this.tabKeyOptions[this.tabKeyBehavior === 'focus' ? 1 : 0].value)
+            .width(126)
+            .height(44)
+            .font({ size: AppFonts.xs })
+            .accessibilityText('Tab key behavior')
+            .onSelect((index: number, value: string): void => {
+              const behavior = index === 1 ? 'focus' : 'indent';
+              this.editorStatus = this.setTabKeyBehavior(behavior) ?
+                (behavior === 'focus' ? 'Tab moves focus out of the editor' : 'Tab indents SQL') :
+                'Editor setting could not be saved';
+            })
+          Row({ space: 5 }) {
+            Toggle({ type: ToggleType.Switch, isOn: this.readOnly })
+              .accessibilityText('Read-only SQL editor')
+              .accessibilityDescription(this.readOnly ? 'Editing disabled' : 'Editing enabled')
+              .onChange((readOnly: boolean): void => {
+                this.editorStatus = this.setEditorReadOnly(readOnly) ?
+                  (readOnly ? 'Editor is read-only' : 'Editor is editable') :
+                  'Editor setting could not be saved';
+              })
+            Text('Read only')
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.text)
+              .accessibilityLevel('no')
+          }
+          .height(44)
+          Select(this.paneOrientationOptions)
+            .selected(this.paneOrientation === 'beside' ? 1 : 0)
+            .value(this.paneOrientationOptions[this.paneOrientation === 'beside' ? 1 : 0].value)
+            .width(116)
+            .height(44)
+            .font({ size: AppFonts.xs })
+            .accessibilityText('Editor and results orientation')
+            .onSelect((index: number, value: string): void => {
+              const orientation = index === 1 ? 'beside' : 'below';
+              this.editorStatus = this.setPaneOrientation(orientation) ?
+                (orientation === 'beside' && !besidePaneLayout(orientation,
+                  this.workspaceBodyWidth, this.workspaceBodyHeight) ?
+                  'Beside layout saved; using below until the workspace is wide enough' :
+                  'Results pane moved ' + orientation) :
+                'Editor setting could not be saved';
+            })
           if (this.sessionConnected && this.supportsTransactions) {
             Row({ space: 5 }) {
               Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
@@ -2912,37 +3113,39 @@ export struct SqlWorkspace {
         .backgroundColor(AppColors.warnBg)
       }
 
-      Column() {
-        if (this.narrowPrimaryMode()) {
-          Row({ space: 4 }) {
-            Button('Editor')
-              .layoutWeight(1)
-              .height(44)
-              .fontSize(AppFonts.sm)
-              .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
-              .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
-              .accessibilityText('Show SQL editor')
-              .accessibilityDescription(!this.narrowResultsActive() ? 'Selected pane' : 'Show editor pane')
-              .onClick((): void => this.setNarrowPrimaryPane('editor'))
-            Button('Results')
-              .layoutWeight(1)
-              .height(44)
-              .fontSize(AppFonts.sm)
-              .enabled(this.hasLowerPaneContent())
-              .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
-              .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
-              .accessibilityText('Show query results')
-              .accessibilityDescription(this.narrowResultsActive() ? 'Selected pane' : 'Show results pane')
-              .onClick((): void => this.setNarrowPrimaryPane('results'))
-          }
-          .width('100%')
-          .height(52)
-          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-          .backgroundColor(AppColors.panel2)
-          .border({ width: { bottom: 1 }, color: AppColors.border })
+      if (this.narrowPrimaryMode()) {
+        Row({ space: 4 }) {
+          Button('Editor')
+            .layoutWeight(1)
+            .height(44)
+            .fontSize(AppFonts.sm)
+            .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+            .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
+            .accessibilityText('Show SQL editor')
+            .accessibilityDescription(!this.narrowResultsActive() ? 'Selected pane' : 'Show editor pane')
+            .onClick((): void => this.setNarrowPrimaryPane('editor'))
+          Button('Results')
+            .layoutWeight(1)
+            .height(44)
+            .fontSize(AppFonts.sm)
+            .enabled(this.hasLowerPaneContent())
+            .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+            .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
+            .accessibilityText('Show query results')
+            .accessibilityDescription(this.narrowResultsActive() ? 'Selected pane' : 'Show results pane')
+            .onClick((): void => this.setNarrowPrimaryPane('results'))
         }
+        .width('100%')
+        .height(52)
+        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+        .backgroundColor(AppColors.panel2)
+        .border({ width: { bottom: 1 }, color: AppColors.border })
+      }
 
-        CodeEditorHost({
+      Flex({ direction: this.besidePaneMode() ? FlexDirection.Row : FlexDirection.Column }) {
+
+        Column() {
+          CodeEditorHost({
         tabId: this.tabId(),
         activationRevision: this.editorActivationRevision,
         closedTabId: this.closedEditorTabId,
@@ -2972,12 +3175,19 @@ export struct SqlWorkspace {
         documentVersion: this.initialDocumentVersion,
         initialSelectionAnchor: this.initialSelectionAnchor,
         initialSelectionHead: this.initialSelectionHead,
+        initialScrollLeft: this.initialScrollLeft,
+        initialScrollTop: this.initialScrollTop,
         codeMirrorDialect: this.dialectProfile().codeMirrorDialect,
         formatterLanguage: this.dialectProfile().formatterLanguage,
         defaultSchema: this.activeSchema,
         defaultDelimiter: this.dialectProfile().defaultDelimiter,
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
         keywordCase: this.keywordCase,
+        editorTheme: this.editorTheme,
+        readOnly: this.readOnly,
+        tabKeyBehavior: this.tabKeyBehavior,
+        diagnosticsJson: this.activeServerDiagnosticsJson(),
+        diagnosticsRevision: this.resultRevision,
         metadataRefreshToken: metadataRefreshTokenMatchesProfile(
           this.metadataRefreshToken, this.currentProfileId()) ?
           this.metadataRefreshToken : '',
@@ -2994,41 +3204,77 @@ export struct SqlWorkspace {
         onToolbarExecutionRejected: (message: string): void => {
           this.editorStatus = message;
           this.editorExecutionRequestId = '';
+        },
+        onEditorPreferenceRejected: (message: string): void => {
+          this.editorStatus = message;
+        },
+        onServerDiagnosticsRejected: (message: string): void => {
+          if (!this.running) this.editorStatus = message;
         }
-        })
-          .layoutWeight(this.editorTrackHidden() ? 0 : 1)
-          .height(this.editorTrackHidden() ? 0 : '100%')
-          .width('100%')
+          })
+            .width('100%')
+            .height('100%')
+        }
+        .flexGrow(this.editorTrackHidden() ? 0 : 1)
+        .flexBasis(0)
+        .alignSelf(ItemAlign.Stretch)
+        .visibility(this.editorTrackHidden() ? Visibility.Hidden : Visibility.Visible)
 
         if (this.hasLowerPaneContent() && !this.narrowPrimaryMode() &&
           this.lowerPaneMode === 'normal') {
-          Row({ space: 6 }) {
-            Divider().width(36).color(AppColors.border)
-            Text('↕')
-              .fontSize(AppFonts.xs)
-              .fontColor(AppColors.muted)
-            Divider().width(36).color(AppColors.border)
+          if (this.besidePaneMode()) {
+            Column({ space: 6 }) {
+              Divider().vertical(true).height(36).color(AppColors.border)
+              Text('↔')
+                .fontSize(AppFonts.xs)
+                .fontColor(AppColors.muted)
+              Divider().vertical(true).height(36).color(AppColors.border)
+            }
+            .width(20)
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .backgroundColor(AppColors.panel2)
+            .border({ width: { left: 1, right: 1 }, color: AppColors.border })
+            .gesture(
+              PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 1 })
+                .onActionStart((event: GestureEvent): void => this.beginBesidePaneResize())
+                .onActionUpdate((event: GestureEvent): void => this.updateBesidePaneResize(event.offsetX))
+                .onActionEnd((event: GestureEvent): void => {
+                  this.updateBesidePaneResize(event.offsetX);
+                  this.finishBesidePaneResize();
+                })
+                .onActionCancel((): void => this.cancelBesidePaneResize())
+            )
+          } else {
+            Row({ space: 6 }) {
+              Divider().width(36).color(AppColors.border)
+              Text('↕')
+                .fontSize(AppFonts.xs)
+                .fontColor(AppColors.muted)
+              Divider().width(36).color(AppColors.border)
+            }
+            .width('100%')
+            .height(20)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(AppColors.panel2)
+            .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
+            .gesture(
+              PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 1 })
+                .onActionStart((event: GestureEvent): void => this.beginLowerPaneResize())
+                .onActionUpdate((event: GestureEvent): void => this.updateLowerPaneResize(event.offsetY))
+                .onActionEnd((event: GestureEvent): void => {
+                  this.updateLowerPaneResize(event.offsetY);
+                  this.finishLowerPaneResize();
+                })
+                .onActionCancel((): void => this.cancelLowerPaneResize())
+            )
           }
-          .width('100%')
-          .height(20)
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(AppColors.panel2)
-          .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
-          .gesture(
-            PanGesture({ fingers: 1, direction: PanDirection.Vertical, distance: 1 })
-              .onActionStart((event: GestureEvent): void => this.beginLowerPaneResize())
-              .onActionUpdate((event: GestureEvent): void => this.updateLowerPaneResize(event.offsetY))
-              .onActionEnd((event: GestureEvent): void => {
-                // Recompute from the captured start if the platform omits a final update event.
-                this.updateLowerPaneResize(event.offsetY);
-                this.finishLowerPaneResize();
-              })
-              .onActionCancel((): void => this.cancelLowerPaneResize())
-          )
         }
 
         if (this.hasLowerPaneContent()) {
-          ResultPane({
+          Column() {
+            ResultPane({
           store: this.resultStore,
           activeTabId: this.tabId(),
           revision: this.resultRevision,
@@ -3056,11 +3302,14 @@ export struct SqlWorkspace {
             maxBytesMiB: number): boolean => this.setHistoryLimits(maxAgeDays, maxEntries, maxBytesMiB),
           onLowerPaneModeChanged: (lowerPaneMode: string): void => this.setLowerPaneMode(lowerPaneMode),
           onClearHistory: (): boolean => this.clearHistory()
-          })
-            .layoutWeight(this.resultTrackExpanded() ? 1 : 0)
-            .height(this.resultTrackExpanded() ? '100%' :
-              this.narrowPrimaryMode() ? 0 :
-                this.lowerPaneMode === 'collapsed' ? 52 : this.lowerPaneHeight)
+            })
+              .width('100%')
+              .height('100%')
+          }
+          .flexGrow(this.resultTrackExpanded() ? 1 : 0)
+          .flexBasis(this.resultTrackBasis())
+          .alignSelf(ItemAlign.Stretch)
+          .visibility(this.resultTrackHidden() ? Visibility.Hidden : Visibility.Visible)
         }
       }
       .layoutWeight(1)
@@ -3073,7 +3322,11 @@ export struct SqlWorkspace {
           this.workspaceBodyHeight = height;
           const effectiveWidth = Number.isFinite(width) && width > 0 ? width : this.workspaceBodyWidth;
           if (!narrowPrimaryLayout(effectiveWidth, height)) {
-            this.lowerPaneHeight = resizedLowerPaneHeight(this.lowerPaneHeight, 0, height);
+            if (besidePaneLayout(this.paneOrientation, effectiveWidth, height)) {
+              this.besidePaneWidth = resizedBesidePaneWidth(this.besidePaneWidth, 0, effectiveWidth);
+            } else {
+              this.lowerPaneHeight = resizedLowerPaneHeight(this.lowerPaneHeight, 0, height);
+            }
           }
         }
       })

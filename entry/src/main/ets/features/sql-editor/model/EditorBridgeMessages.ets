@@ -1,12 +1,20 @@
-export const EDITOR_BRIDGE_VERSION: number = 1;
+import { isValidEditorScrollOffset } from './EditorTab';
+
+export const EDITOR_BRIDGE_VERSION: number = 2;
 
 export class EditorCommandPayload {
   text: string = '';
   mode: string = '';
+  theme: string = '';
+  readOnly: boolean = false;
+  tabKeyBehavior: string = '';
+  diagnosticsJson: string = '';
   from: number = 0;
   to: number = 0;
   selectionAnchor: number = 0;
   selectionHead: number = 0;
+  scrollLeft: number = 0;
+  scrollTop: number = 0;
   dialect: string = '';
   formatterLanguage: string = '';
   defaultSchema: string = '';
@@ -54,6 +62,8 @@ export interface EditorSnapshotPayload {
   text: string;
   anchor: number;
   head: number;
+  scrollLeft: number;
+  scrollTop: number;
 }
 
 export interface EditorCompletionMetadataRequestPayload {
@@ -112,7 +122,11 @@ export function historyExecutionRequest(tabId: string, documentVersion: number,
 }
 
 export function activateTabCommand(tabId: string, text: string, documentVersion: number,
-  selectionAnchor: number = 0, selectionHead: number = 0): EditorCommand {
+  selectionAnchor: number = 0, selectionHead: number = 0,
+  scrollLeft: number = 0, scrollTop: number = 0): EditorCommand {
+  if (!isValidEditorScrollOffset(scrollLeft) || !isValidEditorScrollOffset(scrollTop)) {
+    throw new Error('Invalid editor viewport.');
+  }
   const command = new EditorCommand();
   command.requestId = 'activate-' + tabId + '-' + documentVersion;
   command.command = 'activateTab';
@@ -121,6 +135,8 @@ export function activateTabCommand(tabId: string, text: string, documentVersion:
   command.payload.text = text;
   command.payload.selectionAnchor = selectionAnchor;
   command.payload.selectionHead = selectionHead;
+  command.payload.scrollLeft = scrollLeft;
+  command.payload.scrollTop = scrollTop;
   return command;
 }
 
@@ -188,6 +204,55 @@ export function requestExecutionCommand(requestId: string, tabId: string,
   command.tabId = tabId;
   command.documentVersion = documentVersion;
   command.payload.mode = mode;
+  return command;
+}
+
+export function themeCommand(requestId: string, tabId: string, documentVersion: number,
+  theme: string): EditorCommand {
+  const command = preferenceCommand(requestId, tabId, documentVersion, 'setTheme');
+  if (theme !== 'light' && theme !== 'dark') throw new Error('Invalid editor theme.');
+  command.payload.theme = theme;
+  return command;
+}
+
+export function readOnlyCommand(requestId: string, tabId: string, documentVersion: number,
+  readOnly: boolean): EditorCommand {
+  const command = preferenceCommand(requestId, tabId, documentVersion, 'setReadOnly');
+  command.payload.readOnly = readOnly;
+  return command;
+}
+
+export function keymapCommand(requestId: string, tabId: string, documentVersion: number,
+  tabKeyBehavior: string): EditorCommand {
+  const command = preferenceCommand(requestId, tabId, documentVersion, 'setKeymap');
+  if (tabKeyBehavior !== 'indent' && tabKeyBehavior !== 'focus') {
+    throw new Error('Invalid Tab key behavior.');
+  }
+  command.payload.tabKeyBehavior = tabKeyBehavior;
+  return command;
+}
+
+function preferenceCommand(requestId: string, tabId: string, documentVersion: number,
+  commandName: string): EditorCommand {
+  if (requestId.length === 0 || tabId.length === 0 ||
+    !Number.isSafeInteger(documentVersion) || documentVersion < 0) {
+    throw new Error('Invalid editor preference command.');
+  }
+  const command = new EditorCommand();
+  command.requestId = requestId;
+  command.command = commandName;
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
+  return command;
+}
+
+export function diagnosticsCommand(requestId: string, tabId: string,
+  documentVersion: number, diagnosticsJson: string): EditorCommand {
+  const command = preferenceCommand(requestId, tabId, documentVersion, 'setDiagnostics');
+  if (diagnosticsJson.length === 0 || diagnosticsJson.length > 64 * 1024) {
+    throw new Error('Invalid server diagnostics payload.');
+  }
+  command.payload.diagnosticsJson = diagnosticsJson;
   return command;
 }
 

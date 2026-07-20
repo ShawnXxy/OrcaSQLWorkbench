@@ -1,7 +1,7 @@
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES, QueryHistoryLimits } from './QueryHistory';
 
-export const SQL_EDITOR_SETTINGS_VERSION: number = 5;
+export const SQL_EDITOR_SETTINGS_VERSION: number = 7;
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 const MIB: number = 1024 * 1024;
@@ -9,6 +9,10 @@ const MIN_LOWER_PANE_HEIGHT: number = 160;
 const MAX_LOWER_PANE_HEIGHT: number = 600;
 const MIN_EDITOR_HEIGHT: number = 160;
 const DIVIDER_HEIGHT: number = 20;
+const MIN_BESIDE_PANE_WIDTH: number = 280;
+const MAX_BESIDE_PANE_WIDTH: number = 800;
+const MIN_EDITOR_WIDTH: number = 320;
+const BESIDE_DIVIDER_WIDTH: number = 20;
 
 export enum SqlToolbarLayout {
   Full = 'full',
@@ -26,6 +30,11 @@ export class SqlEditorSettings {
   lowerPaneMode: string = 'normal';
   lowerPaneHeight: number = 240;
   narrowPrimaryPane: string = 'editor';
+  editorTheme: string = 'light';
+  tabKeyBehavior: string = 'indent';
+  readOnly: boolean = false;
+  paneOrientation: string = 'beside';
+  besidePaneWidth: number = 420;
 }
 
 export function encodeSqlEditorSettings(settings: SqlEditorSettings): string {
@@ -43,6 +52,8 @@ export function decodeSqlEditorSettings(json: string): SqlEditorSettings {
   if (raw.version === 2) return migrateVersionTwo(raw);
   if (raw.version === 3) return migrateVersionThree(raw);
   if (raw.version === 4) return migrateVersionFour(raw);
+  if (raw.version === 5) return migrateVersionFive(raw);
+  if (raw.version === 6) return migrateVersionSix(raw);
   return validatedSettings(raw);
 }
 
@@ -130,23 +141,28 @@ function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
   if (raw === null || raw.version !== SQL_EDITOR_SETTINGS_VERSION ||
     !validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
     !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight) ||
-    !validNarrowPrimaryPane(raw.narrowPrimaryPane)) {
+    !validNarrowPrimaryPane(raw.narrowPrimaryPane) || !validEditorTheme(raw.editorTheme) ||
+    !validTabKeyBehavior(raw.tabKeyBehavior) || typeof raw.readOnly !== 'boolean' ||
+    !validPaneOrientation(raw.paneOrientation) || !validBesidePaneWidth(raw.besidePaneWidth)) {
     throw new Error('Invalid SQL editor settings.');
   }
   return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
-    raw.narrowPrimaryPane);
+    raw.narrowPrimaryPane, raw.editorTheme, raw.tabKeyBehavior, raw.readOnly,
+    raw.paneOrientation, raw.besidePaneWidth);
 }
 
 function migrateVersionOne(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw)) throw new Error('Invalid SQL editor settings.');
-  return copySettings(raw, 'upper', 'normal', 240, 'editor');
+  return copySettings(raw, 'upper', 'normal', 240, 'editor', 'light', 'indent', false,
+    'below', 420);
 }
 
 function migrateVersionTwo(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, 'normal', 240, 'editor');
+  return copySettings(raw, raw.keywordCase, 'normal', 240, 'editor', 'light', 'indent', false,
+    'below', 420);
 }
 
 function migrateVersionThree(raw: SqlEditorSettings): SqlEditorSettings {
@@ -154,7 +170,8 @@ function migrateVersionThree(raw: SqlEditorSettings): SqlEditorSettings {
     !validLowerPaneMode(raw.lowerPaneMode)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, 240, 'editor');
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, 240, 'editor',
+    'light', 'indent', false, 'below', 420);
 }
 
 function migrateVersionFour(raw: SqlEditorSettings): SqlEditorSettings {
@@ -162,11 +179,35 @@ function migrateVersionFour(raw: SqlEditorSettings): SqlEditorSettings {
     !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight, 'editor');
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight, 'editor',
+    'light', 'indent', false, 'below', 420);
+}
+
+function migrateVersionFive(raw: SqlEditorSettings): SqlEditorSettings {
+  if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
+    !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight) ||
+    !validNarrowPrimaryPane(raw.narrowPrimaryPane)) {
+    throw new Error('Invalid SQL editor settings.');
+  }
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
+    raw.narrowPrimaryPane, 'light', 'indent', false, 'below', 420);
+}
+
+function migrateVersionSix(raw: SqlEditorSettings): SqlEditorSettings {
+  if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
+    !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight) ||
+    !validNarrowPrimaryPane(raw.narrowPrimaryPane) || !validEditorTheme(raw.editorTheme) ||
+    !validTabKeyBehavior(raw.tabKeyBehavior) || typeof raw.readOnly !== 'boolean') {
+    throw new Error('Invalid SQL editor settings.');
+  }
+  return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
+    raw.narrowPrimaryPane, raw.editorTheme, raw.tabKeyBehavior, raw.readOnly, 'below', 420);
 }
 
 function copySettings(raw: SqlEditorSettings, keywordCase: string,
-  lowerPaneMode: string, lowerPaneHeight: number, narrowPrimaryPane: string): SqlEditorSettings {
+  lowerPaneMode: string, lowerPaneHeight: number, narrowPrimaryPane: string,
+  editorTheme: string, tabKeyBehavior: string, readOnly: boolean,
+  paneOrientation: string, besidePaneWidth: number): SqlEditorSettings {
   const settings = new SqlEditorSettings();
   settings.historyEnabled = raw.historyEnabled;
   settings.historyMaxAgeDays = raw.historyMaxAgeDays;
@@ -176,6 +217,11 @@ function copySettings(raw: SqlEditorSettings, keywordCase: string,
   settings.lowerPaneMode = lowerPaneMode;
   settings.lowerPaneHeight = lowerPaneHeight;
   settings.narrowPrimaryPane = narrowPrimaryPane;
+  settings.editorTheme = editorTheme;
+  settings.tabKeyBehavior = tabKeyBehavior;
+  settings.readOnly = readOnly;
+  settings.paneOrientation = paneOrientation;
+  settings.besidePaneWidth = besidePaneWidth;
   return settings;
 }
 
@@ -212,4 +258,45 @@ function validLowerPaneHeight(value: number): boolean {
 
 function validNarrowPrimaryPane(value: string): boolean {
   return value === 'editor' || value === 'results';
+}
+
+function validEditorTheme(value: string): boolean {
+  return value === 'light' || value === 'dark';
+}
+
+function validTabKeyBehavior(value: string): boolean {
+  return value === 'indent' || value === 'focus';
+}
+
+export function besidePaneLayout(orientation: string, width: number, height: number): boolean {
+  if (!validPaneOrientation(orientation) || !Number.isFinite(width) || !Number.isFinite(height) ||
+    width < 0 || height < 0) {
+    throw new Error('Invalid beside pane geometry.');
+  }
+  return orientation === 'beside' && width >= 900 && height >= 340;
+}
+
+export function resizedBesidePaneWidth(startWidth: number, offsetX: number,
+  availableWidth: number): number {
+  if (!Number.isFinite(startWidth) || !Number.isFinite(offsetX) ||
+    !Number.isFinite(availableWidth) || availableWidth < 0) {
+    throw new Error('Invalid beside pane resize.');
+  }
+  let maximum = MAX_BESIDE_PANE_WIDTH;
+  if (availableWidth > 0) {
+    maximum = Math.max(MIN_BESIDE_PANE_WIDTH,
+      Math.min(MAX_BESIDE_PANE_WIDTH,
+        Math.floor(availableWidth) - MIN_EDITOR_WIDTH - BESIDE_DIVIDER_WIDTH));
+  }
+  return Math.round(Math.max(MIN_BESIDE_PANE_WIDTH,
+    Math.min(maximum, startWidth - offsetX)));
+}
+
+function validPaneOrientation(value: string): boolean {
+  return value === 'below' || value === 'beside';
+}
+
+function validBesidePaneWidth(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= MIN_BESIDE_PANE_WIDTH &&
+    value <= MAX_BESIDE_PANE_WIDTH;
 }

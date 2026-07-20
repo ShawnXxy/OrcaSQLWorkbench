@@ -31,3 +31,7 @@ export function parserHintDiagnostics(state: EditorState): Diagnostic[] {
   });
   return diagnostics;
 }
+
+export function parserHintDiagnosticsFromView(view: { state: EditorState }): Diagnostic[] {
+  return parserHintDiagnostics(view.state);
+}

@@ -6,6 +6,8 @@ export interface TabSeed {
   documentVersion: number;
   selectionAnchor?: number;
   selectionHead?: number;
+  scrollLeft?: number;
+  scrollTop?: number;
 }
 
 export interface TabSnapshot {
@@ -13,11 +15,15 @@ export interface TabSnapshot {
   documentVersion: number;
   selectionAnchor: number;
   selectionHead: number;
+  scrollLeft: number;
+  scrollTop: number;
 }
 
 interface TabRecord {
   state: EditorState;
   documentVersion: number;
+  scrollLeft: number;
+  scrollTop: number;
 }
 
 export class TabStateStore {
@@ -34,14 +40,19 @@ export class TabStateStore {
 
   has(tabId: string): boolean { return this.tabs.has(tabId); }
 
-  activate(seed: TabSeed, currentState?: EditorState): EditorState {
-    if (this.activeId.length > 0 && currentState !== undefined) this.save(this.activeId, currentState);
+  activate(seed: TabSeed, currentState?: EditorState,
+    currentScrollLeft?: number, currentScrollTop?: number): EditorState {
+    if (this.activeId.length > 0 && currentState !== undefined) {
+      this.save(this.activeId, currentState, currentScrollLeft, currentScrollTop);
+    }
     let record = this.tabs.get(seed.id);
     if (record === undefined) {
       const anchor = clamp(seed.selectionAnchor ?? 0, seed.text.length);
       const head = clamp(seed.selectionHead ?? anchor, seed.text.length);
       record = {
         documentVersion: seed.documentVersion,
+        scrollLeft: normalizeScrollOffset(seed.scrollLeft),
+        scrollTop: normalizeScrollOffset(seed.scrollTop),
         state: EditorState.create({
           doc: seed.text,
           selection: EditorSelection.single(anchor, head),
@@ -54,9 +65,11 @@ export class TabStateStore {
     return record.state;
   }
 
-  save(tabId: string, state: EditorState): void {
+  save(tabId: string, state: EditorState, scrollLeft?: number, scrollTop?: number): void {
     const record = this.require(tabId);
     record.state = state;
+    if (scrollLeft !== undefined) record.scrollLeft = normalizeScrollOffset(scrollLeft);
+    if (scrollTop !== undefined) record.scrollTop = normalizeScrollOffset(scrollTop);
   }
 
   replace(tabId: string, text: string, documentVersion: number): EditorState {
@@ -64,6 +77,8 @@ export class TabStateStore {
     if (documentVersion < current.documentVersion) throw new Error('Stale document version');
     current.state = EditorState.create({ doc: text, extensions: this.extensions });
     current.documentVersion = documentVersion;
+    current.scrollLeft = 0;
+    current.scrollTop = 0;
     return current.state;
   }
 
@@ -75,6 +90,10 @@ export class TabStateStore {
 
   state(tabId: string): EditorState { return this.require(tabId).state; }
   version(tabId: string): number { return this.require(tabId).documentVersion; }
+  viewport(tabId: string): { scrollLeft: number; scrollTop: number } {
+    const record = this.require(tabId);
+    return { scrollLeft: record.scrollLeft, scrollTop: record.scrollTop };
+  }
 
   snapshot(tabId: string): TabSnapshot {
     const record = this.require(tabId);
@@ -83,7 +102,9 @@ export class TabStateStore {
       text: record.state.doc.toString(),
       documentVersion: record.documentVersion,
       selectionAnchor: selection.anchor,
-      selectionHead: selection.head
+      selectionHead: selection.head,
+      scrollLeft: record.scrollLeft,
+      scrollTop: record.scrollTop
     };
   }
 
@@ -103,4 +124,9 @@ export class TabStateStore {
 function clamp(value: number, max: number): number {
   // CodeMirror positions include both document boundaries: 0 <= position <= length.
   return Math.max(0, Math.min(value, max));
+}
+
+function normalizeScrollOffset(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 0;
+  return Math.min(1_000_000_000, Math.max(0, Math.round(value)));
 }
