@@ -9,6 +9,7 @@ import pendingRpcRegistryTest from './PendingRpcRegistry.test';
 import profileTransactionResolverTest from './ProfileTransactionResolver.test';
 import queryHistoryTest from './QueryHistory.test';
 import queryMessagesTest from './QueryMessages.test';
+import queryTabStatusTest from './QueryTabStatus.test';
 import resultExportModelTest from './ResultExportModel.test';
 import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
@@ -23,6 +24,7 @@ import streamAckRegistryTest from './StreamAckRegistry.test';
 import statementTimingTrackerTest from './StatementTimingTracker.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
 import workspaceExecutionRegistryTest from './WorkspaceExecutionRegistry.test';
+import workspaceFailurePolicyTest from './WorkspaceFailurePolicy.test';
 import workspaceViewModelTest from './WorkspaceViewModel.test';
 
 export default function testsuite() {
@@ -37,6 +39,7 @@ export default function testsuite() {
   profileTransactionResolverTest();
   queryHistoryTest();
   queryMessagesTest();
+  queryTabStatusTest();
   resultExportModelTest();
   resultEventCodecTest();
   resultGridModelTest();
@@ -50,6 +53,7 @@ export default function testsuite() {
   streamAckRegistryTest();
   statementTimingTrackerTest();
   workspaceExecutionRegistryTest();
+  workspaceFailurePolicyTest();
   workspaceResultStoreTest();
   workspaceViewModelTest();
 }

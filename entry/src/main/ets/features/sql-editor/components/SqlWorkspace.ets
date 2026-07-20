@@ -26,6 +26,7 @@ import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
+import { queryTabStatusMarker } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
@@ -337,7 +338,13 @@ export struct SqlWorkspace {
     if (tab === null) return;
     this.workspaceModel.updateDocument(tab.id, payload.text, event.documentVersion,
       tab.dirty, payload.anchor, payload.head);
-    if (this.workspaceVisible && event.tabId === this.tabId()) this.workspaceModel.activateTab(tab.id);
+    if (event.tabId === this.tabId()) {
+      this.initialEditorText = payload.text;
+      this.initialDocumentVersion = event.documentVersion;
+      this.initialSelectionAnchor = payload.anchor;
+      this.initialSelectionHead = payload.head;
+      if (this.workspaceVisible) this.workspaceModel.activateTab(tab.id);
+    }
     this.refreshVisibleTabs();
     if (this.pendingDocumentSave !== null && event.requestId === this.pendingDocumentSave.requestId) {
       this.completeDocumentSaveSnapshot(event, payload.text);
@@ -352,6 +359,14 @@ export struct SqlWorkspace {
     } catch (error) {
       this.editorStatus = 'Local draft could not be saved';
     }
+  }
+
+  private onEditorUnavailable(message: string): void {
+    if (this.workspaceStore !== null && !this.workspaceStore.flush()) {
+      this.editorStatus = 'Editor unavailable · local draft could not be saved';
+      return;
+    }
+    this.editorStatus = message + ' Latest local snapshot preserved.';
   }
 
   private restoreEditorDraft(): void {
@@ -965,11 +980,29 @@ export struct SqlWorkspace {
   }
 
   private tabLabel(tab: EditorTab): string {
+    return tab.title + ' · ' + this.profileNameFor(tab.profileId);
+  }
+
+  private tabStatusMarker(tab: EditorTab): string {
     const runtime = this.workspaceModel.runtime(tab.id);
-    const label = tab.title + ' · ' + this.profileNameFor(tab.profileId);
-    if (runtime.executionState === WorkspaceExecutionState.Running) return label + ' [running]';
-    if (runtime.inTransaction) return label + ' [transaction]';
-    return label + (tab.dirty ? ' *' : '');
+    const context = this.executionRegistry.existing(tab.id);
+    const run = context !== null ? context.results.activeRun() : null;
+    return queryTabStatusMarker(runtime.executionState,
+      run !== null ? run.state : QueryExecutionState.Pending);
+  }
+
+  private tabStatusColor(tab: EditorTab, marker: string): string {
+    if (tab.id === this.tabId()) return AppColors.panel;
+    if (marker === 'OK') return AppColors.ok;
+    if (marker === 'ERR') return AppColors.err;
+    if (marker === 'CXL' || marker === 'TIME' || marker === '?' || marker === 'STOP') {
+      return AppColors.warn;
+    }
+    return AppColors.muted;
+  }
+
+  private tabInTransaction(tabId: string): boolean {
+    return this.workspaceModel.runtime(tabId).inTransaction;
   }
 
   private sessionId(tabId: string = this.tabId()): string {
@@ -2202,15 +2235,37 @@ export struct SqlWorkspace {
             ListItem() {
               Row({ space: 0 }) {
                 Button({ type: ButtonType.Normal }) {
-                  Text(this.tabLabel(tab))
-                    .fontSize(AppFonts.xs)
-                    .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Row({ space: 4 }) {
+                    if (this.tabStatusMarker(tab).length > 0) {
+                      Text(this.tabStatusMarker(tab))
+                        .fontSize(9)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.tabStatusColor(tab, this.tabStatusMarker(tab)))
+                    }
+                    Text(this.tabLabel(tab))
+                      .layoutWeight(1)
+                      .fontSize(AppFonts.xs)
+                      .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (this.tabInTransaction(tab.id)) {
+                      Text('TX')
+                        .fontSize(9)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                    }
+                    if (tab.dirty) {
+                      Text('*')
+                        .fontSize(AppFonts.sm)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                    }
+                  }
+                  .width('100%')
                 }
-                .width(176)
+                .width(212)
                 .height(30)
-                .padding({ left: 10, right: 6 })
+                .padding({ left: 8, right: 5 })
                 .borderRadius({ topLeft: 6, bottomLeft: 6 })
                 .backgroundColor(tab.id === this.tabId() ? AppColors.accent : AppColors.panel)
                 .onClick((): void => this.activateDocumentTab(tab.id))
@@ -2224,7 +2279,7 @@ export struct SqlWorkspace {
                   .enabled(!this.closePending)
                   .onClick((): void => this.requestCloseTab(tab.id))
               }
-              .width(204)
+              .width(240)
               .borderRadius(6)
               .border({ width: 1, color: tab.id === this.tabId() ? AppColors.accent : AppColors.border })
             }
@@ -2588,7 +2643,8 @@ export struct SqlWorkspace {
         },
         onEditorEvent: (event: EditorBridgeEvent): void => { this.onEditorEvent(event); },
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },
-        onExecuteRejected: (message: string): void => { this.editorStatus = message; }
+        onExecuteRejected: (message: string): void => { this.editorStatus = message; },
+        onEditorUnavailable: (message: string): void => { this.onEditorUnavailable(message); }
         })
           .layoutWeight(this.editorTrackHidden() ? 0 : 1)
           .height(this.editorTrackHidden() ? 0 : '100%')

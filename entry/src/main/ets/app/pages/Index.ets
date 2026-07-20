@@ -54,6 +54,7 @@ struct Index {
   @State private activeConnState: string = 'disconnected';
   @State private visibleRows: TreeRow[] = [];
   @State private metadataRefreshToken: string = '';
+  @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
   @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
   @State private profileContextProfileId: string = '';
@@ -92,7 +93,7 @@ struct Index {
     this.workspaceModel.markAllDisconnected();
     this.workspaceRuntimeRevision++;
     this.clearProfileContextResolution();
-    this.activeConnId = '';
+    this.engineFailureVisible = true;
     for (const node of this.forest) {
       cancelConnectionLoad(node);
       node.loadVersion++;
@@ -124,7 +125,10 @@ struct Index {
   }
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
-    return this.engineClientInstance().testConnection(cfg, password);
+    return this.engineClientInstance().testConnection(cfg, password).then((result: TestResult): TestResult => {
+      if (result.ok) this.markEngineAvailable();
+      return result;
+    });
   }
 
   private openSqlEditorSession(profile: ConnectionProfile,
@@ -132,7 +136,14 @@ struct Index {
     return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
       return this.engineClientInstance().openEditorSession(
         profile.id, sessionId, tabId, configFromProfile(profile, schema), password);
+    }).then((result: TestResult): TestResult => {
+      if (result.ok) this.markEngineAvailable();
+      return result;
     });
+  }
+
+  private markEngineAvailable(): void {
+    this.engineFailureVisible = false;
   }
 
   private openSqlEditorSessionById(profileId: string, sessionId: string,
@@ -427,6 +438,7 @@ struct Index {
         Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId + ' server=' + res.serverVersion + (res.ok ? '' : ' err=' + res.errorMessage));
         node.loading = false;
         if (res.ok) {
+          this.markEngineAvailable();
           this.metadataCatalogInstance().invalidateProfile(node.connId);
           node.connState = 'connected';
           this.activeConnId = node.connId;
@@ -969,6 +981,31 @@ struct Index {
   }
 
   @Builder
+  engineFailureBand() {
+    Row({ space: 10 }) {
+      Text('Database engine stopped. Drafts and decoded results are preserved.')
+        .fontSize(AppFonts.sm)
+        .fontColor(AppColors.err)
+        .layoutWeight(1)
+        .maxLines(2)
+      Button('Reconnect')
+        .height(32)
+        .fontSize(AppFonts.xs)
+        .enabled(this.activeProfile() !== null || this.currentProfile() !== null)
+        .backgroundColor(AppColors.err)
+        .fontColor(AppColors.panel)
+        .onClick((): void => {
+          const profile = this.activeProfile() !== null ? this.activeProfile() : this.currentProfile();
+          if (profile !== null) this.connectProfile(profile);
+        })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor(AppColors.errBg)
+    .border({ width: { bottom: 1 }, color: AppColors.err })
+  }
+
+  @Builder
   profileContextResolutionBand() {
     Column({ space: 4 }) {
       Row({ space: 8 }) {
@@ -1122,6 +1159,9 @@ struct Index {
   @Builder
   contentArea() {
     Column() {
+      if (this.engineFailureVisible) {
+        this.engineFailureBand()
+      }
       if (this.profileContextAction !== ProfileContextAction.None) {
         this.profileContextResolutionBand()
       }

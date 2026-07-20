@@ -2,11 +2,13 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
+import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { activateTabCommand, closeTabCommand, dialectContextCommand, snapshotCommand,
   revealRangeCommand, EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
   EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
+import { EditorFailureKind, editorFailureMessage } from '../services/WorkspaceFailurePolicy';
 
 const EDITOR_PROXY_NAME: string = 'orcasqlHost';
 const EDITOR_PROXY_METHODS: string[] = ['postMessage'];
@@ -55,8 +57,12 @@ export struct CodeEditorHost {
   onExecuteRequested: (request: EditorExecutionRequest) => void =
     (request: EditorExecutionRequest): void => {};
   onExecuteRejected: (message: string) => void = (message: string): void => {};
+  onEditorUnavailable: (message: string) => void = (message: string): void => {};
   loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
     (schema: string, objectName: string): Promise<string> => Promise.resolve('');
+
+  @State private editorFailureKind: EditorFailureKind = EditorFailureKind.None;
+  @State private editorRecovering: boolean = false;
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridgeProxy: EditorEventProxy = new EditorEventProxy((payload: string): void => {
@@ -65,9 +71,12 @@ export struct CodeEditorHost {
   private pageReady: boolean = false;
   private pendingExecution: EditorExecutionRequest | null = null;
   private snapshotSequence: number = 0;
+  private activationSequence: number = 0;
   private contextSequence: number = 0;
   private metadataGeneration: number = 0;
   private metadataRequestEpoch: number = 0;
+  private pageEpoch: number = 0;
+  private recoveryRequestId: string = '';
   private backgroundHandler: () => void = (): void => {
     this.requestPersistenceSnapshot('persist-background');
   };
@@ -75,16 +84,65 @@ export struct CodeEditorHost {
   private handleEditorEvent(payload: string): void {
     try {
       const event = JSON.parse(payload) as EditorBridgeEvent;
-      if (event.event === 'executeRequested') {
+      if (event.event === 'ready') {
+        if (!this.editorRecovering) this.clearEditorFailure();
+      } else if (event.event === 'executeRequested') {
         this.requestExecutionSnapshot(event);
       } else if (event.event === 'snapshot') {
         this.completeExecutionSnapshot(event);
       } else if (event.event === 'completionMetadataRequested') {
         this.requestCompletionMetadata(event);
+      } else if (event.event === 'commandComplete' && this.editorRecovering &&
+        event.requestId === this.recoveryRequestId) {
+        this.clearEditorFailure();
+      } else if (event.event === 'bridgeError' && event.requestId.length === 0) {
+        this.markEditorFailure(EditorFailureKind.Bridge);
       }
       this.onEditorEvent(event);
     } catch (error) {
       Logger.w(LogTag.App, 'editor bridge event rejected: ' + (error as Error).message);
+      this.markEditorFailure(EditorFailureKind.Bridge);
+    }
+  }
+
+  private markEditorFailure(kind: EditorFailureKind): void {
+    if (kind === EditorFailureKind.Unresponsive &&
+      this.editorFailureKind !== EditorFailureKind.None &&
+      this.editorFailureKind !== EditorFailureKind.Unresponsive) return;
+    const changed = this.editorFailureKind !== kind;
+    this.pageReady = false;
+    this.pageEpoch++;
+    this.metadataRequestEpoch++;
+    this.pendingExecution = null;
+    this.metadataGeneration = 0;
+    this.editorRecovering = false;
+    this.recoveryRequestId = '';
+    this.editorFailureKind = kind;
+    if (changed) this.onEditorUnavailable(editorFailureMessage(kind));
+  }
+
+  private clearEditorFailure(): void {
+    this.editorFailureKind = EditorFailureKind.None;
+    this.editorRecovering = false;
+    this.recoveryRequestId = '';
+  }
+
+  private recoverRespondingEditor(): void {
+    if (this.editorFailureKind !== EditorFailureKind.Unresponsive || this.editorRecovering) return;
+    this.clearEditorFailure();
+    this.pageReady = true;
+    this.activateCurrentTab();
+  }
+
+  private reloadEditor(): void {
+    if (this.editorRecovering) return;
+    this.editorRecovering = true;
+    this.recoveryRequestId = '';
+    this.pageEpoch++;
+    try {
+      this.controller.refresh(true);
+    } catch (error) {
+      this.markEditorFailure(EditorFailureKind.Bridge);
     }
   }
 
@@ -236,6 +294,9 @@ export struct CodeEditorHost {
     this.metadataGeneration = 0;
     const command = activateTabCommand(this.tabId, this.initialText, this.documentVersion,
       this.initialSelectionAnchor, this.initialSelectionHead);
+    this.activationSequence++;
+    command.requestId = command.requestId + '-' + this.activationSequence;
+    if (this.editorRecovering) this.recoveryRequestId = command.requestId;
     this.sendCommand(command);
     this.sendDialectContext('', this.documentVersion);
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
@@ -290,6 +351,7 @@ export struct CodeEditorHost {
       return;
     }
     try {
+      const pageEpoch = this.pageEpoch;
       let script = '';
       for (const command of commands) {
         const json = JSON.stringify(command);
@@ -297,10 +359,13 @@ export struct CodeEditorHost {
         script += "window.OrcaSqlEditor.receiveBase64('" + encoded + "');";
       }
       this.controller.runJavaScript(script).catch((error: Object): void => {
+        if (pageEpoch !== this.pageEpoch) return;
         Logger.e(LogTag.App, 'editor command failed: ' + (error as Error).message);
+        this.markEditorFailure(EditorFailureKind.Bridge);
       });
     } catch (error) {
       Logger.e(LogTag.App, 'editor command encode failed: ' + (error as Error).message);
+      this.markEditorFailure(EditorFailureKind.Bridge);
     }
   }
 
@@ -319,30 +384,77 @@ export struct CodeEditorHost {
     const ctx = getContext(this) as common.Context;
     ctx.eventHub.off('orcasql.app.background', this.backgroundHandler);
     this.pageReady = false;
+    this.pageEpoch++;
     this.metadataRequestEpoch++;
     this.pendingExecution = null;
     this.metadataGeneration = 0;
   }
 
   build() {
-    Web({ src: $rawfile('editor/index.html'), controller: this.controller })
-      .width('100%')
-      .height('100%')
-      .javaScriptAccess(true)
-      .domStorageAccess(false)
-      .fileAccess(false)
-      .onlineImageAccess(false)
-      .javaScriptProxy({
-        object: this.bridgeProxy,
-        name: EDITOR_PROXY_NAME,
-        methodList: EDITOR_PROXY_METHODS,
-        controller: this.controller
-      })
-      .onPageEnd((): void => {
-        this.pageReady = true;
-        this.activateCurrentTab();
-        this.onSaveChanged();
-        this.onRevealChanged();
-      })
+    Stack({ alignContent: Alignment.Center }) {
+      Web({ src: $rawfile('editor/index.html'), controller: this.controller })
+        .width('100%')
+        .height('100%')
+        .javaScriptAccess(true)
+        .domStorageAccess(false)
+        .fileAccess(false)
+        .onlineImageAccess(false)
+        .javaScriptProxy({
+          object: this.bridgeProxy,
+          name: EDITOR_PROXY_NAME,
+          methodList: EDITOR_PROXY_METHODS,
+          controller: this.controller
+        })
+        .onPageEnd((): void => {
+          this.pageEpoch++;
+          this.pageReady = true;
+          this.activateCurrentTab();
+          this.onSaveChanged();
+          this.onRevealChanged();
+        })
+        .onErrorReceive((event: OnErrorReceiveEvent): void => {
+          Logger.e(LogTag.App, 'editor resource load failed code=' + event.error.getErrorCode());
+          this.markEditorFailure(EditorFailureKind.Load);
+        })
+        .onRenderExited((event: OnRenderExitedEvent): void => {
+          Logger.e(LogTag.App, 'editor render process exited reason=' + String(event.renderExitReason));
+          this.markEditorFailure(EditorFailureKind.Render);
+        })
+        .onRenderProcessNotResponding((data: RenderProcessNotRespondingData): void => {
+          this.markEditorFailure(EditorFailureKind.Unresponsive);
+        })
+        .onRenderProcessResponding((): void => {
+          this.recoverRespondingEditor();
+        })
+
+      if (this.editorFailureKind !== EditorFailureKind.None) {
+        Column({ space: 10 }) {
+          Text('SQL editor unavailable')
+            .fontSize(AppFonts.lg)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppColors.err)
+          Text(editorFailureMessage(this.editorFailureKind) +
+            ' The latest local snapshot is preserved.')
+            .fontSize(AppFonts.sm)
+            .fontColor(AppColors.text)
+            .textAlign(TextAlign.Center)
+            .maxLines(3)
+          Button(this.editorRecovering ? 'Reloading...' : 'Reload editor')
+            .height(34)
+            .fontSize(AppFonts.sm)
+            .enabled(!this.editorRecovering)
+            .backgroundColor(AppColors.err)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.reloadEditor())
+        }
+        .width('100%')
+        .height('100%')
+        .padding(24)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(AppColors.errBg)
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }

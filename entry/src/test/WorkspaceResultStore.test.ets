@@ -209,6 +209,16 @@ export default function workspaceResultStoreTest() {
       expect(store.activeRun()!.statements[1].state).assertEqual('succeeded');
     });
 
+    it('retainsHigherPriorityTerminalOutcomeAfterALaterFailure', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'timed-out', 0, 1, 1);
+      store.failStatement('run', 'timed-out', 'timeout', 0, '', 'Timed out');
+      store.beginStatement('run', 'failed', 1, 2, 2);
+      store.failStatement('run', 'failed', 'server', 1064, '42000', 'Syntax error');
+      expect(store.activeRun()!.state).assertEqual('timedOut');
+    });
+
     it('marksStoppedRunCancelledWithoutRewritingSuccessfulStatement', 0, () => {
       const store = new WorkspaceResultStore(1024);
       store.beginRun('run');

@@ -186,7 +186,7 @@ export class WorkspaceResultStore {
         result.state = statement.state;
       }
     }
-    run.state = statement.state;
+    run.state = finalRunState(run);
   }
 
   updateStatementTiming(runId: string, statementId: string,
