@@ -94,6 +94,19 @@ export default function workspaceViewModelTest() {
       expect(model.tabById('second')!.dirty).assertFalse();
     });
 
+    it('updatesOnlyOneTabsDurableSchemaBinding', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('first', false));
+      model.openTab(tab('second', false));
+
+      model.updateBinding('first', 'profile-first', 'archive');
+
+      expect(model.tabById('first')!.schema).assertEqual('archive');
+      expect(model.tabById('second')!.schema).assertEqual('');
+      expect(model.snapshot().tabs[0].schema).assertEqual('archive');
+      expect(encodeEditorWorkspace(model.snapshot()).includes('sessionId')).assertFalse();
+    });
+
     it('bindsSavedDocumentsAndAllowsCleanClose', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('query', true));

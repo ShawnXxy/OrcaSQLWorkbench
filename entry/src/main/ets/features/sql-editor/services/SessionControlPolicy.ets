@@ -31,3 +31,47 @@ export function stopAction(running: boolean, cancelling: boolean, statementId: s
   if (!running || cancelling || statementId.length === 0) return StopAction.Ignore;
   return supportsGracefulCancel ? StopAction.GracefulCancel : StopAction.ConfirmForceDisconnect;
 }
+
+export enum SchemaChangeAction {
+  Ignore = 'ignore',
+  RebindOffline = 'rebindOffline',
+  ApplySession = 'applySession',
+  ResolveTransaction = 'resolveTransaction'
+}
+
+export function schemaChangeAction(connected: boolean, running: boolean,
+  commandPending: boolean, inTransaction: boolean, currentSchema: string,
+  requestedSchema: string): SchemaChangeAction {
+  if (running || commandPending || requestedSchema === currentSchema) return SchemaChangeAction.Ignore;
+  if (!connected) return SchemaChangeAction.RebindOffline;
+  if (inTransaction) return SchemaChangeAction.ResolveTransaction;
+  return SchemaChangeAction.ApplySession;
+}
+
+export function schemaOptionIndex(schemas: string[], currentSchema: string): number {
+  const index = schemas.indexOf(currentSchema);
+  return index >= 0 ? index : 0;
+}
+
+export enum ConnectionChangeAction {
+  Ignore = 'ignore',
+  RebindOffline = 'rebindOffline',
+  ReplaceSession = 'replaceSession',
+  ResolveTransaction = 'resolveTransaction'
+}
+
+export function connectionChangeAction(connected: boolean, running: boolean,
+  commandPending: boolean, inTransaction: boolean, currentProfileId: string,
+  requestedProfileId: string): ConnectionChangeAction {
+  if (running || commandPending || requestedProfileId === currentProfileId) {
+    return ConnectionChangeAction.Ignore;
+  }
+  if (!connected) return ConnectionChangeAction.RebindOffline;
+  if (inTransaction) return ConnectionChangeAction.ResolveTransaction;
+  return ConnectionChangeAction.ReplaceSession;
+}
+
+export function connectionOptionIndex(profileIds: string[], currentProfileId: string): number {
+  const index = profileIds.indexOf(currentProfileId);
+  return index >= 0 ? index : 0;
+}

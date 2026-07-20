@@ -3,6 +3,7 @@ import { util } from '@kit.ArkTS';
 import { picker } from '@kit.CoreFileKit';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
@@ -26,8 +27,10 @@ import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
-import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
-  transactionCommandEnabled } from '../services/SessionControlPolicy';
+import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
+  ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
+  SchemaChangeAction, stopAction, StopAction, transactionCommandEnabled } from
+  '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
 import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
   SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
@@ -54,11 +57,12 @@ class PendingDocumentSave {
 
 @Component
 export struct SqlWorkspace {
-  @Prop profileId: string;
+  @Prop @Watch('onRequestedProfileChanged') profileId: string;
   @Prop profileName: string;
   @Prop driverId: string;
   @Prop schema: string;
-  @Prop metadataRefreshToken: string;
+  @Prop @Watch('onConnectionsChanged') connections: ConnectionProfile[];
+  @Prop @Watch('onWorkspaceMetadataRefresh') metadataRefreshToken: string;
   @State private editorStatus: string = 'Loading local editor...';
   @State private loadedRows: number = 0;
   @State private running: boolean = false;
@@ -74,6 +78,12 @@ export struct SqlWorkspace {
   @State private cancelling: boolean = false;
   @State private showForceDisconnectConfirm: boolean = false;
   @State private showAutocommitResolution: boolean = false;
+  @State private showConnectionResolution: boolean = false;
+  @State private showSchemaResolution: boolean = false;
+  @State private pendingProfileId: string = '';
+  @State private pendingSchema: string = '';
+  @State private schemaOptions: SelectOption[] = [{ value: 'No default schema' }];
+  @State private schemasLoading: boolean = false;
   @State private timeoutIndex: number = 0;
   @State private scriptErrorPolicyIndex: number = 0;
   @State private historyEntries: QueryHistoryEntry[] = [];
@@ -109,29 +119,45 @@ export struct SqlWorkspace {
   @State private editorRevealFrom: number = 0;
   @State private editorRevealTo: number = 0;
   @State private activeSchema: string = '';
-  openEditorSession: (sessionId: string, tabId: string, schema: string) => Promise<TestResult> =
-    (sessionId: string, tabId: string, schema: string): Promise<TestResult> =>
+  @State private activeProfileId: string = '';
+  @State private activeDriverId: string = '';
+  @State private connectionOptions: SelectOption[] = [];
+  openEditorSession: (profileId: string, sessionId: string, tabId: string,
+    schema: string) => Promise<TestResult> =
+    (profileId: string, sessionId: string, tabId: string, schema: string): Promise<TestResult> =>
       Promise.resolve(new TestResult());
-  executeStatement: (sessionId: string, runId: string, statementId: string, sql: string,
-    options: QueryOptions, onEvent: (event: RpcEvent) => void) => StatementExecutionHandle | null =
-    (sessionId: string, runId: string, statementId: string, sql: string,
+  executeStatement: (profileId: string, sessionId: string, runId: string, statementId: string,
+    sql: string, options: QueryOptions,
+    onEvent: (event: RpcEvent) => void) => StatementExecutionHandle | null =
+    (profileId: string, sessionId: string, runId: string, statementId: string, sql: string,
       options: QueryOptions, onEvent: (event: RpcEvent) => void): StatementExecutionHandle | null => null;
-  closeEditorSession: (sessionId: string) => Promise<void> =
-    (sessionId: string): Promise<void> => Promise.resolve();
-  forceDisconnectEditorSession: (sessionId: string, statementId: string) => Promise<void> =
-    (sessionId: string, statementId: string): Promise<void> => Promise.resolve();
-  cancelStatement: (sessionId: string, statementId: string) => Promise<void> =
-    (sessionId: string, statementId: string): Promise<void> => Promise.resolve();
-  setSessionAutocommit: (sessionId: string, enabled: boolean) => Promise<DatabaseSessionStatus> =
-    (sessionId: string, enabled: boolean): Promise<DatabaseSessionStatus> =>
+  closeEditorSession: (profileId: string, sessionId: string) => Promise<void> =
+    (profileId: string, sessionId: string): Promise<void> => Promise.resolve();
+  forceDisconnectEditorSession: (profileId: string, sessionId: string,
+    statementId: string) => Promise<void> =
+    (profileId: string, sessionId: string, statementId: string): Promise<void> => Promise.resolve();
+  cancelStatement: (profileId: string, sessionId: string, statementId: string) => Promise<void> =
+    (profileId: string, sessionId: string, statementId: string): Promise<void> => Promise.resolve();
+  setSessionAutocommit: (profileId: string, sessionId: string,
+    enabled: boolean) => Promise<DatabaseSessionStatus> =
+    (profileId: string, sessionId: string, enabled: boolean): Promise<DatabaseSessionStatus> =>
       Promise.resolve(new DatabaseSessionStatus());
-  commitSession: (sessionId: string) => Promise<DatabaseSessionStatus> =
-    (sessionId: string): Promise<DatabaseSessionStatus> => Promise.resolve(new DatabaseSessionStatus());
-  rollbackSession: (sessionId: string) => Promise<DatabaseSessionStatus> =
-    (sessionId: string): Promise<DatabaseSessionStatus> => Promise.resolve(new DatabaseSessionStatus());
-  loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
-    (schema: string, objectName: string): Promise<string> => Promise.resolve('');
-  invalidateMetadata: () => void = (): void => {};
+  commitSession: (profileId: string, sessionId: string) => Promise<DatabaseSessionStatus> =
+    (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> =>
+      Promise.resolve(new DatabaseSessionStatus());
+  rollbackSession: (profileId: string, sessionId: string) => Promise<DatabaseSessionStatus> =
+    (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> =>
+      Promise.resolve(new DatabaseSessionStatus());
+  changeSessionSchema: (profileId: string, sessionId: string,
+    schema: string) => Promise<DatabaseSessionStatus> =
+    (profileId: string, sessionId: string, schema: string): Promise<DatabaseSessionStatus> =>
+      Promise.resolve(new DatabaseSessionStatus());
+  loadSchemas: (profileId: string) => Promise<string[]> =
+    (profileId: string): Promise<string[]> => Promise.resolve([]);
+  loadCompletionMetadata: (profileId: string, schema: string, objectName: string) => Promise<string> =
+    (profileId: string, schema: string, objectName: string): Promise<string> => Promise.resolve('');
+  invalidateMetadata: (profileId: string) => void = (profileId: string): void => {};
+  onActiveProfileChanged: (profileId: string) => void = (profileId: string): void => {};
 
   private sessionReady: boolean = false;
   private lifecycleVersion: number = 0;
@@ -148,6 +174,9 @@ export struct SqlWorkspace {
   private revealPendingTimerId: number = 0;
   private saveSnapshotTimerId: number = 0;
   private resizeStartHeight: number = 240;
+  private schemaValues: string[] = [''];
+  private schemaLoadEpoch: number = 0;
+  private connectionValues: string[] = [];
   workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
   executionRegistry: WorkspaceExecutionRegistry = new WorkspaceExecutionRegistry(
     (): string => util.generateRandomUUID(true), (): number => Date.now());
@@ -181,14 +210,93 @@ export struct SqlWorkspace {
   ];
   private keywordCaseValues: string[] = ['upper', 'lower'];
 
-  private initialSql(): string {
-    const context = this.schema.length > 0 ? this.schema : 'your database';
-    return '-- ' + this.profileName + ' / ' + context + '\n' +
-      '\nSELECT 1;';
+  private dialectProfile(): SqlDialectProfile {
+    return requireSqlDialectProfile(this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId);
   }
 
-  private dialectProfile(): SqlDialectProfile {
-    return requireSqlDialectProfile(this.driverId);
+  private currentProfileId(): string {
+    return this.activeProfileId.length > 0 ? this.activeProfileId : this.profileId;
+  }
+
+  private connectionById(profileId: string): ConnectionProfile | null {
+    for (const connection of this.connections) {
+      if (connection.id === profileId) return connection;
+    }
+    return null;
+  }
+
+  private profileNameFor(profileId: string): string {
+    const connection = this.connectionById(profileId);
+    if (connection !== null) return connection.name;
+    return profileId === this.profileId ? this.profileName : 'Unavailable connection';
+  }
+
+  private driverIdFor(profileId: string): string {
+    const connection = this.connectionById(profileId);
+    if (connection !== null) return connection.driverId;
+    return profileId === this.profileId ? this.driverId : 'mysql';
+  }
+
+  private defaultSchemaFor(profileId: string): string {
+    const connection = this.connectionById(profileId);
+    if (connection !== null) return connection.schema;
+    return profileId === this.profileId ? this.schema : '';
+  }
+
+  private syncConnectionOptions(): void {
+    const values: string[] = [];
+    const options: SelectOption[] = [];
+    for (const connection of this.connections) {
+      values.push(connection.id);
+      options.push({ value: connection.name });
+    }
+    const activeProfileId = this.currentProfileId();
+    if (activeProfileId.length > 0 && values.indexOf(activeProfileId) < 0) {
+      values.unshift(activeProfileId);
+      options.unshift({ value: this.profileNameFor(activeProfileId) });
+    }
+    this.connectionValues = values;
+    this.connectionOptions = options;
+  }
+
+  private connectionSelectionIndex(): number {
+    const index = connectionOptionIndex(this.connectionValues, this.currentProfileId());
+    return index >= 0 && index < this.connectionOptions.length ? index : 0;
+  }
+
+  private onConnectionsChanged(): void {
+    this.syncConnectionOptions();
+    const active = this.workspaceModel.tabById(this.tabId());
+    if (active !== null) this.applyActiveProfile(active.profileId);
+  }
+
+  private onRequestedProfileChanged(): void {
+    if (!this.workspaceVisible || this.profileId === this.currentProfileId()) return;
+    if (this.tabChangeBlocked()) {
+      this.onActiveProfileChanged(this.currentProfileId());
+      return;
+    }
+    const profileTabs = this.workspaceModel.tabsForProfile(this.profileId);
+    let target: EditorTab;
+    if (profileTabs.length > 0) {
+      target = profileTabs[0];
+      this.workspaceModel.activateTab(target.id);
+    } else {
+      target = this.workspaceModel.openTab(this.newEditorTabForProfile(
+        'query-' + util.generateRandomUUID(true), this.nextQueryTitle(), this.profileId));
+    }
+    this.applyActiveTab(target);
+    this.refreshVisibleTabs();
+    this.resultRevision++;
+    this.editorActivationRevision++;
+    this.loadAvailableSchemas();
+    this.scheduleWorkspaceSave();
+  }
+
+  private applyActiveProfile(profileId: string): void {
+    this.activeProfileId = profileId;
+    this.activeDriverId = this.driverIdFor(profileId);
+    this.syncConnectionOptions();
   }
 
   private onEditorEvent(event: EditorBridgeEvent): void {
@@ -196,7 +304,7 @@ export struct SqlWorkspace {
       this.editorStatus = 'MySQL editor ready';
     } else if (event.event === 'documentChanged') {
       const tab = this.workspaceModel.tabById(event.tabId);
-      if (tab !== null && tab.profileId === this.profileId) {
+      if (tab !== null) {
         this.workspaceModel.markDirty(event.tabId, true);
         this.refreshVisibleTabs();
         if (event.tabId === this.tabId()) {
@@ -224,7 +332,7 @@ export struct SqlWorkspace {
       !Number.isSafeInteger(payload.head) || payload.anchor < 0 || payload.head < 0 ||
       payload.anchor > payload.text.length || payload.head > payload.text.length) return;
     const tab = this.workspaceModel.tabById(event.tabId);
-    if (tab === null || tab.profileId !== this.profileId) return;
+    if (tab === null) return;
     this.workspaceModel.updateDocument(tab.id, payload.text, event.documentVersion,
       tab.dirty, payload.anchor, payload.head);
     if (this.workspaceVisible && event.tabId === this.tabId()) this.workspaceModel.activateTab(tab.id);
@@ -257,8 +365,7 @@ export struct SqlWorkspace {
       this.workspaceModel.restore(this.workspaceStore.load());
     }
     const active = this.workspaceModel.activeTab();
-    let recovered = active !== null && active.profileId === this.profileId ? active :
-      this.workspaceModel.tabById(this.defaultTabId());
+    let recovered = active !== null ? active : this.workspaceModel.tabById(this.defaultTabId());
     const profileTabs = this.workspaceModel.tabsForProfile(this.profileId);
     if (recovered === null && profileTabs.length > 0) recovered = profileTabs[0];
     if (recovered === null) {
@@ -267,24 +374,30 @@ export struct SqlWorkspace {
       this.workspaceModel.activateTab(recovered.id);
     }
     this.applyActiveTab(recovered);
+    this.onActiveProfileChanged(recovered.profileId);
     this.refreshVisibleTabs();
     this.editorStatus = recovered.documentVersion > 0 ? 'Recovered local draft' : 'MySQL editor ready';
   }
 
   private newEditorTab(tabId: string, title: string): EditorTab {
+    return this.newEditorTabForProfile(tabId, title, this.currentProfileId());
+  }
+
+  private newEditorTabForProfile(tabId: string, title: string, profileId: string): EditorTab {
     const tab = new EditorTab();
     tab.id = tabId;
     tab.title = title;
-    tab.text = this.initialSql();
+    const context = this.defaultSchemaFor(profileId) || 'your database';
+    tab.text = '-- ' + this.profileNameFor(profileId) + ' / ' + context + '\n\nSELECT 1;';
     tab.documentVersion = 0;
     tab.dirty = true;
-    tab.profileId = this.profileId;
-    tab.schema = this.schema;
+    tab.profileId = profileId;
+    tab.schema = this.defaultSchemaFor(profileId);
     return tab;
   }
 
   private defaultTabId(): string {
-    return 'query-' + this.profileId;
+    return 'query-' + this.currentProfileId();
   }
 
   private tabId(): string {
@@ -292,7 +405,7 @@ export struct SqlWorkspace {
   }
 
   private refreshVisibleTabs(): void {
-    this.visibleTabs = this.workspaceModel.tabsForProfile(this.profileId);
+    this.visibleTabs = this.workspaceModel.tabs();
   }
 
   private resultStoreFor(tabId: string): WorkspaceResultStore {
@@ -300,7 +413,9 @@ export struct SqlWorkspace {
   }
 
   private executionContext(tabId: string = this.tabId()): WorkspaceExecutionContext {
-    return this.executionRegistry.getOrCreate(tabId, this.profileId);
+    const tab = this.workspaceModel.tabById(tabId);
+    if (tab === null) throw new Error('Unknown workspace tab: ' + tabId);
+    return this.executionRegistry.getOrCreate(tabId, tab.profileId);
   }
 
   private coordinator(): SqlExecutionCoordinator {
@@ -328,7 +443,10 @@ export struct SqlWorkspace {
 
   private applyActiveTab(tab: EditorTab): void {
     this.activeTabId = tab.id;
+    this.applyActiveProfile(tab.profileId);
     this.activeSchema = tab.schema;
+    this.schemaLoadEpoch++;
+    this.resetSchemaOptions(tab.schema);
     this.initialEditorText = tab.text;
     this.initialDocumentVersion = tab.documentVersion;
     this.initialSelectionAnchor = tab.selectionAnchor;
@@ -353,6 +471,68 @@ export struct SqlWorkspace {
     this.editorStatus = context.status;
     this.showForceDisconnectConfirm = context.forceDisconnectAvailable;
     this.showAutocommitResolution = false;
+    this.showSchemaResolution = false;
+    this.pendingSchema = '';
+  }
+
+  private resetSchemaOptions(schema: string): void {
+    const values: string[] = [''];
+    const options: SelectOption[] = [{ value: 'No default schema' }];
+    if (schema.length > 0) {
+      values.push(schema);
+      options.push({ value: schema });
+    }
+    this.schemaValues = values;
+    this.schemaOptions = options;
+  }
+
+  private schemaSelectionIndex(): number {
+    const index = schemaOptionIndex(this.schemaValues, this.activeSchema);
+    return index >= 0 && index < this.schemaOptions.length ? index : 0;
+  }
+
+  private onWorkspaceMetadataRefresh(): void {
+    if (this.workspaceVisible &&
+      metadataRefreshTokenMatchesProfile(this.metadataRefreshToken, this.currentProfileId())) {
+      this.loadAvailableSchemas();
+    }
+  }
+
+  private loadAvailableSchemas(): void {
+    const epoch = ++this.schemaLoadEpoch;
+    const profileId = this.currentProfileId();
+    const tabId = this.tabId();
+    this.schemasLoading = true;
+    this.loadSchemas(profileId).then(
+      (schemas: string[]): void => {
+        if (!this.workspaceVisible || epoch !== this.schemaLoadEpoch || tabId !== this.tabId() ||
+          profileId !== this.currentProfileId()) return;
+        const values: string[] = [''];
+        const seen = new Set<string>();
+        seen.add('');
+        if (this.activeSchema.length > 0) {
+          values.push(this.activeSchema);
+          seen.add(this.activeSchema);
+        }
+        for (const schema of schemas) {
+          if (schema.length > 0 && !seen.has(schema)) {
+            values.push(schema);
+            seen.add(schema);
+          }
+        }
+        const options: SelectOption[] = [{ value: 'No default schema' }];
+        for (let index = 1; index < values.length; index++) options.push({ value: values[index] });
+        this.schemaValues = values;
+        this.schemaOptions = options;
+        this.schemasLoading = false;
+      },
+      (error: Object): void => {
+        if (!this.workspaceVisible || epoch !== this.schemaLoadEpoch || tabId !== this.tabId() ||
+          profileId !== this.currentProfileId()) return;
+        this.schemasLoading = false;
+        this.editorStatus = 'Schema list unavailable';
+      }
+    );
   }
 
   private loadedRowsFor(store: WorkspaceResultStore): number {
@@ -380,18 +560,28 @@ export struct SqlWorkspace {
       this.editorStatus = 'Wait for the transaction command before switching tabs';
       return true;
     }
+    if (this.showSchemaResolution || this.showAutocommitResolution) {
+      this.editorStatus = 'Resolve the pending transaction decision before switching tabs';
+      return true;
+    }
+    if (this.showConnectionResolution) {
+      this.editorStatus = 'Resolve the pending connection change before switching tabs';
+      return true;
+    }
     return false;
   }
 
   private activateDocumentTab(tabId: string): void {
     if (tabId === this.tabId() || this.tabChangeBlocked()) return;
     const tab = this.workspaceModel.tabById(tabId);
-    if (tab === null || tab.profileId !== this.profileId) return;
+    if (tab === null) return;
     this.workspaceModel.activateTab(tab.id);
     this.applyActiveTab(tab);
     this.refreshVisibleTabs();
     this.resultRevision++;
     this.editorActivationRevision++;
+    this.onActiveProfileChanged(tab.profileId);
+    this.loadAvailableSchemas();
     this.editorStatus = this.inTransaction ? 'Switched tab · transaction open' : 'Switched tab';
     this.scheduleWorkspaceSave();
   }
@@ -405,13 +595,15 @@ export struct SqlWorkspace {
     this.refreshVisibleTabs();
     this.resultRevision++;
     this.editorActivationRevision++;
+    this.onActiveProfileChanged(tab.profileId);
+    this.loadAvailableSchemas();
     this.editorStatus = 'New query';
     this.scheduleWorkspaceSave();
   }
 
   private createHistoryTab(entry: QueryHistoryEntry): EditorTab | null {
-    if (entry.profileId !== this.profileId) {
-      this.editorStatus = 'Open ' + entry.profileName + ' to reuse this history entry';
+    if (this.connectionById(entry.profileId) === null) {
+      this.editorStatus = 'The history connection is no longer available';
       return null;
     }
     if (this.tabChangeBlocked()) return null;
@@ -421,6 +613,8 @@ export struct SqlWorkspace {
     this.refreshVisibleTabs();
     this.resultRevision++;
     this.editorActivationRevision++;
+    this.onActiveProfileChanged(tab.profileId);
+    this.loadAvailableSchemas();
     this.scheduleWorkspaceSave();
     return tab;
   }
@@ -466,8 +660,8 @@ export struct SqlWorkspace {
           tab.text = this.documentFiles.read(documentUri);
           tab.documentVersion = 0;
           tab.dirty = false;
-          tab.profileId = this.profileId;
-          tab.schema = this.schema;
+          tab.profileId = this.currentProfileId();
+          tab.schema = this.defaultSchemaFor(tab.profileId);
           tab.documentUri = documentUri;
           this.workspaceModel.openTab(tab);
           this.applyActiveTab(tab);
@@ -493,7 +687,7 @@ export struct SqlWorkspace {
     if (!closeAfterSave && this.closeResolution !== TabCloseResolution.None) return;
     const tabId = closeAfterSave ? this.closingTabId : this.tabId();
     const tab = this.workspaceModel.tabById(tabId);
-    if (tab === null || tab.profileId !== this.profileId) return;
+    if (tab === null) return;
     const pending = new PendingDocumentSave();
     this.saveSequence++;
     pending.requestId = 'save-snapshot-' + this.saveSequence;
@@ -598,6 +792,10 @@ export struct SqlWorkspace {
 
   private requestCloseTab(tabId: string): void {
     if (this.closePending) return;
+    if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution) {
+      this.editorStatus = 'Resolve the pending transaction decision before closing a tab';
+      return;
+    }
     if (tabId !== this.tabId()) {
       if (this.tabChangeBlocked()) return;
       this.activateDocumentTab(tabId);
@@ -634,8 +832,8 @@ export struct SqlWorkspace {
     const context = this.executionContext(tabId);
     this.closePending = true;
     this.setWorkspaceCommandPending(true, context);
-    const operation = commit ? this.commitSession(this.sessionId(tabId)) :
-      this.rollbackSession(this.sessionId(tabId));
+    const operation = commit ? this.commitSession(context.profileId, this.sessionId(tabId)) :
+      this.rollbackSession(context.profileId, this.sessionId(tabId));
     operation.then(
       (status: DatabaseSessionStatus): void => {
         this.applyContextSessionStatus(context, status.autocommit, status.inTransaction);
@@ -674,14 +872,15 @@ export struct SqlWorkspace {
   private completeCloseTab(tabId: string, discardDirty: boolean): void {
     if (this.closePending) return;
     const closingTab = this.workspaceModel.tabById(tabId);
-    if (closingTab === null || closingTab.profileId !== this.profileId) return;
-    const profileTabs = this.workspaceModel.tabsForProfile(this.profileId);
+    if (closingTab === null) return;
+    const workspaceTabs = this.workspaceModel.tabs();
     let closingIndex = 0;
-    for (let index = 0; index < profileTabs.length; index++) {
-      if (profileTabs[index].id === tabId) closingIndex = index;
+    for (let index = 0; index < workspaceTabs.length; index++) {
+      if (workspaceTabs[index].id === tabId) closingIndex = index;
     }
     this.closePending = true;
-    this.closeEditorSession(this.sessionId(tabId)).then(
+    const context = this.executionContext(tabId);
+    this.closeEditorSession(context.profileId, this.sessionId(tabId)).then(
       (): void => {
         try {
           this.workspaceModel.setSessionState(tabId, WorkspaceSessionState.Disconnected, '',
@@ -695,7 +894,7 @@ export struct SqlWorkspace {
           }
           this.workspaceModel.closeTab(tabId, discardDirty);
           this.executionRegistry.remove(tabId);
-          let remaining = this.workspaceModel.tabsForProfile(this.profileId);
+          let remaining = this.workspaceModel.tabs();
           let next: EditorTab;
           if (remaining.length === 0) {
             next = this.workspaceModel.openTab(this.newEditorTab(this.defaultTabId(), 'Query 1'));
@@ -705,6 +904,8 @@ export struct SqlWorkspace {
             this.workspaceModel.activateTab(next.id);
           }
           this.applyActiveTab(next);
+          this.onActiveProfileChanged(next.profileId);
+          this.loadAvailableSchemas();
           this.refreshVisibleTabs();
           this.resultRevision++;
           this.closedEditorTabId = tabId;
@@ -730,7 +931,7 @@ export struct SqlWorkspace {
   private nextQueryTitle(): string {
     let number = 1;
     const used = new Set<string>();
-    for (const tab of this.workspaceModel.tabsForProfile(this.profileId)) used.add(tab.title);
+    for (const tab of this.workspaceModel.tabs()) used.add(tab.title);
     while (used.has('Query ' + number)) number++;
     return 'Query ' + number;
   }
@@ -746,13 +947,16 @@ export struct SqlWorkspace {
 
   private tabLabel(tab: EditorTab): string {
     const runtime = this.workspaceModel.runtime(tab.id);
-    if (runtime.executionState === WorkspaceExecutionState.Running) return tab.title + ' [running]';
-    if (runtime.inTransaction) return tab.title + ' [transaction]';
-    return tab.title + (tab.dirty ? ' *' : '');
+    const label = tab.title + ' · ' + this.profileNameFor(tab.profileId);
+    if (runtime.executionState === WorkspaceExecutionState.Running) return label + ' [running]';
+    if (runtime.inTransaction) return label + ' [transaction]';
+    return label + (tab.dirty ? ' *' : '');
   }
 
   private sessionId(tabId: string = this.tabId()): string {
-    return 'editor:' + this.profileId + ':' + tabId;
+    const tab = this.workspaceModel.tabById(tabId);
+    if (tab === null) throw new Error('Unknown workspace tab: ' + tabId);
+    return 'editor:' + tab.profileId + ':' + tabId;
   }
 
   private setWorkspaceExecutionState(state: WorkspaceExecutionState,
@@ -793,7 +997,8 @@ export struct SqlWorkspace {
     }
     this.setWorkspaceSessionState(WorkspaceSessionState.Opening, context);
     const tab = this.workspaceModel.tabById(context.tabId)!;
-    const opening = this.openEditorSession(this.sessionId(context.tabId), context.tabId, tab.schema);
+    const opening = this.openEditorSession(context.profileId, this.sessionId(context.tabId),
+      context.tabId, tab.schema);
     context.sessionOpening = opening;
     return opening.then(
       (result: TestResult): TestResult => {
@@ -867,8 +1072,9 @@ export struct SqlWorkspace {
   }
 
   private applyAutocommit(enabled: boolean): void {
+    const context = this.executionContext();
     this.setWorkspaceCommandPending(true);
-    this.setSessionAutocommit(this.sessionId(), enabled).then(
+    this.setSessionAutocommit(context.profileId, this.sessionId(), enabled).then(
       (status: DatabaseSessionStatus): void => {
         this.applySessionStatus(status);
         this.setWorkspaceCommandPending(false);
@@ -884,8 +1090,10 @@ export struct SqlWorkspace {
   private runTransactionCommand(commit: boolean): void {
     if (!transactionCommandEnabled(this.sessionConnected, this.supportsTransactions,
       this.running, this.sessionCommandPending, this.inTransaction)) return;
+    const context = this.executionContext();
     this.setWorkspaceCommandPending(true);
-    const operation = commit ? this.commitSession(this.sessionId()) : this.rollbackSession(this.sessionId());
+    const operation = commit ? this.commitSession(context.profileId, this.sessionId()) :
+      this.rollbackSession(context.profileId, this.sessionId());
     operation.then(
       (status: DatabaseSessionStatus): void => {
         this.applySessionStatus(status);
@@ -901,13 +1109,15 @@ export struct SqlWorkspace {
 
   private resolveTransactionAndEnableAutocommit(commit: boolean): void {
     if (!this.showAutocommitResolution || this.sessionCommandPending) return;
+    const context = this.executionContext();
     this.showAutocommitResolution = false;
     this.setWorkspaceCommandPending(true);
-    const resolution = commit ? this.commitSession(this.sessionId()) : this.rollbackSession(this.sessionId());
+    const resolution = commit ? this.commitSession(context.profileId, this.sessionId()) :
+      this.rollbackSession(context.profileId, this.sessionId());
     resolution.then(
       (status: DatabaseSessionStatus): Promise<DatabaseSessionStatus> => {
         this.applySessionStatus(status);
-        return this.setSessionAutocommit(this.sessionId(), true);
+        return this.setSessionAutocommit(context.profileId, this.sessionId(), true);
       }
     ).then(
       (status: DatabaseSessionStatus): void => {
@@ -920,6 +1130,190 @@ export struct SqlWorkspace {
         this.editorStatus = (error as Error).message;
       }
     );
+  }
+
+  private requestSchemaChange(schema: string): void {
+    if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution) return;
+    if (this.sessionConnected && schema.length === 0) {
+      this.editorStatus = 'Choose a database schema for the connected session';
+      return;
+    }
+    const action = schemaChangeAction(this.sessionConnected, this.running,
+      this.sessionCommandPending, this.inTransaction, this.activeSchema, schema);
+    if (action === SchemaChangeAction.Ignore) {
+      if (schema !== this.activeSchema) this.editorStatus = 'Wait for the active session operation';
+      return;
+    }
+    if (action === SchemaChangeAction.ResolveTransaction) {
+      this.pendingSchema = schema;
+      this.showSchemaResolution = true;
+      return;
+    }
+    if (action === SchemaChangeAction.RebindOffline) {
+      this.finishSchemaBinding(schema, 'Default schema set for the next session');
+      return;
+    }
+    this.applySchemaChange(schema);
+  }
+
+  private applySchemaChange(schema: string): void {
+    const context = this.executionContext();
+    this.setWorkspaceCommandPending(true);
+    this.changeSessionSchema(context.profileId, this.sessionId(), schema).then(
+      (status: DatabaseSessionStatus): void => {
+        this.applySessionStatus(status);
+        this.setWorkspaceCommandPending(false);
+        this.finishSchemaBinding(schema, 'Schema changed to ' + schema);
+      },
+      (error: Object): void => {
+        this.setWorkspaceCommandPending(false);
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private resolveTransactionAndChangeSchema(commit: boolean): void {
+    if (!this.showSchemaResolution || this.pendingSchema.length === 0 || this.sessionCommandPending) return;
+    const context = this.executionContext();
+    const schema = this.pendingSchema;
+    this.showSchemaResolution = false;
+    this.pendingSchema = '';
+    this.setWorkspaceCommandPending(true);
+    const resolution = commit ? this.commitSession(context.profileId, this.sessionId()) :
+      this.rollbackSession(context.profileId, this.sessionId());
+    resolution.then(
+      (status: DatabaseSessionStatus): Promise<DatabaseSessionStatus> => {
+        this.applySessionStatus(status);
+        return this.changeSessionSchema(context.profileId, this.sessionId(), schema);
+      }
+    ).then(
+      (status: DatabaseSessionStatus): void => {
+        this.applySessionStatus(status);
+        this.setWorkspaceCommandPending(false);
+        this.finishSchemaBinding(schema,
+          (commit ? 'Committed; ' : 'Rolled back; ') + 'schema changed to ' + schema);
+      },
+      (error: Object): void => {
+        this.setWorkspaceCommandPending(false);
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private cancelSchemaResolution(): void {
+    if (this.sessionCommandPending) return;
+    this.showSchemaResolution = false;
+    this.pendingSchema = '';
+    this.editorStatus = 'Schema change canceled';
+  }
+
+  private finishSchemaBinding(schema: string, status: string): void {
+    this.workspaceModel.updateBinding(this.tabId(), this.currentProfileId(), schema);
+    this.activeSchema = schema;
+    this.refreshVisibleTabs();
+    this.scheduleWorkspaceSave();
+    this.editorStatus = status;
+  }
+
+  private requestConnectionChange(profileId: string): void {
+    if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution ||
+      this.connectionById(profileId) === null) return;
+    const action = connectionChangeAction(this.sessionConnected, this.running,
+      this.sessionCommandPending, this.inTransaction, this.currentProfileId(), profileId);
+    if (action === ConnectionChangeAction.Ignore) {
+      if (profileId !== this.currentProfileId()) {
+        this.editorStatus = 'Wait for the active session operation';
+      }
+      return;
+    }
+    if (action === ConnectionChangeAction.ResolveTransaction) {
+      this.pendingProfileId = profileId;
+      this.showConnectionResolution = true;
+      return;
+    }
+    if (action === ConnectionChangeAction.RebindOffline) {
+      this.finishConnectionBinding(profileId, 'Connection changed; previous results cleared');
+      return;
+    }
+    this.closeSessionAndChangeConnection(profileId);
+  }
+
+  private closeSessionAndChangeConnection(profileId: string): void {
+    const context = this.executionContext();
+    this.setWorkspaceCommandPending(true, context);
+    this.closeEditorSession(context.profileId, this.sessionId(context.tabId)).then(
+      (): void => {
+        this.finishConnectionBinding(profileId, 'Connection changed; previous results cleared');
+      },
+      (error: Object): void => {
+        this.setWorkspaceCommandPending(false, context);
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private resolveTransactionAndChangeConnection(commit: boolean): void {
+    if (!this.showConnectionResolution || this.pendingProfileId.length === 0 ||
+      this.sessionCommandPending) return;
+    const profileId = this.pendingProfileId;
+    const context = this.executionContext();
+    this.showConnectionResolution = false;
+    this.pendingProfileId = '';
+    this.setWorkspaceCommandPending(true, context);
+    const resolution = commit ? this.commitSession(context.profileId, this.sessionId(context.tabId)) :
+      this.rollbackSession(context.profileId, this.sessionId(context.tabId));
+    resolution.then(
+      (status: DatabaseSessionStatus): Promise<void> => {
+        this.applyContextSessionStatus(context, status.autocommit, status.inTransaction);
+        if (status.inTransaction) throw new Error('The transaction is still open.');
+        return this.closeEditorSession(context.profileId, this.sessionId(context.tabId));
+      }
+    ).then(
+      (): void => {
+        this.finishConnectionBinding(profileId,
+          (commit ? 'Committed; ' : 'Rolled back; ') +
+          'connection changed; previous results cleared');
+      },
+      (error: Object): void => {
+        this.setWorkspaceCommandPending(false, context);
+        this.editorStatus = (error as Error).message;
+      }
+    );
+  }
+
+  private cancelConnectionResolution(): void {
+    if (this.sessionCommandPending) return;
+    this.showConnectionResolution = false;
+    this.pendingProfileId = '';
+    this.editorStatus = 'Connection change canceled';
+  }
+
+  private finishConnectionBinding(profileId: string, status: string): void {
+    const tabId = this.tabId();
+    const oldContext = this.executionRegistry.existing(tabId);
+    try {
+      this.workspaceModel.setCommandPending(tabId, false);
+      this.workspaceModel.setSessionState(tabId, WorkspaceSessionState.Disconnected, '',
+        false, true, false, false, false);
+      const connection = this.connectionById(profileId);
+      if (connection === null) {
+        this.applyActiveTab(this.workspaceModel.tabById(tabId)!);
+        this.editorStatus = 'The selected connection no longer exists; previous results retained';
+        return;
+      }
+      if (oldContext !== null) this.executionRegistry.remove(tabId);
+      const tab = this.workspaceModel.updateBinding(tabId, profileId, connection.schema);
+      this.applyActiveTab(tab);
+      this.refreshVisibleTabs();
+      this.resultRevision++;
+      this.editorActivationRevision++;
+      this.onActiveProfileChanged(profileId);
+      this.loadAvailableSchemas();
+      this.scheduleWorkspaceSave();
+      this.editorStatus = status;
+    } catch (error) {
+      this.editorStatus = (error as Error).message;
+    }
   }
 
   private requestStop(): void {
@@ -938,7 +1332,8 @@ export struct SqlWorkspace {
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
     this.setContextStatus(context, 'Cancelling statement…');
     this.syncActiveContextUi(context);
-    this.cancelStatement(this.sessionId(context.tabId), statementId).catch((error: Object): void => {
+    this.cancelStatement(context.profileId, this.sessionId(context.tabId), statementId)
+      .catch((error: Object): void => {
       context.cancelling = false;
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
       context.forceDisconnectAvailable = true;
@@ -959,7 +1354,7 @@ export struct SqlWorkspace {
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
     this.setContextStatus(context, 'Force disconnecting editor session…');
     this.syncActiveContextUi(context);
-    this.forceDisconnectEditorSession(this.sessionId(context.tabId), statementId).then(
+    this.forceDisconnectEditorSession(context.profileId, this.sessionId(context.tabId), statementId).then(
       (): void => {
         this.failActiveStatement(context, 'unknownOutcome',
           'Editor session force-disconnected; statement outcome is unknown.');
@@ -993,7 +1388,8 @@ export struct SqlWorkspace {
       this.editorStatus = 'A statement is already running';
       return;
     }
-    if (this.sessionCommandPending || this.showAutocommitResolution) {
+    if (this.sessionCommandPending || this.showConnectionResolution ||
+      this.showAutocommitResolution || this.showSchemaResolution) {
       this.editorStatus = 'Resolve the pending transaction action before executing';
       return;
     }
@@ -1058,7 +1454,7 @@ export struct SqlWorkspace {
     options.statementTimeoutMs = context.statementTimeoutMs;
     options.maxRows = 1000;
     let execution: StatementExecutionHandle | null = null;
-    execution = this.executeStatement(this.sessionId(context.tabId), dispatch.runId,
+    execution = this.executeStatement(context.profileId, this.sessionId(context.tabId), dispatch.runId,
       dispatch.statementId, statement.sql, options,
       (event: RpcEvent): void => {
         this.onStreamEvent(context, event, execution);
@@ -1158,7 +1554,8 @@ export struct SqlWorkspace {
     } catch (error) {
       this.failActiveStatement(context, 'protocol', (error as Error).message);
       this.failRun(context, 'Result protocol error; closing editor session');
-      this.closeEditorSession(this.sessionId(context.tabId)).catch((closeError: Object): void => {});
+      this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
+        .catch((closeError: Object): void => {});
     }
   }
 
@@ -1199,7 +1596,8 @@ export struct SqlWorkspace {
     } catch (error) {
       this.failActiveStatement(context, 'protocol', (error as Error).message);
       this.failRun(context, 'Result protocol error; closing editor session');
-      this.closeEditorSession(this.sessionId(context.tabId)).catch((closeError: Object): void => {});
+      this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
+        .catch((closeError: Object): void => {});
     }
   }
 
@@ -1347,7 +1745,9 @@ export struct SqlWorkspace {
         context.results.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision(context);
         const completedStatement = context.coordinator.activeStatement;
-        if (completedStatement !== null) this.invalidateMetadataAfterSuccess(completedStatement.sql);
+        if (completedStatement !== null) {
+          this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
+        }
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
         const advance = context.coordinator.completeSuccess(response.statementId);
         if (advance.kind === ExecutionAdvanceKind.Statement) {
@@ -1358,7 +1758,8 @@ export struct SqlWorkspace {
       } catch (error) {
         this.failActiveStatement(context, 'protocol', (error as Error).message);
         this.failRun(context, 'Result protocol error; closing editor session');
-        this.closeEditorSession(this.sessionId(context.tabId)).catch((closeError: Object): void => {});
+        this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
+          .catch((closeError: Object): void => {});
       }
     } else {
       const executionTimeMs = this.activeStatementElapsed(context);
@@ -1380,10 +1781,10 @@ export struct SqlWorkspace {
     this.syncActiveContextUi(context);
   }
 
-  private invalidateMetadataAfterSuccess(sql: string): void {
+  private invalidateMetadataAfterSuccess(profileId: string, sql: string): void {
     if (!mayChangeMetadata(sql)) return;
     try {
-      this.invalidateMetadata();
+      this.invalidateMetadata(profileId);
     } catch (error) {
     }
   }
@@ -1433,8 +1834,8 @@ export struct SqlWorkspace {
     entry.runId = runId;
     entry.statementOrdinal = statement.ordinal;
     entry.timestampMs = now;
-    entry.profileId = this.profileId;
-    entry.profileName = this.profileName;
+    entry.profileId = context.profileId;
+    entry.profileName = this.profileNameFor(context.profileId);
     entry.schema = this.workspaceModel.tabById(context.tabId)!.schema;
     entry.sql = statement.sql;
     entry.outcome = outcome;
@@ -1684,11 +2085,13 @@ export struct SqlWorkspace {
     this.lifecycleVersion++;
     this.workspaceVisible = true;
     this.restoreEditorDraft();
+    this.loadAvailableSchemas();
   }
 
   aboutToDisappear(): void {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
+    this.schemaLoadEpoch++;
     this.clearSaveSnapshotTimer();
     this.clearRevealPendingTimer();
     this.pendingDocumentSave = null;
@@ -1699,6 +2102,10 @@ export struct SqlWorkspace {
     this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
     this.showAutocommitResolution = false;
+    this.showConnectionResolution = false;
+    this.showSchemaResolution = false;
+    this.pendingProfileId = '';
+    this.pendingSchema = '';
   }
 
   build() {
@@ -1708,11 +2115,36 @@ export struct SqlWorkspace {
           .fontSize(AppFonts.lg)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppColors.ocean)
-        Text(this.profileName + (this.activeSchema.length > 0 ? ' / ' + this.activeSchema : ''))
-          .fontSize(AppFonts.sm)
-          .fontColor(AppColors.muted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.connectionOptions.length > 0) {
+          Select(this.connectionOptions)
+            .selected(this.connectionSelectionIndex())
+            .value(this.connectionOptions[this.connectionSelectionIndex()].value)
+            .font({ size: AppFonts.xs })
+            .width(170)
+            .enabled(this.connectionOptions.length > 1 && !this.running &&
+              !this.sessionCommandPending && !this.closePending &&
+              !this.showConnectionResolution && !this.showSchemaResolution &&
+              !this.showAutocommitResolution)
+            .onSelect((index: number, value: string): void => {
+              if (index >= 0 && index < this.connectionValues.length) {
+                this.requestConnectionChange(this.connectionValues[index]);
+              }
+            })
+        }
+        Select(this.schemaOptions)
+          .selected(this.schemaSelectionIndex())
+          .value(this.schemasLoading ? 'Loading schemas...' :
+            this.schemaOptions[this.schemaSelectionIndex()].value)
+          .font({ size: AppFonts.xs })
+          .width(150)
+          .enabled(!this.running && !this.sessionCommandPending && !this.schemasLoading &&
+            !this.showConnectionResolution && !this.showSchemaResolution &&
+            !this.showAutocommitResolution)
+          .onSelect((index: number, value: string): void => {
+            if (index >= 0 && index < this.schemaValues.length) {
+              this.requestSchemaChange(this.schemaValues[index]);
+            }
+          })
         Select(this.keywordCaseOptions)
           .selected(keywordCaseOptionIndex(this.keywordCase))
           .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
@@ -1748,7 +2180,7 @@ export struct SqlWorkspace {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
-                .width(126)
+                .width(176)
                 .height(30)
                 .padding({ left: 10, right: 6 })
                 .borderRadius({ topLeft: 6, bottomLeft: 6 })
@@ -1764,7 +2196,7 @@ export struct SqlWorkspace {
                   .enabled(!this.closePending)
                   .onClick((): void => this.requestCloseTab(tab.id))
               }
-              .width(154)
+              .width(204)
               .borderRadius(6)
               .border({ width: 1, color: tab.id === this.tabId() ? AppColors.accent : AppColors.border })
             }
@@ -2007,6 +2439,69 @@ export struct SqlWorkspace {
         .backgroundColor(AppColors.warnBg)
       }
 
+      if (this.showSchemaResolution) {
+        Row({ space: 8 }) {
+          Text('Resolve the open transaction before changing schema to ' + this.pendingSchema + '.')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.warn)
+            .layoutWeight(1)
+          Button('Cancel')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.cancelSchemaResolution())
+          Button('Roll back')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.resolveTransactionAndChangeSchema(false))
+          Button('Commit')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.accent)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.resolveTransactionAndChangeSchema(true))
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(AppColors.warnBg)
+      }
+
+      if (this.showConnectionResolution) {
+        Row({ space: 8 }) {
+          Text('Resolve the open transaction before changing connection to ' +
+            this.profileNameFor(this.pendingProfileId) + '.')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.warn)
+            .layoutWeight(1)
+          Button('Cancel')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.cancelConnectionResolution())
+          Button('Roll back')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .onClick((): void => this.resolveTransactionAndChangeConnection(false))
+          Button('Commit')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.accent)
+            .fontColor(AppColors.panel)
+            .onClick((): void => this.resolveTransactionAndChangeConnection(true))
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 12, right: 12 })
+        .backgroundColor(AppColors.warnBg)
+      }
+
       Column() {
         if (this.narrowPrimaryMode()) {
           Row({ space: 4 }) {
@@ -2057,10 +2552,11 @@ export struct SqlWorkspace {
         defaultDelimiter: this.dialectProfile().defaultDelimiter,
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
         keywordCase: this.keywordCase,
-        metadataRefreshToken: metadataRefreshTokenMatchesProfile(this.metadataRefreshToken, this.profileId) ?
+        metadataRefreshToken: metadataRefreshTokenMatchesProfile(
+          this.metadataRefreshToken, this.currentProfileId()) ?
           this.metadataRefreshToken : '',
         loadCompletionMetadata: (schema: string, objectName: string): Promise<string> => {
-          return this.loadCompletionMetadata(schema, objectName);
+          return this.loadCompletionMetadata(this.currentProfileId(), schema, objectName);
         },
         onEditorEvent: (event: EditorBridgeEvent): void => { this.onEditorEvent(event); },
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },

@@ -1,6 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
-  transactionCommandEnabled } from '../main/ets/features/sql-editor/services/SessionControlPolicy';
+import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
+  ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
+  SchemaChangeAction, stopAction, StopAction, transactionCommandEnabled } from
+  '../main/ets/features/sql-editor/services/SessionControlPolicy';
 
 export default function sessionControlPolicyTest() {
   describe('SessionControlPolicy', () => {
@@ -25,6 +27,42 @@ export default function sessionControlPolicyTest() {
       expect(stopAction(true, false, 'statement', false)).assertEqual(StopAction.ConfirmForceDisconnect);
       expect(stopAction(false, false, 'statement', false)).assertEqual(StopAction.Ignore);
       expect(stopAction(true, true, 'statement', false)).assertEqual(StopAction.Ignore);
+    });
+
+    it('choosesSafeSchemaChangeContinuation', 0, () => {
+      expect(schemaChangeAction(false, false, false, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.RebindOffline);
+      expect(schemaChangeAction(true, false, false, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.ApplySession);
+      expect(schemaChangeAction(true, false, false, true, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.ResolveTransaction);
+      expect(schemaChangeAction(true, true, false, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.Ignore);
+      expect(schemaChangeAction(true, false, true, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.Ignore);
+      expect(schemaChangeAction(true, false, false, false, 'sales', 'sales'))
+        .assertEqual(SchemaChangeAction.Ignore);
+      expect(schemaOptionIndex(['', 'sales', 'archive'], 'archive')).assertEqual(2);
+      expect(schemaOptionIndex(['', 'sales'], 'missing')).assertEqual(0);
+      expect(schemaOptionIndex([], 'sales')).assertEqual(0);
+    });
+
+    it('choosesSafeConnectionChangeContinuation', 0, () => {
+      expect(connectionChangeAction(false, false, false, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.RebindOffline);
+      expect(connectionChangeAction(true, false, false, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.ReplaceSession);
+      expect(connectionChangeAction(true, false, false, true, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.ResolveTransaction);
+      expect(connectionChangeAction(true, true, false, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.Ignore);
+      expect(connectionChangeAction(true, false, true, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.Ignore);
+      expect(connectionChangeAction(true, false, false, false, 'profile-a', 'profile-a'))
+        .assertEqual(ConnectionChangeAction.Ignore);
+      expect(connectionOptionIndex(['profile-a', 'profile-b'], 'profile-b')).assertEqual(1);
+      expect(connectionOptionIndex(['profile-a'], 'missing')).assertEqual(0);
+      expect(connectionOptionIndex([], 'missing')).assertEqual(0);
     });
   });
 }

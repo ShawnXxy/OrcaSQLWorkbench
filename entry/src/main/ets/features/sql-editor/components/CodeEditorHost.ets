@@ -46,7 +46,7 @@ export struct CodeEditorHost {
   @Prop initialSelectionHead: number;
   @Prop codeMirrorDialect: string;
   @Prop formatterLanguage: string;
-  @Prop defaultSchema: string;
+  @Prop @Watch('onDefaultSchemaChanged') defaultSchema: string;
   @Prop defaultDelimiter: string;
   @Prop supportsDelimiterCommand: boolean;
   @Prop @Watch('onKeywordCaseChanged') keywordCase: string;
@@ -188,6 +188,14 @@ export struct CodeEditorHost {
   }
 
   private onKeywordCaseChanged(): void {
+    if (!this.pageReady) return;
+    this.metadataRequestEpoch++;
+    this.metadataGeneration = 0;
+    this.sendDialectContext('', this.documentVersion);
+    this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);
+  }
+
+  private onDefaultSchemaChanged(): void {
     if (!this.pageReady) return;
     this.metadataRequestEpoch++;
     this.metadataGeneration = 0;
