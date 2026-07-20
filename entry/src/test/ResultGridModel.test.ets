@@ -1,8 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ColumnDef, DbValueKind } from '@arkdb/mysql';
 import { ResultSetState } from '../main/ets/features/sql-editor/model/QueryExecution';
-import { buildResultView, formatSqlValue, formatSqlValuePreview, nextSortDirection,
-  ResultSortDirection, ResultViewOptions, resultRowsToTsv } from
+import { buildResultView, cellRangeContains, createCellRange, formatSqlValue,
+  formatSqlValuePreview, moveResultCell, nextSortDirection, resizedResultColumnWidth,
+  resultCellsToTsv, resultGridWidth, ResultSortDirection, ResultViewOptions, resultRowsToTsv } from
   '../main/ets/features/sql-editor/services/ResultGridModel';
 
 export default function resultGridModelTest() {
@@ -13,6 +14,7 @@ export default function resultGridModelTest() {
       options.filterText = 'north';
       let rows = buildResultView(result, options);
       expect(rows.length).assertEqual(1);
+      expect(rows[0].resultSetId).assertEqual('result');
       expect(rows[0].sourceIndex).assertEqual(1);
 
       options.filterText = '';
@@ -75,6 +77,41 @@ export default function resultGridModelTest() {
       expect(formatSqlValuePreview(binary, 4)).assertEqual('6 bytes · 00 01 02 03 …');
       expect(formatSqlValue(binary)).assertEqual('6 bytes · 00 01 02 03 04 05');
     });
+
+    it('normalizesRectanglesAndCopiesOnlySelectedCells', 0, () => {
+      const result = fixtureResult();
+      const rows = buildResultView(result, new ResultViewOptions());
+      const range = createCellRange(2, 2, 1, 1);
+
+      expect(range.startRow).assertEqual(1);
+      expect(range.endRow).assertEqual(2);
+      expect(range.startColumn).assertEqual(1);
+      expect(range.endColumn).assertEqual(2);
+      expect(cellRangeContains(range, 1, 2)).assertTrue();
+      expect(cellRangeContains(range, 0, 2)).assertFalse();
+      expect(resultCellsToTsv(result, rows, range)).assertEqual(
+        'name\ttotal\r\nNorthwind\t9007199254740993.01\r\nAtlas\t2.05');
+    });
+
+    it('clampsColumnResizeAndComputesStableGridWidth', 0, () => {
+      expect(resizedResultColumnWidth(150, -500)).assertEqual(80);
+      expect(resizedResultColumnWidth(150, 500)).assertEqual(480);
+      expect(resizedResultColumnWidth(150, 25)).assertEqual(175);
+      expect(resultGridWidth([120, 180, 90])).assertEqual(440);
+    });
+
+    it('clampsKeyboardCellMovementToVisibleGridBounds', 0, () => {
+      let position = moveResultCell(1, 1, 3, 4, -1, 2);
+      expect(position.row).assertEqual(0);
+      expect(position.column).assertEqual(3);
+      position = moveResultCell(position.row, position.column, 3, 4, -1, 1);
+      expect(position.row).assertEqual(0);
+      expect(position.column).assertEqual(3);
+      position = moveResultCell(position.row, position.column, 3, 4, 20, -20);
+      expect(position.row).assertEqual(2);
+      expect(position.column).assertEqual(0);
+      expectRejected((): void => { moveResultCell(0, 0, 0, 4, 1, 0); });
+    });
   });
 }
 
@@ -89,6 +126,7 @@ function fixtureResult(): ResultSetState {
   total.name = 'total';
   total.valueKind = DbValueKind.Decimal;
   const result = new ResultSetState();
+  result.resultSetId = 'result';
   result.columns = [id, name, total];
   result.rows = [
     [3n, 'Line 1\nLine 2', null],
@@ -96,4 +134,14 @@ function fixtureResult(): ResultSetState {
     [2n, 'Atlas', '2.05']
   ];
   return result;
+}
+
+function expectRejected(operation: () => void): void {
+  let rejected = false;
+  try {
+    operation();
+  } catch (error) {
+    rejected = true;
+  }
+  expect(rejected).assertTrue();
 }

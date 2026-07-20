@@ -1,3 +1,4 @@
+import { KeyCode } from '@kit.InputKit';
 import { ColumnDef } from '@arkdb/mysql';
 import type { SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
@@ -7,19 +8,20 @@ import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
   nextLowerPaneMode } from '../model/SqlEditorSettings';
 import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
 import { ResultCsvOptions } from '../services/ResultExportModel';
-import { buildResultView, formatSqlValue, formatSqlValuePreview, nextSortDirection,
-  ResultSortDirection, ResultViewOptions, ResultViewRow, resultRowsToTsv } from
-  '../services/ResultGridModel';
+import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COLUMN_WIDTH,
+  formatSqlValue, formatSqlValuePreview, nextSortDirection, resizedResultColumnWidth,
+  resultCellsToTsv, resultGridWidth, RESULT_ROW_ORDINAL_WIDTH, moveResultCell,
+  ResultCellPosition, ResultCellRange, ResultSortDirection, ResultViewOptions,
+  ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
+import { ResultRowDataSource } from '../services/ResultRowDataSource';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 
-const PREVIEW_ROWS: number = 200;
-const PREVIEW_COLUMNS: number = 6;
 const MAX_COPY_ROWS: number = 10000;
 const MAX_CLIPBOARD_CHARS: number = 8 * 1024 * 1024;
 
 @Component
 export struct ResultPane {
-  @Prop revision: number;
+  @Prop @Watch('onResultRevisionChanged') revision: number;
   @Prop retentionBlocked: boolean;
   @Prop @Watch('onActiveTabChanged') activeTabId: string;
   @Prop historyEntries: QueryHistoryEntry[];
@@ -42,6 +44,14 @@ export struct ResultPane {
   @State private detailSourceRow: number = -1;
   @State private detailColumn: number = -1;
   @State private detailCopyStatus: string = '';
+  @State private rangeMode: boolean = false;
+  @State private rangeAwaitingFocus: boolean = false;
+  @State private selectionAnchorRow: number = -1;
+  @State private selectionAnchorColumn: number = -1;
+  @State private selectionFocusRow: number = -1;
+  @State private selectionFocusColumn: number = -1;
+  @State private columnWidths: number[] = [];
+  @State private compactDensity: boolean = true;
   @State private showExportOptions: boolean = false;
   @State private exportFormatIndex: number = 0;
   @State private exportIncludeHeaders: boolean = true;
@@ -66,6 +76,13 @@ export struct ResultPane {
 
   private cachedViewKey: string = '';
   private cachedViewRows: ResultViewRow[] = [];
+  private rowDataSource: ResultRowDataSource = new ResultRowDataSource();
+  private columnWidthsByResult: Map<string, number[]> = new Map<string, number[]>();
+  private gridResultSetId: string = '';
+  private resizeColumnIndex: number = -1;
+  private resizeStartWidth: number = DEFAULT_RESULT_COLUMN_WIDTH;
+  private gridListScroller: Scroller = new Scroller();
+  private gridHorizontalScroller: Scroller = new Scroller();
   private historyAgeOptions: SelectOption[] = [
     { value: '7 days' }, { value: '30 days' }, { value: '90 days' }, { value: '1 year' }
   ];
@@ -99,13 +116,26 @@ export struct ResultPane {
     this.selectedSourceRows = [];
     this.copyStatus = '';
     this.clearCellDetail();
+    this.clearCellRange();
     this.showExportOptions = false;
     this.cachedViewKey = '';
     this.cachedViewRows = [];
+    this.pruneColumnWidths();
+    this.syncColumnWidths();
+    this.refreshGridRows();
+  }
+
+  private onResultRevisionChanged(): void {
+    this.cachedViewKey = '';
+    this.pruneColumnWidths();
+    this.syncColumnWidths();
+    this.refreshGridRows();
   }
 
   aboutToAppear(): void {
     if (this.activeRun() === null && this.historyEntries.length > 0) this.selectedPane = 'history';
+    this.syncColumnWidths();
+    this.refreshGridRows();
   }
 
   private activeRun(): RunResultState | null {
@@ -169,7 +199,10 @@ export struct ResultPane {
     this.selectedSourceRows = [];
     this.copyStatus = '';
     this.clearCellDetail();
+    this.clearCellRange();
     this.cachedViewKey = '';
+    this.syncColumnWidths();
+    this.refreshGridRows();
   }
 
   private closeResult(resultSetId: string): void {
@@ -178,6 +211,7 @@ export struct ResultPane {
       this.copyStatus = 'Result is still finalizing';
       return;
     }
+    this.columnWidthsByResult.delete(resultSetId);
     if (selected !== null && selected.resultSetId === resultSetId) this.selectedResultSetId = '';
     this.filterText = '';
     this.sortColumn = -1;
@@ -185,9 +219,12 @@ export struct ResultPane {
     this.selectedSourceRows = [];
     this.copyStatus = '';
     this.clearCellDetail();
+    this.clearCellRange();
     this.showExportOptions = false;
     this.cachedViewKey = '';
     this.cachedViewRows = [];
+    this.syncColumnWidths();
+    this.refreshGridRows();
   }
 
   private clearCellDetail(): void {
@@ -196,10 +233,29 @@ export struct ResultPane {
     this.detailCopyStatus = '';
   }
 
-  private selectCell(sourceRow: number, column: number): void {
+  private selectCell(viewRow: number, sourceRow: number, column: number,
+    extend: boolean = false): void {
+    this.selectedSourceRows = [];
     this.detailSourceRow = sourceRow;
     this.detailColumn = column;
     this.detailCopyStatus = '';
+    if (extend && this.selectionAnchorRow >= 0) {
+      this.selectionFocusRow = viewRow;
+      this.selectionFocusColumn = column;
+      this.rangeAwaitingFocus = false;
+    } else if (this.rangeMode && this.rangeAwaitingFocus && this.selectionAnchorRow >= 0) {
+      this.selectionFocusRow = viewRow;
+      this.selectionFocusColumn = column;
+      this.rangeAwaitingFocus = false;
+    } else {
+      this.selectionAnchorRow = viewRow;
+      this.selectionAnchorColumn = column;
+      this.selectionFocusRow = viewRow;
+      this.selectionFocusColumn = column;
+      this.rangeAwaitingFocus = this.rangeMode;
+    }
+    this.copyStatus = '';
+    focusControl.requestFocus(this.gridFocusId());
   }
 
   private cellDetailAvailable(): boolean {
@@ -226,6 +282,36 @@ export struct ResultPane {
       (): void => { this.detailCopyStatus = 'Value copied'; },
       (error: Object): void => { this.detailCopyStatus = 'Copy failed'; }
     );
+  }
+
+  private clearCellRange(): void {
+    this.selectionAnchorRow = -1;
+    this.selectionAnchorColumn = -1;
+    this.selectionFocusRow = -1;
+    this.selectionFocusColumn = -1;
+    this.rangeAwaitingFocus = false;
+  }
+
+  private selectedCellRange(): ResultCellRange | null {
+    if (this.selectionAnchorRow < 0 || this.selectionAnchorColumn < 0 ||
+      this.selectionFocusRow < 0 || this.selectionFocusColumn < 0) return null;
+    return createCellRange(this.selectionAnchorRow, this.selectionAnchorColumn,
+      this.selectionFocusRow, this.selectionFocusColumn);
+  }
+
+  private toggleRangeMode(): void {
+    this.rangeMode = !this.rangeMode;
+    this.clearCellRange();
+    this.clearCellDetail();
+    this.copyStatus = '';
+  }
+
+  private clickExtendsRange(event: ClickEvent): boolean {
+    try {
+      return event.getModifierKeyState !== undefined && event.getModifierKeyState(['shift']);
+    } catch (error) {
+      return false;
+    }
   }
 
   private csvExportOptions(): ResultCsvOptions {
@@ -271,13 +357,32 @@ export struct ResultPane {
     });
   }
 
-  private isCellSelected(sourceRow: number, column: number): boolean {
-    return this.detailSourceRow === sourceRow && this.detailColumn === column;
+  private isCellSelected(viewRow: number, column: number): boolean {
+    const range = this.selectedCellRange();
+    return range !== null && cellRangeContains(range, viewRow, column);
   }
 
   private resultViewRows(): ResultViewRow[] {
+    return this.cachedViewRows;
+  }
+
+  private refreshGridRows(): void {
     const result = this.selectedResult();
-    if (result === null) return [];
+    if (result === null) {
+      this.gridResultSetId = '';
+      this.cachedViewKey = '';
+      this.cachedViewRows = [];
+      this.clearCellRange();
+      this.clearCellDetail();
+      this.rowDataSource.replace([]);
+      return;
+    }
+    if (this.gridResultSetId !== result.resultSetId) {
+      this.gridResultSetId = result.resultSetId;
+      this.selectedSourceRows = [];
+      this.clearCellRange();
+      this.clearCellDetail();
+    }
     const key = this.revision + '|' + result.resultSetId + '|' + this.filterText + '|' +
       this.sortColumn + '|' + String(this.sortDirection);
     if (key !== this.cachedViewKey) {
@@ -287,16 +392,140 @@ export struct ResultPane {
       options.sortDirection = this.sortDirection;
       this.cachedViewRows = buildResultView(result, options);
       this.cachedViewKey = key;
+      if (this.sortDirection !== ResultSortDirection.None ||
+        this.selectionAnchorRow >= this.cachedViewRows.length ||
+        this.selectionFocusRow >= this.cachedViewRows.length ||
+        this.selectionAnchorColumn >= result.columns.length ||
+        this.selectionFocusColumn >= result.columns.length) {
+        this.clearCellRange();
+      }
+      this.rowDataSource.replace(this.cachedViewRows);
     }
-    return this.cachedViewRows;
   }
 
-  private previewRows(): ResultViewRow[] {
-    return this.resultViewRows().slice(0, PREVIEW_ROWS);
+  private pruneColumnWidths(): void {
+    const retained = new Set<string>();
+    for (const result of this.store.allResults()) retained.add(result.resultSetId);
+    const expired: string[] = [];
+    this.columnWidthsByResult.forEach((widths: number[], resultSetId: string): void => {
+      if (!retained.has(resultSetId)) expired.push(resultSetId);
+    });
+    for (const resultSetId of expired) this.columnWidthsByResult.delete(resultSetId);
   }
 
-  private previewCells(row: ResultViewRow): SqlValue[] {
-    return row.values.slice(0, PREVIEW_COLUMNS);
+  private syncColumnWidths(): void {
+    const result = this.selectedResult();
+    if (result === null) {
+      this.columnWidths = [];
+      return;
+    }
+    const retained = this.columnWidthsByResult.get(result.resultSetId);
+    const widths: number[] = retained !== undefined ? retained.slice(0, result.columns.length) : [];
+    while (widths.length < result.columns.length) widths.push(DEFAULT_RESULT_COLUMN_WIDTH);
+    this.columnWidthsByResult.set(result.resultSetId, widths.slice());
+    this.columnWidths = widths;
+  }
+
+  private columnWidth(column: number): number {
+    return column >= 0 && column < this.columnWidths.length ?
+      this.columnWidths[column] : DEFAULT_RESULT_COLUMN_WIDTH;
+  }
+
+  private gridWidth(): number {
+    const result = this.selectedResult();
+    if (result === null) return 0;
+    const widths: number[] = [];
+    for (let column = 0; column < result.columns.length; column++) widths.push(this.columnWidth(column));
+    return resultGridWidth(widths);
+  }
+
+  private gridHeaderHeight(): number {
+    return this.compactDensity ? 30 : 36;
+  }
+
+  private gridRowHeight(): number {
+    return this.compactDensity ? 28 : 36;
+  }
+
+  private gridFocusId(): string {
+    return 'result-grid-' + this.activeTabId;
+  }
+
+  private handleGridKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) return false;
+    if (event.keyCode === KeyCode.KEYCODE_COPY ||
+      (event.keyCode === KeyCode.KEYCODE_C && this.keyModifierPressed(event, 'ctrl'))) {
+      this.copyRows();
+      event.stopPropagation();
+      return true;
+    }
+    let rowDelta = 0;
+    let columnDelta = 0;
+    if (event.keyCode === KeyCode.KEYCODE_DPAD_UP) rowDelta = -1;
+    else if (event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) rowDelta = 1;
+    else if (event.keyCode === KeyCode.KEYCODE_DPAD_LEFT) columnDelta = -1;
+    else if (event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT) columnDelta = 1;
+    else return false;
+    const result = this.selectedResult();
+    const rows = this.resultViewRows();
+    if (result === null || rows.length === 0 || result.columns.length === 0) return false;
+    const currentRow = this.selectionFocusRow >= 0 ? this.selectionFocusRow : 0;
+    const currentColumn = this.selectionFocusColumn >= 0 ? this.selectionFocusColumn : 0;
+    const next: ResultCellPosition = moveResultCell(currentRow, currentColumn,
+      rows.length, result.columns.length, rowDelta, columnDelta);
+    this.selectCell(next.row, rows[next.row].sourceIndex, next.column,
+      this.keyModifierPressed(event, 'shift'));
+    this.gridListScroller.scrollToIndex(next.row, false, ScrollAlign.AUTO);
+    if (columnDelta !== 0) {
+      this.gridHorizontalScroller.scrollTo({
+        xOffset: this.columnStartOffset(next.column), yOffset: 0, animation: false
+      });
+    }
+    event.stopPropagation();
+    return true;
+  }
+
+  private keyModifierPressed(event: KeyEvent, key: string): boolean {
+    try {
+      return event.getModifierKeyState !== undefined && event.getModifierKeyState([key]);
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private columnStartOffset(column: number): number {
+    let offset = RESULT_ROW_ORDINAL_WIDTH;
+    for (let index = 0; index < column; index++) offset += this.columnWidth(index);
+    return offset;
+  }
+
+  private beginColumnResize(column: number): void {
+    this.resizeColumnIndex = column;
+    this.resizeStartWidth = this.columnWidth(column);
+  }
+
+  private updateColumnResize(offsetX: number): void {
+    if (this.resizeColumnIndex < 0) return;
+    const widths = this.columnWidths.slice();
+    widths[this.resizeColumnIndex] = resizedResultColumnWidth(this.resizeStartWidth, offsetX);
+    this.columnWidths = widths;
+    const result = this.selectedResult();
+    if (result !== null) this.columnWidthsByResult.set(result.resultSetId, widths.slice());
+  }
+
+  private finishColumnResize(): void {
+    const result = this.selectedResult();
+    if (result !== null) this.columnWidthsByResult.set(result.resultSetId, this.columnWidths.slice());
+    this.resizeColumnIndex = -1;
+  }
+
+  private cancelColumnResize(): void {
+    if (this.resizeColumnIndex >= 0) {
+      const widths = this.columnWidths.slice();
+      widths[this.resizeColumnIndex] = this.resizeStartWidth;
+      this.columnWidths = widths;
+    }
+    this.resizeColumnIndex = -1;
   }
 
   private cycleSort(columnIndex: number): void {
@@ -304,7 +533,10 @@ export struct ResultPane {
     this.sortColumn = next === ResultSortDirection.None ? -1 : columnIndex;
     this.sortDirection = next;
     this.selectedSourceRows = [];
+    this.clearCellRange();
+    this.clearCellDetail();
     this.cachedViewKey = '';
+    this.refreshGridRows();
   }
 
   private sortIndicator(columnIndex: number): string {
@@ -315,6 +547,8 @@ export struct ResultPane {
   }
 
   private toggleRow(sourceIndex: number): void {
+    this.clearCellRange();
+    this.clearCellDetail();
     const selected: number[] = [];
     let removed = false;
     for (const existing of this.selectedSourceRows) {
@@ -334,6 +568,27 @@ export struct ResultPane {
     const result = this.selectedResult();
     if (result === null) return;
     const visible = this.resultViewRows();
+    const cellRange = this.selectedCellRange();
+    if (cellRange !== null) {
+      if (cellRange.endRow - cellRange.startRow + 1 > MAX_COPY_ROWS) {
+        this.copyStatus = 'Select up to 10,000 visible rows before copying';
+        return;
+      }
+      const tsv = resultCellsToTsv(result, visible, cellRange);
+      if (tsv.length > MAX_CLIPBOARD_CHARS) {
+        this.copyStatus = 'Copy exceeds 8 MiB; narrow the selection';
+        return;
+      }
+      ClipboardService.copyText(tsv).then(
+        (): void => {
+          const cells = (cellRange.endRow - cellRange.startRow + 1) *
+            (cellRange.endColumn - cellRange.startColumn + 1);
+          this.copyStatus = 'Copied ' + cells + ' selected cells';
+        },
+        (error: Object): void => { this.copyStatus = 'Copy failed'; }
+      );
+      return;
+    }
     const rows: ResultViewRow[] = [];
     if (this.selectedSourceRows.length > 0) {
       for (const row of visible) {
@@ -370,6 +625,7 @@ export struct ResultPane {
   }
 
   private copyButtonLabel(): string {
+    if (this.selectedCellRange() !== null) return 'Copy cells';
     if (this.selectedSourceRows.length > 0) return 'Copy selected';
     return this.filterText.trim().length > 0 ? 'Copy filtered' : 'Copy loaded';
   }
@@ -477,58 +733,90 @@ export struct ResultPane {
   headerRow(result: ResultSetState) {
     Row() {
       Text('#')
-        .width(42)
+        .width(RESULT_ROW_ORDINAL_WIDTH)
+        .height(this.gridHeaderHeight())
         .fontSize(AppFonts.xs)
         .fontColor(AppColors.muted)
         .textAlign(TextAlign.End)
         .padding({ right: 8 })
-      ForEach(result.columns.slice(0, PREVIEW_COLUMNS), (column: ColumnDef, columnIndex: number) => {
-        Text(column.name + this.sortIndicator(columnIndex) +
-          (column.nativeTypeName.length > 0 ? '  ' + column.nativeTypeName : ''))
-          .width(150)
-          .height(30)
-          .fontSize(AppFonts.xs)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.text)
+      ForEach(result.columns, (column: ColumnDef, columnIndex: number) => {
+        Row({ space: 0 }) {
+          Text(column.name + this.sortIndicator(columnIndex) +
+            (column.nativeTypeName.length > 0 ? '  ' + column.nativeTypeName : ''))
+            .layoutWeight(1)
+            .height(this.gridHeaderHeight())
+            .fontSize(AppFonts.xs)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(AppColors.text)
+            .backgroundColor(Color.Transparent)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: 8, right: 4 })
+            .onClick((): void => this.cycleSort(columnIndex))
+          Row() {
+            Divider()
+              .vertical(true)
+              .height(20)
+              .color(AppColors.border)
+          }
+          .width(12)
+          .height(this.gridHeaderHeight())
           .backgroundColor(Color.Transparent)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 8, right: 8 })
-          .onClick((): void => this.cycleSort(columnIndex))
+          .justifyContent(FlexAlign.Center)
+          .gesture(
+            PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 1 })
+              .onActionStart((event: GestureEvent): void => this.beginColumnResize(columnIndex))
+              .onActionUpdate((event: GestureEvent): void => this.updateColumnResize(event.offsetX))
+              .onActionEnd((event: GestureEvent): void => {
+                this.updateColumnResize(event.offsetX);
+                this.finishColumnResize();
+              })
+              .onActionCancel((): void => this.cancelColumnResize())
+          )
+        }
+        .width(this.columnWidth(columnIndex))
+        .height(this.gridHeaderHeight())
       }, (column: ColumnDef, columnIndex: number): string => String(columnIndex))
     }
-    .height(30)
+    .width(this.gridWidth())
+    .height(this.gridHeaderHeight())
     .backgroundColor(AppColors.panel2)
     .border({ width: { bottom: 1 }, color: AppColors.border })
   }
 
   @Builder
-  dataRow(row: ResultViewRow) {
+  dataRow(row: ResultViewRow, viewIndex: number) {
     Row() {
       Text(String(row.sourceIndex + 1))
-        .width(42)
+        .width(RESULT_ROW_ORDINAL_WIDTH)
+        .height(this.gridRowHeight())
         .fontSize(AppFonts.xs)
         .fontColor(AppColors.muted)
         .textAlign(TextAlign.End)
         .padding({ right: 8 })
-      ForEach(this.previewCells(row), (value: SqlValue, columnIndex: number) => {
+        .backgroundColor(this.isRowSelected(row.sourceIndex) ? AppColors.select : Color.Transparent)
+        .onClick((): void => this.toggleRow(row.sourceIndex))
+      ForEach(row.values, (value: SqlValue, columnIndex: number) => {
         Text(formatSqlValuePreview(value))
-          .width(150)
+          .width(this.columnWidth(columnIndex))
+          .height(this.gridRowHeight())
           .fontSize(AppFonts.sm)
           .fontColor(value === null ? AppColors.muted : AppColors.text)
           .fontStyle(value === null ? FontStyle.Italic : FontStyle.Normal)
-          .backgroundColor(this.isCellSelected(row.sourceIndex, columnIndex) ?
+          .backgroundColor(this.isCellSelected(viewIndex, columnIndex) ?
             AppColors.select : Color.Transparent)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 8, right: 8 })
-          .onClick((): void => this.selectCell(row.sourceIndex, columnIndex))
+          .onClick((event: ClickEvent): void => {
+            this.selectCell(viewIndex, row.sourceIndex, columnIndex, this.clickExtendsRange(event));
+          })
       }, (value: SqlValue, columnIndex: number): string => String(columnIndex))
     }
-    .height(28)
-    .backgroundColor(this.isRowSelected(row.sourceIndex) ? AppColors.select : Color.Transparent)
+    .width(this.gridWidth())
+    .height(this.gridRowHeight())
+    .backgroundColor(Color.Transparent)
     .border({ width: { bottom: 1 }, color: AppColors.border })
-    .onClick((): void => this.toggleRow(row.sourceIndex))
   }
 
   @Builder
@@ -850,7 +1138,9 @@ export struct ResultPane {
               this.filterText = value;
               this.copyStatus = '';
               this.clearCellDetail();
+              this.clearCellRange();
               this.cachedViewKey = '';
+              this.refreshGridRows();
             })
           Text(this.resultViewRows().length + ' visible / ' + this.selectedResult()!.rows.length + ' loaded')
             .fontSize(AppFonts.xs)
@@ -868,6 +1158,18 @@ export struct ResultPane {
             .fontColor(AppColors.text)
             .backgroundColor(AppColors.panel2)
             .onClick((): void => this.copyRows())
+          Button('Range')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .fontColor(this.rangeMode ? AppColors.panel : AppColors.text)
+            .backgroundColor(this.rangeMode ? AppColors.accent : AppColors.panel2)
+            .onClick((): void => this.toggleRangeMode())
+          Button(this.compactDensity ? 'Compact' : 'Comfortable')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.text)
+            .backgroundColor(AppColors.panel2)
+            .onClick((): void => { this.compactDensity = !this.compactDensity; })
           Button('Export')
             .height(30)
             .fontSize(AppFonts.xs)
@@ -994,31 +1296,36 @@ export struct ResultPane {
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
       } else {
-        this.headerRow(this.selectedResult()!)
-        List({ space: 0 }) {
-          ForEach(this.previewRows(), (row: ResultViewRow) => {
-            ListItem() {
-              this.dataRow(row)
+        Scroll(this.gridHorizontalScroller) {
+          Column() {
+            this.headerRow(this.selectedResult()!)
+            List({ space: 0, scroller: this.gridListScroller }) {
+              LazyForEach(this.rowDataSource, (row: ResultViewRow, viewIndex: number) => {
+                ListItem() {
+                  this.dataRow(row, viewIndex)
+                }
+              }, (row: ResultViewRow, viewIndex: number): string =>
+                row.resultSetId + ':' + row.sourceIndex)
             }
-          }, (row: ResultViewRow): string => String(row.sourceIndex))
+            .layoutWeight(1)
+            .width(this.gridWidth())
+            .scrollBar(BarState.Auto)
+            .cachedCount(12)
+          }
+          .width(this.gridWidth())
+          .height('100%')
         }
         .layoutWeight(1)
         .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
         .scrollBar(BarState.Auto)
+        .id(this.gridFocusId())
+        .focusable(true)
+        .focusOnTouch(true)
+        .onKeyEvent((event: KeyEvent): boolean => this.handleGridKey(event))
 
         if (this.cellDetailAvailable()) {
           this.cellDetail()
-        }
-
-        if (this.resultViewRows().length > PREVIEW_ROWS ||
-          this.selectedResult()!.columns.length > PREVIEW_COLUMNS) {
-          Text('Previewing first ' + Math.min(this.resultViewRows().length, PREVIEW_ROWS) + ' visible rows and ' +
-            Math.min(this.selectedResult()!.columns.length, PREVIEW_COLUMNS) + ' columns')
-            .width('100%')
-            .height(24)
-            .padding({ left: 12 })
-            .fontSize(AppFonts.xs)
-            .fontColor(AppColors.muted)
         }
         }
       }

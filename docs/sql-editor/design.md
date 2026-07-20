@@ -720,6 +720,8 @@ The row selector and decoded-byte cap are independent. The first cap reached det
 
 The v1 grid is read-only and uses vertical virtualization with a stable header/body layout.
 
+The current native implementation uses one persistent API-24 `IDataSource` with `LazyForEach`, so filtering, sorting, streaming, and result switches reload stable result/source row keys while only visible rows are instantiated. Header and body are children of one horizontal `Scroll`, eliminating separate-offset synchronization. All columns render; widths default to 150 vp, clamp to 80–480 vp, and are retained per result for its lifetime. Row ordinals toggle row selection; selecting a cell switches exclusively to rectangular selection and clears prior row selections. Shift-click extends the rectangle for hardware input, and touch Range mode accepts anchor/focus taps. Compact/comfortable density changes row/header height without shifting columns. A focusable grid surface handles arrows, Shift+arrows, Ctrl+C, and the dedicated Copy key, revealing virtual rows and horizontally scrolling to selected columns. Target-device performance and interaction evidence remain open.
+
 - Sticky header with type/nullable indicator.
 - Synchronized horizontal scrolling between header and body.
 - User-resizable columns with deterministic initial widths.

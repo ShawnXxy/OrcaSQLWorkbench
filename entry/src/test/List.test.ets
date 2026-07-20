@@ -10,6 +10,7 @@ import queryHistoryTest from './QueryHistory.test';
 import resultExportModelTest from './ResultExportModel.test';
 import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
+import resultRowDataSourceTest from './ResultRowDataSource.test';
 import resultCodecTest from './ResultCodec.test';
 import sessionRegistryTest from './SessionRegistry.test';
 import sessionControlPolicyTest from './SessionControlPolicy.test';
@@ -34,6 +35,7 @@ export default function testsuite() {
   resultExportModelTest();
   resultEventCodecTest();
   resultGridModelTest();
+  resultRowDataSourceTest();
   resultCodecTest();
   sessionRegistryTest();
   sessionControlPolicyTest();

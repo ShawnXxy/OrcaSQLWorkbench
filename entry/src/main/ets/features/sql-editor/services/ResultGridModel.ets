@@ -2,6 +2,11 @@ import { DbValueKind } from '@arkdb/mysql';
 import type { SqlValue } from '@arkdb/mysql';
 import { ResultSetState } from '../model/QueryExecution';
 
+export const RESULT_ROW_ORDINAL_WIDTH: number = 50;
+export const DEFAULT_RESULT_COLUMN_WIDTH: number = 150;
+export const MIN_RESULT_COLUMN_WIDTH: number = 80;
+export const MAX_RESULT_COLUMN_WIDTH: number = 480;
+
 export enum ResultSortDirection {
   None = 'none',
   Ascending = 'ascending',
@@ -15,8 +20,21 @@ export class ResultViewOptions {
 }
 
 export class ResultViewRow {
+  resultSetId: string = '';
   sourceIndex: number = 0;
   values: SqlValue[] = [];
+}
+
+export class ResultCellRange {
+  startRow: number = 0;
+  endRow: number = 0;
+  startColumn: number = 0;
+  endColumn: number = 0;
+}
+
+export class ResultCellPosition {
+  row: number = 0;
+  column: number = 0;
 }
 
 export function nextSortDirection(currentColumn: number, requestedColumn: number,
@@ -34,6 +52,7 @@ export function buildResultView(result: ResultSetState, options: ResultViewOptio
     const values = result.rows[sourceIndex];
     if (filter.length > 0 && !rowMatchesFilter(values, filter)) continue;
     const row = new ResultViewRow();
+    row.resultSetId = result.resultSetId;
     row.sourceIndex = sourceIndex;
     row.values = values;
     rows.push(row);
@@ -73,6 +92,84 @@ export function resultRowsToTsv(result: ResultSetState, rows: ResultViewRow[],
     lines.push(fields.join('\t'));
   }
   return lines.join('\r\n');
+}
+
+export function createCellRange(anchorRow: number, anchorColumn: number,
+  focusRow: number, focusColumn: number): ResultCellRange {
+  if (!nonNegativeInteger(anchorRow) || !nonNegativeInteger(anchorColumn) ||
+    !nonNegativeInteger(focusRow) || !nonNegativeInteger(focusColumn)) {
+    throw new Error('Cell range coordinates must be non-negative integers.');
+  }
+  const range = new ResultCellRange();
+  range.startRow = Math.min(anchorRow, focusRow);
+  range.endRow = Math.max(anchorRow, focusRow);
+  range.startColumn = Math.min(anchorColumn, focusColumn);
+  range.endColumn = Math.max(anchorColumn, focusColumn);
+  return range;
+}
+
+export function cellRangeContains(range: ResultCellRange, row: number, column: number): boolean {
+  return row >= range.startRow && row <= range.endRow &&
+    column >= range.startColumn && column <= range.endColumn;
+}
+
+export function resultCellsToTsv(result: ResultSetState, rows: ResultViewRow[],
+  range: ResultCellRange, includeHeaders: boolean = true): string {
+  if (range.endRow >= rows.length || range.endColumn >= result.columns.length) {
+    throw new Error('Cell range exceeds the visible result.');
+  }
+  const lines: string[] = [];
+  if (includeHeaders) {
+    const headers: string[] = [];
+    for (let column = range.startColumn; column <= range.endColumn; column++) {
+      headers.push(tsvField(result.columns[column].name));
+    }
+    lines.push(headers.join('\t'));
+  }
+  for (let rowIndex = range.startRow; rowIndex <= range.endRow; rowIndex++) {
+    const fields: string[] = [];
+    const values = rows[rowIndex].values;
+    for (let column = range.startColumn; column <= range.endColumn; column++) {
+      const value = values[column];
+      fields.push(tsvField(formatSqlValue(value), typeof value === 'string'));
+    }
+    lines.push(fields.join('\t'));
+  }
+  return lines.join('\r\n');
+}
+
+export function resizedResultColumnWidth(startWidth: number, offsetX: number): number {
+  if (!Number.isFinite(startWidth) || !Number.isFinite(offsetX)) {
+    throw new Error('Invalid result column resize geometry.');
+  }
+  return Math.round(Math.max(MIN_RESULT_COLUMN_WIDTH,
+    Math.min(MAX_RESULT_COLUMN_WIDTH, startWidth + offsetX)));
+}
+
+export function resultGridWidth(columnWidths: number[]): number {
+  let width = RESULT_ROW_ORDINAL_WIDTH;
+  for (const columnWidth of columnWidths) {
+    if (!Number.isFinite(columnWidth) || columnWidth < MIN_RESULT_COLUMN_WIDTH ||
+      columnWidth > MAX_RESULT_COLUMN_WIDTH) {
+      throw new Error('Invalid result column width.');
+    }
+    width += columnWidth;
+  }
+  return width;
+}
+
+export function moveResultCell(row: number, column: number, rowCount: number,
+  columnCount: number, rowDelta: number, columnDelta: number): ResultCellPosition {
+  if (!nonNegativeInteger(row) || !nonNegativeInteger(column) ||
+    !Number.isSafeInteger(rowCount) || rowCount < 1 ||
+    !Number.isSafeInteger(columnCount) || columnCount < 1 ||
+    !Number.isSafeInteger(rowDelta) || !Number.isSafeInteger(columnDelta)) {
+    throw new Error('Invalid result cell navigation.');
+  }
+  const position = new ResultCellPosition();
+  position.row = Math.max(0, Math.min(rowCount - 1, row + rowDelta));
+  position.column = Math.max(0, Math.min(columnCount - 1, column + columnDelta));
+  return position;
 }
 
 export function formatSqlValue(value: SqlValue): string {
@@ -186,4 +283,8 @@ function tsvField(value: string, protectFormula: boolean = false): string {
   const safe = protectFormula && /^[\t\r\n ]*[=+\-@]/.test(value) ? "'" + value : value;
   if (!/[\t\r\n"]/.test(safe)) return safe;
   return '"' + safe.replace(/"/g, '""') + '"';
+}
+
+function nonNegativeInteger(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
 }
