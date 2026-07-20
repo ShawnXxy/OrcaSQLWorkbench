@@ -63,6 +63,8 @@ export struct SqlWorkspace {
   @Prop schema: string;
   @Prop @Watch('onConnectionsChanged') connections: ConnectionProfile[];
   @Prop @Watch('onWorkspaceMetadataRefresh') metadataRefreshToken: string;
+  @Prop @Watch('onWorkspaceRuntimeRefresh') workspaceRuntimeRevision: number;
+  @Prop profileOperationActive: boolean;
   @State private editorStatus: string = 'Loading local editor...';
   @State private loadedRows: number = 0;
   @State private running: boolean = false;
@@ -498,6 +500,15 @@ export struct SqlWorkspace {
     }
   }
 
+  private onWorkspaceRuntimeRefresh(): void {
+    if (!this.workspaceVisible) return;
+    const tab = this.workspaceModel.tabById(this.tabId());
+    if (tab === null) return;
+    this.applyActiveTab(tab);
+    this.refreshVisibleTabs();
+    this.resultRevision++;
+  }
+
   private loadAvailableSchemas(): void {
     const epoch = ++this.schemaLoadEpoch;
     const profileId = this.currentProfileId();
@@ -544,6 +555,10 @@ export struct SqlWorkspace {
   }
 
   private tabChangeBlocked(): boolean {
+    if (this.profileOperationActive) {
+      this.editorStatus = 'Resolve the pending profile operation before switching tabs';
+      return true;
+    }
     if (this.closePending) {
       this.editorStatus = 'Wait for the tab close operation to finish';
       return true;
@@ -792,6 +807,10 @@ export struct SqlWorkspace {
 
   private requestCloseTab(tabId: string): void {
     if (this.closePending) return;
+    if (this.profileOperationActive) {
+      this.editorStatus = 'Resolve the pending profile operation before closing a tab';
+      return;
+    }
     if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution) {
       this.editorStatus = 'Resolve the pending transaction decision before closing a tab';
       return;
@@ -1061,7 +1080,7 @@ export struct SqlWorkspace {
   }
 
   private requestAutocommit(enabled: boolean): void {
-    if (this.closePending) return;
+    if (this.closePending || this.profileOperationActive) return;
     const action = autocommitChangeAction(this.sessionConnected, this.supportsTransactions,
       this.running, this.sessionCommandPending, this.autocommit, this.inTransaction, enabled);
     if (action === AutocommitChangeAction.ResolveTransaction) {
@@ -1088,6 +1107,7 @@ export struct SqlWorkspace {
   }
 
   private runTransactionCommand(commit: boolean): void {
+    if (this.profileOperationActive) return;
     if (!transactionCommandEnabled(this.sessionConnected, this.supportsTransactions,
       this.running, this.sessionCommandPending, this.inTransaction)) return;
     const context = this.executionContext();
@@ -1108,7 +1128,7 @@ export struct SqlWorkspace {
   }
 
   private resolveTransactionAndEnableAutocommit(commit: boolean): void {
-    if (!this.showAutocommitResolution || this.sessionCommandPending) return;
+    if (!this.showAutocommitResolution || this.sessionCommandPending || this.profileOperationActive) return;
     const context = this.executionContext();
     this.showAutocommitResolution = false;
     this.setWorkspaceCommandPending(true);
@@ -1133,7 +1153,8 @@ export struct SqlWorkspace {
   }
 
   private requestSchemaChange(schema: string): void {
-    if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution) return;
+    if (this.profileOperationActive || this.showConnectionResolution ||
+      this.showSchemaResolution || this.showAutocommitResolution) return;
     if (this.sessionConnected && schema.length === 0) {
       this.editorStatus = 'Choose a database schema for the connected session';
       return;
@@ -1173,7 +1194,8 @@ export struct SqlWorkspace {
   }
 
   private resolveTransactionAndChangeSchema(commit: boolean): void {
-    if (!this.showSchemaResolution || this.pendingSchema.length === 0 || this.sessionCommandPending) return;
+    if (!this.showSchemaResolution || this.pendingSchema.length === 0 ||
+      this.sessionCommandPending || this.profileOperationActive) return;
     const context = this.executionContext();
     const schema = this.pendingSchema;
     this.showSchemaResolution = false;
@@ -1216,8 +1238,8 @@ export struct SqlWorkspace {
   }
 
   private requestConnectionChange(profileId: string): void {
-    if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution ||
-      this.connectionById(profileId) === null) return;
+    if (this.profileOperationActive || this.showConnectionResolution || this.showSchemaResolution ||
+      this.showAutocommitResolution || this.connectionById(profileId) === null) return;
     const action = connectionChangeAction(this.sessionConnected, this.running,
       this.sessionCommandPending, this.inTransaction, this.currentProfileId(), profileId);
     if (action === ConnectionChangeAction.Ignore) {
@@ -1254,7 +1276,7 @@ export struct SqlWorkspace {
 
   private resolveTransactionAndChangeConnection(commit: boolean): void {
     if (!this.showConnectionResolution || this.pendingProfileId.length === 0 ||
-      this.sessionCommandPending) return;
+      this.sessionCommandPending || this.profileOperationActive) return;
     const profileId = this.pendingProfileId;
     const context = this.executionContext();
     this.showConnectionResolution = false;
@@ -1381,6 +1403,10 @@ export struct SqlWorkspace {
     }
     if (this.closePending) {
       this.editorStatus = 'Wait for the tab close operation to finish';
+      return;
+    }
+    if (this.profileOperationActive) {
+      this.editorStatus = 'Resolve the pending profile operation before executing';
       return;
     }
     const context = this.executionContext(request.tabId);
@@ -2052,7 +2078,8 @@ export struct SqlWorkspace {
   }
 
   private transactionActionsEnabled(): boolean {
-    return transactionCommandEnabled(this.sessionConnected, this.supportsTransactions,
+    return !this.profileOperationActive && transactionCommandEnabled(
+      this.sessionConnected, this.supportsTransactions,
       this.running, this.sessionCommandPending, this.inTransaction);
   }
 
@@ -2123,6 +2150,7 @@ export struct SqlWorkspace {
             .width(170)
             .enabled(this.connectionOptions.length > 1 && !this.running &&
               !this.sessionCommandPending && !this.closePending &&
+              !this.profileOperationActive &&
               !this.showConnectionResolution && !this.showSchemaResolution &&
               !this.showAutocommitResolution)
             .onSelect((index: number, value: string): void => {
@@ -2138,7 +2166,7 @@ export struct SqlWorkspace {
           .font({ size: AppFonts.xs })
           .width(150)
           .enabled(!this.running && !this.sessionCommandPending && !this.schemasLoading &&
-            !this.showConnectionResolution && !this.showSchemaResolution &&
+            !this.profileOperationActive && !this.showConnectionResolution && !this.showSchemaResolution &&
             !this.showAutocommitResolution)
           .onSelect((index: number, value: string): void => {
             if (index >= 0 && index < this.schemaValues.length) {
@@ -2324,7 +2352,7 @@ export struct SqlWorkspace {
           .font({ size: AppFonts.xs })
           .width(112)
           .enabled(this.sessionConnected && this.supportsGracefulCancel &&
-            !this.running && !this.sessionCommandPending)
+            !this.running && !this.sessionCommandPending && !this.profileOperationActive)
           .onSelect((index: number, value: string): void => {
             this.timeoutIndex = index;
           })
@@ -2333,14 +2361,14 @@ export struct SqlWorkspace {
           .value(this.scriptErrorPolicyLabels[this.scriptErrorPolicyIndex])
           .font({ size: AppFonts.xs })
           .width(132)
-          .enabled(!this.running && !this.sessionCommandPending)
+          .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
           .onSelect((index: number, value: string): void => {
             this.scriptErrorPolicyIndex = index;
           })
         if (this.sessionConnected && this.supportsTransactions) {
           Row({ space: 5 }) {
             Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
-              .enabled(!this.running && !this.sessionCommandPending)
+              .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
               .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
             Text('Autocommit')
               .fontSize(AppFonts.xs)

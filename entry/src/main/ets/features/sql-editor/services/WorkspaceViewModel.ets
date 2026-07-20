@@ -226,6 +226,16 @@ export class WorkspaceViewModel {
     return WorkspaceCloseDecision.Close;
   }
 
+  transactionTabIdsForProfile(profileId: string): string[] {
+    const tabIds: string[] = [];
+    for (const tab of this.durable.tabs) {
+      if (tab.profileId === profileId && this.requireRuntime(tab.id).inTransaction) {
+        tabIds.push(tab.id);
+      }
+    }
+    return tabIds;
+  }
+
   markProfileDisconnected(profileId: string): void {
     for (const tab of this.durable.tabs) {
       if (tab.profileId !== profileId) continue;

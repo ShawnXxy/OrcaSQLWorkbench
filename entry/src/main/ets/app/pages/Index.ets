@@ -25,10 +25,18 @@ import { WorkspaceCloseDecision, WorkspaceViewModel } from
   '../../features/sql-editor/services/WorkspaceViewModel';
 import { WorkspaceExecutionRegistry } from
   '../../features/sql-editor/services/WorkspaceExecutionRegistry';
+import { resolveProfileTransactions } from
+  '../../features/sql-editor/services/ProfileTransactionResolver';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
+
+enum ProfileContextAction {
+  None = 'none',
+  Disconnect = 'disconnect',
+  Delete = 'delete'
+}
 
 /**
  * The OrcaSQL app shell (Phase 0 foundation).
@@ -46,6 +54,12 @@ struct Index {
   @State private activeConnState: string = 'disconnected';
   @State private visibleRows: TreeRow[] = [];
   @State private metadataRefreshToken: string = '';
+  @State private workspaceRuntimeRevision: number = 0;
+  @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
+  @State private profileContextProfileId: string = '';
+  @State private profileContextProfileName: string = '';
+  @State private profileContextPending: boolean = false;
+  @State private profileContextError: string = '';
   private forest: TreeNode[] = [];
   @State private sideBarShown: boolean = true;
   @State private dialogDriverId: string = 'mysql';
@@ -60,6 +74,7 @@ struct Index {
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
+  private profileContextEpoch: number = 0;
 
   private engineClientInstance(): EngineRpcClient {
     if (this.engineClient === null) {
@@ -75,6 +90,8 @@ struct Index {
     this.metadataCatalog = null;
     this.metadataRefreshToken = '';
     this.workspaceModel.markAllDisconnected();
+    this.workspaceRuntimeRevision++;
+    this.clearProfileContextResolution();
     this.activeConnId = '';
     for (const node of this.forest) {
       cancelConnectionLoad(node);
@@ -481,17 +498,118 @@ struct Index {
   }
 
   private disconnectProfile(p: ConnectionProfile): void {
+    this.requestProfileContextAction(p, ProfileContextAction.Disconnect);
+  }
+
+  private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): void {
+    if (this.profileContextAction !== ProfileContextAction.None) return;
     const decision = this.workspaceModel.profileDisconnectDecision(p.id);
-    if (decision !== WorkspaceCloseDecision.Close) {
-      this.showWorkspaceChangeBlocked('disconnecting this profile', decision);
+    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
+      this.profileContextEpoch++;
+      this.profileContextAction = action;
+      this.profileContextProfileId = p.id;
+      this.profileContextProfileName = p.name;
+      this.profileContextPending = false;
+      this.profileContextError = '';
       return;
     }
+    if (decision !== WorkspaceCloseDecision.Close) {
+      this.showWorkspaceChangeBlocked(action === ProfileContextAction.Delete ?
+        'deleting this connection' : 'disconnecting this profile', decision);
+      return;
+    }
+    if (action === ProfileContextAction.Disconnect) {
+      this.performDisconnectProfile(p);
+    } else if (action === ProfileContextAction.Delete) {
+      this.performDeleteConn(p);
+    }
+  }
+
+  private resolvePendingProfileContext(commit: boolean): void {
+    if (this.profileContextAction === ProfileContextAction.None || this.profileContextPending ||
+      this.profileContextProfileId.length === 0) return;
+    const profileId = this.profileContextProfileId;
+    const tabIds = this.workspaceModel.transactionTabIdsForProfile(profileId);
+    if (tabIds.length === 0) {
+      this.continuePendingProfileContext();
+      return;
+    }
+    const epoch = this.profileContextEpoch;
+    this.profileContextPending = true;
+    this.profileContextError = '';
+    resolveProfileTransactions(tabIds,
+      (tabId: string): Promise<DatabaseSessionStatus> => {
+        const sessionId = this.editorSessionId(profileId, tabId);
+        return commit ? this.engineClientInstance().commit(profileId, sessionId) :
+          this.engineClientInstance().rollback(profileId, sessionId);
+      },
+      (tabId: string, status: DatabaseSessionStatus): void => {
+        if (epoch !== this.profileContextEpoch) return;
+        const runtime = this.workspaceModel.runtime(tabId);
+        this.workspaceModel.setSessionState(tabId, runtime.sessionState, runtime.sessionId,
+          runtime.supportsTransactions, status.autocommit, status.inTransaction,
+          runtime.supportsGracefulCancel, runtime.tlsActive);
+        this.workspaceRuntimeRevision++;
+      }).then(
+      (): void => {
+        if (epoch !== this.profileContextEpoch) return;
+        this.profileContextPending = false;
+        this.continuePendingProfileContext();
+      },
+      (error: Object): void => {
+        if (epoch !== this.profileContextEpoch) return;
+        this.profileContextPending = false;
+        this.profileContextError = (error as Error).message;
+      }
+    );
+  }
+
+  private continuePendingProfileContext(): void {
+    const profile = this.profileById(this.profileContextProfileId);
+    if (profile === null) {
+      this.profileContextError = 'The selected connection no longer exists.';
+      return;
+    }
+    const decision = this.workspaceModel.profileDisconnectDecision(profile.id);
+    if (decision !== WorkspaceCloseDecision.Close) {
+      this.profileContextError = this.workspaceChangeBlockedMessage('continuing', decision);
+      return;
+    }
+    const action = this.profileContextAction;
+    this.clearProfileContextResolution();
+    if (action === ProfileContextAction.Disconnect) {
+      this.performDisconnectProfile(profile);
+    } else if (action === ProfileContextAction.Delete) {
+      this.performDeleteConn(profile);
+    }
+  }
+
+  private cancelProfileContextResolution(): void {
+    if (this.profileContextPending) return;
+    this.clearProfileContextResolution();
+  }
+
+  private clearProfileContextResolution(): void {
+    this.profileContextEpoch++;
+    this.profileContextAction = ProfileContextAction.None;
+    this.profileContextProfileId = '';
+    this.profileContextProfileName = '';
+    this.profileContextPending = false;
+    this.profileContextError = '';
+  }
+
+  private editorSessionId(profileId: string, tabId: string): string {
+    return 'editor:' + profileId + ':' + tabId;
+  }
+
+  private performDisconnectProfile(p: ConnectionProfile): void {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
     });
     this.workspaceModel.markProfileDisconnected(p.id);
+    this.workspaceRuntimeRevision++;
     this.metadataCatalogInstance().invalidateProfile(p.id);
     if (node !== null) {
       node.connState = 'disconnected';
@@ -507,12 +625,7 @@ struct Index {
   }
 
   private showWorkspaceChangeBlocked(action: string, decision: WorkspaceCloseDecision): void {
-    let message = 'Wait for the active editor operation to finish before ' + action + '.';
-    if (decision === WorkspaceCloseDecision.StopExecution) {
-      message = 'Stop the running statement before ' + action + '.';
-    } else if (decision === WorkspaceCloseDecision.ResolveTransaction) {
-      message = 'Commit or roll back the open transaction before ' + action + '.';
-    }
+    const message = this.workspaceChangeBlockedMessage(action, decision);
     AlertDialog.show({
       title: 'Cannot continue yet',
       message: message,
@@ -523,6 +636,19 @@ struct Index {
         action: (): void => {}
       }
     });
+  }
+
+  private workspaceChangeBlockedMessage(action: string, decision: WorkspaceCloseDecision): string {
+    if (decision === WorkspaceCloseDecision.StopExecution) {
+      return 'Stop the running statement before ' + action + '.';
+    }
+    if (decision === WorkspaceCloseDecision.WaitForCommand) {
+      return 'Wait for the pending session command before ' + action + '.';
+    }
+    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
+      return 'Commit or roll back the open transaction before ' + action + '.';
+    }
+    return 'Wait for the active editor operation to finish before ' + action + '.';
   }
 
   private refreshSelected(): void {
@@ -637,11 +763,10 @@ struct Index {
   }
 
   private deleteConn(p: ConnectionProfile): void {
-    const decision = this.workspaceModel.profileDisconnectDecision(p.id);
-    if (decision !== WorkspaceCloseDecision.Close) {
-      this.showWorkspaceChangeBlocked('deleting this connection', decision);
-      return;
-    }
+    this.requestProfileContextAction(p, ProfileContextAction.Delete);
+  }
+
+  private performDeleteConn(p: ConnectionProfile): void {
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
     const node = findNode(this.forest, p.id);
@@ -650,6 +775,7 @@ struct Index {
       Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
     });
     this.workspaceModel.markProfileDisconnected(p.id);
+    this.workspaceRuntimeRevision++;
     this.metadataCatalogInstance().invalidateProfile(p.id);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
@@ -843,6 +969,55 @@ struct Index {
   }
 
   @Builder
+  profileContextResolutionBand() {
+    Column({ space: 4 }) {
+      Row({ space: 8 }) {
+        Text((this.profileContextAction === ProfileContextAction.Delete ?
+          'Delete ' : 'Disconnect ') + this.profileContextProfileName +
+          '? Resolve ' + this.workspaceModel.transactionTabIdsForProfile(
+            this.profileContextProfileId).length + ' open transaction(s) first.')
+          .fontSize(AppFonts.sm)
+          .fontColor(AppColors.warn)
+          .layoutWeight(1)
+          .maxLines(2)
+        Button('Cancel')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.profileContextPending)
+          .backgroundColor(AppColors.panel)
+          .fontColor(AppColors.text)
+          .onClick((): void => this.cancelProfileContextResolution())
+        Button('Roll back all')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.profileContextPending)
+          .backgroundColor(AppColors.panel)
+          .fontColor(AppColors.text)
+          .onClick((): void => this.resolvePendingProfileContext(false))
+        Button('Commit all')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.profileContextPending)
+          .backgroundColor(AppColors.accent)
+          .fontColor(AppColors.panel)
+          .onClick((): void => this.resolvePendingProfileContext(true))
+      }
+      .width('100%')
+      if (this.profileContextPending || this.profileContextError.length > 0) {
+        Text(this.profileContextPending ? 'Resolving transactions…' : this.profileContextError)
+          .fontSize(AppFonts.xs)
+          .fontColor(this.profileContextPending ? AppColors.muted : AppColors.err)
+          .width('100%')
+          .maxLines(2)
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor(AppColors.warnBg)
+    .border({ width: { bottom: 1 }, color: AppColors.warn })
+  }
+
+  @Builder
   workspacePane() {
     Column() {
       Row({ space: 12 }) {
@@ -860,7 +1035,8 @@ struct Index {
         Button('Disconnect')
           .height(34).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
           .border({ width: 1, color: AppColors.border })
-          .enabled(this.activeProfile() !== null)
+          .enabled(this.activeProfile() !== null &&
+            this.profileContextAction === ProfileContextAction.None)
           .onClick((): void => {
             const profile = this.activeProfile();
             if (profile !== null) this.disconnectProfile(profile);
@@ -874,6 +1050,8 @@ struct Index {
       SqlWorkspace({
         workspaceModel: this.workspaceModel,
         executionRegistry: this.executionRegistry,
+        workspaceRuntimeRevision: this.workspaceRuntimeRevision,
+        profileOperationActive: this.profileContextAction !== ProfileContextAction.None,
         connections: this.connections,
         profileId: this.activeConnId,
         profileName: this.workspaceProfileName(),
@@ -944,13 +1122,20 @@ struct Index {
   @Builder
   contentArea() {
     Column() {
-      if (this.activeConnId.length > 0) {
-        this.workspacePane()
-      } else if (this.currentProfile() != null) {
-        this.detailPane(this.currentProfile()!)
-      } else {
-        this.homePane()
+      if (this.profileContextAction !== ProfileContextAction.None) {
+        this.profileContextResolutionBand()
       }
+      Column() {
+        if (this.activeConnId.length > 0) {
+          this.workspacePane()
+        } else if (this.currentProfile() != null) {
+          this.detailPane(this.currentProfile()!)
+        } else {
+          this.homePane()
+        }
+      }
+      .layoutWeight(1)
+      .width('100%')
     }
     .width('100%')
     .height('100%')

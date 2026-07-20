@@ -163,6 +163,26 @@ export default function workspaceViewModelTest() {
       expect(model.profileDisconnectDecision('unrelated-profile')).assertEqual(WorkspaceCloseDecision.Close);
     });
 
+    it('selectsOnlyTransactionTabsForOneProfileInWorkspaceOrder', 0, () => {
+      const model = new WorkspaceViewModel();
+      const first = tab('first', false);
+      first.profileId = 'profile';
+      const other = tab('other', false);
+      other.profileId = 'other-profile';
+      const second = tab('second', false);
+      second.profileId = 'profile';
+      model.openTab(first);
+      model.openTab(other);
+      model.openTab(second);
+      model.setSessionState('first', WorkspaceSessionState.Ready, 'session-first', true, false, true);
+      model.setSessionState('other', WorkspaceSessionState.Ready, 'session-other', true, false, true);
+
+      expect(model.transactionTabIdsForProfile('profile').join(',')).assertEqual('first');
+      expect(model.transactionTabIdsForProfile('other-profile').join(',')).assertEqual('other');
+      model.setSessionState('first', WorkspaceSessionState.Ready, 'session-first', true, false, false);
+      expect(model.transactionTabIdsForProfile('profile').length).assertEqual(0);
+    });
+
     it('disconnectsEveryRuntimeForAProfileWithoutRemovingDocuments', 0, () => {
       const model = new WorkspaceViewModel();
       const first = tab('first', true);
