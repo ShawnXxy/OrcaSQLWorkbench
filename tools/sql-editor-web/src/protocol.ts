@@ -2,7 +2,7 @@ export const BRIDGE_VERSION = 1;
 
 export type EditorCommandName =
   'activateTab' | 'closeTab' | 'replaceDocument' | 'getSnapshot' |
-  'setDialectContext' | 'formatRange' | 'focusEditor';
+  'setDialectContext' | 'formatRange' | 'focusEditor' | 'revealRange';
 
 export interface EditorCommand {
   version: number;
@@ -24,8 +24,13 @@ export interface EditorEvent {
 
 const COMMAND_NAMES = new Set<EditorCommandName>([
   'activateTab', 'closeTab', 'replaceDocument', 'getSnapshot',
-  'setDialectContext', 'formatRange', 'focusEditor'
+  'setDialectContext', 'formatRange', 'focusEditor', 'revealRange'
 ]);
+
+export interface EditorRange {
+  from: number;
+  to: number;
+}
 
 export function parseEditorCommand(value: unknown): EditorCommand {
   if (typeof value !== 'object' || value === null) throw new Error('Command must be an object');
@@ -54,4 +59,20 @@ export function eventFor(command: EditorCommand, event: string, payload: Record<
     documentVersion: command.documentVersion,
     payload
   };
+}
+
+export function commandErrorEvent(command: EditorCommand, message: string): EditorEvent {
+  return eventFor(command, 'bridgeError', { message });
+}
+
+export function revealRangePayload(command: EditorCommand, documentLength: number): EditorRange {
+  const from = command.payload?.from;
+  const to = command.payload?.to;
+  if (!Number.isSafeInteger(documentLength) || documentLength < 0 ||
+    !Number.isSafeInteger(from) || !Number.isSafeInteger(to) ||
+    (from as number) < 0 || (to as number) <= (from as number) ||
+    (to as number) > documentLength) {
+    throw new Error('Invalid reveal range');
+  }
+  return { from: from as number, to: to as number };
 }

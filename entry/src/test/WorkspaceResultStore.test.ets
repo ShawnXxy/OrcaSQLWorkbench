@@ -3,6 +3,7 @@ import { ColumnDef, DbValueKind } from '@arkdb/mysql';
 import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload } from
   '../main/ets/features/sql-editor/model/QueryExecution';
 import { WorkspaceResultStore } from '../main/ets/features/sql-editor/services/WorkspaceResultStore';
+import { buildQueryMessages } from '../main/ets/features/sql-editor/services/QueryMessages';
 
 export default function workspaceResultStoreTest() {
   describe('WorkspaceResultStore', () => {
@@ -123,6 +124,9 @@ export default function workspaceResultStoreTest() {
       expect(store.retainedBytes).assertEqual(14);
       expect(store.activeRun()!.retainedBytes).assertEqual(14);
       expect(store.activeRun()!.statements[0].retainedBytes).assertEqual(14);
+      const messages = buildQueryMessages(store.runs);
+      expect(messages[0].resultSetCount).assertEqual(2);
+      expect(messages[0].loadedRowCount).assertEqual(2);
     });
 
     it('rejectsCloseUntilTheOwningStatementIsTerminal', 0, () => {
@@ -143,9 +147,10 @@ export default function workspaceResultStoreTest() {
       store.beginRun('run');
       store.beginStatement('run', 'statement', 0, 1, 1);
       store.startResult('run', 'statement', 'result', 0, startPayload());
-      store.failStatement('run', 'statement', 'server', 1064, '42000', 'Syntax error');
+      store.failStatement('run', 'statement', 'server', 1064, '42000', 'Syntax error', 37);
       expect(store.activeResult()!.state).assertEqual('failed');
       expect(store.activeRun()!.statements[0].errorCode).assertEqual(1064);
+      expect(store.activeRun()!.statements[0].executionTimeMs).assertEqual(37);
     });
 
     it('recordsForceDisconnectAsUnknownOutcome', 0, () => {

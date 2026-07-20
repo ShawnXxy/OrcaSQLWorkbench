@@ -6,7 +6,7 @@ import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
   parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
 import { parserHintDiagnostics } from '../src/parser-hints';
-import { BRIDGE_VERSION, parseEditorCommand } from '../src/protocol';
+import { BRIDGE_VERSION, commandErrorEvent, parseEditorCommand, revealRangePayload } from '../src/protocol';
 import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
 
@@ -71,6 +71,26 @@ test('validates structured bridge commands', () => {
   assert.equal(command.command, 'activateTab');
   assert.throws(() => parseEditorCommand({ ...command, version: 99 }), /Unsupported bridge version/);
   assert.throws(() => parseEditorCommand({ ...command, command: 'runArbitraryCode' }), /Unknown editor command/);
+});
+
+test('validates reveal ranges against the active document', () => {
+  const command = parseEditorCommand({
+    version: BRIDGE_VERSION,
+    requestId: 'reveal-1',
+    command: 'revealRange',
+    tabId: 'tab',
+    documentVersion: 3,
+    payload: { from: 4, to: 10 }
+  });
+  assert.deepEqual(revealRangePayload(command, 20), { from: 4, to: 10 });
+  assert.throws(() => revealRangePayload({ ...command, payload: { from: 10, to: 4 } }, 20), /range/);
+  assert.throws(() => revealRangePayload({ ...command, payload: { from: 4, to: 21 } }, 20), /range/);
+  const error = commandErrorEvent(command, 'stale range');
+  assert.equal(error.event, 'bridgeError');
+  assert.equal(error.requestId, 'reveal-1');
+  assert.equal(error.tabId, 'tab');
+  assert.equal(error.documentVersion, 3);
+  assert.equal(error.payload.message, 'stale range');
 });
 
 test('plans the statement at cursor and treats its delimiter as the previous boundary', () => {

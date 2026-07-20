@@ -3,7 +3,7 @@ import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { activateTabCommand, closeTabCommand, dialectContextCommand, snapshotCommand,
-  EditorBridgeEvent, EditorCommand,
+  revealRangeCommand, EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
   EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
@@ -34,6 +34,12 @@ export struct CodeEditorHost {
   @Prop saveTabId: string;
   @Prop saveDocumentVersion: number;
   @Prop @Watch('onSaveChanged') saveRevision: number;
+  @Prop revealRequestId: string;
+  @Prop revealTabId: string;
+  @Prop revealDocumentVersion: number;
+  @Prop revealFrom: number;
+  @Prop revealTo: number;
+  @Prop @Watch('onRevealChanged') revealRevision: number;
   @Prop initialText: string;
   @Prop documentVersion: number;
   @Prop initialSelectionAnchor: number;
@@ -194,6 +200,12 @@ export struct CodeEditorHost {
     this.sendCommand(snapshotCommand(this.saveTabId, this.saveDocumentVersion, this.saveRequestId));
   }
 
+  private onRevealChanged(): void {
+    if (!this.pageReady || this.revealRequestId.length === 0 || this.revealTabId.length === 0) return;
+    this.sendCommand(revealRangeCommand(this.revealRequestId, this.revealTabId,
+      this.revealDocumentVersion, this.revealFrom, this.revealTo));
+  }
+
   private onCloseChanged(): void {
     if (!this.pageReady || this.closedTabId.length === 0) return;
     this.metadataRequestEpoch++;
@@ -322,6 +334,7 @@ export struct CodeEditorHost {
         this.pageReady = true;
         this.activateCurrentTab();
         this.onSaveChanged();
+        this.onRevealChanged();
       })
   }
 }

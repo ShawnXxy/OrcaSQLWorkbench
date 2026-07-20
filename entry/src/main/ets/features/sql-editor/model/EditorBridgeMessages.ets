@@ -2,6 +2,8 @@ export const EDITOR_BRIDGE_VERSION: number = 1;
 
 export class EditorCommandPayload {
   text: string = '';
+  from: number = 0;
+  to: number = 0;
   selectionAnchor: number = 0;
   selectionHead: number = 0;
   dialect: string = '';
@@ -136,6 +138,23 @@ export function closeTabCommand(tabId: string, documentVersion: number): EditorC
   command.command = 'closeTab';
   command.tabId = tabId;
   command.documentVersion = documentVersion;
+  return command;
+}
+
+export function revealRangeCommand(requestId: string, tabId: string, documentVersion: number,
+  from: number, to: number): EditorCommand {
+  if (requestId.length === 0 || tabId.length === 0 ||
+    !Number.isSafeInteger(documentVersion) || documentVersion < 0 ||
+    !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from) {
+    throw new Error('Invalid editor reveal range.');
+  }
+  const command = new EditorCommand();
+  command.requestId = requestId;
+  command.command = 'revealRange';
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
+  command.payload.from = from;
+  command.payload.to = to;
   return command;
 }
 

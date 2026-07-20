@@ -17,8 +17,9 @@ export class WorkspaceResultStore {
     this.maxRetainedBytes = maxRetainedBytes;
   }
 
-  beginRun(runId: string): RunResultState {
-    if (runId.length === 0 || this.findRun(runId) !== null) {
+  beginRun(runId: string, startedAtMs: number = 0): RunResultState {
+    if (runId.length === 0 || this.findRun(runId) !== null ||
+      !Number.isSafeInteger(startedAtMs) || startedAtMs < 0) {
       throw new Error('A unique run id is required.');
     }
     const retained: RunResultState[] = [];
@@ -29,23 +30,33 @@ export class WorkspaceResultStore {
     this.runs = retained;
     const run = new RunResultState();
     run.runId = runId;
+    run.startedAtMs = startedAtMs;
     run.state = QueryExecutionState.Running;
     this.runs.push(run);
     return run;
   }
 
   beginStatement(runId: string, statementId: string, ordinal: number,
-    startLine: number, endLine: number): StatementResultState {
+    startLine: number, endLine: number, documentVersion: number = 0,
+    sourceFrom: number = 0, sourceTo: number = 0, startedAtMs: number = 0): StatementResultState {
     const run = this.requireRun(runId);
     if (statementId.length === 0 || this.findStatement(run, statementId) !== null ||
-      ordinal !== run.statements.length || startLine < 1 || endLine < startLine) {
+      ordinal !== run.statements.length || startLine < 1 || endLine < startLine ||
+      !Number.isSafeInteger(documentVersion) || documentVersion < 0 ||
+      !Number.isSafeInteger(sourceFrom) || !Number.isSafeInteger(sourceTo) ||
+      sourceFrom < 0 || sourceTo < sourceFrom ||
+      !Number.isSafeInteger(startedAtMs) || startedAtMs < 0) {
       throw new Error('Invalid statement result identity.');
     }
     const statement = new StatementResultState();
     statement.statementId = statementId;
     statement.ordinal = ordinal;
+    statement.documentVersion = documentVersion;
+    statement.sourceFrom = sourceFrom;
+    statement.sourceTo = sourceTo;
     statement.startLine = startLine;
     statement.endLine = endLine;
+    statement.startedAtMs = startedAtMs;
     statement.state = QueryExecutionState.Running;
     run.statements.push(statement);
     run.state = QueryExecutionState.Running;
@@ -112,7 +123,8 @@ export class WorkspaceResultStore {
 
   finishResult(runId: string, statementId: string, resultSetId: string,
     payload: ResultEndPayload): void {
-    const result = this.requireResult(this.requireStatement(runId, statementId), resultSetId);
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
     if (result.state === QueryExecutionState.RetentionBlocked ||
       payload.loadedRowCount !== result.rows.length || payload.loadedBytes !== result.retainedBytes) {
       throw new Error('Result summary does not match retained rows.');
@@ -127,6 +139,16 @@ export class WorkspaceResultStore {
     result.autocommit = payload.autocommit;
     result.inTransaction = payload.inTransaction;
     result.state = QueryExecutionState.Succeeded;
+    statement.resultSetCount = Math.max(statement.resultSetCount, result.resultIndex + 1);
+    statement.rowCount += payload.rowCount;
+    statement.loadedRowCount += payload.loadedRowCount;
+    statement.affectedRows += payload.affectedRows;
+    if (payload.lastInsertId !== 0n) statement.lastInsertId = payload.lastInsertId;
+    statement.warningCount += payload.warningCount;
+    if (payload.truncated) {
+      statement.truncated = true;
+      if (statement.truncationReason.length === 0) statement.truncationReason = payload.truncationReason;
+    }
   }
 
   finishStatement(runId: string, statementId: string, payload: ExecutionSummaryPayload): void {
@@ -136,18 +158,24 @@ export class WorkspaceResultStore {
       throw new Error('Execution summary result count does not match streamed results.');
     }
     statement.executionTimeMs = payload.executionTimeMs;
+    statement.resultSetCount = payload.resultSetCount;
     statement.state = QueryExecutionState.Succeeded;
     run.state = finalRunState(run);
   }
 
   failStatement(runId: string, statementId: string, errorKind: string,
-    errorCode: number, errorSqlState: string, errorMessage: string): void {
+    errorCode: number, errorSqlState: string, errorMessage: string,
+    executionTimeMs: number = 0): void {
+    if (!Number.isSafeInteger(executionTimeMs) || executionTimeMs < 0) {
+      throw new Error('Invalid failed statement duration.');
+    }
     const run = this.requireRun(runId);
     const statement = this.requireStatement(runId, statementId);
     statement.errorKind = errorKind;
     statement.errorCode = errorCode;
     statement.errorSqlState = errorSqlState;
     statement.errorMessage = errorMessage;
+    statement.executionTimeMs = executionTimeMs;
     statement.state = errorKind === 'cancelled' ? QueryExecutionState.Cancelled :
       errorKind === 'timeout' ? QueryExecutionState.TimedOut :
       errorKind === 'unknownOutcome' ? QueryExecutionState.UnknownOutcome : QueryExecutionState.Failed;

@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../main/ets/features/sql-editor/model/EditorTab';
-import { closeTabCommand, historyExecutionRequest } from
+import { closeTabCommand, historyExecutionRequest, revealRangeCommand } from
   '../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { sqlDocumentTitle } from '../main/ets/features/sql-editor/data/SqlDocumentFileService';
 
@@ -76,6 +76,16 @@ export default function editorTabTest() {
       expect(request.statements[0].startLine).assertEqual(1);
       expect(request.statements[0].endLine).assertEqual(4);
       expect(request.statements[0].delimiter).assertEqual(';');
+    });
+
+    it('buildsAnAddressedRevealRangeWithoutDocumentText', 0, () => {
+      const command = revealRangeCommand('message-1', 'tab', 8, 4, 12);
+      expect(command.command).assertEqual('revealRange');
+      expect(command.tabId).assertEqual('tab');
+      expect(command.documentVersion).assertEqual(8);
+      expect(command.payload.from).assertEqual(4);
+      expect(command.payload.to).assertEqual(12);
+      expect(command.payload.text).assertEqual('');
     });
   });
 }

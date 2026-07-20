@@ -12,7 +12,8 @@ import { completionNamespace, completionRequestAt, CompletionMetadataSnapshot,
 import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement,
   SqlKeywordCase } from './formatting';
 import { parserHintDiagnostics } from './parser-hints';
-import { BRIDGE_VERSION, EditorCommand, eventFor, parseEditorCommand } from './protocol';
+import { BRIDGE_VERSION, commandErrorEvent, EditorCommand, eventFor, parseEditorCommand,
+  revealRangePayload } from './protocol';
 import { MySqlStatementPlanner, planExecution } from './statement-planner';
 import { TabStateStore } from './tab-store';
 
@@ -131,12 +132,12 @@ status.textContent = 'MySQL editor ready';
 emit('ready', '', { capabilities: ['metadataCompletion', 'parserHints', 'retainedTabs', 'formatMySql', 'plannedExecution', 'structuredBridge'] }, 0);
 
 function receive(raw: unknown): void {
-  let command: EditorCommand;
+  let command: EditorCommand | null = null;
   try {
     command = parseEditorCommand(typeof raw === 'string' ? JSON.parse(raw) : raw);
     handle(command);
   } catch (error) {
-    reportBridgeError(error);
+    reportBridgeError(error, command);
   }
 }
 
@@ -177,7 +178,25 @@ function handle(command: EditorCommand): void {
   } else if (command.command === 'focusEditor') {
     view.focus();
     bridge.emit(eventFor(command, 'commandComplete', { focused: true }));
+  } else if (command.command === 'revealRange') {
+    revealRange(command);
   }
+}
+
+function revealRange(command: EditorCommand): void {
+  if (store.activeTabId !== command.tabId) throw new Error('Reveal requires the active tab');
+  const snapshot = store.snapshot(command.tabId);
+  if (snapshot.documentVersion !== command.documentVersion) {
+    throw new Error('Reveal range document version is stale');
+  }
+  const range = revealRangePayload(command, view.state.doc.length);
+  view.dispatch({
+    selection: { anchor: range.from, head: range.to },
+    effects: EditorView.scrollIntoView(range.from, { y: 'center' })
+  });
+  view.focus();
+  status.textContent = 'Revealed lines for message';
+  bridge.emit(eventFor(command, 'commandComplete', range));
 }
 
 function formatCommand(command: EditorCommand): void {
@@ -265,10 +284,15 @@ function numberPayload(command: EditorCommand, key: string, fallback: number): n
   return typeof value === 'number' && Number.isSafeInteger(value) ? value : fallback;
 }
 
-function reportBridgeError(error: unknown): void {
+function reportBridgeError(error: unknown, command: EditorCommand | null = null): void {
   const message = error instanceof Error ? error.message : String(error);
-  bridge.emit({ version: BRIDGE_VERSION, event: 'bridgeError', requestId: '', tabId: store.activeTabId,
-    documentVersion: store.activeTabId.length > 0 ? store.version(store.activeTabId) : 0, payload: { message } });
+  if (command !== null) {
+    bridge.emit(commandErrorEvent(command, message));
+  } else {
+    bridge.emit({ version: BRIDGE_VERSION, event: 'bridgeError', requestId: '', tabId: store.activeTabId,
+      documentVersion: store.activeTabId.length > 0 ? store.version(store.activeTabId) : 0,
+      payload: { message } });
+  }
   status.textContent = message;
 }
 

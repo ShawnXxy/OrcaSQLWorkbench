@@ -7,6 +7,7 @@ import metadataRpcCodecTest from './MetadataRpcCodec.test';
 import objectTreeTest from './ObjectTree.test';
 import pendingRpcRegistryTest from './PendingRpcRegistry.test';
 import queryHistoryTest from './QueryHistory.test';
+import queryMessagesTest from './QueryMessages.test';
 import resultExportModelTest from './ResultExportModel.test';
 import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
@@ -32,6 +33,7 @@ export default function testsuite() {
   objectTreeTest();
   pendingRpcRegistryTest();
   queryHistoryTest();
+  queryMessagesTest();
   resultExportModelTest();
   resultEventCodecTest();
   resultGridModelTest();

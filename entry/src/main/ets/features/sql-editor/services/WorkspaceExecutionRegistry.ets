@@ -18,6 +18,7 @@ export class WorkspaceExecutionContext {
   timeoutStopRequested: boolean = false;
   forceDisconnectAvailable: boolean = false;
   statementTimeoutMs: number = 0;
+  runDocumentVersion: number = 0;
   status: string = 'Ready';
   resultRevision: number = 0;
 

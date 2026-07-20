@@ -53,6 +53,7 @@ export default function workspaceExecutionRegistryTest() {
       first.timeoutStopRequested = true;
       first.forceDisconnectAvailable = true;
       first.statementTimeoutMs = 15000;
+      first.runDocumentVersion = 8;
       first.status = 'Streaming rows';
       first.resultRevision = 4;
 
@@ -65,6 +66,7 @@ export default function workspaceExecutionRegistryTest() {
       expect(second.timeoutStopRequested).assertFalse();
       expect(second.forceDisconnectAvailable).assertFalse();
       expect(second.statementTimeoutMs).assertEqual(0);
+      expect(second.runDocumentVersion).assertEqual(0);
       expect(second.status).assertEqual('Ready');
       expect(second.resultRevision).assertEqual(0);
     });

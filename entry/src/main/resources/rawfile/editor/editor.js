@@ -46086,7 +46086,8 @@ ${JSON.stringify(results, void 0, 2)}`);
     "getSnapshot",
     "setDialectContext",
     "formatRange",
-    "focusEditor"
+    "focusEditor",
+    "revealRange"
   ]);
   function parseEditorCommand(value) {
     if (typeof value !== "object" || value === null) throw new Error("Command must be an object");
@@ -46114,6 +46115,17 @@ ${JSON.stringify(results, void 0, 2)}`);
       documentVersion: command2.documentVersion,
       payload
     };
+  }
+  function commandErrorEvent(command2, message) {
+    return eventFor(command2, "bridgeError", { message });
+  }
+  function revealRangePayload(command2, documentLength) {
+    const from = command2.payload?.from;
+    const to = command2.payload?.to;
+    if (!Number.isSafeInteger(documentLength) || documentLength < 0 || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to > documentLength) {
+      throw new Error("Invalid reveal range");
+    }
+    return { from, to };
   }
 
   // src/statement-planner.ts
@@ -46543,12 +46555,12 @@ ${JSON.stringify(results, void 0, 2)}`);
   status.textContent = "MySQL editor ready";
   emit("ready", "", { capabilities: ["metadataCompletion", "parserHints", "retainedTabs", "formatMySql", "plannedExecution", "structuredBridge"] }, 0);
   function receive(raw) {
-    let command2;
+    let command2 = null;
     try {
       command2 = parseEditorCommand(typeof raw === "string" ? JSON.parse(raw) : raw);
       handle(command2);
     } catch (error) {
-      reportBridgeError(error);
+      reportBridgeError(error, command2);
     }
   }
   function handle(command2) {
@@ -46588,7 +46600,24 @@ ${JSON.stringify(results, void 0, 2)}`);
     } else if (command2.command === "focusEditor") {
       view.focus();
       bridge.emit(eventFor(command2, "commandComplete", { focused: true }));
+    } else if (command2.command === "revealRange") {
+      revealRange(command2);
     }
+  }
+  function revealRange(command2) {
+    if (store.activeTabId !== command2.tabId) throw new Error("Reveal requires the active tab");
+    const snapshot = store.snapshot(command2.tabId);
+    if (snapshot.documentVersion !== command2.documentVersion) {
+      throw new Error("Reveal range document version is stale");
+    }
+    const range = revealRangePayload(command2, view.state.doc.length);
+    view.dispatch({
+      selection: { anchor: range.from, head: range.to },
+      effects: EditorView.scrollIntoView(range.from, { y: "center" })
+    });
+    view.focus();
+    status.textContent = "Revealed lines for message";
+    bridge.emit(eventFor(command2, "commandComplete", range));
   }
   function formatCommand(command2) {
     if (store.activeTabId !== command2.tabId) throw new Error("Formatting requires the active tab");
@@ -46683,16 +46712,20 @@ ${JSON.stringify(results, void 0, 2)}`);
     const value = command2.payload?.[key];
     return typeof value === "number" && Number.isSafeInteger(value) ? value : fallback;
   }
-  function reportBridgeError(error) {
+  function reportBridgeError(error, command2 = null) {
     const message = error instanceof Error ? error.message : String(error);
-    bridge.emit({
-      version: BRIDGE_VERSION,
-      event: "bridgeError",
-      requestId: "",
-      tabId: store.activeTabId,
-      documentVersion: store.activeTabId.length > 0 ? store.version(store.activeTabId) : 0,
-      payload: { message }
-    });
+    if (command2 !== null) {
+      bridge.emit(commandErrorEvent(command2, message));
+    } else {
+      bridge.emit({
+        version: BRIDGE_VERSION,
+        event: "bridgeError",
+        requestId: "",
+        tabId: store.activeTabId,
+        documentVersion: store.activeTabId.length > 0 ? store.version(store.activeTabId) : 0,
+        payload: { message }
+      });
+    }
     status.textContent = message;
   }
   function configureDialect(command2) {

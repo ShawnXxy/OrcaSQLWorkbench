@@ -6,7 +6,8 @@ import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../model/QueryHistory';
 import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
   nextLowerPaneMode } from '../model/SqlEditorSettings';
-import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
+import { QueryExecutionState, QueryMessage, QueryMessageKind, ResultSetState,
+  RunResultState, StatementResultState } from '../model/QueryExecution';
 import { ResultCsvOptions } from '../services/ResultExportModel';
 import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COLUMN_WIDTH,
   formatSqlValue, formatSqlValuePreview, nextSortDirection, resizedResultColumnWidth,
@@ -14,6 +15,7 @@ import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COL
   ResultCellPosition, ResultCellRange, ResultSortDirection, ResultViewOptions,
   ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
 import { ResultRowDataSource } from '../services/ResultRowDataSource';
+import { buildQueryMessages, failureMessageForAttention } from '../services/QueryMessages';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 
 const MAX_COPY_ROWS: number = 10000;
@@ -37,6 +39,7 @@ export struct ResultPane {
   @State private filterText: string = '';
   @State private historySearchText: string = '';
   @State private historyActionStatus: string = '';
+  @State private messageActionStatus: string = '';
   @State private sortColumn: number = -1;
   @State private sortDirection: ResultSortDirection = ResultSortDirection.None;
   @State private selectedSourceRows: number[] = [];
@@ -65,6 +68,8 @@ export struct ResultPane {
   onCloseResult: (resultSetId: string) => boolean = (resultSetId: string): boolean => false;
   onExportResult: (resultSetId: string, format: string, options: ResultCsvOptions) => void =
     (resultSetId: string, format: string, options: ResultCsvOptions): void => {};
+  onRevealMessage: (message: QueryMessage) => boolean = (message: QueryMessage): boolean => false;
+  onMessagesAttention: () => void = (): void => {};
   onOpenHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onRunHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onHistoryEnabledChanged: (enabled: boolean) => boolean = (enabled: boolean): boolean => false;
@@ -83,6 +88,8 @@ export struct ResultPane {
   private resizeStartWidth: number = DEFAULT_RESULT_COLUMN_WIDTH;
   private gridListScroller: Scroller = new Scroller();
   private gridHorizontalScroller: Scroller = new Scroller();
+  private autoRevealedRunId: string = '';
+  private autoRevealedRunByTab: Map<string, string> = new Map<string, string>();
   private historyAgeOptions: SelectOption[] = [
     { value: '7 days' }, { value: '30 days' }, { value: '90 days' }, { value: '1 year' }
   ];
@@ -115,6 +122,9 @@ export struct ResultPane {
     this.sortDirection = ResultSortDirection.None;
     this.selectedSourceRows = [];
     this.copyStatus = '';
+    this.messageActionStatus = '';
+    const acknowledgedRun = this.autoRevealedRunByTab.get(this.activeTabId);
+    this.autoRevealedRunId = acknowledgedRun !== undefined ? acknowledgedRun : '';
     this.clearCellDetail();
     this.clearCellRange();
     this.showExportOptions = false;
@@ -130,6 +140,7 @@ export struct ResultPane {
     this.pruneColumnWidths();
     this.syncColumnWidths();
     this.refreshGridRows();
+    this.revealNewFailureMessage();
   }
 
   aboutToAppear(): void {
@@ -160,6 +171,81 @@ export struct ResultPane {
 
   private resultTabs(): ResultSetState[] {
     return this.store.allResults();
+  }
+
+  private messages(): QueryMessage[] {
+    return buildQueryMessages(this.store.runs);
+  }
+
+  private revealNewFailureMessage(): void {
+    const message = failureMessageForAttention(this.messages(), this.autoRevealedRunId);
+    if (message === null) return;
+    this.autoRevealedRunId = message.runId;
+    this.autoRevealedRunByTab.set(this.activeTabId, message.runId);
+    this.selectedPane = 'messages';
+    this.onMessagesAttention();
+  }
+
+  private messageTitle(message: QueryMessage): string {
+    if (message.kind === QueryMessageKind.Run) return 'Run summary';
+    return 'Statement ' + (message.ordinal + 1) + ' · lines ' + message.startLine +
+      (message.endLine === message.startLine ? '' : '–' + message.endLine);
+  }
+
+  private messageTimestamp(timestampMs: number): string {
+    if (!Number.isSafeInteger(timestampMs) || timestampMs <= 0) return '';
+    return new Date(timestampMs).toISOString().substring(11, 19);
+  }
+
+  private messageStateLabel(message: QueryMessage): string {
+    if (message.state === QueryExecutionState.Running) return 'Running';
+    if (message.state === QueryExecutionState.Succeeded) return 'Succeeded';
+    if (message.state === QueryExecutionState.Failed) return 'Failed';
+    if (message.state === QueryExecutionState.Cancelled) return 'Cancelled';
+    if (message.state === QueryExecutionState.TimedOut) return 'Timed out';
+    if (message.state === QueryExecutionState.UnknownOutcome) return 'Outcome unknown';
+    if (message.state === QueryExecutionState.RetentionBlocked) return 'Memory blocked';
+    return 'Pending';
+  }
+
+  private messageStateColor(message: QueryMessage): string {
+    if (message.state === QueryExecutionState.Succeeded) return AppColors.ok;
+    if (message.state === QueryExecutionState.Failed ||
+      message.state === QueryExecutionState.UnknownOutcome) return AppColors.err;
+    if (message.state === QueryExecutionState.TimedOut || message.truncated ||
+      message.warningCount > 0) return AppColors.warn;
+    return AppColors.muted;
+  }
+
+  private messageSummary(message: QueryMessage): string {
+    const parts: string[] = [];
+    if (message.kind === QueryMessageKind.Run) {
+      parts.push(message.statementCount + ' statement' + (message.statementCount === 1 ? '' : 's'));
+      if (message.failureCount > 0) parts.push(message.failureCount + ' failed');
+    }
+    if (message.resultSetCount > 0) parts.push(message.resultSetCount + ' result set' +
+      (message.resultSetCount === 1 ? '' : 's'));
+    if (message.loadedRowCount > 0) parts.push(message.loadedRowCount + ' rows loaded');
+    if (message.affectedRows > 0) parts.push(message.affectedRows + ' rows affected');
+    if (message.lastInsertId !== 0n) parts.push('insert id ' + message.lastInsertId.toString());
+    if (message.warningCount > 0) parts.push(message.warningCount + ' warning' +
+      (message.warningCount === 1 ? '' : 's'));
+    if (message.truncated) parts.push('truncated: ' + message.truncationReason);
+    if (message.executionTimeMs > 0) parts.push(message.executionTimeMs + ' ms total');
+    return parts.length > 0 ? parts.join(' · ') : 'No result rows';
+  }
+
+  private messageError(message: QueryMessage): string {
+    let prefix = '';
+    if (message.errorCode !== 0) prefix = String(message.errorCode);
+    if (message.errorSqlState.length > 0) prefix += (prefix.length > 0 ? ' / ' : '') + message.errorSqlState;
+    return prefix + (prefix.length > 0 && message.errorMessage.length > 0 ? ' · ' : '') +
+      message.errorMessage;
+  }
+
+  private revealMessage(message: QueryMessage): void {
+    this.messageActionStatus = this.onRevealMessage(message) ?
+      'Source range revealed' : 'Source range is stale';
   }
 
   private resultTabLabel(result: ResultSetState): string {
@@ -872,6 +958,84 @@ export struct ResultPane {
   }
 
   @Builder
+  messagesContent() {
+    Column() {
+      if (this.messageActionStatus.length > 0) {
+        Text(this.messageActionStatus)
+          .width('100%')
+          .height(24)
+          .padding({ left: 10, right: 10 })
+          .fontSize(AppFonts.xs)
+          .fontColor(this.messageActionStatus.endsWith('stale') ? AppColors.warn : AppColors.muted)
+      }
+      if (this.messages().length === 0) {
+        Column() {
+          Text('No execution messages yet')
+            .fontSize(AppFonts.sm)
+            .fontColor(AppColors.muted)
+        }
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        List({ space: 0 }) {
+          ForEach(this.messages(), (message: QueryMessage) => {
+            ListItem() {
+              Column({ space: 4 }) {
+                Row({ space: 8 }) {
+                  Text(this.messageTitle(message))
+                    .fontSize(AppFonts.sm)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(AppColors.text)
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  if (this.messageTimestamp(message.timestampMs).length > 0) {
+                    Text(this.messageTimestamp(message.timestampMs))
+                      .fontSize(AppFonts.xs)
+                      .fontColor(AppColors.muted)
+                  }
+                  Text(this.messageStateLabel(message))
+                    .fontSize(AppFonts.xs)
+                    .fontColor(this.messageStateColor(message))
+                  Button('Reveal')
+                    .height(26)
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.accent)
+                    .backgroundColor(Color.Transparent)
+                    .enabled(message.sourceTo > message.sourceFrom)
+                    .onClick((): void => this.revealMessage(message))
+                }
+                Text(this.messageSummary(message))
+                  .width('100%')
+                  .fontSize(AppFonts.xs)
+                  .fontColor(AppColors.muted)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (this.messageError(message).length > 0) {
+                  Text(this.messageError(message))
+                    .width('100%')
+                    .fontSize(AppFonts.xs)
+                    .fontColor(AppColors.err)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+              }
+              .width('100%')
+              .padding({ left: 10, right: 8, top: 7, bottom: 7 })
+              .border({ width: { bottom: 1 }, color: AppColors.border })
+            }
+          }, (message: QueryMessage): string => message.id)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .layoutWeight(1)
+    .width('100%')
+  }
+
+  @Builder
   historyContent() {
     Column() {
       Row({ space: 8 }) {
@@ -1035,6 +1199,13 @@ export struct ResultPane {
           .fontColor(this.selectedPane === 'results' ? AppColors.panel : AppColors.text)
           .backgroundColor(this.selectedPane === 'results' ? AppColors.accent : Color.Transparent)
           .onClick((): void => { this.selectedPane = 'results'; })
+        Button('Messages ' + this.messages().length)
+          .height(30)
+          .fontSize(AppFonts.sm)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.selectedPane === 'messages' ? AppColors.panel : AppColors.text)
+          .backgroundColor(this.selectedPane === 'messages' ? AppColors.accent : Color.Transparent)
+          .onClick((): void => { this.selectedPane = 'messages'; })
         Button('History ' + this.historyEntries.length)
           .height(30)
           .fontSize(AppFonts.sm)
@@ -1087,6 +1258,8 @@ export struct ResultPane {
       if (this.primaryPaneMode || this.lowerPaneMode !== 'collapsed') {
         if (this.selectedPane === 'history') {
           this.historyContent()
+        } else if (this.selectedPane === 'messages') {
+          this.messagesContent()
         } else {
       if (this.resultTabs().length > 0) {
         List({ space: 4 }) {

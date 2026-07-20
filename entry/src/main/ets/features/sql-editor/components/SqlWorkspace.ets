@@ -15,7 +15,7 @@ import { SqlEditorSettingsStore } from '../data/SqlEditorSettingsStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload,
   historyExecutionRequest } from '../model/EditorBridgeMessages';
 import { EditorTab } from '../model/EditorTab';
-import { QueryExecutionState } from '../model/QueryExecution';
+import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
@@ -102,6 +102,12 @@ export struct SqlWorkspace {
   @State private editorSaveRequestId: string = '';
   @State private editorSaveTabId: string = '';
   @State private editorSaveDocumentVersion: number = 0;
+  @State private editorRevealRevision: number = 0;
+  @State private editorRevealRequestId: string = '';
+  @State private editorRevealTabId: string = '';
+  @State private editorRevealDocumentVersion: number = 0;
+  @State private editorRevealFrom: number = 0;
+  @State private editorRevealTo: number = 0;
   @State private activeSchema: string = '';
   openEditorSession: (sessionId: string, tabId: string, schema: string) => Promise<TestResult> =
     (sessionId: string, tabId: string, schema: string): Promise<TestResult> =>
@@ -138,6 +144,8 @@ export struct SqlWorkspace {
   private exportFiles: ResultExportFileService = new ResultExportFileService();
   private pendingDocumentSave: PendingDocumentSave | null = null;
   private saveSequence: number = 0;
+  private revealSequence: number = 0;
+  private revealPendingTimerId: number = 0;
   private saveSnapshotTimerId: number = 0;
   private resizeStartHeight: number = 240;
   workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
@@ -200,8 +208,12 @@ export struct SqlWorkspace {
       this.persistEditorSnapshot(event);
     } else if (event.event === 'executeRequested') {
       this.editorStatus = 'Preparing statement...';
+    } else if ((event.event === 'commandComplete' || event.event === 'bridgeError') &&
+      event.requestId.length > 0 && event.requestId === this.editorRevealRequestId) {
+      this.clearRevealPending(event.event === 'commandComplete' ?
+        'Source range revealed' : 'Source range could not be revealed');
     } else if (event.event === 'bridgeError') {
-      this.editorStatus = 'Editor bridge error';
+      if (event.requestId.length === 0) this.editorStatus = 'Editor bridge error';
     }
   }
 
@@ -1002,7 +1014,7 @@ export struct SqlWorkspace {
         if (!result.ok) {
           throw new Error(result.errorMessage.length > 0 ? result.errorMessage : 'Editor session failed to open');
         }
-        this.beginRun(context, request.statements);
+        this.beginRun(context, request.statements, request.documentVersion);
       })
       .catch((error: Object): void => {
         if (lifecycle !== this.lifecycleVersion) {
@@ -1015,16 +1027,17 @@ export struct SqlWorkspace {
   }
 
   private beginRun(context: WorkspaceExecutionContext,
-    statements: EditorExecutionStatement[]): void {
+    statements: EditorExecutionStatement[], documentVersion: number): void {
     try {
       context.timeoutStopRequested = false;
+      context.runDocumentVersion = documentVersion;
       const runtime = this.workspaceModel.runtime(context.tabId);
       context.statementTimeoutMs = runtime.supportsGracefulCancel ?
         this.timeoutValues[this.timeoutIndex] : 0;
       const dispatch = context.coordinator.start(statements,
         this.scriptErrorPolicies[this.scriptErrorPolicyIndex]);
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
-      context.results.beginRun(dispatch.runId);
+      context.results.beginRun(dispatch.runId, dispatch.startedAtMs);
       this.bumpResultRevision(context);
       this.executeDispatch(context, dispatch);
     } catch (error) {
@@ -1038,7 +1051,8 @@ export struct SqlWorkspace {
   private executeDispatch(context: WorkspaceExecutionContext, dispatch: ExecutionDispatch): void {
     const statement = dispatch.statement;
     context.results.beginStatement(dispatch.runId, dispatch.statementId, statement.ordinal,
-      statement.startLine, statement.endLine);
+      statement.startLine, statement.endLine, context.runDocumentVersion,
+      statement.from, statement.to, dispatch.startedAtMs);
     this.bumpResultRevision(context);
     const options = new QueryOptions();
     options.statementTimeoutMs = context.statementTimeoutMs;
@@ -1050,10 +1064,11 @@ export struct SqlWorkspace {
         this.onStreamEvent(context, event, execution);
       });
     if (execution === null) {
+      const executionTimeMs = this.activeStatementElapsed(context);
       context.results.failStatement(dispatch.runId, dispatch.statementId, 'protocol', 0, '',
-        'Execution service is unavailable');
+        'Execution service is unavailable', executionTimeMs);
       this.bumpResultRevision(context);
-      this.recordHistory(context, QueryHistoryOutcome.Failed, 0, '', 0);
+      this.recordHistory(context, QueryHistoryOutcome.Failed, 0, '', executionTimeMs);
       context.coordinator.completeFailure(dispatch.statementId, false);
       this.failRun(context, 'Execution service is unavailable');
       return;
@@ -1200,6 +1215,60 @@ export struct SqlWorkspace {
     }
   }
 
+  private revealMessage(message: QueryMessage): boolean {
+    if (this.editorRevealRequestId.length > 0) {
+      this.editorStatus = 'Wait for the current source reveal to finish';
+      return false;
+    }
+    const tab = this.workspaceModel.tabById(this.tabId());
+    if (tab === null || message.documentVersion !== tab.documentVersion ||
+      message.sourceFrom < 0 || message.sourceTo <= message.sourceFrom ||
+      message.sourceTo > tab.text.length) {
+      this.editorStatus = 'Document changed since this statement ran';
+      return false;
+    }
+    if (this.narrowResultsActive()) {
+      this.setNarrowPrimaryPane('editor');
+      if (this.narrowResultsActive()) {
+        this.editorStatus = 'Editor pane could not be activated';
+        return false;
+      }
+    }
+    this.revealSequence++;
+    this.editorRevealRequestId = 'message-' + message.id + '-' + this.revealSequence;
+    this.editorRevealTabId = tab.id;
+    this.editorRevealDocumentVersion = message.documentVersion;
+    this.editorRevealFrom = message.sourceFrom;
+    this.editorRevealTo = message.sourceTo;
+    this.editorRevealRevision++;
+    const requestId = this.editorRevealRequestId;
+    this.clearRevealPendingTimer();
+    this.revealPendingTimerId = setTimeout((): void => {
+      if (this.editorRevealRequestId === requestId) {
+        this.clearRevealPending('Source reveal timed out');
+      }
+    }, 3000);
+    this.editorStatus = 'Revealing statement ' + (message.ordinal + 1) + '...';
+    return true;
+  }
+
+  private clearRevealPending(status: string): void {
+    this.clearRevealPendingTimer();
+    this.editorRevealRequestId = '';
+    this.editorStatus = status;
+  }
+
+  private clearRevealPendingTimer(): void {
+    if (this.revealPendingTimerId === 0) return;
+    clearTimeout(this.revealPendingTimerId);
+    this.revealPendingTimerId = 0;
+  }
+
+  private revealMessagesPane(): void {
+    if (this.lowerPaneMode === 'collapsed') this.setLowerPaneMode('normal');
+    if (this.narrowPrimaryMode()) this.setNarrowPrimaryPane('results');
+  }
+
   private exportResult(resultSetId: string, format: string, options: ResultCsvOptions): void {
     if (this.documentOperationPending) {
       this.editorStatus = 'Wait for the current document operation to finish';
@@ -1282,11 +1351,12 @@ export struct SqlWorkspace {
         this.closeEditorSession(this.sessionId(context.tabId)).catch((closeError: Object): void => {});
       }
     } else {
+      const executionTimeMs = this.activeStatementElapsed(context);
       context.results.failStatement(response.runId, response.statementId, response.errorKind,
-        response.errorCode, response.errorSqlState, response.errorMessage);
+        response.errorCode, response.errorSqlState, response.errorMessage, executionTimeMs);
       this.bumpResultRevision(context);
       this.recordHistory(context, this.historyOutcome(response.errorKind), response.errorCode,
-        response.errorSqlState, 0);
+        response.errorSqlState, executionTimeMs);
       const advance = context.coordinator.completeFailure(response.statementId,
         response.errorKind === 'server');
       if (advance.kind === ExecutionAdvanceKind.Statement) {
@@ -1326,12 +1396,13 @@ export struct SqlWorkspace {
     const runId = context.coordinator.runId;
     const statementId = context.coordinator.activeStatementId;
     if (runId.length === 0 || statementId.length === 0) return;
+    const executionTimeMs = this.activeStatementElapsed(context);
     try {
-      context.results.failStatement(runId, statementId, errorKind, 0, '', message);
+      context.results.failStatement(runId, statementId, errorKind, 0, '', message, executionTimeMs);
       this.bumpResultRevision(context);
     } catch (error) {
     }
-    this.recordHistory(context, this.historyOutcome(errorKind), 0, '', 0);
+    this.recordHistory(context, this.historyOutcome(errorKind), 0, '', executionTimeMs);
     try {
       context.coordinator.completeFailure(statementId, false);
     } catch (error) {
@@ -1377,6 +1448,11 @@ export struct SqlWorkspace {
     } catch (error) {
       this.historyStorageFailed = true;
     }
+  }
+
+  private activeStatementElapsed(context: WorkspaceExecutionContext): number {
+    const startedAt = context.coordinator.activeStartedAtMs;
+    return startedAt > 0 ? Math.max(0, Date.now() - startedAt) : 0;
   }
 
   private historyOutcome(errorKind: string): QueryHistoryOutcome {
@@ -1590,6 +1666,7 @@ export struct SqlWorkspace {
     context.timeoutStopRequested = false;
     context.forceDisconnectAvailable = false;
     context.statementTimeoutMs = 0;
+    context.runDocumentVersion = 0;
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
   }
 
@@ -1603,9 +1680,11 @@ export struct SqlWorkspace {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
     this.clearSaveSnapshotTimer();
+    this.clearRevealPendingTimer();
     this.pendingDocumentSave = null;
     this.documentOperationPending = false;
     this.editorSaveRequestId = '';
+    this.editorRevealRequestId = '';
     if (this.workspaceStore !== null) this.workspaceStore.flush();
     this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
@@ -1952,6 +2031,12 @@ export struct SqlWorkspace {
         saveTabId: this.editorSaveTabId,
         saveDocumentVersion: this.editorSaveDocumentVersion,
         saveRevision: this.editorSaveRevision,
+        revealRequestId: this.editorRevealRequestId,
+        revealTabId: this.editorRevealTabId,
+        revealDocumentVersion: this.editorRevealDocumentVersion,
+        revealFrom: this.editorRevealFrom,
+        revealTo: this.editorRevealTo,
+        revealRevision: this.editorRevealRevision,
         initialText: this.initialEditorText,
         documentVersion: this.initialDocumentVersion,
         initialSelectionAnchor: this.initialSelectionAnchor,
@@ -2019,6 +2104,8 @@ export struct SqlWorkspace {
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
           onCloseResult: (resultSetId: string): boolean => this.closeResult(resultSetId),
+          onRevealMessage: (message: QueryMessage): boolean => this.revealMessage(message),
+          onMessagesAttention: (): void => this.revealMessagesPane(),
           onExportResult: (resultSetId: string, format: string, options: ResultCsvOptions): void => {
             this.exportResult(resultSetId, format, options);
           },

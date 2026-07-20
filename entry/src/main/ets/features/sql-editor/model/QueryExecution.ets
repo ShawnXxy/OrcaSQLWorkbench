@@ -38,10 +38,22 @@ export class ResultSetState {
 export class StatementResultState {
   statementId: string = '';
   ordinal: number = 0;
+  documentVersion: number = 0;
+  sourceFrom: number = 0;
+  sourceTo: number = 0;
   startLine: number = 1;
   endLine: number = 1;
+  startedAtMs: number = 0;
   state: QueryExecutionState = QueryExecutionState.Pending;
   results: ResultSetState[] = [];
+  resultSetCount: number = 0;
+  rowCount: number = 0;
+  loadedRowCount: number = 0;
+  affectedRows: number = 0;
+  lastInsertId: bigint = 0n;
+  warningCount: number = 0;
+  truncated: boolean = false;
+  truncationReason: string = '';
   retainedBytes: number = 0;
   executionTimeMs: number = 0;
   errorKind: string = '';
@@ -52,10 +64,46 @@ export class StatementResultState {
 
 export class RunResultState {
   runId: string = '';
+  startedAtMs: number = 0;
   state: QueryExecutionState = QueryExecutionState.Pending;
   pinned: boolean = false;
   statements: StatementResultState[] = [];
   retainedBytes: number = 0;
+}
+
+export enum QueryMessageKind {
+  Statement = 'statement',
+  Run = 'run'
+}
+
+export class QueryMessage {
+  id: string = '';
+  kind: QueryMessageKind = QueryMessageKind.Statement;
+  runId: string = '';
+  statementId: string = '';
+  ordinal: number = 0;
+  timestampMs: number = 0;
+  documentVersion: number = 0;
+  sourceFrom: number = 0;
+  sourceTo: number = 0;
+  startLine: number = 1;
+  endLine: number = 1;
+  state: QueryExecutionState = QueryExecutionState.Pending;
+  statementCount: number = 0;
+  failureCount: number = 0;
+  resultSetCount: number = 0;
+  rowCount: number = 0;
+  loadedRowCount: number = 0;
+  affectedRows: number = 0;
+  lastInsertId: bigint = 0n;
+  warningCount: number = 0;
+  executionTimeMs: number = 0;
+  errorKind: string = '';
+  errorCode: number = 0;
+  errorSqlState: string = '';
+  errorMessage: string = '';
+  truncated: boolean = false;
+  truncationReason: string = '';
 }
 
 export class ResultStartPayload {
