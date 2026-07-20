@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
-| **Last updated** | 2026-07-19 |
+| **Last updated** | 2026-07-20 |
 | **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace/private persistence/history/files, and P6 same-profile tabs/results/transactions/history implemented; live graceful-cancel validation, mixed-profile coordination, and virtual grid pending |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-19).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt handling, guarded profile teardown, private recovery/history with explicit rerun and retention settings, persisted keyword case, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, theme/keymap/read-only/layout preferences, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-20).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt and shutdown handling, terminal Worker-failure disconnection/recreation, guarded profile teardown, private recovery/history with explicit rerun and retention settings, persisted keyword case, lower-pane modes/height, narrow Editor/Results switching, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, theme/keymap/read-only/beside-orientation preferences, and the virtualized grid remain planned.
 
 ---
 

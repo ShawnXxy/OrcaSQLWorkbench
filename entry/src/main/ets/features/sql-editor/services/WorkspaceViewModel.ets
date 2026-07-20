@@ -229,17 +229,15 @@ export class WorkspaceViewModel {
   markProfileDisconnected(profileId: string): void {
     for (const tab of this.durable.tabs) {
       if (tab.profileId !== profileId) continue;
-      const runtime = this.requireRuntime(tab.id);
-      runtime.sessionId = '';
-      runtime.sessionState = WorkspaceSessionState.Disconnected;
-      runtime.executionState = WorkspaceExecutionState.Idle;
-      runtime.supportsTransactions = false;
-      runtime.supportsGracefulCancel = false;
-      runtime.tlsActive = false;
-      runtime.autocommit = true;
-      runtime.inTransaction = false;
-      runtime.commandPending = false;
+      this.disconnectRuntime(this.requireRuntime(tab.id));
     }
+    this.revision++;
+  }
+
+  markAllDisconnected(): void {
+    this.runtimeByTab.forEach((runtime: WorkspaceTabRuntime): void => {
+      this.disconnectRuntime(runtime);
+    });
     this.revision++;
   }
 
@@ -281,6 +279,18 @@ export class WorkspaceViewModel {
     const runtime = this.runtimeByTab.get(tabId);
     if (runtime === undefined) throw new Error('Unknown workspace tab: ' + tabId);
     return runtime;
+  }
+
+  private disconnectRuntime(runtime: WorkspaceTabRuntime): void {
+    runtime.sessionId = '';
+    runtime.sessionState = WorkspaceSessionState.Disconnected;
+    runtime.executionState = WorkspaceExecutionState.Idle;
+    runtime.supportsTransactions = false;
+    runtime.supportsGracefulCancel = false;
+    runtime.tlsActive = false;
+    runtime.autocommit = true;
+    runtime.inTransaction = false;
+    runtime.commandPending = false;
   }
 }
 

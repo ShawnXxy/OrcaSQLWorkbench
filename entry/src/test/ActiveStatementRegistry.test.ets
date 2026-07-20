@@ -18,17 +18,16 @@ export default function activeStatementRegistryTest() {
       expect(registry.requestUser('timeout-first', 'profile', 'session') === null).assertTrue();
     });
 
-    it('letsForceOverrideAndCompletionMakeLateInterruptsNoOps', 0, () => {
+    it('letsForceFinalizeAndMakeLateInterruptsNoOps', 0, () => {
       const registry = new ActiveStatementRegistry();
       registry.register(3, 'profile', 'session', 'run', 'statement');
       registry.requestUser('statement', 'profile', 'session');
-      const marked = registry.markForce('profile', 'session', 'statement');
+      const marked = registry.forceAndRemove('profile', 'session', 'statement');
       expect(marked.length).assertEqual(1);
       expect(marked[0].interruptKind).assertEqual(StatementInterruptKind.Force);
-      expect(registry.complete('statement')!.interruptKind).assertEqual(StatementInterruptKind.Force);
+      expect(registry.size).assertEqual(0);
       expect(registry.requestTimeout('statement') === null).assertTrue();
       expect(registry.complete('statement') === null).assertTrue();
-      expect(registry.size).assertEqual(0);
     });
 
     it('rejectsWrongSessionAndClearsOnlyMatchingFailures', 0, () => {

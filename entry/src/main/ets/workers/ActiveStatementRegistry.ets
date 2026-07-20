@@ -57,13 +57,14 @@ export class ActiveStatementRegistry {
     return record;
   }
 
-  markForce(profileId: string, sessionId: string, statementId: string = ''): ActiveStatementRecord[] {
+  forceAndRemove(profileId: string, sessionId: string, statementId: string = ''): ActiveStatementRecord[] {
     const marked: ActiveStatementRecord[] = [];
     this.records.forEach((record: ActiveStatementRecord): void => {
       if (record.profileId === profileId && record.sessionId === sessionId &&
         (statementId.length === 0 || record.statementId === statementId)) {
         record.interruptKind = StatementInterruptKind.Force;
         marked.push(record);
+        this.records.delete(record.statementId);
       }
     });
     return marked;

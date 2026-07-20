@@ -11,7 +11,8 @@ export default function resultCodecTest() {
         '',
         'NULL',
         '125.40',
-        9223372036854775807n,
+        -9223372036854775808n,
+        18446744073709551615n,
         binary,
         42,
         -1.25
@@ -27,14 +28,15 @@ export default function resultCodecTest() {
       expect(decoded[0][1] as string).assertEqual('');
       expect(decoded[0][2] as string).assertEqual('NULL');
       expect(decoded[0][3] as string).assertEqual('125.40');
-      expect((decoded[0][4] as bigint).toString()).assertEqual('9223372036854775807');
-      const decodedBinary = decoded[0][5] as Uint8Array;
+      expect((decoded[0][4] as bigint).toString()).assertEqual('-9223372036854775808');
+      expect((decoded[0][5] as bigint).toString()).assertEqual('18446744073709551615');
+      const decodedBinary = decoded[0][6] as Uint8Array;
       expect(decodedBinary.length).assertEqual(binary.length);
       for (let index = 0; index < binary.length; index++) {
         expect(decodedBinary[index]).assertEqual(binary[index]);
       }
-      expect(decoded[0][6] as number).assertEqual(42);
-      expect(decoded[0][7] as number).assertEqual(-1.25);
+      expect(decoded[0][7] as number).assertEqual(42);
+      expect(decoded[0][8] as number).assertEqual(-1.25);
     });
 
     it('rejectsUnknownVersionsAndTags', 0, () => {

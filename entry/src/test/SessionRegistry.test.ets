@@ -23,6 +23,7 @@ class FakeConnection implements DbConnection {
   readonly serverInfo: ServerInfo = new ServerInfo();
   readonly sessionStatus: DatabaseSessionStatus = new DatabaseSessionStatus();
   state: ConnectionState = ConnectionState.Idle;
+  failClose: boolean = false;
 
   constructor(handle: string) {
     this.serverInfo.connectionHandle = handle;
@@ -60,6 +61,7 @@ class FakeConnection implements DbConnection {
 
   async close(): Promise<void> {
     this.state = ConnectionState.Closed;
+    if (this.failClose) throw new Error('close failed');
   }
 }
 
@@ -119,6 +121,27 @@ export default function sessionRegistryTest() {
         rejected = true;
       }
       expect(rejected).assertTrue();
+    });
+
+    it('closesEveryProfileSessionWhenOneCloseFails', 0, async () => {
+      const registry = new SessionRegistry();
+      const first = new FakeConnection('31');
+      const second = new FakeConnection('32');
+      first.failClose = true;
+      await registry.openEditor('editor-first', 'profile', first);
+      await registry.openEditor('editor-second', 'profile', second);
+
+      let rejected = false;
+      try {
+        await registry.closeProfile('profile');
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(first.state).assertEqual(ConnectionState.Closed);
+      expect(second.state).assertEqual(ConnectionState.Closed);
+      expect(registry.size).assertEqual(0);
     });
   });
 }

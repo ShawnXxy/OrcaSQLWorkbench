@@ -5,6 +5,7 @@ import { OrcaSqlError, OrcaSqlErrorKind } from '../main/ets/core/model/OrcaSqlEr
 import { parseQueryStream } from '../main/ets/mysql/command/Query';
 import { Capabilities, ColumnType, StatusFlags } from '../main/ets/mysql/protocol/Constants';
 import { MysqlPacket, MysqlPacketSource } from '../main/ets/mysql/protocol/PacketChannel';
+import { PacketReader } from '../main/ets/mysql/protocol/PacketReader';
 import { PacketWriter } from '../main/ets/mysql/protocol/PacketWriter';
 
 class FixtureSource implements MysqlPacketSource {
@@ -74,6 +75,18 @@ export default function queryStreamTest() {
       expect(execution.rowCount).assertEqual(3);
       expect(execution.loadedRowCount).assertEqual(3);
       expect(source.packets.length).assertEqual(0);
+    });
+
+    it('keepsNullEmptyAndTextNullFramingDistinct', 0, () => {
+      const nullValue = new PacketReader(nullRow().payload).readLenEncBytes();
+      const emptyValue = new PacketReader(binaryRow().payload).readLenEncBytes();
+      const textNull = new PacketReader(binaryRow(0x4e, 0x55, 0x4c, 0x4c).payload).readLenEncBytes();
+
+      expect(nullValue === null).assertTrue();
+      expect(emptyValue !== null).assertTrue();
+      expect(emptyValue!.length).assertEqual(0);
+      expect(textNull !== null).assertTrue();
+      expect(textNull!.length).assertEqual(4);
     });
 
     it('drainsDeprecatedEofRowsPastLimit', 0, async () => {
@@ -222,6 +235,10 @@ function textRow(value: string): MysqlPacket {
   const writer = new PacketWriter();
   writer.writeLenEncString(value);
   return packet(writer.toUint8Array());
+}
+
+function nullRow(): MysqlPacket {
+  return packet(bytes(0xfb));
 }
 
 function eofPacket(statusFlags: number, warnings: number): MysqlPacket {

@@ -170,6 +170,27 @@ export default function workspaceViewModelTest() {
       expect(model.tabsForProfile('profile').length).assertEqual(2);
       expect(model.tabById('first')!.dirty).assertTrue();
     });
+
+    it('disconnectsAllRuntimesAfterEngineFailureWithoutRemovingDocuments', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('first', true));
+      model.openTab(tab('second', false));
+      model.setSessionState('first', WorkspaceSessionState.Ready, 'session-first', true, false, true, true, true);
+      model.setSessionState('second', WorkspaceSessionState.Ready, 'session-second', true, true, false, true, true);
+      model.setExecutionState('first', WorkspaceExecutionState.Running);
+      model.setCommandPending('second', true);
+
+      model.markAllDisconnected();
+
+      expect(model.runtime('first').sessionState).assertEqual(WorkspaceSessionState.Disconnected);
+      expect(model.runtime('first').executionState).assertEqual(WorkspaceExecutionState.Idle);
+      expect(model.runtime('first').inTransaction).assertFalse();
+      expect(model.runtime('second').sessionId).assertEqual('');
+      expect(model.runtime('second').commandPending).assertFalse();
+      expect(model.runtime('second').supportsGracefulCancel).assertFalse();
+      expect(model.tabs().length).assertEqual(2);
+      expect(model.tabById('first')!.dirty).assertTrue();
+    });
   });
 }
 

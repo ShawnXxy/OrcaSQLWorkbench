@@ -460,6 +460,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
 async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
+    activeStatements.forceAndRemove(profileIdFor(req), sessionIdFor(req));
     streamAcks.rejectSession(sessionIdFor(req), 'Editor session closed.');
     await sessions.closeEditor(sessionIdFor(req));
     resp.ok = true;
@@ -472,7 +473,7 @@ async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
 async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
-    activeStatements.markForce(profileIdFor(req), sessionIdFor(req), req.statementId);
+    activeStatements.forceAndRemove(profileIdFor(req), sessionIdFor(req), req.statementId);
     streamAcks.rejectSession(sessionIdFor(req), 'Editor session force-disconnected.');
     await sessions.forceCloseEditor(sessionIdFor(req));
     resp.ok = true;
@@ -630,6 +631,7 @@ async function handleDisconnect(req: RpcRequest): Promise<void> {
   try {
     const sessionIds = sessions.sessionIdsForProfile(profileIdFor(req));
     for (const sessionId of sessionIds) {
+      activeStatements.forceAndRemove(profileIdFor(req), sessionId);
       streamAcks.rejectSession(sessionId, 'Profile disconnected.');
     }
     await sessions.closeProfile(profileIdFor(req));

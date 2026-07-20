@@ -63,9 +63,32 @@ struct Index {
 
   private engineClientInstance(): EngineRpcClient {
     if (this.engineClient === null) {
-      this.engineClient = new EngineRpcClient(this.logDir, Logger.level);
+      this.engineClient = new EngineRpcClient(this.logDir, Logger.level,
+        (message: string): void => { this.handleEngineFailure(message); });
     }
     return this.engineClient;
+  }
+
+  private handleEngineFailure(message: string): void {
+    Logger.e(LogTag.App, 'engine worker disconnected: ' + message);
+    this.engineClient = null;
+    this.metadataCatalog = null;
+    this.metadataRefreshToken = '';
+    this.workspaceModel.markAllDisconnected();
+    this.activeConnId = '';
+    for (const node of this.forest) {
+      cancelConnectionLoad(node);
+      node.loadVersion++;
+      node.connState = 'error';
+      node.loaded = false;
+      node.stale = false;
+      node.loading = false;
+      node.metadataLoading = false;
+      node.expanded = false;
+      node.error = 'Engine Worker disconnected; reconnect to continue.';
+      node.children = [];
+    }
+    this.refreshRows();
   }
 
   private metadataCatalogInstance(): MetadataCatalog {

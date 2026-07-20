@@ -165,9 +165,15 @@ export class SessionRegistry {
 
   async closeProfile(profileId: string): Promise<void> {
     const sessionIds = this.sessionIdsForProfile(profileId);
+    let closeError: Error | null = null;
     for (const sessionId of sessionIds) {
-      await this.close(sessionId);
+      try {
+        await this.close(sessionId);
+      } catch (error) {
+        if (closeError === null) closeError = error as Error;
+      }
     }
+    if (closeError !== null) throw closeError;
   }
 
   close(sessionId: string): Promise<void> {

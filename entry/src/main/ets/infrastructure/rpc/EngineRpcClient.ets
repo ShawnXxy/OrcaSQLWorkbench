@@ -56,12 +56,14 @@ export class EngineRpcClient implements MetadataCatalogSource {
   private pending: PendingRpcRegistry = new PendingRpcRegistry();
   private nextId: number = 1;
   private terminated: boolean = false;
+  private failureListener: (message: string) => void;
 
   get pendingRequestCount(): number {
     return this.pending.size;
   }
 
-  constructor(logDir: string, logLevel: number) {
+  constructor(logDir: string, logLevel: number, failureListener: (message: string) => void) {
+    this.failureListener = failureListener;
     this.w = new worker.ThreadWorker('entry/ets/workers/engine.worker.ets');
     this.w.onmessage = (e: MessageEvents): void => {
       const event = e.data as RpcEvent;
@@ -76,9 +78,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
         if (resp.version !== RPC_PROTOCOL_VERSION) {
           const error = new Error('Unsupported RPC response version: ' + resp.version);
           p.reject(error);
-          this.terminated = true;
-          this.w.terminate();
-          this.rejectAll(error);
+          this.failWorker(error);
           return;
         }
         const dur = Date.now() - p.started;
@@ -90,12 +90,10 @@ export class EngineRpcClient implements MetadataCatalogSource {
       }
     };
     this.w.onerror = (e: ErrorEvent): void => {
-      Logger.e(LogTag.Rpc, 'worker error: ' + e.message);
-      this.rejectAll(new Error('Worker error: ' + e.message));
+      this.failWorker(new Error('Worker error: ' + e.message));
     };
     this.w.onmessageerror = (e: MessageEvents): void => {
-      Logger.e(LogTag.Rpc, 'worker message deserialization error');
-      this.rejectAll(new Error('Worker message deserialization error.'));
+      this.failWorker(new Error('Worker message deserialization error.'));
     };
     // Push logging config to the worker thread (fire-and-forget; no response expected).
     const init = new RpcRequest();
@@ -279,10 +277,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   terminate(): void {
-    if (this.terminated) return;
-    this.terminated = true;
-    this.w.terminate();
-    this.rejectAll(new Error('Engine Worker terminated.'));
+    this.failWorker(new Error('Engine Worker terminated.'));
   }
 
   private fillConn(req: RpcRequest, cfg: ConnectionConfig, password: string): void {
@@ -340,9 +335,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
         try {
           this.w.postMessage(req);
         } catch (error) {
-          this.pending.take(id);
-          if (timerId !== 0) clearTimeout(timerId);
-          reject(error as Error);
+          this.failWorker(error as Error);
         }
       });
   }
@@ -366,9 +359,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     try {
       this.w.postMessage(ack);
     } catch (error) {
-      this.terminated = true;
-      this.w.terminate();
-      this.rejectAll(error as Error);
+      this.failWorker(error as Error);
     }
   }
 
@@ -380,9 +371,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     }
     if (event.version !== RPC_PROTOCOL_VERSION) {
       const error = new Error('Unsupported RPC event version: ' + event.version);
-      this.terminated = true;
-      this.w.terminate();
-      this.rejectAll(error);
+      this.failWorker(error);
       return;
     }
     if (pending.onEvent !== undefined) {
@@ -394,6 +383,23 @@ export class EngineRpcClient implements MetadataCatalogSource {
     for (const p of this.pending.drain()) {
       if (p.timerId !== 0) clearTimeout(p.timerId);
       p.reject(err);
+    }
+  }
+
+  private failWorker(error: Error): void {
+    if (this.terminated) return;
+    this.terminated = true;
+    Logger.e(LogTag.Rpc, 'terminal worker failure: ' + error.message);
+    try {
+      this.w.terminate();
+    } catch (terminateError) {
+      Logger.e(LogTag.Rpc, 'worker termination failed: ' + (terminateError as Error).message);
+    }
+    this.rejectAll(error);
+    try {
+      this.failureListener(error.message);
+    } catch (listenerError) {
+      Logger.e(LogTag.Rpc, 'worker failure listener failed: ' + (listenerError as Error).message);
     }
   }
 }

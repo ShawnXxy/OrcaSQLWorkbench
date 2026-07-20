@@ -6,8 +6,8 @@
 | **Design/specification** | [design.md](./design.md) |
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
-| **Last updated** | 2026-07-18 |
-| **Status** | P1/P2 foundations + P3 execution/force/timeout infrastructure + P4 intelligence + shared P5 metadata + interactive P6 results/transactions implemented; live graceful-cancel validation, persistence, and virtual grid remain |
+| **Last updated** | 2026-07-20 |
+| **Status** | P1/P2 foundations + P3 execution/shutdown infrastructure + P4 intelligence + P5 persistence/metadata + interactive P6 results/transactions implemented; live graceful-cancel validation, mixed-profile coordination, production result grid, and device verification remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -25,7 +25,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Structural prerequisite: complete** — SQL-editor code belongs under `entry/.../features/sql-editor/`; RPC under `infrastructure/rpc`; shared metadata under `infrastructure/metadata`; Worker code uses neutral driver/factory/metadata contracts; MySQL implementation is isolated under `orcasql_core/.../mysql/`.
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
-- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending cleanup, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
+- **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending/shutdown cleanup, Worker-failure disconnection and recreation, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
 - **Known remaining gaps:** live cancellation/timeout validation, profile-level context resolution dialogs, mixed-profile rendering, remaining bridge commands/compartments, theme/keymap/read-only/beside-orientation preferences, full virtualized grid/detail/export, and target-device verification.
 
 ### Phase dependencies
@@ -111,7 +111,7 @@ A device-tested CodeMirror page can be loaded locally, exchange structured versi
 - [ ] Restore Ready after synchronized cancellation/timeout outcomes once P3 control-session tests prove the response is drained. Ordinary server errors and client validation are recoverable now; timeout/cancel/protocol/network/unknown failures remain fatal defensively.
 - [x] Keep `ConnectionState.Querying` while stream parsing is active; direct concurrent calls are rejected by state.
 - [x] Expose normalized `IN_TRANS`/`AUTOCOMMIT` state after command results.
-- [ ] Add tests for exact values: `NULL`, empty string, text `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT boundaries, dates/times, JSON, and BLOB.
+- [ ] Add tests for exact values: `NULL`, empty string, text `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT boundaries, dates/times, JSON, and BLOB. Host-safe tests cover length-encoded NULL/empty/text framing, post-decode scalar typing, raw BLOB/BIT bytes, both BIGINT boundaries, and RPC round trips. Harmony text codecs are stubbed in local Hypium, so actual utf8mb4 byte decoding and live-server column metadata remain target/live gates.
 - [x] Set `supportsStreamingResults` and `supportsMultipleResults` after packet fixtures passed; keep protocol helpers private.
 - [x] Build the HAR after each engine slice with the real ArkTS compiler.
 
@@ -171,8 +171,8 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [x] Classify interruption errors inside the concrete controller, then map them to Cancelled only for user intent and Timeout only for timer intent; force intent wins. Live MySQL behavior remains a release gate.
 - [x] Handle cancel/completion races as successful no-ops and ignore late stream events/ACKs safely at the RPC/controller layer; live next-query reuse remains an acceptance gate.
 - [x] Implement explicit force-disconnect fallback outside the busy session queue; require an inline destructive confirmation, reject blocked ACKs, close the socket, and mark the statement outcome unknown.
-- [ ] On session/profile close, finalize listeners, reject pending operations, and clear statement/control records.
-- [ ] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected. Pending promises/listeners/timers drain on error, termination, deadline, response, post failure, and protocol mismatch; a dedicated app-level disconnected-session notification remains.
+- [x] On session/profile close, finalize listeners, reject pending operations, and clear statement/control records. Shutdown force-finalizes active statement ownership before rejecting ACK waiters; profile close attempts every captured session even if one connection close fails, then reports the first failure.
+- [x] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected. Terminal Worker, deserialization, protocol-version, and post failures now terminate the channel once, drain pending listeners/timers, reset every workspace runtime, detach object-browser loads with a reconnect message, discard the stale metadata source, and lazily create a fresh Worker on the next connection attempt.
 - [ ] Set `supportsGracefulCancel` only after the MySQL controller passes cancel/reuse/race tests.
 
 ### Touches
