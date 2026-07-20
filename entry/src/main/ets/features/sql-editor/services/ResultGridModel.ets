@@ -79,12 +79,31 @@ export function formatSqlValue(value: SqlValue): string {
   if (value === null) return 'NULL';
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'bigint') return String(value);
+  return value.length + ' bytes' + (value.length > 0 ? ' · ' + binaryHex(value, value.length) : '');
+}
+
+export function formatSqlValuePreview(value: SqlValue, maxUnits: number = 64): string {
+  if (!Number.isSafeInteger(maxUnits) || maxUnits < 1) {
+    throw new Error('Result preview limit must be a positive integer.');
+  }
+  if (typeof value === 'string') {
+    return value.length > maxUnits ? value.substring(0, maxUnits) + '…' : value;
+  }
+  if (value instanceof Uint8Array) {
+    const count = Math.min(value.length, maxUnits);
+    return value.length + ' bytes' + (count > 0 ? ' · ' + binaryHex(value, count) : '') +
+      (value.length > count ? ' …' : '');
+  }
+  return formatSqlValue(value);
+}
+
+function binaryHex(value: Uint8Array, count: number): string {
   let hex = '';
-  for (let index = 0; index < value.length; index++) {
+  for (let index = 0; index < count; index++) {
     if (index > 0) hex += ' ';
     hex += value[index].toString(16).padStart(2, '0');
   }
-  return value.length + ' bytes' + (hex.length > 0 ? ' · ' + hex : '');
+  return hex;
 }
 
 function rowMatchesFilter(row: SqlValue[], filter: string): boolean {

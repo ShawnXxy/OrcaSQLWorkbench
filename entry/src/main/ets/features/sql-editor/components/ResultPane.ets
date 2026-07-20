@@ -6,8 +6,10 @@ import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../m
 import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
   nextLowerPaneMode } from '../model/SqlEditorSettings';
 import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from '../model/QueryExecution';
-import { buildResultView, formatSqlValue, nextSortDirection, ResultSortDirection,
-  ResultViewOptions, ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
+import { ResultCsvOptions } from '../services/ResultExportModel';
+import { buildResultView, formatSqlValue, formatSqlValuePreview, nextSortDirection,
+  ResultSortDirection, ResultViewOptions, ResultViewRow, resultRowsToTsv } from
+  '../services/ResultGridModel';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 
 const PREVIEW_ROWS: number = 200;
@@ -37,9 +39,22 @@ export struct ResultPane {
   @State private sortDirection: ResultSortDirection = ResultSortDirection.None;
   @State private selectedSourceRows: number[] = [];
   @State private copyStatus: string = '';
+  @State private detailSourceRow: number = -1;
+  @State private detailColumn: number = -1;
+  @State private detailCopyStatus: string = '';
+  @State private showExportOptions: boolean = false;
+  @State private exportFormatIndex: number = 0;
+  @State private exportIncludeHeaders: boolean = true;
+  @State private exportDelimiterIndex: number = 0;
+  @State private exportQuoteIndex: number = 0;
+  @State private exportLineEndingIndex: number = 0;
+  @State private exportNullIndex: number = 0;
   @Prop store: WorkspaceResultStore = new WorkspaceResultStore();
   onReleaseOlder: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
+  onCloseResult: (resultSetId: string) => boolean = (resultSetId: string): boolean => false;
+  onExportResult: (resultSetId: string, format: string, options: ResultCsvOptions) => void =
+    (resultSetId: string, format: string, options: ResultCsvOptions): void => {};
   onOpenHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onRunHistory: (entry: QueryHistoryEntry) => boolean = (entry: QueryHistoryEntry): boolean => false;
   onHistoryEnabledChanged: (enabled: boolean) => boolean = (enabled: boolean): boolean => false;
@@ -64,6 +79,17 @@ export struct ResultPane {
     { value: '1 MiB' }, { value: '5 MiB' }, { value: '10 MiB' }, { value: '16 MiB' }
   ];
   private historySizeValues: number[] = [1, 5, 10, 16];
+  private exportFormatOptions: SelectOption[] = [{ value: 'CSV' }, { value: 'JSON' }];
+  private exportDelimiterOptions: SelectOption[] = [
+    { value: 'Comma' }, { value: 'Tab' }, { value: 'Semicolon' }
+  ];
+  private exportDelimiters: string[] = [',', '\t', ';'];
+  private exportQuoteOptions: SelectOption[] = [{ value: 'Double quote' }, { value: 'Single quote' }];
+  private exportQuotes: string[] = ['"', "'"];
+  private exportLineEndingOptions: SelectOption[] = [{ value: 'CRLF' }, { value: 'LF' }];
+  private exportLineEndings: string[] = ['\r\n', '\n'];
+  private exportNullOptions: SelectOption[] = [{ value: 'NULL' }, { value: 'Empty' }];
+  private exportNullValues: string[] = ['NULL', ''];
 
   private onActiveTabChanged(): void {
     this.selectedResultSetId = '';
@@ -72,6 +98,8 @@ export struct ResultPane {
     this.sortDirection = ResultSortDirection.None;
     this.selectedSourceRows = [];
     this.copyStatus = '';
+    this.clearCellDetail();
+    this.showExportOptions = false;
     this.cachedViewKey = '';
     this.cachedViewRows = [];
   }
@@ -89,7 +117,10 @@ export struct ResultPane {
       const selected = this.store.resultById(this.selectedResultSetId);
       if (selected !== null) return selected;
     }
-    return this.store.activeResult();
+    const active = this.store.activeResult();
+    if (active !== null) return active;
+    const remaining = this.store.allResults();
+    return remaining.length > 0 ? remaining[remaining.length - 1] : null;
   }
 
   private selectedRun(): RunResultState | null {
@@ -99,6 +130,18 @@ export struct ResultPane {
 
   private resultTabs(): ResultSetState[] {
     return this.store.allResults();
+  }
+
+  private resultTabLabel(result: ResultSetState): string {
+    let runNumber = 0;
+    for (let index = 0; index < this.store.runs.length; index++) {
+      if (this.store.runs[index].runId === result.runId) {
+        runNumber = index + 1;
+        break;
+      }
+    }
+    return 'Run ' + runNumber + ' · Result ' + (result.statementOrdinal + 1) + '.' +
+      (result.resultIndex + 1) + (result.released ? ' · released' : '');
   }
 
   private latestStatement(): StatementResultState | null {
@@ -125,7 +168,111 @@ export struct ResultPane {
     this.sortDirection = ResultSortDirection.None;
     this.selectedSourceRows = [];
     this.copyStatus = '';
+    this.clearCellDetail();
     this.cachedViewKey = '';
+  }
+
+  private closeResult(resultSetId: string): void {
+    const selected = this.selectedResult();
+    if (!this.onCloseResult(resultSetId)) {
+      this.copyStatus = 'Result is still finalizing';
+      return;
+    }
+    if (selected !== null && selected.resultSetId === resultSetId) this.selectedResultSetId = '';
+    this.filterText = '';
+    this.sortColumn = -1;
+    this.sortDirection = ResultSortDirection.None;
+    this.selectedSourceRows = [];
+    this.copyStatus = '';
+    this.clearCellDetail();
+    this.showExportOptions = false;
+    this.cachedViewKey = '';
+    this.cachedViewRows = [];
+  }
+
+  private clearCellDetail(): void {
+    this.detailSourceRow = -1;
+    this.detailColumn = -1;
+    this.detailCopyStatus = '';
+  }
+
+  private selectCell(sourceRow: number, column: number): void {
+    this.detailSourceRow = sourceRow;
+    this.detailColumn = column;
+    this.detailCopyStatus = '';
+  }
+
+  private cellDetailAvailable(): boolean {
+    const result = this.selectedResult();
+    return result !== null && this.detailSourceRow >= 0 && this.detailSourceRow < result.rows.length &&
+      this.detailColumn >= 0 && this.detailColumn < result.columns.length;
+  }
+
+  private cellDetailValue(): SqlValue {
+    if (!this.cellDetailAvailable()) return null;
+    return this.selectedResult()!.rows[this.detailSourceRow][this.detailColumn];
+  }
+
+  private cellDetailTitle(): string {
+    if (!this.cellDetailAvailable()) return '';
+    const column = this.selectedResult()!.columns[this.detailColumn];
+    return column.name + ' · row ' + (this.detailSourceRow + 1) +
+      (column.nativeTypeName.length > 0 ? ' · ' + column.nativeTypeName : '');
+  }
+
+  private copyCellDetail(): void {
+    if (!this.cellDetailAvailable()) return;
+    ClipboardService.copyText(formatSqlValue(this.cellDetailValue())).then(
+      (): void => { this.detailCopyStatus = 'Value copied'; },
+      (error: Object): void => { this.detailCopyStatus = 'Copy failed'; }
+    );
+  }
+
+  private csvExportOptions(): ResultCsvOptions {
+    const options = new ResultCsvOptions();
+    options.includeHeaders = this.exportIncludeHeaders;
+    options.delimiter = this.exportDelimiters[this.exportDelimiterIndex];
+    options.quote = this.exportQuotes[this.exportQuoteIndex];
+    options.lineEnding = this.exportLineEndings[this.exportLineEndingIndex];
+    options.nullText = this.exportNullValues[this.exportNullIndex];
+    return options;
+  }
+
+  private requestExport(): void {
+    const result = this.selectedResult();
+    if (result === null || result.released || result.rows.length === 0 ||
+      !this.store.canCloseResult(result.resultSetId)) {
+      this.copyStatus = 'Wait for a completed result with loaded rows';
+      return;
+    }
+    const format = this.exportFormatIndex === 0 ? 'csv' : 'json';
+    const exportAction = (): void => {
+      this.onExportResult(result.resultSetId, format, this.csvExportOptions());
+      this.showExportOptions = false;
+    };
+    if (!result.truncated) {
+      exportAction();
+      return;
+    }
+    AlertDialog.show({
+      title: 'Export loaded rows',
+      message: 'This result is truncated. Export only the ' + result.loadedRowCount +
+        ' loaded rows out of ' + result.rowCount + '?',
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: 'Cancel',
+        action: (): void => {}
+      },
+      secondaryButton: {
+        value: 'Export loaded',
+        action: exportAction
+      }
+    });
+  }
+
+  private isCellSelected(sourceRow: number, column: number): boolean {
+    return this.detailSourceRow === sourceRow && this.detailColumn === column;
   }
 
   private resultViewRows(): ResultViewRow[] {
@@ -365,20 +512,75 @@ export struct ResultPane {
         .textAlign(TextAlign.End)
         .padding({ right: 8 })
       ForEach(this.previewCells(row), (value: SqlValue, columnIndex: number) => {
-        Text(formatSqlValue(value))
+        Text(formatSqlValuePreview(value))
           .width(150)
           .fontSize(AppFonts.sm)
           .fontColor(value === null ? AppColors.muted : AppColors.text)
           .fontStyle(value === null ? FontStyle.Italic : FontStyle.Normal)
+          .backgroundColor(this.isCellSelected(row.sourceIndex, columnIndex) ?
+            AppColors.select : Color.Transparent)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .padding({ left: 8, right: 8 })
+          .onClick((): void => this.selectCell(row.sourceIndex, columnIndex))
       }, (value: SqlValue, columnIndex: number): string => String(columnIndex))
     }
     .height(28)
     .backgroundColor(this.isRowSelected(row.sourceIndex) ? AppColors.select : Color.Transparent)
     .border({ width: { bottom: 1 }, color: AppColors.border })
     .onClick((): void => this.toggleRow(row.sourceIndex))
+  }
+
+  @Builder
+  cellDetail() {
+    Column() {
+      Row({ space: 8 }) {
+        Text(this.cellDetailTitle())
+          .fontSize(AppFonts.xs)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(AppColors.text)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.detailCopyStatus.length > 0) {
+          Text(this.detailCopyStatus)
+            .fontSize(AppFonts.xs)
+            .fontColor(this.detailCopyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
+        }
+        Button('Copy')
+          .height(28)
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.text)
+          .backgroundColor(AppColors.panel2)
+          .onClick((): void => this.copyCellDetail())
+        Button('×')
+          .width(28)
+          .height(28)
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .backgroundColor(Color.Transparent)
+          .onClick((): void => this.clearCellDetail())
+      }
+      .width('100%')
+      .height(34)
+      .padding({ left: 10, right: 8 })
+
+      Scroll() {
+        Text(formatSqlValue(this.cellDetailValue()))
+          .width('100%')
+          .fontSize(AppFonts.sm)
+          .fontColor(this.cellDetailValue() === null ? AppColors.muted : AppColors.text)
+          .fontStyle(this.cellDetailValue() === null ? FontStyle.Italic : FontStyle.Normal)
+          .padding({ left: 10, right: 10, bottom: 8 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.TopStart)
+    }
+    .width('100%')
+    .height(104)
+    .backgroundColor(AppColors.panel2)
+    .border({ width: { top: 1 }, color: AppColors.border })
   }
 
   @Builder
@@ -602,13 +804,32 @@ export struct ResultPane {
         List({ space: 4 }) {
           ForEach(this.resultTabs(), (result: ResultSetState) => {
             ListItem() {
-              Button('Result ' + (result.statementOrdinal + 1) + '.' + (result.resultIndex + 1) +
-                (result.released ? ' · released' : ''))
-                .height(30)
-                .fontSize(AppFonts.xs)
-                .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ? AppColors.panel : AppColors.text)
-                .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ? AppColors.accent : AppColors.panel2)
-                .onClick((): void => this.selectResult(result.resultSetId))
+              Row({ space: 0 }) {
+                Button(this.resultTabLabel(result))
+                  .height(30)
+                  .fontSize(AppFonts.xs)
+                  .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
+                    AppColors.panel : AppColors.text)
+                  .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
+                    AppColors.accent : AppColors.panel2)
+                  .borderRadius({ topLeft: 6, bottomLeft: 6 })
+                  .onClick((): void => this.selectResult(result.resultSetId))
+                Button('×')
+                  .width(28)
+                  .height(30)
+                  .fontSize(AppFonts.xs)
+                  .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
+                    AppColors.panel : AppColors.muted)
+                  .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
+                    AppColors.accent : AppColors.panel2)
+                  .borderRadius({ topRight: 6, bottomRight: 6 })
+                  .enabled(this.store.canCloseResult(result.resultSetId))
+                  .onClick((): void => this.closeResult(result.resultSetId))
+              }
+              .height(30)
+              .borderRadius(6)
+              .border({ width: 1, color: this.selectedResult()!.resultSetId === result.resultSetId ?
+                AppColors.accent : AppColors.border })
             }
           }, (result: ResultSetState): string => result.resultSetId)
         }
@@ -628,6 +849,7 @@ export struct ResultPane {
             .onChange((value: string): void => {
               this.filterText = value;
               this.copyStatus = '';
+              this.clearCellDetail();
               this.cachedViewKey = '';
             })
           Text(this.resultViewRows().length + ' visible / ' + this.selectedResult()!.rows.length + ' loaded')
@@ -646,10 +868,82 @@ export struct ResultPane {
             .fontColor(AppColors.text)
             .backgroundColor(AppColors.panel2)
             .onClick((): void => this.copyRows())
+          Button('Export')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .fontColor(this.showExportOptions ? AppColors.panel : AppColors.text)
+            .backgroundColor(this.showExportOptions ? AppColors.accent : AppColors.panel2)
+            .onClick((): void => { this.showExportOptions = !this.showExportOptions; })
         }
         .width('100%')
         .height(38)
         .padding({ left: 8, right: 8 })
+        .border({ width: { bottom: 1 }, color: AppColors.border })
+      }
+
+      if (this.showExportOptions && this.selectedResult() !== null) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+          Select(this.exportFormatOptions)
+            .selected(this.exportFormatIndex)
+            .value(this.exportFormatOptions[this.exportFormatIndex].value)
+            .width(76)
+            .height(30)
+            .font({ size: AppFonts.xs })
+            .margin({ right: 6, bottom: 4 })
+            .onSelect((index: number, value: string): void => { this.exportFormatIndex = index; })
+          if (this.exportFormatIndex === 0) {
+            Row({ space: 4 }) {
+              Toggle({ type: ToggleType.Checkbox, isOn: this.exportIncludeHeaders })
+                .onChange((enabled: boolean): void => { this.exportIncludeHeaders = enabled; })
+              Text('Headers').fontSize(AppFonts.xs).fontColor(AppColors.text)
+            }
+            .height(30)
+            .margin({ right: 8, bottom: 4 })
+            Select(this.exportDelimiterOptions)
+              .selected(this.exportDelimiterIndex)
+              .value(this.exportDelimiterOptions[this.exportDelimiterIndex].value)
+              .width(92)
+              .height(30)
+              .font({ size: AppFonts.xs })
+              .margin({ right: 6, bottom: 4 })
+              .onSelect((index: number, value: string): void => { this.exportDelimiterIndex = index; })
+            Select(this.exportQuoteOptions)
+              .selected(this.exportQuoteIndex)
+              .value(this.exportQuoteOptions[this.exportQuoteIndex].value)
+              .width(108)
+              .height(30)
+              .font({ size: AppFonts.xs })
+              .margin({ right: 6, bottom: 4 })
+              .onSelect((index: number, value: string): void => { this.exportQuoteIndex = index; })
+            Select(this.exportLineEndingOptions)
+              .selected(this.exportLineEndingIndex)
+              .value(this.exportLineEndingOptions[this.exportLineEndingIndex].value)
+              .width(72)
+              .height(30)
+              .font({ size: AppFonts.xs })
+              .margin({ right: 6, bottom: 4 })
+              .onSelect((index: number, value: string): void => { this.exportLineEndingIndex = index; })
+            Select(this.exportNullOptions)
+              .selected(this.exportNullIndex)
+              .value(this.exportNullOptions[this.exportNullIndex].value)
+              .width(72)
+              .height(30)
+              .font({ size: AppFonts.xs })
+              .margin({ right: 6, bottom: 4 })
+              .onSelect((index: number, value: string): void => { this.exportNullIndex = index; })
+          }
+          Button('Save loaded')
+            .height(30)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.panel)
+            .backgroundColor(AppColors.accent)
+            .margin({ bottom: 4 })
+            .onClick((): void => this.requestExport())
+        }
+        .width('100%')
+        .height(72)
+        .padding({ left: 8, right: 8, top: 4 })
+        .backgroundColor(AppColors.panel2)
         .border({ width: { bottom: 1 }, color: AppColors.border })
       }
 
@@ -711,6 +1005,10 @@ export struct ResultPane {
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Auto)
+
+        if (this.cellDetailAvailable()) {
+          this.cellDetail()
+        }
 
         if (this.resultViewRows().length > PREVIEW_ROWS ||
           this.selectedResult()!.columns.length > PREVIEW_COLUMNS) {

@@ -9,6 +9,7 @@ import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { metadataRefreshTokenMatchesProfile } from '../../../infrastructure/metadata/MetadataCatalog';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
+import { ResultExportFileService } from '../data/ResultExportFileService';
 import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFileService';
 import { SqlEditorSettingsStore } from '../data/SqlEditorSettingsStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload,
@@ -22,6 +23,8 @@ import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized
   '../model/SqlEditorSettings';
 import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
+import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
+  '../services/ResultExportModel';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, stopAction, StopAction,
   transactionCommandEnabled } from '../services/SessionControlPolicy';
@@ -132,6 +135,7 @@ export struct SqlWorkspace {
   private historyStore: QueryHistoryStore | null = null;
   private settingsStore: SqlEditorSettingsStore | null = null;
   private documentFiles: SqlDocumentFileService = new SqlDocumentFileService();
+  private exportFiles: ResultExportFileService = new ResultExportFileService();
   private pendingDocumentSave: PendingDocumentSave | null = null;
   private saveSequence: number = 0;
   private saveSnapshotTimerId: number = 0;
@@ -1181,6 +1185,73 @@ export struct SqlWorkspace {
     this.bumpResultRevision(this.executionContext());
   }
 
+  private closeResult(resultSetId: string): boolean {
+    const context = this.executionContext();
+    try {
+      context.results.closeResult(resultSetId);
+      this.bumpResultRevision(context);
+      this.setContextStatus(context, 'Result closed');
+      this.syncActiveContextUi(context);
+      return true;
+    } catch (error) {
+      this.setContextStatus(context, (error as Error).message);
+      this.syncActiveContextUi(context);
+      return false;
+    }
+  }
+
+  private exportResult(resultSetId: string, format: string, options: ResultCsvOptions): void {
+    if (this.documentOperationPending) {
+      this.editorStatus = 'Wait for the current document operation to finish';
+      return;
+    }
+    if (format !== 'csv' && format !== 'json') {
+      this.editorStatus = 'Unsupported result export format';
+      return;
+    }
+    const result = this.resultStore.resultById(resultSetId);
+    if (result === null || result.released || result.rows.length === 0 ||
+      !this.resultStore.canCloseResult(resultSetId)) {
+      this.editorStatus = 'A completed result with loaded rows is required for export';
+      return;
+    }
+    let content = '';
+    try {
+      content = format === 'csv' ? resultRowsToCsv(result, options) : resultRowsToJson(result);
+    } catch (error) {
+      this.editorStatus = (error as Error).message;
+      return;
+    }
+    const operationVersion = this.lifecycleVersion;
+    const saveOptions = new picker.DocumentSaveOptions();
+    saveOptions.newFileNames = ['result-' + (result.statementOrdinal + 1) + '-' +
+      (result.resultIndex + 1) + '.' + format];
+    saveOptions.fileSuffixChoices = format === 'csv' ? ['CSV document|.csv'] : ['JSON document|.json'];
+    this.documentOperationPending = true;
+    this.editorStatus = 'Choose a location for the ' + format.toUpperCase() + ' export';
+    new picker.DocumentViewPicker(getContext(this) as common.Context).save(saveOptions).then(
+      (uris: string[]): void => {
+        if (!this.workspaceVisible || operationVersion !== this.lifecycleVersion) return;
+        if (uris.length === 0) {
+          this.finishDocumentOperation('Export canceled');
+          return;
+        }
+        try {
+          const bytes = this.exportFiles.write(uris[0], content);
+          this.finishDocumentOperation('Exported ' + result.rows.length + ' loaded rows · ' +
+            bytes + ' bytes');
+        } catch (error) {
+          this.finishDocumentOperation((error as Error).message);
+        }
+      },
+      (error: Object): void => {
+        if (this.workspaceVisible && operationVersion === this.lifecycleVersion) {
+          this.finishDocumentOperation('Export canceled');
+        }
+      }
+    );
+  }
+
   private finishExecution(context: WorkspaceExecutionContext,
     requestId: number, response: RpcResponse): void {
     if (context.activeExecution === null || context.activeExecution.requestId !== requestId) {
@@ -1947,6 +2018,10 @@ export struct SqlWorkspace {
           primaryPaneMode: this.narrowPrimaryMode(),
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
+          onCloseResult: (resultSetId: string): boolean => this.closeResult(resultSetId),
+          onExportResult: (resultSetId: string, format: string, options: ResultCsvOptions): void => {
+            this.exportResult(resultSetId, format, options);
+          },
           onOpenHistory: (entry: QueryHistoryEntry): boolean => this.openHistoryInNewTab(entry),
           onRunHistory: (entry: QueryHistoryEntry): boolean => this.rerunHistory(entry),
           onHistoryEnabledChanged: (enabled: boolean): boolean => this.setHistoryEnabled(enabled),

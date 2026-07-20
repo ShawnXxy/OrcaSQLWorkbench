@@ -15,7 +15,7 @@ This document is the authoritative product and technical specification for the m
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
 
-> **Implemented baseline (2026-07-20).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt and shutdown handling, terminal Worker-failure disconnection/recreation, guarded profile teardown, private recovery/history with explicit rerun and retention settings, persisted keyword case, lower-pane modes/height, narrow Editor/Results switching, system Open/Save/Save As, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, theme/keymap/read-only/beside-orientation preferences, and the virtualized grid remain planned.
+> **Implemented baseline (2026-07-20).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt and shutdown handling, terminal Worker-failure disconnection/recreation, guarded profile teardown, private recovery/history with explicit rerun and retention settings, persisted keyword case, lower-pane modes/height, narrow Editor/Results switching, system Open/Save/Save As, run-qualified closable result tabs, full-value cell detail/copy, loaded-row CSV/JSON export, and a scrollable same-profile query-tab strip. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Same-profile queries can continue concurrently while users edit or execute another tab. Live graceful-cancel tests, mixed-profile rendering/remount behavior, profile context dialogs, theme/keymap/read-only/beside-orientation preferences, and the virtualized grid remain planned.
 
 ---
 
@@ -762,7 +762,7 @@ Run
    └─ Update summary
 ```
 
-The tab label is derived from statement ordinal/table where safely available, otherwise `Result 1.1`. Unpinned results are replaced by the next normal run in that editor tab. Pinned results stay until explicitly closed, the document closes, or memory pressure requires user action.
+The tab label includes its retained run plus statement/result ordinal, for example `Run 2 · Result 1.1`, so pinned results from different runs remain distinguishable. Unpinned results are replaced by the next normal run in that editor tab. Pinned results stay until explicitly closed, the document closes, or memory pressure requires user action. Individual close is enabled only after the owning statement reaches its final response; closing releases that result's exact statement, run, and workspace byte ownership without renumbering sibling results.
 
 ### 11.5 Copy and export
 
@@ -772,6 +772,8 @@ The tab label is derived from statement ordinal/table where safely available, ot
 - CSV quoting follows standard doubled-quote rules.
 - JSON exports an array of objects; duplicate column names require a disambiguation strategy (`name`, `name_2`) recorded in the export summary.
 - A truncated result displays a warning in the export dialog: only N loaded rows will be exported.
+
+The implemented exporter snapshots all loaded rows and writes bounded UTF-8 through the system document picker. CSV controls cover headers, comma/tab/semicolon delimiters, double/single quote characters, CRLF/LF endings, and `NULL`/empty representations. Text cells with spreadsheet-formula prefixes are neutralized. JSON preserves SQL `NULL`, finite numbers, exact BIGINT/DECIMAL text, and binary as lowercase `0x` hex; duplicate and empty column names are made deterministic. Output is capped at 64 MiB, and truncated results require explicit confirmation.
 
 Full streaming export, Excel, XML, and SQL INSERT formats are deferred.
 

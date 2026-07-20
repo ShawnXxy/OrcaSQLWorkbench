@@ -102,6 +102,42 @@ export default function workspaceResultStoreTest() {
       expect(store.activeRun()!.statements[0].results[1].rows.length).assertEqual(1);
     });
 
+    it('closesOneCompletedResultAndReleasesItsMemory', 0, () => {
+      const store = new WorkspaceResultStore(64);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result-0', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result-0', 0, [['one', 1]]);
+      finishResult(store, 'result-0', 14);
+      store.startResult('run', 'statement', 'result-1', 1, startPayload());
+      store.appendChunk('run', 'statement', 'result-1', 0, [['two', 2]]);
+      finishResult(store, 'result-1', 14);
+      const summary = new ExecutionSummaryPayload();
+      summary.resultSetCount = 2;
+      store.finishStatement('run', 'statement', summary);
+
+      expect(store.closeResult('result-0')).assertEqual(14);
+
+      expect(store.resultById('result-0') === null).assertTrue();
+      expect(store.resultById('result-1')!.resultIndex).assertEqual(1);
+      expect(store.retainedBytes).assertEqual(14);
+      expect(store.activeRun()!.retainedBytes).assertEqual(14);
+      expect(store.activeRun()!.statements[0].retainedBytes).assertEqual(14);
+    });
+
+    it('rejectsCloseUntilTheOwningStatementIsTerminal', 0, () => {
+      const store = new WorkspaceResultStore(64);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result', 0, [['one', 1]]);
+      finishResult(store, 'result', 14);
+
+      expectRejected((): void => { store.closeResult('result'); });
+      expect(store.resultById('result') !== null).assertTrue();
+      expect(store.retainedBytes).assertEqual(14);
+    });
+
     it('propagatesStatementFailureToStreamingResults', 0, () => {
       const store = new WorkspaceResultStore(1024);
       store.beginRun('run');
@@ -158,6 +194,14 @@ function startPayload(): ResultStartPayload {
   payload.hasRows = true;
   payload.columns = [name, id];
   return payload;
+}
+
+function finishResult(store: WorkspaceResultStore, resultSetId: string, loadedBytes: number): void {
+  const end = new ResultEndPayload();
+  end.rowCount = 1;
+  end.loadedRowCount = 1;
+  end.loadedBytes = loadedBytes;
+  store.finishResult('run', 'statement', resultSetId, end);
 }
 
 function expectRejected(operation: () => void): void {

@@ -168,6 +168,37 @@ export class WorkspaceResultStore {
     this.requireRun(runId).pinned = pinned;
   }
 
+  canCloseResult(resultSetId: string): boolean {
+    for (const run of this.runs) {
+      for (const statement of run.statements) {
+        if (this.findResult(statement, resultSetId) !== null) return statementIsTerminal(statement);
+      }
+    }
+    return false;
+  }
+
+  closeResult(resultSetId: string): number {
+    for (const run of this.runs) {
+      for (const statement of run.statements) {
+        for (let index = 0; index < statement.results.length; index++) {
+          const result = statement.results[index];
+          if (result.resultSetId !== resultSetId) continue;
+          if (!statementIsTerminal(statement)) {
+            throw new Error('Cannot close a streaming result.');
+          }
+          const released = result.retainedBytes;
+          statement.results.splice(index, 1);
+          statement.retainedBytes -= released;
+          run.retainedBytes -= released;
+          this.retainedBytes -= released;
+          if (!runHasResults(run)) run.pinned = false;
+          return released;
+        }
+      }
+    }
+    throw new Error('Unknown result set: ' + resultSetId);
+  }
+
   stopRun(runId: string,
     state: QueryExecutionState = QueryExecutionState.Cancelled): void {
     if (state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut) {
@@ -284,4 +315,19 @@ function finalRunState(run: RunResultState): QueryExecutionState {
     }
   }
   return state;
+}
+
+function runHasResults(run: RunResultState): boolean {
+  for (const statement of run.statements) {
+    if (statement.results.length > 0) return true;
+  }
+  return false;
+}
+
+function statementIsTerminal(statement: StatementResultState): boolean {
+  return statement.state === QueryExecutionState.Succeeded ||
+    statement.state === QueryExecutionState.Failed ||
+    statement.state === QueryExecutionState.Cancelled ||
+    statement.state === QueryExecutionState.TimedOut ||
+    statement.state === QueryExecutionState.UnknownOutcome;
 }

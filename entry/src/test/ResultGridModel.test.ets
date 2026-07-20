@@ -1,8 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ColumnDef, DbValueKind } from '@arkdb/mysql';
 import { ResultSetState } from '../main/ets/features/sql-editor/model/QueryExecution';
-import { buildResultView, nextSortDirection, ResultSortDirection, ResultViewOptions,
-  resultRowsToTsv } from '../main/ets/features/sql-editor/services/ResultGridModel';
+import { buildResultView, formatSqlValue, formatSqlValuePreview, nextSortDirection,
+  ResultSortDirection, ResultViewOptions, resultRowsToTsv } from
+  '../main/ets/features/sql-editor/services/ResultGridModel';
 
 export default function resultGridModelTest() {
   describe('ResultGridModel', () => {
@@ -63,6 +64,16 @@ export default function resultGridModelTest() {
       expect(tsv).assertContain('-1');
       expect(tsv).assertContain("'=HYPERLINK");
       expect(tsv).assertContain("'-2");
+    });
+
+    it('boundsGridPreviewsWithoutChangingExactValues', 0, () => {
+      const text = 'abcdefghijklmnopqrstuvwxyz';
+      expect(formatSqlValuePreview(text, 8)).assertEqual('abcdefgh…');
+      expect(formatSqlValue(text)).assertEqual(text);
+
+      const binary = new Uint8Array([0, 1, 2, 3, 4, 5]);
+      expect(formatSqlValuePreview(binary, 4)).assertEqual('6 bytes · 00 01 02 03 …');
+      expect(formatSqlValue(binary)).assertEqual('6 bytes · 00 01 02 03 04 05');
     });
   });
 }
