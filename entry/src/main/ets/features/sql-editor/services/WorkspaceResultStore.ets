@@ -1,7 +1,8 @@
 import { estimateSqlRowsBytes } from '@arkdb/mysql';
 import type { SqlValue } from '@arkdb/mysql';
 import { ChunkRetentionDecision, ExecutionSummaryPayload, QueryExecutionState, ResultEndPayload,
-  ResultSetState, ResultStartPayload, RunResultState, StatementResultState } from '../model/QueryExecution';
+  ResultSetState, ResultStartPayload, RunResultState, StatementProgressPayload,
+  StatementResultState } from '../model/QueryExecution';
 
 export const DEFAULT_WORKSPACE_RESULT_BYTES: number = 64 * 1024 * 1024;
 
@@ -188,6 +189,26 @@ export class WorkspaceResultStore {
     run.state = statement.state;
   }
 
+  updateStatementTiming(runId: string, statementId: string,
+    progress: StatementProgressPayload): void {
+    const statement = this.requireStatement(runId, statementId);
+    const currentRank = timingPhaseRank(statement.timingPhase);
+    const nextRank = timingPhaseRank(progress.phase);
+    if (progress.kind !== 'timing' || nextRank <= currentRank ||
+      progress.totalTimeMs !== progress.queueTimeMs +
+        progress.firstResponseTimeMs + progress.fetchTimeMs ||
+      (currentRank >= 1 && progress.queueTimeMs !== statement.queueTimeMs) ||
+      (currentRank >= 2 && progress.firstResponseTimeMs !== statement.firstResponseTimeMs) ||
+      progress.totalTimeMs < statement.totalTimeMs) {
+      throw new Error('Invalid statement timing progression.');
+    }
+    statement.timingPhase = progress.phase;
+    statement.queueTimeMs = progress.queueTimeMs;
+    statement.firstResponseTimeMs = progress.firstResponseTimeMs;
+    statement.fetchTimeMs = progress.fetchTimeMs;
+    statement.totalTimeMs = progress.totalTimeMs;
+  }
+
   columnCount(runId: string, statementId: string, resultSetId: string): number {
     return this.requireResult(this.requireStatement(runId, statementId), resultSetId).columns.length;
   }
@@ -358,4 +379,12 @@ function statementIsTerminal(statement: StatementResultState): boolean {
     statement.state === QueryExecutionState.Cancelled ||
     statement.state === QueryExecutionState.TimedOut ||
     statement.state === QueryExecutionState.UnknownOutcome;
+}
+
+function timingPhaseRank(phase: string): number {
+  if (phase.length === 0) return 0;
+  if (phase === 'queueComplete') return 1;
+  if (phase === 'firstResponse') return 2;
+  if (phase === 'complete') return 3;
+  return -1;
 }

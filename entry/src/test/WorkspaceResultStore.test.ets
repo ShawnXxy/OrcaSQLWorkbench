@@ -1,6 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ColumnDef, DbValueKind } from '@arkdb/mysql';
-import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload } from
+import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload,
+  StatementProgressPayload } from
   '../main/ets/features/sql-editor/model/QueryExecution';
 import { WorkspaceResultStore } from '../main/ets/features/sql-editor/services/WorkspaceResultStore';
 import { buildQueryMessages } from '../main/ets/features/sql-editor/services/QueryMessages';
@@ -163,6 +164,39 @@ export default function workspaceResultStoreTest() {
       expect(store.activeResult()!.state).assertEqual('unknownOutcome');
     });
 
+    it('retainsMonotonicQueueResponseFetchAndTotalTiming', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.updateStatementTiming('run', 'statement', timing('queueComplete', 7, 0, 0, 7));
+      store.updateStatementTiming('run', 'statement', timing('firstResponse', 7, 11, 0, 18));
+      store.updateStatementTiming('run', 'statement', timing('complete', 7, 11, 13, 31));
+
+      const statement = store.activeRun()!.statements[0];
+      expect(statement.queueTimeMs).assertEqual(7);
+      expect(statement.firstResponseTimeMs).assertEqual(11);
+      expect(statement.fetchTimeMs).assertEqual(13);
+      expect(statement.totalTimeMs).assertEqual(31);
+      expectRejected((): void => {
+        store.updateStatementTiming('run', 'statement', timing('firstResponse', 7, 11, 0, 18));
+      });
+    });
+
+    it('acceptsACompleteTimingSnapshotWhenIntermediateEventsAreMissing', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+
+      store.updateStatementTiming('run', 'statement', timing('complete', 4, 6, 8, 18));
+
+      const statement = store.activeRun()!.statements[0];
+      expect(statement.timingPhase).assertEqual('complete');
+      expect(statement.queueTimeMs).assertEqual(4);
+      expect(statement.firstResponseTimeMs).assertEqual(6);
+      expect(statement.fetchTimeMs).assertEqual(8);
+      expect(statement.totalTimeMs).assertEqual(18);
+    });
+
     it('retainsEarlierFailureAfterALaterStatementSucceeds', 0, () => {
       const store = new WorkspaceResultStore(1024);
       store.beginRun('run');
@@ -217,4 +251,16 @@ function expectRejected(operation: () => void): void {
     rejected = true;
   }
   expect(rejected).assertTrue();
+}
+
+function timing(phase: string, queueTimeMs: number, firstResponseTimeMs: number,
+  fetchTimeMs: number, totalTimeMs: number): StatementProgressPayload {
+  const value = new StatementProgressPayload();
+  value.kind = 'timing';
+  value.phase = phase;
+  value.queueTimeMs = queueTimeMs;
+  value.firstResponseTimeMs = firstResponseTimeMs;
+  value.fetchTimeMs = fetchTimeMs;
+  value.totalTimeMs = totalTimeMs;
+  return value;
 }

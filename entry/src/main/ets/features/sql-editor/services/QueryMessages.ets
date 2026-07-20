@@ -43,6 +43,11 @@ function statementMessage(run: RunResultState, statement: StatementResultState):
   message.state = statement.state;
   message.statementCount = 1;
   message.executionTimeMs = statement.executionTimeMs;
+  message.timingPhase = statement.timingPhase;
+  message.queueTimeMs = statement.queueTimeMs;
+  message.firstResponseTimeMs = statement.firstResponseTimeMs;
+  message.fetchTimeMs = statement.fetchTimeMs;
+  message.totalTimeMs = statement.totalTimeMs;
   message.errorKind = statement.errorKind;
   message.errorCode = statement.errorCode;
   message.errorSqlState = statement.errorSqlState;
@@ -73,6 +78,11 @@ function runMessage(run: RunResultState, statements: QueryMessage[]): QueryMessa
       message.failureCount++;
     }
     message.executionTimeMs += statement.executionTimeMs;
+    if (statement.timingPhase.length > 0) message.timingPhase = 'aggregate';
+    message.queueTimeMs += statement.queueTimeMs;
+    message.firstResponseTimeMs += statement.firstResponseTimeMs;
+    message.fetchTimeMs += statement.fetchTimeMs;
+    message.totalTimeMs += statement.totalTimeMs;
     message.resultSetCount += statement.resultSetCount;
     message.rowCount += statement.rowCount;
     message.loadedRowCount += statement.loadedRowCount;

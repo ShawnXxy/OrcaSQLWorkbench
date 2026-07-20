@@ -231,7 +231,24 @@ export struct ResultPane {
     if (message.warningCount > 0) parts.push(message.warningCount + ' warning' +
       (message.warningCount === 1 ? '' : 's'));
     if (message.truncated) parts.push('truncated: ' + message.truncationReason);
-    if (message.executionTimeMs > 0) parts.push(message.executionTimeMs + ' ms total');
+    if (message.kind === QueryMessageKind.Statement && message.timingPhase.length > 0) {
+      parts.push(message.queueTimeMs + ' ms queued');
+      if (message.timingPhase === 'firstResponse' || message.timingPhase === 'complete') {
+        parts.push(message.firstResponseTimeMs + ' ms to first response');
+      }
+      if (message.timingPhase === 'complete') {
+        parts.push(message.fetchTimeMs + ' ms fetch');
+        parts.push(message.totalTimeMs + ' ms total');
+      }
+    } else {
+      if (message.queueTimeMs > 0) parts.push(message.queueTimeMs + ' ms queued');
+      if (message.firstResponseTimeMs > 0) {
+        parts.push(message.firstResponseTimeMs + ' ms to first response');
+      }
+      if (message.fetchTimeMs > 0) parts.push(message.fetchTimeMs + ' ms fetch');
+      if (message.totalTimeMs > 0) parts.push(message.totalTimeMs + ' ms total');
+      else if (message.executionTimeMs > 0) parts.push(message.executionTimeMs + ' ms total');
+    }
     return parts.length > 0 ? parts.join(' · ') : 'No result rows';
   }
 

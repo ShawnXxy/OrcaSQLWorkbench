@@ -54,6 +54,11 @@ export class StatementResultState {
   warningCount: number = 0;
   truncated: boolean = false;
   truncationReason: string = '';
+  timingPhase: string = '';
+  queueTimeMs: number = 0;
+  firstResponseTimeMs: number = 0;
+  fetchTimeMs: number = 0;
+  totalTimeMs: number = 0;
   retainedBytes: number = 0;
   executionTimeMs: number = 0;
   errorKind: string = '';
@@ -98,6 +103,11 @@ export class QueryMessage {
   lastInsertId: bigint = 0n;
   warningCount: number = 0;
   executionTimeMs: number = 0;
+  timingPhase: string = '';
+  queueTimeMs: number = 0;
+  firstResponseTimeMs: number = 0;
+  fetchTimeMs: number = 0;
+  totalTimeMs: number = 0;
   errorKind: string = '';
   errorCode: number = 0;
   errorSqlState: string = '';
@@ -141,4 +151,9 @@ export class ChunkRetentionDecision {
 
 export class StatementProgressPayload {
   kind: string = '';
+  phase: string = '';
+  queueTimeMs: number = 0;
+  firstResponseTimeMs: number = 0;
+  fetchTimeMs: number = 0;
+  totalTimeMs: number = 0;
 }

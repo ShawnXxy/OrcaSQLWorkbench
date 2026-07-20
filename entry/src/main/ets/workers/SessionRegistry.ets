@@ -106,8 +106,15 @@ export class SessionRegistry {
     });
   }
 
-  withConnection<T>(sessionId: string, operation: (connection: DbConnection) => Promise<T>): Promise<T> {
+  withConnection<T>(sessionId: string, operation: (connection: DbConnection) => Promise<T>,
+    onDequeued?: () => void): Promise<T> {
     return this.queueFor(sessionId).run(async (): Promise<T> => {
+      if (onDequeued !== undefined) {
+        try {
+          onDequeued();
+        } catch (error) {
+        }
+      }
       return await operation(this.require(sessionId).connection);
     });
   }

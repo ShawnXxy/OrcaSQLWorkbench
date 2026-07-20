@@ -13,6 +13,11 @@ export default function queryMessagesTest() {
       run.state = QueryExecutionState.Failed;
       const succeeded = statement('first', 0, QueryExecutionState.Succeeded, 100, 5, 12);
       succeeded.executionTimeMs = 25;
+      succeeded.timingPhase = 'complete';
+      succeeded.queueTimeMs = 7;
+      succeeded.firstResponseTimeMs = 11;
+      succeeded.fetchTimeMs = 13;
+      succeeded.totalTimeMs = 31;
       succeeded.results = [result('first-result', 7, 3, 2, false, '')];
       const failed = statement('second', 1, QueryExecutionState.Failed, 130, 20, 30);
       failed.errorKind = 'server';
@@ -31,12 +36,21 @@ export default function queryMessagesTest() {
       expect(messages[0].loadedRowCount).assertEqual(7);
       expect(messages[0].affectedRows).assertEqual(3);
       expect(messages[0].warningCount).assertEqual(2);
+      expect(messages[0].queueTimeMs).assertEqual(7);
+      expect(messages[0].timingPhase).assertEqual('complete');
+      expect(messages[0].firstResponseTimeMs).assertEqual(11);
+      expect(messages[0].fetchTimeMs).assertEqual(13);
+      expect(messages[0].totalTimeMs).assertEqual(31);
       expect(messages[1].errorCode).assertEqual(1064);
       expect(messages[1].errorSqlState).assertEqual('42000');
       expect(messages[2].kind).assertEqual(QueryMessageKind.Run);
       expect(messages[2].statementCount).assertEqual(2);
       expect(messages[2].failureCount).assertEqual(1);
       expect(messages[2].loadedRowCount).assertEqual(7);
+      expect(messages[2].queueTimeMs).assertEqual(7);
+      expect(messages[2].firstResponseTimeMs).assertEqual(11);
+      expect(messages[2].fetchTimeMs).assertEqual(13);
+      expect(messages[2].totalTimeMs).assertEqual(31);
     });
 
     it('projectsTruncationAndUnknownOutcomeWarnings', 0, () => {

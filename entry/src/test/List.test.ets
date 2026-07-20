@@ -19,6 +19,7 @@ import sqlEditorSettingsTest from './SqlEditorSettings.test';
 import sqlExecutionCoordinatorTest from './SqlExecutionCoordinator.test';
 import sqlDialectRegistryTest from './SqlDialectRegistry.test';
 import streamAckRegistryTest from './StreamAckRegistry.test';
+import statementTimingTrackerTest from './StatementTimingTracker.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
 import workspaceExecutionRegistryTest from './WorkspaceExecutionRegistry.test';
 import workspaceViewModelTest from './WorkspaceViewModel.test';
@@ -45,6 +46,7 @@ export default function testsuite() {
   sqlExecutionCoordinatorTest();
   sqlDialectRegistryTest();
   streamAckRegistryTest();
+  statementTimingTrackerTest();
   workspaceExecutionRegistryTest();
   workspaceResultStoreTest();
   workspaceViewModelTest();

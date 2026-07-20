@@ -20,6 +20,13 @@ export default function resultEventCodecTest() {
       expect(summary.executionTimeMs).assertEqual(9);
       expect(decodeStatementProgress('{"version":1,"kind":"timeoutRequested"}').kind)
         .assertEqual('timeoutRequested');
+      const timing = decodeStatementProgress('{"version":1,"kind":"timing","phase":"complete",' +
+        '"queueTimeMs":7,"firstResponseTimeMs":11,"fetchTimeMs":13,"totalTimeMs":31}');
+      expect(timing.phase).assertEqual('complete');
+      expect(timing.queueTimeMs).assertEqual(7);
+      expect(timing.firstResponseTimeMs).assertEqual(11);
+      expect(timing.fetchTimeMs).assertEqual(13);
+      expect(timing.totalTimeMs).assertEqual(31);
     });
 
     it('rejectsUnknownKindsAndMismatchedCounts', 0, () => {
@@ -28,6 +35,10 @@ export default function resultEventCodecTest() {
       });
       expectRejected((): void => {
         decodeStatementProgress('{"version":1,"kind":"future"}');
+      });
+      expectRejected((): void => {
+        decodeStatementProgress('{"version":1,"kind":"timing","phase":"complete",' +
+          '"queueTimeMs":7,"firstResponseTimeMs":11,"fetchTimeMs":13,"totalTimeMs":30}');
       });
       expectRejected((): void => {
         decodeResultEnd('{"version":1,"rowCount":1,"loadedRowCount":2,"loadedBytes":0,' +

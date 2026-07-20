@@ -1129,7 +1129,17 @@ export struct SqlWorkspace {
           this.statementProgress(context, 'Finalizing ' + context.loadedRows + ' rows'));
       } else if (event.event === 'progress') {
         const progress = decodeStatementProgress(event.dataJson);
-        if (progress.kind === 'timeoutRequested') {
+        if (progress.kind === 'timing') {
+          context.results.updateStatementTiming(event.runId, event.statementId, progress);
+          this.bumpResultRevision(context);
+          if (progress.phase === 'queueComplete') {
+            this.setContextStatus(context, this.statementProgress(context,
+              'Dequeued after ' + progress.queueTimeMs + ' ms'));
+          } else if (progress.phase === 'firstResponse') {
+            this.setContextStatus(context, this.statementProgress(context,
+              'First response after ' + progress.firstResponseTimeMs + ' ms'));
+          }
+        } else if (progress.kind === 'timeoutRequested') {
           context.timeoutStopRequested = true;
           context.coordinator.requestStop(context.coordinator.activeStatementId);
           context.cancelling = true;

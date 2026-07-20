@@ -81,7 +81,7 @@ export default function sessionRegistryTest() {
       });
       const secondA = registry.withConnection('editor-a', async (connection: DbConnection): Promise<void> => {
         events.push('a2');
-      });
+      }, (): void => { events.push('a2-dequeued'); });
       const firstB = registry.withConnection('editor-b', async (connection: DbConnection): Promise<void> => {
         events.push('b');
       });
@@ -89,10 +89,13 @@ export default function sessionRegistryTest() {
       await firstB;
       expect(events.indexOf('a1-start') >= 0).assertTrue();
       expect(events.indexOf('b') >= 0).assertTrue();
+      expect(events.indexOf('a2-dequeued')).assertEqual(-1);
       expect(events.indexOf('a2')).assertEqual(-1);
       gate.resolve();
       await firstA;
       await secondA;
+      expect(events.indexOf('a2-dequeued') > events.indexOf('a1-end')).assertTrue();
+      expect(events.indexOf('a2') > events.indexOf('a2-dequeued')).assertTrue();
       expect(events.indexOf('a2') > events.indexOf('a1-end')).assertTrue();
     });
 
@@ -121,6 +124,18 @@ export default function sessionRegistryTest() {
         rejected = true;
       }
       expect(rejected).assertTrue();
+    });
+
+    it('doesNotSkipConnectionWorkWhenDequeuedObserverFails', 0, async () => {
+      const registry = new SessionRegistry();
+      await registry.openEditor('editor-observer', 'profile', new FakeConnection('25'));
+      let executed = false;
+
+      await registry.withConnection('editor-observer',
+        async (connection: DbConnection): Promise<void> => { executed = true; },
+        (): void => { throw new Error('observer failed'); });
+
+      expect(executed).assertTrue();
     });
 
     it('closesEveryProfileSessionWhenOneCloseFails', 0, async () => {

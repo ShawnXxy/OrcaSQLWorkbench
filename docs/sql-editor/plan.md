@@ -102,7 +102,7 @@ A device-tested CodeMirror page can be loaded locally, exchange structured versi
 - [x] Complete OK/classic-EOF result terminator parsing with status flags and warnings.
 - [x] Add `core/model/QueryStream.ets`: `QueryOptions`, `DatabaseSessionStatus`, result metadata/chunks/summaries, execution summary, and async sink.
 - [x] Extend neutral `DbConnection` with `queryStream`, `setAutocommit`, `commit`, and `rollback`; return normalized status.
-- [x] Extend result metadata/summaries with warnings, result ordinal, row/decoded-byte counts, normalized status, and row/decoded-byte truncation. First-response/fetch timing remains for a later slice.
+- [x] Extend result metadata/summaries with warnings, result ordinal, row/decoded-byte counts, normalized status, row/decoded-byte truncation, and client-observed queue/first-response/fetch/total timing. The engine summary retains its narrower execution duration; Worker timing progress records orchestration and acknowledged transfer separately.
 - [x] Refactor `command/Query.ets` to emit bounded result chunks through an awaited sink.
 - [x] Continue parsing while `SERVER_MORE_RESULTS_EXISTS` and preserve result ordering.
 - [x] Keep `CLIENT_MULTI_STATEMENTS` disabled; script statements remain orchestration work.
@@ -151,7 +151,7 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 ### Tasks
 
 - [x] Add explicit `profileId`, `sessionId`, session kind, `runId`, `statementId`, and `resultSetId` fields to versioned flat RPC envelopes.
-- [ ] Add `RpcEvent` while retaining one final `RpcResponse` per request. Result events plus timeout-requested/cancel-failed progress are implemented; queue/first-response/fetch timing progress remains.
+- [x] Add `RpcEvent` while retaining one final `RpcResponse` per request. Result, timeout-requested/cancel-failed, and monotonic queue/first-response/fetch/complete progress events precede exactly one final response. Timing telemetry is failure-isolated and cannot change SQL outcome.
 - [x] Add `core/execution/DbExecutionController.ets` with `cancel(connectionHandle)` and extend `DbDriverFactory` to create a controller from a dedicated control connection.
 - [x] Implement `mysql/execution/MySqlExecutionController.ets`: validate the opaque handle as an unsigned numeric thread id and emit only fixed `KILL QUERY` SQL. No MySQL SQL or `driverId === 'mysql'` branch enters the Worker.
 - [x] Create `workers/SessionRegistry.ets` with keyed browser/editor/control records and per-session queues.
@@ -334,7 +334,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [x] Add exact value renderers and a full-value detail pane for long text/JSON/BLOB. Grid previews cap long text and binary hex without changing exact retained values; selecting a cell opens a scrollable source-row/column detail band with full-value copy.
 - [x] Add loaded-row filtering, stable three-state sorting with MySQL NULL order, row and rectangular cell selection, and selected-cell/selected-row/filtered/loaded TSV pasteboard copy with spreadsheet-formula neutralization, 10k-row/8-MiB guards, and clear scope labels. Shift-click extends a hardware selection; touch Range mode uses anchor/focus taps over visible row order.
 - [x] Add loaded-row CSV/JSON export via document picker, including truncation warning and CSV quoting/options. Export snapshots all loaded rows, requires confirmation for truncated results, caps UTF-8 output at 64 MiB, supports headers/delimiter/quote/line-ending/NULL CSV choices with spreadsheet-formula neutralization, and emits duplicate-safe JSON names with exact BIGINT/DECIMAL/BLOB representations. Target-device picker/write behavior remains under P7.
-- [x] Add Messages entries and navigation back to source ranges. Entries show timestamp, ordinal/line range, state, result/row/affected/insert/warning/truncation aggregates, total client-observed duration, and typed error code/SQLSTATE/message. Reveal rejects changed document versions natively and again in Web before selecting the exact UTF-16 range. Queue/first-response/fetch timing remains part of the P3 progress telemetry gap.
+- [x] Add Messages entries and navigation back to source ranges. Entries show timestamp, ordinal/line range, state, result/row/affected/insert/warning/truncation aggregates, monotonic queue/first-response/fetch/total timings, and typed error code/SQLSTATE/message. Reveal rejects changed document versions natively and again in Web before selecting the exact UTF-16 range.
 - [ ] Add searchable History view and explicit open/rerun actions. Search/copy/Clear plus same-profile Open and exact-statement Run actions are implemented; mixed-profile activation remains.
 - [ ] Add desired autocommit mode plus authoritative server transaction status. Active-tab autocommit, authoritative status, Commit/Rollback gating, autocommit resolution, and tab-close Commit/Rollback/Cancel are implemented; connection/profile context continuation prompts remain.
 - [ ] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Running, cancelling, timeout-requested/cancel-failed, timed-out result state, force-disconnected/unknown-outcome, truncation, memory-limit, and reconnect-on-next-run paths are implemented; dedicated Worker/Web error surfaces remain.

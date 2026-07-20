@@ -1,4 +1,5 @@
 import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit.ArkTS';
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
   OrcaSqlError, Logger, LogLevel, LogTag, QueryOptions, QueryResultMeta,
   QueryRowChunk, QueryResultSummary, QueryExecutionSummary, ColumnDef,
@@ -10,6 +11,7 @@ import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
 import { SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from './ActiveStatementRegistry';
+import { StatementTimingProgress, StatementTimingTracker } from './StatementTimingTracker';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -65,14 +67,25 @@ class ExecutionSummaryData {
 class WorkerQuerySink implements QueryResultSink {
   private request: RpcRequest;
   private acknowledgements: StreamAckRegistry;
+  private timing: StatementTimingTracker | null;
   private nextSequence: number = 1;
 
-  constructor(request: RpcRequest, acknowledgements: StreamAckRegistry) {
+  constructor(request: RpcRequest, acknowledgements: StreamAckRegistry,
+    timing: StatementTimingTracker | null) {
     this.request = request;
     this.acknowledgements = acknowledgements;
+    this.timing = timing;
   }
 
   async onResultStart(meta: QueryResultMeta): Promise<void> {
+    if (this.timing !== null) {
+      try {
+        const timingProgress = this.timing.markFirstResponse(statementClockMs());
+        if (timingProgress !== null) postTimingProgress(this.request, timingProgress);
+      } catch (error) {
+        logTimingUnavailable(this.request.statementId, 'first response');
+      }
+    }
     const data = new ResultStartData();
     data.hasRows = meta.hasRows;
     data.columns = meta.columns;
@@ -389,6 +402,7 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
 
 async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
+  const timing = createStatementTimingTracker(req.statementId);
   if (!Number.isSafeInteger(req.statementTimeoutMs) || req.statementTimeoutMs < 0 ||
     req.statementTimeoutMs > 24 * 60 * 60 * 1000) {
     applyError(resp, OrcaSqlError.validation('statementTimeoutMs must be between 0 and 86400000.'));
@@ -423,10 +437,18 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     const summary = await sessions.withConnection(sessionIdFor(req),
       async (connection: DbConnection): Promise<QueryExecutionSummary> => {
         try {
-          return await connection.queryStream(req.sql, options, new WorkerQuerySink(req, streamAcks));
+          return await connection.queryStream(req.sql, options,
+            new WorkerQuerySink(req, streamAcks, timing));
         } finally {
           resp.autocommit = connection.sessionStatus.autocommit;
           resp.inTransaction = connection.sessionStatus.inTransaction;
+        }
+      }, (): void => {
+        if (timing === null) return;
+        try {
+          postTimingProgress(req, timing.markExecutionStarted(statementClockMs()));
+        } catch (error) {
+          logTimingUnavailable(req.statementId, 'queue');
         }
       });
     const data = new ExecutionSummaryData();
@@ -450,11 +472,53 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
       applyError(resp, err);
     }
   } finally {
+    if (timing !== null) {
+      try {
+        postTimingProgress(req, timing.complete(statementClockMs()));
+      } catch (error) {
+        logTimingUnavailable(req.statementId, 'completion');
+      }
+    }
     if (timeoutId !== 0) clearTimeout(timeoutId);
     activeStatements.complete(req.statementId);
     streamAcks.rejectRequest(req.id, 'Statement completed before chunk acknowledgement.');
   }
   workerPort.postMessage(resp);
+}
+
+function postTimingProgress(req: RpcRequest, progress: StatementTimingProgress): void {
+  const event = new RpcEvent();
+  event.requestId = req.id;
+  event.op = 'executeStatement';
+  event.event = 'progress';
+  event.profileId = req.profileId;
+  event.sessionId = req.sessionId;
+  event.sessionKind = req.sessionKind;
+  event.runId = req.runId;
+  event.statementId = req.statementId;
+  event.dataJson = JSON.stringify(progress);
+  try {
+    workerPort.postMessage(event);
+  } catch (error) {
+    Logger.w(LogTag.Worker, 'statement timing progress unavailable statementId=' + req.statementId);
+  }
+}
+
+function statementClockMs(): number {
+  return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false);
+}
+
+function createStatementTimingTracker(statementId: string): StatementTimingTracker | null {
+  try {
+    return new StatementTimingTracker(statementClockMs());
+  } catch (error) {
+    logTimingUnavailable(statementId, 'initialization');
+    return null;
+  }
+}
+
+function logTimingUnavailable(statementId: string, phase: string): void {
+  Logger.w(LogTag.Worker, 'statement timing ' + phase + ' unavailable statementId=' + statementId);
 }
 
 async function handleCloseEditorSession(req: RpcRequest): Promise<void> {

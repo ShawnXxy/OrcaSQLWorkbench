@@ -184,6 +184,11 @@ function validText(value: string, emptyAllowed: boolean = false): boolean {
 interface RawStatementProgress {
   version: number;
   kind: string;
+  phase?: string;
+  queueTimeMs?: number;
+  firstResponseTimeMs?: number;
+  fetchTimeMs?: number;
+  totalTimeMs?: number;
 }
 
 export function decodeStatementProgress(json: string): StatementProgressPayload {
@@ -194,10 +199,35 @@ export function decodeStatementProgress(json: string): StatementProgressPayload 
     throw new Error('Invalid statement-progress JSON.');
   }
   if (raw === null || raw.version !== EVENT_VERSION ||
-    (raw.kind !== 'timeoutRequested' && raw.kind !== 'timeoutCancelFailed')) {
+    (raw.kind !== 'timeoutRequested' && raw.kind !== 'timeoutCancelFailed' && raw.kind !== 'timing')) {
     throw new Error('Invalid statement-progress payload.');
   }
   const payload = new StatementProgressPayload();
   payload.kind = raw.kind;
+  if (raw.kind === 'timing') {
+    if (typeof raw.phase !== 'string' || typeof raw.queueTimeMs !== 'number' ||
+      typeof raw.firstResponseTimeMs !== 'number' || typeof raw.fetchTimeMs !== 'number' ||
+      typeof raw.totalTimeMs !== 'number') {
+      throw new Error('Invalid statement timing progress.');
+    }
+    const queueTimeMs = raw.queueTimeMs;
+    const firstResponseTimeMs = raw.firstResponseTimeMs;
+    const fetchTimeMs = raw.fetchTimeMs;
+    const totalTimeMs = raw.totalTimeMs;
+    if ((raw.phase !== 'queueComplete' && raw.phase !== 'firstResponse' && raw.phase !== 'complete') ||
+      !nonNegativeInteger(queueTimeMs) || !nonNegativeInteger(firstResponseTimeMs) ||
+      !nonNegativeInteger(fetchTimeMs) || !nonNegativeInteger(totalTimeMs) ||
+      totalTimeMs !== queueTimeMs + firstResponseTimeMs + fetchTimeMs ||
+      (raw.phase === 'queueComplete' &&
+        (firstResponseTimeMs !== 0 || fetchTimeMs !== 0)) ||
+      (raw.phase === 'firstResponse' && fetchTimeMs !== 0)) {
+      throw new Error('Invalid statement timing progress.');
+    }
+    payload.phase = raw.phase;
+    payload.queueTimeMs = queueTimeMs;
+    payload.firstResponseTimeMs = firstResponseTimeMs;
+    payload.fetchTimeMs = fetchTimeMs;
+    payload.totalTimeMs = totalTimeMs;
+  }
   return payload;
 }

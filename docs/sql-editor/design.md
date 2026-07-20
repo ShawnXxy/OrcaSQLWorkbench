@@ -631,6 +631,8 @@ Expose honest timings:
 
 Do not label total elapsed time as pure server execution time; the text protocol does not provide that distinction.
 
+The Worker measures these phases with API-24 monotonic startup uptime, not wall-clock time. Queue duration runs from Worker request receipt to release from the per-session queue. First-response duration runs from dequeue to the first result metadata; a pre-result error uses time-to-error. Fetch duration runs from first response through parsing and acknowledged UI transfer, so it intentionally includes result backpressure. Total duration runs from Worker receipt through terminal completion and always equals the three phases. Timing progress is auxiliary and failure-isolated; the engine's existing execution duration remains separately available and is not relabeled as server-only time.
+
 ---
 
 ## 10. RPC and result streaming
@@ -667,7 +669,8 @@ Session-open responses also carry a versioned, non-sensitive capability snapshot
 3. UI decodes/appends and sends `chunkAck`.
 4. `resultEnd` — row count, affected rows, warnings, last insert id, normalized session status, truncation reason.
 5. Repeat 1–4 for additional result sets.
-6. `statementComplete`/final response — success, error, cancel, timeout, and aggregate timings.
+6. `progress: complete` — final monotonic queue/first-response/fetch/total timing snapshot.
+7. One final response — success, error, cancel, timeout, and engine execution summary where available.
 
 Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `EngineRpcClient.terminate()`. Late events are ignored safely.
 
@@ -799,7 +802,7 @@ Each statement entry includes:
 
 Selecting an entry reveals its source range in the editor. Raw SQL is not copied into application diagnostic logs.
 
-The implemented Messages view is a pure projection over retained run/statement state, so closing row data does not erase diagnostics. Each run contributes one entry per statement plus an aggregate run summary. The first failed, cancelled, timed-out, or unknown-outcome statement in a run restores the lower pane and selects Messages; that acknowledgement is retained per editor tab so later failures in the same run or tab revisits do not repeatedly steal attention. Executed document version and UTF-16 offsets are retained with the statement. Reveal is serialized, times out safely if delivery fails, and is refused when the document has changed; command-scoped Web errors clear the pending request, while CodeMirror revalidates the active tab/version/bounds before selecting, center-scrolling, and focusing the range. Current entries report total client-observed duration; queue, first-response, and fetch timing await the remaining RPC progress telemetry.
+The implemented Messages view is a pure projection over retained run/statement state, so closing row data does not erase diagnostics. Each run contributes one entry per statement plus an aggregate run summary. The first failed, cancelled, timed-out, or unknown-outcome statement in a run restores the lower pane and selects Messages; that acknowledgement is retained per editor tab so later failures in the same run or tab revisits do not repeatedly steal attention. Executed document version and UTF-16 offsets are retained with the statement. Reveal is serialized, times out safely if delivery fails, and is refused when the document has changed; command-scoped Web errors clear the pending request, while CodeMirror revalidates the active tab/version/bounds before selecting, center-scrolling, and focusing the range. Entries and run summaries report monotonic queue, first-response, fetch/transfer, and total client-observed durations.
 
 ### 12.2 Query history
 
