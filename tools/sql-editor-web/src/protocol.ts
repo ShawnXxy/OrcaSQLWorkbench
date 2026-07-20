@@ -2,7 +2,8 @@ export const BRIDGE_VERSION = 1;
 
 export type EditorCommandName =
   'activateTab' | 'closeTab' | 'replaceDocument' | 'getSnapshot' |
-  'setDialectContext' | 'formatRange' | 'focusEditor' | 'revealRange';
+  'setDialectContext' | 'formatRange' | 'focusEditor' | 'revealRange' | 'insertText' |
+  'requestExecution';
 
 export interface EditorCommand {
   version: number;
@@ -24,7 +25,8 @@ export interface EditorEvent {
 
 const COMMAND_NAMES = new Set<EditorCommandName>([
   'activateTab', 'closeTab', 'replaceDocument', 'getSnapshot',
-  'setDialectContext', 'formatRange', 'focusEditor', 'revealRange'
+  'setDialectContext', 'formatRange', 'focusEditor', 'revealRange', 'insertText',
+  'requestExecution'
 ]);
 
 export interface EditorRange {
@@ -75,4 +77,26 @@ export function revealRangePayload(command: EditorCommand, documentLength: numbe
     throw new Error('Invalid reveal range');
   }
   return { from: from as number, to: to as number };
+}
+
+export function insertTextPayload(command: EditorCommand, activeTabId: string,
+  documentVersion: number): string {
+  const text = command.payload?.text;
+  if (command.tabId !== activeTabId) throw new Error('Insert text requires the active tab');
+  if (command.documentVersion !== documentVersion) throw new Error('Insert text document version is stale');
+  if (typeof text !== 'string' || text.length === 0 || text.length > 64 * 1024) {
+    throw new Error('Invalid insert text payload');
+  }
+  return text;
+}
+
+export function executionModePayload(command: EditorCommand, activeTabId: string,
+  documentVersion: number): 'statement' | 'script' {
+  const mode = command.payload?.mode;
+  if (command.tabId !== activeTabId) throw new Error('Toolbar execution requires the active tab');
+  if (command.documentVersion !== documentVersion) {
+    throw new Error('Toolbar execution document version is stale');
+  }
+  if (mode !== 'statement' && mode !== 'script') throw new Error('Invalid toolbar execution mode');
+  return mode;
 }

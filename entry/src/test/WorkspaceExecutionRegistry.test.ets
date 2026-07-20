@@ -6,6 +6,8 @@ import { StatementExecutionHandle, TestResult } from
 import { RpcEvent, RpcResponse } from '../main/ets/infrastructure/rpc/RpcMessages';
 import { WorkspaceExecutionRegistry } from
   '../main/ets/features/sql-editor/services/WorkspaceExecutionRegistry';
+import { ScriptErrorPolicy } from
+  '../main/ets/features/sql-editor/services/SqlExecutionCoordinator';
 
 export default function workspaceExecutionRegistryTest() {
   describe('WorkspaceExecutionRegistry', () => {
@@ -53,6 +55,8 @@ export default function workspaceExecutionRegistryTest() {
       first.timeoutStopRequested = true;
       first.forceDisconnectAvailable = true;
       first.statementTimeoutMs = 15000;
+      first.maxRows = 5000;
+      first.scriptErrorPolicy = ScriptErrorPolicy.ContinueAfterError;
       first.runDocumentVersion = 8;
       first.status = 'Streaming rows';
       first.resultRevision = 4;
@@ -66,6 +70,8 @@ export default function workspaceExecutionRegistryTest() {
       expect(second.timeoutStopRequested).assertFalse();
       expect(second.forceDisconnectAvailable).assertFalse();
       expect(second.statementTimeoutMs).assertEqual(0);
+      expect(second.maxRows).assertEqual(0);
+      expect(second.scriptErrorPolicy).assertEqual(ScriptErrorPolicy.StopOnError);
       expect(second.runDocumentVersion).assertEqual(0);
       expect(second.status).assertEqual('Ready');
       expect(second.resultRevision).assertEqual(0);

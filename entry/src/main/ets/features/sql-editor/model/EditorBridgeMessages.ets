@@ -2,6 +2,7 @@ export const EDITOR_BRIDGE_VERSION: number = 1;
 
 export class EditorCommandPayload {
   text: string = '';
+  mode: string = '';
   from: number = 0;
   to: number = 0;
   selectionAnchor: number = 0;
@@ -155,6 +156,38 @@ export function revealRangeCommand(requestId: string, tabId: string, documentVer
   command.documentVersion = documentVersion;
   command.payload.from = from;
   command.payload.to = to;
+  return command;
+}
+
+export function insertTextCommand(requestId: string, tabId: string, documentVersion: number,
+  text: string): EditorCommand {
+  if (requestId.length === 0 || tabId.length === 0 ||
+    !Number.isSafeInteger(documentVersion) || documentVersion < 0 ||
+    text.length === 0 || text.length > 64 * 1024) {
+    throw new Error('Invalid editor text insertion.');
+  }
+  const command = new EditorCommand();
+  command.requestId = requestId;
+  command.command = 'insertText';
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
+  command.payload.text = text;
+  return command;
+}
+
+export function requestExecutionCommand(requestId: string, tabId: string,
+  documentVersion: number, mode: string): EditorCommand {
+  if (requestId.length === 0 || tabId.length === 0 ||
+    !Number.isSafeInteger(documentVersion) || documentVersion < 0 ||
+    (mode !== 'statement' && mode !== 'script')) {
+    throw new Error('Invalid toolbar execution request.');
+  }
+  const command = new EditorCommand();
+  command.requestId = requestId;
+  command.command = 'requestExecution';
+  command.tabId = tabId;
+  command.documentVersion = documentVersion;
+  command.payload.mode = mode;
   return command;
 }
 

@@ -4,6 +4,7 @@ import { picker } from '@kit.CoreFileKit';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
+import { ObjectBrowserAction } from '../../object-browser/model/ObjectBrowserActions';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
@@ -66,6 +67,11 @@ export struct SqlWorkspace {
   @Prop @Watch('onWorkspaceMetadataRefresh') metadataRefreshToken: string;
   @Prop @Watch('onWorkspaceRuntimeRefresh') workspaceRuntimeRevision: number;
   @Prop profileOperationActive: boolean;
+  @Prop @Watch('onObjectBrowserActionRequest') objectActionRevision: number;
+  @Prop objectActionKind: string;
+  @Prop objectActionProfileId: string;
+  @Prop objectActionSchema: string;
+  @Prop objectActionText: string;
   @State private editorStatus: string = 'Loading local editor...';
   @State private loadedRows: number = 0;
   @State private running: boolean = false;
@@ -88,6 +94,7 @@ export struct SqlWorkspace {
   @State private schemaOptions: SelectOption[] = [{ value: 'No default schema' }];
   @State private schemasLoading: boolean = false;
   @State private timeoutIndex: number = 0;
+  @State private resultLimitIndex: number = 2;
   @State private scriptErrorPolicyIndex: number = 0;
   @State private historyEntries: QueryHistoryEntry[] = [];
   @State private historyStorageFailed: boolean = false;
@@ -121,6 +128,16 @@ export struct SqlWorkspace {
   @State private editorRevealDocumentVersion: number = 0;
   @State private editorRevealFrom: number = 0;
   @State private editorRevealTo: number = 0;
+  @State private editorInsertRevision: number = 0;
+  @State private editorInsertRequestId: string = '';
+  @State private editorInsertTabId: string = '';
+  @State private editorInsertDocumentVersion: number = 0;
+  @State private editorInsertText: string = '';
+  @State private editorExecutionRevision: number = 0;
+  @State private editorExecutionRequestId: string = '';
+  @State private editorExecutionTabId: string = '';
+  @State private editorExecutionDocumentVersion: number = 0;
+  @State private editorExecutionMode: string = '';
   @State private activeSchema: string = '';
   @State private activeProfileId: string = '';
   @State private activeDriverId: string = '';
@@ -161,6 +178,8 @@ export struct SqlWorkspace {
     (profileId: string, schema: string, objectName: string): Promise<string> => Promise.resolve('');
   invalidateMetadata: (profileId: string) => void = (profileId: string): void => {};
   onActiveProfileChanged: (profileId: string) => void = (profileId: string): void => {};
+  onObjectActionHandled: (revision: number, status: string) => void =
+    (revision: number, status: string): void => {};
 
   private sessionReady: boolean = false;
   private lifecycleVersion: number = 0;
@@ -174,6 +193,8 @@ export struct SqlWorkspace {
   private pendingDocumentSave: PendingDocumentSave | null = null;
   private saveSequence: number = 0;
   private revealSequence: number = 0;
+  private insertSequence: number = 0;
+  private pendingInsertObjectRevision: number = 0;
   private revealPendingTimerId: number = 0;
   private saveSnapshotTimerId: number = 0;
   private resizeStartHeight: number = 240;
@@ -198,6 +219,13 @@ export struct SqlWorkspace {
   private timeoutLabels: string[] = ['Timeout: Off', 'Timeout: 5 s', 'Timeout: 15 s',
     'Timeout: 30 s', 'Timeout: 60 s'];
   private timeoutValues: number[] = [0, 5000, 15000, 30000, 60000];
+  private resultLimitOptions: SelectOption[] = [
+    { value: 'Rows: 100' },
+    { value: 'Rows: 500' },
+    { value: 'Rows: 1,000' },
+    { value: 'Rows: 5,000' }
+  ];
+  private resultLimitValues: number[] = [100, 500, 1000, 5000];
   private scriptErrorPolicyOptions: SelectOption[] = [
     { value: 'Stop on error' },
     { value: 'Continue on error' }
@@ -318,11 +346,17 @@ export struct SqlWorkspace {
     } else if (event.event === 'snapshot') {
       this.persistEditorSnapshot(event);
     } else if (event.event === 'executeRequested') {
+      this.editorExecutionRequestId = '';
       this.editorStatus = 'Preparing statement...';
     } else if ((event.event === 'commandComplete' || event.event === 'bridgeError') &&
       event.requestId.length > 0 && event.requestId === this.editorRevealRequestId) {
       this.clearRevealPending(event.event === 'commandComplete' ?
         'Source range revealed' : 'Source range could not be revealed');
+    } else if ((event.event === 'commandComplete' || event.event === 'bridgeError') &&
+      event.requestId.length > 0 && event.requestId === this.editorInsertRequestId) {
+      const status = event.event === 'commandComplete' ?
+        'Qualified name inserted' : 'Insert qualified name failed';
+      this.finishObjectNameInsert(status);
     } else if (event.event === 'bridgeError') {
       if (event.requestId.length === 0) this.editorStatus = 'Editor bridge error';
     }
@@ -362,11 +396,24 @@ export struct SqlWorkspace {
   }
 
   private onEditorUnavailable(message: string): void {
+    if (this.pendingInsertObjectRevision > 0) {
+      this.finishObjectNameInsert('Insert qualified name failed');
+    }
     if (this.workspaceStore !== null && !this.workspaceStore.flush()) {
       this.editorStatus = 'Editor unavailable · local draft could not be saved';
       return;
     }
     this.editorStatus = message + ' Latest local snapshot preserved.';
+  }
+
+  private finishObjectNameInsert(status: string): void {
+    const revision = this.pendingInsertObjectRevision;
+    this.editorStatus = status;
+    this.editorInsertRequestId = '';
+    this.editorInsertTabId = '';
+    this.editorInsertText = '';
+    this.pendingInsertObjectRevision = 0;
+    if (revision > 0) this.onObjectActionHandled(revision, status);
   }
 
   private restoreEditorDraft(): void {
@@ -450,10 +497,12 @@ export struct SqlWorkspace {
 
   private syncActiveContextUi(context: WorkspaceExecutionContext): void {
     if (!this.isActiveContext(context)) return;
+    const runtime = this.workspaceModel.runtime(context.tabId);
     this.loadedRows = context.loadedRows;
     this.retentionBlocked = context.retentionBlocked;
     this.cancelling = context.cancelling;
-    this.running = context.coordinator.isActive || context.sessionOpening !== null;
+    this.running = runtime.executionState !== WorkspaceExecutionState.Idle ||
+      context.sessionOpening !== null;
     this.showForceDisconnectConfirm = context.forceDisconnectAvailable;
     this.editorStatus = context.status;
   }
@@ -482,7 +531,8 @@ export struct SqlWorkspace {
     this.sessionCommandPending = runtime.commandPending;
     if (context.loadedRows === 0) context.loadedRows = this.loadedRowsFor(this.resultStore);
     this.loadedRows = context.loadedRows;
-    this.running = context.coordinator.isActive || context.sessionOpening !== null;
+    this.running = runtime.executionState !== WorkspaceExecutionState.Idle ||
+      context.sessionOpening !== null;
     this.cancelling = context.cancelling;
     this.retentionBlocked = context.retentionBlocked;
     this.editorStatus = context.status;
@@ -522,6 +572,82 @@ export struct SqlWorkspace {
     this.applyActiveTab(tab);
     this.refreshVisibleTabs();
     this.resultRevision++;
+  }
+
+  private onObjectBrowserActionRequest(): void {
+    if (!this.workspaceVisible || this.objectActionKind.length === 0 ||
+      this.objectActionRevision < 1) return;
+    const revision = this.objectActionRevision;
+    if (this.objectActionKind === ObjectBrowserAction.InsertQualifiedName) {
+      this.requestObjectNameInsert(revision);
+      return;
+    }
+    if (this.objectActionKind === ObjectBrowserAction.NewQuery ||
+      this.objectActionKind === ObjectBrowserAction.SelectFirstRows) {
+      this.createObjectBrowserQuery(revision,
+        this.objectActionKind === ObjectBrowserAction.SelectFirstRows);
+      return;
+    }
+    this.onObjectActionHandled(revision, 'Unsupported navigator action');
+  }
+
+  private createObjectBrowserQuery(revision: number, execute: boolean): void {
+    if (this.tabChangeBlocked()) {
+      this.onObjectActionHandled(revision, this.editorStatus);
+      return;
+    }
+    if (this.connectionById(this.objectActionProfileId) === null) {
+      this.onObjectActionHandled(revision, 'Saved connection is no longer available');
+      return;
+    }
+    if (execute && this.objectActionText.length === 0) {
+      this.onObjectActionHandled(revision, 'Generated query is empty');
+      return;
+    }
+    const tab = new EditorTab();
+    tab.id = 'query-' + util.generateRandomUUID(true);
+    tab.title = this.nextQueryTitle();
+    tab.text = this.objectActionText;
+    tab.dirty = true;
+    tab.profileId = this.objectActionProfileId;
+    tab.schema = this.objectActionSchema;
+    this.workspaceModel.openTab(tab);
+    this.applyActiveTab(tab);
+    this.refreshVisibleTabs();
+    this.resultRevision++;
+    this.editorActivationRevision++;
+    this.onActiveProfileChanged(tab.profileId);
+    this.loadAvailableSchemas();
+    this.scheduleWorkspaceSave();
+    const status = execute ? 'Running first 100 rows' : 'New query in ' + tab.schema;
+    this.editorStatus = status;
+    this.onObjectActionHandled(revision, status);
+    if (execute) this.onExecute(historyExecutionRequest(tab.id, tab.documentVersion, tab.text));
+  }
+
+  private requestObjectNameInsert(revision: number): void {
+    if (this.pendingInsertObjectRevision > 0) {
+      this.onObjectActionHandled(revision, 'Wait for the current editor insertion');
+      return;
+    }
+    if (this.tabChangeBlocked()) {
+      this.onObjectActionHandled(revision, this.editorStatus);
+      return;
+    }
+    if (this.objectActionProfileId !== this.currentProfileId() || this.objectActionText.length === 0) {
+      this.onObjectActionHandled(revision,
+        'Activate a query tab for this connection before inserting');
+      return;
+    }
+    this.insertSequence++;
+    this.pendingInsertObjectRevision = revision;
+    this.editorInsertRequestId = 'object-insert-' + this.insertSequence;
+    this.editorInsertTabId = this.tabId();
+    this.editorInsertDocumentVersion = this.initialDocumentVersion;
+    this.editorInsertText = this.objectActionText;
+    this.editorStatus = 'Inserting qualified name...';
+    this.onObjectActionHandled(revision, this.editorStatus);
+    this.editorInsertRevision++;
   }
 
   private loadAvailableSchemas(): void {
@@ -584,6 +710,10 @@ export struct SqlWorkspace {
     }
     if (this.documentOperationPending) {
       this.editorStatus = 'Wait for the document operation to finish';
+      return true;
+    }
+    if (this.editorExecutionRequestId.length > 0) {
+      this.editorStatus = 'Wait for SQL planning before switching tabs';
       return true;
     }
     if (this.sessionCommandPending) {
@@ -1470,6 +1600,23 @@ export struct SqlWorkspace {
     );
   }
 
+  private requestToolbarExecution(mode: string): void {
+    if (this.running || this.editorExecutionRequestId.length > 0 || this.closePending ||
+      this.profileOperationActive ||
+      this.sessionCommandPending || this.showConnectionResolution ||
+      this.showAutocommitResolution || this.showSchemaResolution) {
+      this.editorStatus = 'Resolve the active editor operation before executing';
+      return;
+    }
+    if (mode !== 'statement' && mode !== 'script') return;
+    this.editorExecutionRequestId = 'toolbar-execute-' + (this.editorExecutionRevision + 1);
+    this.editorExecutionTabId = this.tabId();
+    this.editorExecutionDocumentVersion = this.initialDocumentVersion;
+    this.editorExecutionMode = mode;
+    this.editorStatus = mode === 'script' ? 'Planning script...' : 'Planning current SQL...';
+    this.editorExecutionRevision++;
+  }
+
   private onExecute(request: EditorExecutionRequest): void {
     if (request.tabId !== this.tabId()) {
       this.editorStatus = 'The active tab changed; run the statement again';
@@ -1499,6 +1646,11 @@ export struct SqlWorkspace {
     }
     const lifecycle = this.lifecycleVersion;
     context.loadedRows = 0;
+    const runtime = this.workspaceModel.runtime(context.tabId);
+    context.statementTimeoutMs = runtime.supportsGracefulCancel ?
+      this.timeoutValues[this.timeoutIndex] : 0;
+    context.maxRows = this.resultLimitValues[this.resultLimitIndex];
+    context.scriptErrorPolicy = this.scriptErrorPolicies[this.scriptErrorPolicyIndex];
     this.setWorkspaceExecutionState(WorkspaceExecutionState.Planning, context);
     this.setContextStatus(context, 'Opening editor session...');
     this.syncActiveContextUi(context);
@@ -1517,6 +1669,9 @@ export struct SqlWorkspace {
           return;
         }
         this.setWorkspaceExecutionState(WorkspaceExecutionState.Idle, context);
+        context.statementTimeoutMs = 0;
+        context.maxRows = 0;
+        context.scriptErrorPolicy = ScriptErrorPolicy.StopOnError;
         this.setContextStatus(context, (error as Error).message);
         this.syncActiveContextUi(context);
       });
@@ -1527,11 +1682,8 @@ export struct SqlWorkspace {
     try {
       context.timeoutStopRequested = false;
       context.runDocumentVersion = documentVersion;
-      const runtime = this.workspaceModel.runtime(context.tabId);
-      context.statementTimeoutMs = runtime.supportsGracefulCancel ?
-        this.timeoutValues[this.timeoutIndex] : 0;
       const dispatch = context.coordinator.start(statements,
-        this.scriptErrorPolicies[this.scriptErrorPolicyIndex]);
+        context.scriptErrorPolicy);
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
       context.results.beginRun(dispatch.runId, dispatch.startedAtMs);
       this.bumpResultRevision(context);
@@ -1552,7 +1704,7 @@ export struct SqlWorkspace {
     this.bumpResultRevision(context);
     const options = new QueryOptions();
     options.statementTimeoutMs = context.statementTimeoutMs;
-    options.maxRows = 1000;
+    options.maxRows = context.maxRows;
     let execution: StatementExecutionHandle | null = null;
     execution = this.executeStatement(context.profileId, this.sessionId(context.tabId), dispatch.runId,
       dispatch.statementId, statement.sql, options,
@@ -2178,6 +2330,8 @@ export struct SqlWorkspace {
     context.timeoutStopRequested = false;
     context.forceDisconnectAvailable = false;
     context.statementTimeoutMs = 0;
+    context.maxRows = 0;
+    context.scriptErrorPolicy = ScriptErrorPolicy.StopOnError;
     context.runDocumentVersion = 0;
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
   }
@@ -2187,6 +2341,7 @@ export struct SqlWorkspace {
     this.workspaceVisible = true;
     this.restoreEditorDraft();
     this.loadAvailableSchemas();
+    this.onObjectBrowserActionRequest();
   }
 
   aboutToDisappear(): void {
@@ -2199,6 +2354,9 @@ export struct SqlWorkspace {
     this.documentOperationPending = false;
     this.editorSaveRequestId = '';
     this.editorRevealRequestId = '';
+    this.editorInsertRequestId = '';
+    this.editorExecutionRequestId = '';
+    this.pendingInsertObjectRevision = 0;
     if (this.workspaceStore !== null) this.workspaceStore.flush();
     this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
@@ -2481,7 +2639,35 @@ export struct SqlWorkspace {
           Text(this.tlsActive ? 'TLS' : 'Plain TCP')
             .fontSize(AppFonts.xs)
             .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
-          if (this.running) {
+          if (!this.running) {
+            Button('Run')
+              .width(60)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.panel)
+              .backgroundColor(AppColors.accent)
+              .enabled(this.editorExecutionRequestId.length === 0 &&
+                !this.sessionCommandPending && !this.profileOperationActive &&
+                !this.closePending && !this.showConnectionResolution &&
+                !this.showAutocommitResolution && !this.showSchemaResolution)
+              .accessibilityText('Run current statement or selection')
+              .bindTips('Run current statement or selection')
+              .onClick((): void => this.requestToolbarExecution('statement'))
+            Button('Script')
+              .width(64)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.text)
+              .backgroundColor(AppColors.panel)
+              .enabled(this.editorExecutionRequestId.length === 0 &&
+                !this.sessionCommandPending && !this.profileOperationActive &&
+                !this.closePending && !this.showConnectionResolution &&
+                !this.showAutocommitResolution && !this.showSchemaResolution)
+              .accessibilityText('Run SQL script')
+              .bindTips('Run SQL script')
+              .onClick((): void => this.requestToolbarExecution('script'))
+          }
+          if (this.running && this.coordinator().isActive) {
             Button(this.cancelling ? 'Cancelling…' : 'Stop')
               .width(this.cancelling ? 92 : 60)
               .height(44)
@@ -2492,6 +2678,15 @@ export struct SqlWorkspace {
               .accessibilityText(this.cancelling ? 'Query cancellation in progress' : 'Stop query')
               .onClick((): void => this.requestStop())
           }
+          Select(this.resultLimitOptions)
+            .selected(this.resultLimitIndex)
+            .value(this.resultLimitOptions[this.resultLimitIndex].value)
+            .font({ size: AppFonts.xs })
+            .width(104)
+            .height(44)
+            .enabled(!this.running && this.editorExecutionRequestId.length === 0)
+            .accessibilityText('Maximum rows per result')
+            .onSelect((index: number, value: string): void => { this.resultLimitIndex = index; })
           Select(this.timeoutOptions)
             .selected(this.timeoutIndex)
             .value(this.timeoutLabels[this.timeoutIndex])
@@ -2500,7 +2695,8 @@ export struct SqlWorkspace {
             .height(44)
             .accessibilityText('Statement timeout')
             .enabled(this.sessionConnected && this.supportsGracefulCancel &&
-              !this.running && !this.sessionCommandPending && !this.profileOperationActive)
+              !this.running && this.editorExecutionRequestId.length === 0 &&
+              !this.sessionCommandPending && !this.profileOperationActive)
             .onSelect((index: number, value: string): void => {
               this.timeoutIndex = index;
             })
@@ -2511,7 +2707,8 @@ export struct SqlWorkspace {
             .width(132)
             .height(44)
             .accessibilityText('Script error policy')
-            .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
+            .enabled(!this.running && this.editorExecutionRequestId.length === 0 &&
+              !this.sessionCommandPending && !this.profileOperationActive)
             .onSelect((index: number, value: string): void => {
               this.scriptErrorPolicyIndex = index;
             })
@@ -2761,6 +2958,16 @@ export struct SqlWorkspace {
         revealFrom: this.editorRevealFrom,
         revealTo: this.editorRevealTo,
         revealRevision: this.editorRevealRevision,
+        insertRequestId: this.editorInsertRequestId,
+        insertTabId: this.editorInsertTabId,
+        insertDocumentVersion: this.editorInsertDocumentVersion,
+        insertValue: this.editorInsertText,
+        insertRevision: this.editorInsertRevision,
+        executionRequestId: this.editorExecutionRequestId,
+        executionTabId: this.editorExecutionTabId,
+        executionDocumentVersion: this.editorExecutionDocumentVersion,
+        executionMode: this.editorExecutionMode,
+        executionRevision: this.editorExecutionRevision,
         initialText: this.initialEditorText,
         documentVersion: this.initialDocumentVersion,
         initialSelectionAnchor: this.initialSelectionAnchor,
@@ -2780,7 +2987,14 @@ export struct SqlWorkspace {
         onEditorEvent: (event: EditorBridgeEvent): void => { this.onEditorEvent(event); },
         onExecuteRequested: (request: EditorExecutionRequest): void => { this.onExecute(request); },
         onExecuteRejected: (message: string): void => { this.editorStatus = message; },
-        onEditorUnavailable: (message: string): void => { this.onEditorUnavailable(message); }
+        onEditorUnavailable: (message: string): void => { this.onEditorUnavailable(message); },
+        onInsertRejected: (message: string): void => {
+          this.finishObjectNameInsert(message);
+        },
+        onToolbarExecutionRejected: (message: string): void => {
+          this.editorStatus = message;
+          this.editorExecutionRequestId = '';
+        }
         })
           .layoutWeight(this.editorTrackHidden() ? 0 : 1)
           .height(this.editorTrackHidden() ? 0 : '100%')

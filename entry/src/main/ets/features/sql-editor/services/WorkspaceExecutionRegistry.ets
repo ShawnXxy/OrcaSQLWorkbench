@@ -1,6 +1,6 @@
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { RpcEvent } from '../../../infrastructure/rpc/RpcMessages';
-import { SqlExecutionCoordinator } from './SqlExecutionCoordinator';
+import { ScriptErrorPolicy, SqlExecutionCoordinator } from './SqlExecutionCoordinator';
 import { WorkspaceResultStore } from './WorkspaceResultStore';
 
 export class WorkspaceExecutionContext {
@@ -18,6 +18,8 @@ export class WorkspaceExecutionContext {
   timeoutStopRequested: boolean = false;
   forceDisconnectAvailable: boolean = false;
   statementTimeoutMs: number = 0;
+  maxRows: number = 0;
+  scriptErrorPolicy: ScriptErrorPolicy = ScriptErrorPolicy.StopOnError;
   runDocumentVersion: number = 0;
   status: string = 'Ready';
   resultRevision: number = 0;

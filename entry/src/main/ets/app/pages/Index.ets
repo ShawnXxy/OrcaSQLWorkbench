@@ -19,8 +19,12 @@ import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancel
   isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale, markSchemaStale,
   objectGroupNodes, leafNodes } from
   '../../features/object-browser/model/ObjectTree';
+import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
+import { qualifiedObjectName, selectFirstRowsSql } from
+  '../../features/sql-editor/services/ObjectBrowserSql';
+import { requireSqlDialectProfile } from '../../features/sql-editor/services/SqlDialectRegistry';
 import { WorkspaceCloseDecision, WorkspaceViewModel } from
   '../../features/sql-editor/services/WorkspaceViewModel';
 import { WorkspaceExecutionRegistry } from
@@ -31,6 +35,7 @@ import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag }
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
+import { ClipboardService } from '../../infrastructure/clipboard/ClipboardService';
 
 enum ProfileContextAction {
   None = 'none',
@@ -54,6 +59,12 @@ struct Index {
   @State private activeConnState: string = 'disconnected';
   @State private visibleRows: TreeRow[] = [];
   @State private metadataRefreshToken: string = '';
+  @State private navigatorActionStatus: string = '';
+  @State private objectActionRevision: number = 0;
+  @State private objectActionKind: string = '';
+  @State private objectActionProfileId: string = '';
+  @State private objectActionSchema: string = '';
+  @State private objectActionText: string = '';
   @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
   @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
@@ -671,6 +682,10 @@ struct Index {
     if (node === null) {
       return;
     }
+    this.refreshObjectNode(node);
+  }
+
+  private refreshObjectNode(node: TreeNode): void {
     if (node.kind === TreeKind.ObjectGroup) {
       this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.loaded = false;
@@ -687,7 +702,75 @@ struct Index {
       node.loaded = true;
       node.stale = false;
       this.refreshRows();
+    } else if (node.kind === TreeKind.Table || node.kind === TreeKind.View ||
+      node.kind === TreeKind.Routine || node.kind === TreeKind.Trigger || node.kind === TreeKind.Event) {
+      const group = findNode(this.forest, node.connId + '::' + node.schema + '::' + node.group);
+      if (group !== null) this.refreshObjectNode(group);
     }
+  }
+
+  private onObjectBrowserAction(row: TreeRow, action: ObjectBrowserAction): void {
+    this.selectedKey = row.key;
+    const node = findNode(this.forest, row.key);
+    if (action === ObjectBrowserAction.Refresh) {
+      if (node === null) {
+        this.navigatorActionStatus = 'Navigator item is no longer available';
+        return;
+      }
+      if (node.kind === TreeKind.Connection && node.connState !== 'connected') {
+        this.navigatorActionStatus = 'Connect before refreshing metadata';
+        return;
+      }
+      this.refreshObjectNode(node);
+      this.navigatorActionStatus = 'Refresh requested for ' + row.label;
+      return;
+    }
+    const profile = this.profileById(row.connId);
+    if (profile === null) {
+      this.navigatorActionStatus = 'Saved connection is no longer available';
+      return;
+    }
+    try {
+      const dialect = requireSqlDialectProfile(profile.driverId);
+      if (action === ObjectBrowserAction.CopyQualifiedName) {
+        const qualified = qualifiedObjectName(row, dialect);
+        ClipboardService.copyText(qualified).then(
+          (): void => { this.navigatorActionStatus = 'Qualified name copied'; },
+          (error: Object): void => { this.navigatorActionStatus = 'Copy qualified name failed'; }
+        );
+        return;
+      }
+      if (action === ObjectBrowserAction.InsertQualifiedName && this.activeConnId !== row.connId) {
+        this.navigatorActionStatus = 'Activate a query tab for this connection before inserting';
+        return;
+      }
+      let text = '';
+      if (action === ObjectBrowserAction.SelectFirstRows) {
+        text = selectFirstRowsSql(row, dialect, 100);
+      } else if (action === ObjectBrowserAction.InsertQualifiedName) {
+        text = qualifiedObjectName(row, dialect);
+      }
+      this.objectActionKind = action;
+      this.objectActionProfileId = row.connId;
+      this.objectActionSchema = row.schema.length > 0 ? row.schema : row.label;
+      this.objectActionText = text;
+      this.objectActionRevision++;
+      if (action !== ObjectBrowserAction.InsertQualifiedName) {
+        this.selectedId = row.connId;
+      }
+      this.navigatorActionStatus = 'Preparing ' + row.label;
+    } catch (error) {
+      this.navigatorActionStatus = (error as Error).message;
+    }
+  }
+
+  private objectActionHandled(revision: number, status: string): void {
+    if (revision !== this.objectActionRevision) return;
+    this.objectActionKind = '';
+    this.objectActionProfileId = '';
+    this.objectActionSchema = '';
+    this.objectActionText = '';
+    this.navigatorActionStatus = status;
   }
 
   // Build a display + reconnect profile from a dialog ConnectionConfig.
@@ -1089,6 +1172,11 @@ struct Index {
         executionRegistry: this.executionRegistry,
         workspaceRuntimeRevision: this.workspaceRuntimeRevision,
         profileOperationActive: this.profileContextAction !== ProfileContextAction.None,
+        objectActionRevision: this.objectActionRevision,
+        objectActionKind: this.objectActionKind,
+        objectActionProfileId: this.objectActionProfileId,
+        objectActionSchema: this.objectActionSchema,
+        objectActionText: this.objectActionText,
         connections: this.connections,
         profileId: this.activeConnId,
         profileName: this.workspaceProfileName(),
@@ -1146,6 +1234,9 @@ struct Index {
           this.selectedId = profileId;
           this.selectedKey = profileId;
           this.refreshRows();
+        },
+        onObjectActionHandled: (revision: number, status: string): void => {
+          this.objectActionHandled(revision, status);
         }
       })
         .layoutWeight(1)
@@ -1199,8 +1290,13 @@ struct Index {
         SideNav({
           rows: this.visibleRows,
           selectedKey: this.selectedKey,
+          activeProfileId: this.activeConnId,
+          actionStatus: this.navigatorActionStatus,
           onTap: (key: string): void => { this.onRowTap(key); },
-          onAdd: (): void => { this.openNewDialog(); }
+          onAdd: (): void => { this.openNewDialog(); },
+          onAction: (row: TreeRow, action: ObjectBrowserAction): void => {
+            this.onObjectBrowserAction(row, action);
+          }
         })
         this.contentArea()
       }

@@ -54,6 +54,9 @@ export class TreeRow {
   glyph: string = '';
   kind: TreeKind = TreeKind.Connection;
   connId: string = '';
+  schema: string = '';
+  group: string = '';
+  sub: string = '';
   connState: string = '';
   expandable: boolean = false;
   expanded: boolean = false;
@@ -377,6 +380,9 @@ function appendNode(node: TreeNode, depth: number, out: TreeRow[]): void {
   row.glyph = node.glyph;
   row.kind = node.kind;
   row.connId = node.connId;
+  row.schema = node.schema;
+  row.group = node.group;
+  row.sub = node.sub;
   row.connState = node.connState;
   row.expandable = node.expandable;
   row.expanded = node.expanded;

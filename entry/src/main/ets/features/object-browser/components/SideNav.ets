@@ -1,5 +1,6 @@
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { TreeRow, TreeKind } from '../model/ObjectTree';
+import { ObjectBrowserAction, objectBrowserActions } from '../model/ObjectBrowserActions';
 
 /**
  * Left navigator — the object browser tree: Connection → Databases → object
@@ -10,14 +11,37 @@ import { TreeRow, TreeKind } from '../model/ObjectTree';
 export struct SideNav {
   @Prop rows: TreeRow[];
   @Prop selectedKey: string;
+  @Prop activeProfileId: string;
+  @Prop actionStatus: string;
   onTap: (key: string) => void = () => {};
   onAdd: () => void = () => {};
+  onAction: (row: TreeRow, action: ObjectBrowserAction) => void =
+    (row: TreeRow, action: ObjectBrowserAction): void => {};
 
   private labelColor(row: TreeRow): string {
     if (row.kind === TreeKind.Connection && row.connState !== 'connected' && row.connState !== 'connecting') {
       return AppColors.muted;
     }
     return AppColors.text;
+  }
+
+  private actionLabel(action: ObjectBrowserAction): string {
+    if (action === ObjectBrowserAction.NewQuery) return 'New query in schema';
+    if (action === ObjectBrowserAction.SelectFirstRows) return 'Select first 100 rows';
+    if (action === ObjectBrowserAction.InsertQualifiedName) return 'Insert qualified name';
+    if (action === ObjectBrowserAction.CopyQualifiedName) return 'Copy qualified name';
+    return 'Refresh metadata';
+  }
+
+  private actionMenu(row: TreeRow): MenuElement[] {
+    const items: MenuElement[] = [];
+    for (const action of objectBrowserActions(row, row.connId === this.activeProfileId)) {
+      items.push({
+        value: this.actionLabel(action),
+        action: (): void => this.onAction(row, action)
+      });
+    }
+    return items;
   }
 
   @Builder
@@ -55,13 +79,26 @@ export struct SideNav {
         if (row.stale) {
           Text('stale').fontSize(AppFonts.xs).fontColor(AppColors.warn)
         }
+        if (this.actionMenu(row).length > 0) {
+          Button('⋮')
+            .width(44)
+            .height(44)
+            .fontSize(AppFonts.lg)
+            .fontColor(AppColors.muted)
+            .backgroundColor(Color.Transparent)
+            .hitTestBehavior(HitTestMode.Block)
+            .accessibilityText('Actions for ' + row.label)
+            .bindTips('Object actions')
+            .bindMenu(this.actionMenu(row))
+        }
       }
     }
     .width('100%')
-    .height(28)
+    .height(44)
     .padding({ left: 8 + row.depth * 14, right: 8 })
     .borderRadius(6)
     .backgroundColor(this.selectedKey === row.key ? AppColors.select : Color.Transparent)
+    .accessibilityText(row.label + (row.stale ? ', metadata stale' : ''))
     .onClick((): void => {
       if (row.isPlaceholder) {
         return;
@@ -88,6 +125,17 @@ export struct SideNav {
       .padding({ left: 14, right: 12 })
 
       Divider().color(AppColors.border)
+
+      if (this.actionStatus.length > 0) {
+        Text(this.actionStatus)
+          .width('100%')
+          .height(28)
+          .padding({ left: 10, right: 10 })
+          .fontSize(AppFonts.xs)
+          .fontColor(this.actionStatus.endsWith('failed') ? AppColors.err : AppColors.muted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
 
       List({ space: 1 }) {
         ForEach(this.rows, (row: TreeRow) => {

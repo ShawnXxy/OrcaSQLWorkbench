@@ -3,8 +3,8 @@ import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
-import { activateTabCommand, closeTabCommand, dialectContextCommand, snapshotCommand,
-  revealRangeCommand, EditorBridgeEvent, EditorCommand,
+import { activateTabCommand, closeTabCommand, dialectContextCommand, insertTextCommand,
+  requestExecutionCommand, snapshotCommand, revealRangeCommand, EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
   EditorPlannedStatementPayload, EditorSnapshotPayload } from '../model/EditorBridgeMessages';
@@ -42,6 +42,16 @@ export struct CodeEditorHost {
   @Prop revealFrom: number;
   @Prop revealTo: number;
   @Prop @Watch('onRevealChanged') revealRevision: number;
+  @Prop insertRequestId: string;
+  @Prop insertTabId: string;
+  @Prop insertDocumentVersion: number;
+  @Prop insertValue: string;
+  @Prop @Watch('onInsertChanged') insertRevision: number;
+  @Prop executionRequestId: string;
+  @Prop executionTabId: string;
+  @Prop executionDocumentVersion: number;
+  @Prop executionMode: string;
+  @Prop @Watch('onExecutionChanged') executionRevision: number;
   @Prop initialText: string;
   @Prop documentVersion: number;
   @Prop initialSelectionAnchor: number;
@@ -58,6 +68,8 @@ export struct CodeEditorHost {
     (request: EditorExecutionRequest): void => {};
   onExecuteRejected: (message: string) => void = (message: string): void => {};
   onEditorUnavailable: (message: string) => void = (message: string): void => {};
+  onInsertRejected: (message: string) => void = (message: string): void => {};
+  onToolbarExecutionRejected: (message: string) => void = (message: string): void => {};
   loadCompletionMetadata: (schema: string, objectName: string) => Promise<string> =
     (schema: string, objectName: string): Promise<string> => Promise.resolve('');
 
@@ -75,6 +87,8 @@ export struct CodeEditorHost {
   private contextSequence: number = 0;
   private metadataGeneration: number = 0;
   private metadataRequestEpoch: number = 0;
+  private pendingToolbarExecutionRequestId: string = '';
+  private toolbarExecutionTimerId: number = 0;
   private pageEpoch: number = 0;
   private recoveryRequestId: string = '';
   private backgroundHandler: () => void = (): void => {
@@ -87,6 +101,8 @@ export struct CodeEditorHost {
       if (event.event === 'ready') {
         if (!this.editorRecovering) this.clearEditorFailure();
       } else if (event.event === 'executeRequested') {
+        this.clearToolbarExecutionTimer();
+        this.pendingToolbarExecutionRequestId = '';
         this.requestExecutionSnapshot(event);
       } else if (event.event === 'snapshot') {
         this.completeExecutionSnapshot(event);
@@ -97,6 +113,11 @@ export struct CodeEditorHost {
         this.clearEditorFailure();
       } else if (event.event === 'bridgeError' && event.requestId.length === 0) {
         this.markEditorFailure(EditorFailureKind.Bridge);
+      } else if (event.event === 'bridgeError' &&
+        event.requestId === this.pendingToolbarExecutionRequestId) {
+        this.clearToolbarExecutionTimer();
+        this.pendingToolbarExecutionRequestId = '';
+        this.onToolbarExecutionRejected('SQL execution could not be planned');
       }
       this.onEditorEvent(event);
     } catch (error) {
@@ -114,6 +135,8 @@ export struct CodeEditorHost {
     this.pageEpoch++;
     this.metadataRequestEpoch++;
     this.pendingExecution = null;
+    this.clearToolbarExecutionTimer();
+    this.pendingToolbarExecutionRequestId = '';
     this.metadataGeneration = 0;
     this.editorRecovering = false;
     this.recoveryRequestId = '';
@@ -272,10 +295,52 @@ export struct CodeEditorHost {
       this.revealDocumentVersion, this.revealFrom, this.revealTo));
   }
 
+  private onInsertChanged(): void {
+    if (this.insertRequestId.length === 0 || this.insertTabId.length === 0 ||
+      this.insertValue.length === 0) return;
+    if (!this.pageReady || this.editorFailureKind !== EditorFailureKind.None) {
+      this.onInsertRejected('SQL editor is unavailable; insert was not applied');
+      return;
+    }
+    try {
+      this.sendCommand(insertTextCommand(this.insertRequestId, this.insertTabId,
+        this.insertDocumentVersion, this.insertValue));
+    } catch (error) {
+      this.onInsertRejected((error as Error).message);
+    }
+  }
+
+  private onExecutionChanged(): void {
+    if (this.executionRequestId.length === 0 || this.executionTabId.length === 0) return;
+    if (!this.pageReady || this.editorFailureKind !== EditorFailureKind.None) {
+      this.onToolbarExecutionRejected('SQL editor is unavailable; execution was not started');
+      return;
+    }
+    try {
+      this.pendingToolbarExecutionRequestId = this.executionRequestId;
+      this.sendCommand(requestExecutionCommand(this.executionRequestId, this.executionTabId,
+        this.executionDocumentVersion, this.executionMode));
+      this.clearToolbarExecutionTimer();
+      const requestId = this.executionRequestId;
+      this.toolbarExecutionTimerId = setTimeout((): void => {
+        if (this.pendingToolbarExecutionRequestId !== requestId) return;
+        this.pendingToolbarExecutionRequestId = '';
+        this.toolbarExecutionTimerId = 0;
+        this.onToolbarExecutionRejected('SQL editor did not acknowledge the execution request');
+      }, 3000);
+    } catch (error) {
+      this.clearToolbarExecutionTimer();
+      this.pendingToolbarExecutionRequestId = '';
+      this.onToolbarExecutionRejected((error as Error).message);
+    }
+  }
+
   private onCloseChanged(): void {
     if (!this.pageReady || this.closedTabId.length === 0) return;
     this.metadataRequestEpoch++;
     this.pendingExecution = null;
+    this.clearToolbarExecutionTimer();
+    this.pendingToolbarExecutionRequestId = '';
     this.metadataGeneration = 0;
     this.contextSequence++;
     const close = closeTabCommand(this.closedTabId, this.closedTabVersion);
@@ -374,6 +439,12 @@ export struct CodeEditorHost {
     this.sendCommand(snapshotCommand(this.tabId, this.documentVersion, requestId));
   }
 
+  private clearToolbarExecutionTimer(): void {
+    if (this.toolbarExecutionTimerId === 0) return;
+    clearTimeout(this.toolbarExecutionTimerId);
+    this.toolbarExecutionTimerId = 0;
+  }
+
   aboutToAppear(): void {
     const ctx = getContext(this) as common.Context;
     ctx.eventHub.on('orcasql.app.background', this.backgroundHandler);
@@ -387,6 +458,8 @@ export struct CodeEditorHost {
     this.pageEpoch++;
     this.metadataRequestEpoch++;
     this.pendingExecution = null;
+    this.clearToolbarExecutionTimer();
+    this.pendingToolbarExecutionRequestId = '';
     this.metadataGeneration = 0;
   }
 

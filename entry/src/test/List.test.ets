@@ -5,6 +5,7 @@ import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
 import metadataRpcCodecTest from './MetadataRpcCodec.test';
 import objectTreeTest from './ObjectTree.test';
+import objectBrowserActionsTest from './ObjectBrowserActions.test';
 import pendingRpcRegistryTest from './PendingRpcRegistry.test';
 import profileTransactionResolverTest from './ProfileTransactionResolver.test';
 import queryHistoryTest from './QueryHistory.test';
@@ -35,6 +36,7 @@ export default function testsuite() {
   metadataCatalogTest();
   metadataRpcCodecTest();
   objectTreeTest();
+  objectBrowserActionsTest();
   pendingRpcRegistryTest();
   profileTransactionResolverTest();
   queryHistoryTest();

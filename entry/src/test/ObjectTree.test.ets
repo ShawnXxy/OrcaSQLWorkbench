@@ -79,6 +79,19 @@ export default function objectTreeTest() {
       expect(root.loading).assertFalse();
       expect(isCurrentConnectionLoad([root], root, connectionVersion)).assertFalse();
     });
+
+    it('preservesObjectContextInFlattenedRows', 0, () => {
+      const leaf = node('orders', TreeKind.Table, 'profile', 'sales', true);
+      leaf.group = 'tables';
+      leaf.sub = 'BASE TABLE';
+      leaf.label = 'orders';
+
+      const row = flatten([leaf])[0];
+
+      expect(row.schema).assertEqual('sales');
+      expect(row.group).assertEqual('tables');
+      expect(row.sub).assertEqual('BASE TABLE');
+    });
   });
 }
 

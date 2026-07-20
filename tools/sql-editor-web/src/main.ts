@@ -13,7 +13,7 @@ import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement,
   SqlKeywordCase } from './formatting';
 import { parserHintDiagnostics } from './parser-hints';
 import { BRIDGE_VERSION, commandErrorEvent, EditorCommand, eventFor, parseEditorCommand,
-  revealRangePayload } from './protocol';
+  executionModePayload, insertTextPayload, revealRangePayload } from './protocol';
 import { MySqlStatementPlanner, planExecution } from './statement-planner';
 import { TabStateStore } from './tab-store';
 
@@ -180,7 +180,24 @@ function handle(command: EditorCommand): void {
     bridge.emit(eventFor(command, 'commandComplete', { focused: true }));
   } else if (command.command === 'revealRange') {
     revealRange(command);
+  } else if (command.command === 'insertText') {
+    insertText(command);
+  } else if (command.command === 'requestExecution') {
+    requestExecution(executionModePayload(command, store.activeTabId, store.version(command.tabId)));
   }
+}
+
+function insertText(command: EditorCommand): void {
+  const text = insertTextPayload(command, store.activeTabId, store.version(command.tabId));
+  const selection = view.state.selection.main;
+  view.dispatch({
+    changes: { from: selection.from, to: selection.to, insert: text },
+    selection: { anchor: selection.from + text.length }
+  });
+  bridge.emit(eventFor(command, 'commandComplete', {
+    from: selection.from,
+    to: selection.from + text.length
+  }));
 }
 
 function revealRange(command: EditorCommand): void {

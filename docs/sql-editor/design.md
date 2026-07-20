@@ -165,6 +165,8 @@ Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visib
 
 The implemented toolbar uses measured, deterministic modes: **Full** above 1100 vp, **Compact** from 721–1100 vp (and before the first measurement), and **Narrow** at 720 vp or below. Connection/schema selectors remain visible in every mode. Document labels collapse to 44-vp symbol controls with native API-24 tips and semantic names; status text ellipsizes in the remaining context width. Session, transaction, lower-pane, filter/export, and history settings use horizontally scrollable fixed-height tracks instead of wrapping or overlapping, with Stop placed before secondary options. SQL workspace and result-pane actions use at least 44-vp targets; abbreviated query states expand to full screen-reader descriptions. Breakpoint changes never recreate the retained `CodeEditorHost`.
 
+Visible **Run** and **Script** controls send a versioned `requestExecution` command that validates the active tab/document and enters the same CodeMirror planner used by `Ctrl+Enter` and `Alt+X`; no duplicate native planner exists. Delivery is bounded by a 3-second acknowledgement timeout and is never replayed after Web failure. The row-limit selector offers 100/500/1,000/5,000 rows (default 1,000). Row limit, timeout, and stop/continue-on-error policy freeze into the tab's execution context when execution is requested, before lazy session opening, so later tab switches or setting changes cannot alter a background script.
+
 ### 3.5 Lower pane
 
 - **Results** — result-set tabs, read-only grid, copy/export/filter/sort, value details.
@@ -240,7 +242,7 @@ The current implementation permits ordinary tab/profile activation without touch
 
 ### 4.6 Object-browser integration
 
-Context actions added after the execution path is stable:
+The implemented navigator exposes these actions through an explicit 44-vp `⋮` menu without replacing normal row selection/expansion:
 
 - database: **New query in schema**;
 - table/view: **Select first N rows**;
@@ -248,6 +250,8 @@ Context actions added after the execution path is stable:
 - schema/group/object: **Refresh metadata**.
 
 Generated identifiers use the dialect profile's quoting rules. User-authored SQL is sent exactly as selected/planned.
+
+**New query** opens an empty dirty tab bound to the selected profile/schema. **Select first 100 rows** opens a bound tab with one generated, bounded, dialect-quoted statement and executes it once through the existing exact native execution path. **Insert qualified name** replaces the active CodeMirror selection only when that tab belongs to the object's profile; cross-profile insertion is omitted/rejected to prevent wrong-server editing. The versioned `insertText` command is capped at 64 KiB, requires exact active tab/document version, and relies on the normal dirty/version/debounced-snapshot flow. It is never replayed after Web failure. Copy uses the system pasteboard; Refresh reloads the owning profile/schema/group scope through the shared metadata catalog.
 
 ---
 
@@ -374,6 +378,8 @@ The bridge is structured and versioned. It never builds executable JavaScript st
 | `formatRange` | Format and replace one source range |
 | `setDiagnostics` | Apply server/parser diagnostics |
 | `revealRange` | Navigate to an error/history source range |
+| `insertText` | Replace the active selection with bounded, tab/version-addressed generated text |
+| `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
 | `setTheme` | Reconfigure editor theme |
 | `focusEditor` | Restore keyboard focus |
 

@@ -6,7 +6,8 @@ import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
   parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
 import { parserHintDiagnostics } from '../src/parser-hints';
-import { BRIDGE_VERSION, commandErrorEvent, parseEditorCommand, revealRangePayload } from '../src/protocol';
+import { BRIDGE_VERSION, commandErrorEvent, executionModePayload, insertTextPayload,
+  parseEditorCommand, revealRangePayload } from '../src/protocol';
 import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
 
@@ -91,6 +92,36 @@ test('validates reveal ranges against the active document', () => {
   assert.equal(error.tabId, 'tab');
   assert.equal(error.documentVersion, 3);
   assert.equal(error.payload.message, 'stale range');
+});
+
+test('validates insert text against the active tab and document version', () => {
+  const command = parseEditorCommand({
+    version: BRIDGE_VERSION,
+    requestId: 'insert-1',
+    command: 'insertText',
+    tabId: 'tab',
+    documentVersion: 3,
+    payload: { text: '`sales`.`orders`' }
+  });
+  assert.equal(insertTextPayload(command, 'tab', 3), '`sales`.`orders`');
+  assert.throws(() => insertTextPayload(command, 'other', 3), /active tab/);
+  assert.throws(() => insertTextPayload(command, 'tab', 4), /version/);
+  assert.throws(() => insertTextPayload({ ...command, payload: { text: '' } }, 'tab', 3), /text/);
+});
+
+test('validates toolbar execution against the active tab and document version', () => {
+  const command = parseEditorCommand({
+    version: BRIDGE_VERSION,
+    requestId: 'execute-1',
+    command: 'requestExecution',
+    tabId: 'tab',
+    documentVersion: 3,
+    payload: { mode: 'statement' }
+  });
+  assert.equal(executionModePayload(command, 'tab', 3), 'statement');
+  assert.throws(() => executionModePayload(command, 'other', 3), /active tab/);
+  assert.throws(() => executionModePayload(command, 'tab', 4), /version/);
+  assert.throws(() => executionModePayload({ ...command, payload: { mode: 'all' } }, 'tab', 3), /mode/);
 });
 
 test('plans the statement at cursor and treats its delimiter as the previous boundary', () => {

@@ -1,7 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../main/ets/features/sql-editor/model/EditorTab';
-import { closeTabCommand, historyExecutionRequest, revealRangeCommand } from
+import { closeTabCommand, historyExecutionRequest, insertTextCommand, revealRangeCommand } from
+  '../main/ets/features/sql-editor/model/EditorBridgeMessages';
+import { requestExecutionCommand } from
   '../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { sqlDocumentTitle } from '../main/ets/features/sql-editor/data/SqlDocumentFileService';
 
@@ -86,6 +88,23 @@ export default function editorTabTest() {
       expect(command.payload.from).assertEqual(4);
       expect(command.payload.to).assertEqual(12);
       expect(command.payload.text).assertEqual('');
+    });
+
+    it('buildsABoundedAddressedInsertTextCommand', 0, () => {
+      const command = insertTextCommand('insert-1', 'tab', 9, '`sales`.`orders`');
+      expect(command.command).assertEqual('insertText');
+      expect(command.requestId).assertEqual('insert-1');
+      expect(command.tabId).assertEqual('tab');
+      expect(command.documentVersion).assertEqual(9);
+      expect(command.payload.text).assertEqual('`sales`.`orders`');
+    });
+
+    it('buildsAnAddressedToolbarExecutionCommand', 0, () => {
+      const command = requestExecutionCommand('execute-1', 'tab', 10, 'script');
+      expect(command.command).assertEqual('requestExecution');
+      expect(command.tabId).assertEqual('tab');
+      expect(command.documentVersion).assertEqual(10);
+      expect(command.payload.mode).assertEqual('script');
     });
   });
 }

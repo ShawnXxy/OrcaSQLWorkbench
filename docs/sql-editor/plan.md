@@ -230,9 +230,9 @@ Pure planner and bundle work may proceed after P1 alongside P2/P3. Connecting ex
 - [x] Bundle and configure `sql-formatter` for MySQL.
 - [x] Format selection/current statement as one undoable transaction; preserve text on formatter error.
 - [x] Detect custom-delimiter/stored-program regions and disable formatting with a reason.
-- [ ] Implement the versioned bridge events/commands in [design.md](./design.md#64-bridge-contract). Tab activation/snapshot/dialect/format/focus/reveal, planned execution, lazy completion metadata, and parser-hint count events are implemented; server diagnostics, theme, and read-only commands remain. `revealRange` is tab/version addressed and validates UTF-16 bounds before selecting, center-scrolling, and focusing CodeMirror.
+- [ ] Implement the versioned bridge events/commands in [design.md](./design.md#64-bridge-contract). Tab activation/snapshot/dialect/format/focus/reveal/insert, planned execution, lazy completion metadata, and parser-hint count events are implemented; server diagnostics, theme, and read-only commands remain. `revealRange` validates UTF-16 bounds; `insertText` is capped at 64 KiB, requires the exact active tab/version, replaces the main selection, and is never auto-replayed.
 - [x] Debounce full document snapshots; do not post full SQL to ArkTS on every keystroke.
-- [ ] Reject stale commands/replies by tab id and document version. Replacement and execution snapshots are guarded; remaining mutable commands need the same gate.
+- [ ] Reject stale commands/replies by tab id and document version. Replacement, execution snapshots, reveal, and insertion are guarded; remaining mutable theme/read-only/server-diagnostic commands need the same gate.
 - [x] Add Web unit/browser tests for planning, retained tab switching, key bindings, parser diagnostics, completion reconfiguration, formatting, and CSP. Target-device coverage remains under P7.
 - [ ] Validate the generated bundle in a normal browser and on the target device. Normal-browser planner/keymap/format/CSP validation passes; target-device validation remains.
 
@@ -323,7 +323,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 
 ### Tasks
 
-- [ ] Add contextual SQL toolbar with document, context, execution, result-limit, and transaction control groups.
+- [x] Add contextual SQL toolbar with document, context, execution, result-limit, and transaction control groups. Visible Run/Script enter the same guarded Web planners as keyboard shortcuts; row choices 100/500/1,000/5,000, timeout, and script error policy freeze per tab before async session opening.
 - [x] Add scrollable editor tabs with dirty, connection, running, success/error, and close states. The global mixed-profile strip supports New query, cross-profile switching during independent execution, stable destination text, independent TX/dirty indicators, OPEN/RUN/STOP and terminal OK/ERR/CXL/TIME/? markers, retained results, and transaction/dirty-safe close.
 - [x] Add connection/schema selectors; require explicit confirmation when changing an active tab binding with an open transaction. Offline rebinding is durable, live rebinding closes the old idle session first, and Commit/Rollback status is applied before the connection/schema continuation; failure preserves the old binding.
 - [x] Embed `CodeEditorHost` in a stable, non-recreating layout. Native activation revisions switch retained Web `EditorState`s and flush the previous tab without recreating `Web`.
@@ -340,7 +340,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [x] Add running/cancelling/timeout/truncated/memory-limit/reconnect/Worker-error/Web-error states. Terminal Worker failure preserves the mounted workspace/documents/decoded results behind a persistent reconnect band; local Web load/render/bridge/hang failures show a generic reload overlay with stale-safe recovery from the latest native snapshot.
 - [x] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, transaction-close confirmation, and dedicated Worker/Web recovery surfaces. Target-device interaction/performance remains under P7.
 - [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.
-- [ ] Add object-browser actions: New query in schema, Select first N, Insert/Copy qualified name, Refresh metadata.
+- [x] Add object-browser actions: explicit row menus provide schema-bound empty queries, one-shot generated **Select first 100**, same-profile selection replacement via guarded `insertText`, dialect-quoted clipboard names, and scoped metadata refresh. System folders/placeholders expose no inappropriate actions.
 - [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets. Full/Compact/Narrow toolbar modes, always-visible context selectors, symbol+tip document controls, horizontal session/result/history tracks, semantic tab/result/failure state, 44-vp SQL workspace/result actions, and persisted one-pane switching are implemented without recreating Web. Portrait navigator drawer plus target-device font scaling, screen-reader ordering/live announcements, keyboard focus, and touch interaction remain.
 - [ ] Ensure all parent reactive inputs use the correct `@Prop`/`@Link`/`@ObjectLink` pattern.
 
