@@ -27,6 +27,15 @@ test('rejects source files in retired root feature paths', () => {
     /retired source path/);
 });
 
+test('keeps exact result values outside ArkUI observation', () => {
+  const path = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
+  assert.match(fileArchitectureViolations(path,
+    '@Prop store: WorkspaceResultStore = new WorkspaceResultStore();')[0] ?? '',
+  /typed arrays/);
+  assert.deepEqual(fileArchitectureViolations(path,
+    'resolveStore: () => WorkspaceResultStore = (): WorkspaceResultStore => new WorkspaceResultStore();'), []);
+});
+
 test('rejects raw exception messages in logs', () => {
   assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
     "Logger.e(LogTag.Worker, 'failed: ' + error.message);")[0] ?? '', /raw exception message/);

@@ -58,7 +58,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - [x] Build and HAP-compile a minimal local `Web` host with structured proxy events and base64 JSON commands; mount it in the connected workspace.
 - [x] Select `javaScriptProxy` for Web → ArkTS and base64 JSON through `WebviewController.runJavaScript()` for ArkTS → Web; record the rationale in [design.md](./design.md#64-bridge-contract).
 - [x] Verify local asset loading under CSP in a normal browser with zero remote resource requests. CodeMirror's runtime style modules require `style-src 'unsafe-inline'`; scripts/network remain restricted.
-- [ ] Validate the compiled proxy/base64 round trip on an API 24 target device.
+- [x] Validate the compiled proxy/base64 round trip on an API 24 target device. The API-24 2-in-1 emulator loaded the bundled editor, exchanged toolbar execution and version-matched snapshot events, opened a lazy editor session, and rendered the exact live scalar result.
 - [ ] Verify IME composition, selection handles, copy/paste, hardware shortcuts, focus transfer, and CodeMirror tab-focus escape on target hardware.
 - [x] Verify one CodeMirror view can retain and swap 10 independent `EditorState`s (text and selection) without reload in browser tests.
 - [ ] Validate retained scroll/undo state and memory on target hardware.
@@ -111,7 +111,7 @@ A device-tested CodeMirror page can be loaded locally, exchange structured versi
 - [ ] Restore Ready after synchronized cancellation/timeout outcomes once P3 control-session tests prove the response is drained. Ordinary server errors recover after their consumed ERR packet; client options are value-snapshotted and validated before `Querying` and `COM_QUERY`; timeout/cancel/protocol/network/unknown post-write failures remain fatal defensively.
 - [x] Keep `ConnectionState.Querying` while stream parsing is active; direct concurrent calls are rejected by state.
 - [x] Expose normalized `IN_TRANS`/`AUTOCOMMIT` state after command results.
-- [ ] Add tests for exact values: `NULL`, empty string, text `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT boundaries, dates/times, JSON, and BLOB. Host-safe tests cover length-encoded NULL/empty/text framing, post-decode scalar typing, raw BLOB/BIT bytes, both BIGINT boundaries, and RPC round trips. Harmony text codecs are stubbed in local Hypium, so actual utf8mb4 byte decoding and live-server column metadata remain target/live gates.
+- [x] Add tests for exact values: `NULL`, empty string, text `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT boundaries, dates/times, JSON, and BLOB. Host-safe tests cover length-encoded NULL/empty/text framing, post-decode scalar typing, raw BLOB/BIT bytes, both BIGINT boundaries, and RPC round trips. The API-24/Azure MySQL matrix additionally verified real utf8mb4 decoding, live metadata, and exact binary rendering.
 - [x] Set `supportsStreamingResults` and `supportsMultipleResults` after packet fixtures passed; keep protocol helpers private.
 - [x] Build the HAR after each engine slice with the real ArkTS compiler.
 
@@ -234,7 +234,7 @@ Pure planner and bundle work may proceed after P1 alongside P2/P3. Connecting ex
 - [x] Debounce full document snapshots; do not post full SQL to ArkTS on every keystroke.
 - [x] Reject stale commands/replies by tab id and document version. Replacement, execution snapshots, reveal, insertion, theme, read-only, keymap, and server-diagnostic commands are guarded.
 - [x] Add Web unit/browser tests for planning, retained tab switching, key bindings, parser diagnostics, completion reconfiguration, formatting, and CSP. Target-device coverage remains under P7.
-- [ ] Validate the generated bundle in a normal browser and on the target device. Normal-browser planner/keymap/format/CSP validation passes; target-device validation remains.
+- [x] Validate the generated bundle in a normal browser and on the target device. Normal-browser planner/keymap/format/CSP tests pass; the API-24 2-in-1 emulator loaded CodeMirror, planned current SQL, preserved an explicit no-statement rejection at the delimiter-end caret, and executed successfully with the caret inside the statement.
 
 ### Touches
 
@@ -394,14 +394,14 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [x] Workspace manifest migration/recovery/atomic-write tests. In-memory adapter tests verify v1 migration, draft-before-manifest commit ordering, retry, and old-manifest recovery after injected rename failure.
 - [x] History age/count/byte compaction and Clear tests. Model tests cover all three limits; injected-store tests verify persisted compaction, atomic rename failure, and Clear deletion.
 - [x] Web browser tests for CodeMirror states, bridge, keymaps, CSP, formatting, diagnostics, and completion.
-- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages; backup profile/module/store paths remain aligned. ACK/listener cleanup remains behavior-tested by the registries.
+- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages; backup profile/module/store paths remain aligned; exact result stores stay outside ArkUI observation so typed arrays are never proxied. ACK/listener cleanup remains behavior-tested by the registries.
 
 ### Live MySQL matrix
 
-- [ ] MySQL 8.0 and 8.4; MySQL 5.7 where available.
-- [ ] `SELECT`, DDL, DML, OK-only statements, and syntax/permission/constraint errors.
-- [ ] Invalid SQL followed by successful reuse of the same connection.
-- [ ] `NULL`, empty/text NULL, utf8mb4, DECIMAL, BIGINT boundaries, date/time, JSON, BLOB.
+- [ ] MySQL 8.0 and 8.4; MySQL 5.7 where available. Azure MySQL 8.0.44 is verified from the API-24 emulator; 8.4 and 5.7 remain.
+- [ ] `SELECT`, DDL, DML, OK-only statements, and syntax/permission/constraint errors. Live `SELECT(1)` completed through lazy session open, streamed/rendered exact value `1`, and appended history; the remaining statement/error classes are open.
+- [x] Invalid SQL followed by successful reuse of the same connection. Live `SELECT(orcas_missing_column)` returned the expected server unknown-column error, retained authoritative Autocommit session state, and `SELECT(1)` then returned one row on the same editor tab/session.
+- [x] `NULL`, empty/text NULL, utf8mb4, DECIMAL, BIGINT boundaries, date/time, JSON, BLOB. One live Azure MySQL 8.0.44 statement returned all eleven values on the API-24 emulator. The virtual grid preserved `123.4500`, signed/unsigned 64-bit boundaries, `2026-07-23`, `12:34:56`, `{"k": "v"}`, and rendered `0x00FF` as `2 bytes · 00 ff` without terminating the app.
 - [ ] Empty, duplicate-name, wide-column, 10k+, and multi-result responses.
 - [ ] Stored procedure/function script using `DELIMITER`.
 - [ ] `SELECT SLEEP(...)` user cancel and query timeout followed by session reuse.
@@ -411,12 +411,12 @@ A user can create/open a query, select its connection/schema, edit and execute c
 
 ### Device/manual matrix
 
-- [ ] 2-in-1 wide landscape, tablet landscape/portrait, and split-screen/narrow widths.
+- [ ] 2-in-1 wide landscape, tablet landscape/portrait, and split-screen/narrow widths. API-24 2-in-1 maximized and narrow window layouts load and switch Editor/Results correctly; tablet, portrait, and true split-screen remain.
 - [ ] IME composition, hardware shortcuts, mouse/stylus/touch selection, focus escape.
 - [ ] Tab/pane resizing, orientation changes, font scaling, screen reader labels/announcements.
 - [ ] App background/foreground during idle, editing, streaming, cancellation, and open transaction.
 - [ ] Web/Worker recreation, offline documents, reconnect, and already-decoded-result retention.
-- [ ] Open/Save/Save As, URI expiration fallback, CSV/JSON export.
+- [ ] Open/Save/Save As, URI expiration fallback, CSV/JSON export. The API-24 matrix row, including `0x00FF`, passed CSV preflight/serialization and reached the document-location flow; the picker was cancelled, so actual URI writes and JSON export remain.
 - [ ] Draft/history backup exclusion and clearing.
 - [ ] Memory profiling for large script, 10 tabs, wide/10k results, pinned result pressure.
 - [ ] Verify no SQL/result/credential data appears in hilog or rotating files. Static guards now reject raw exception/RPC error messages and `Logger.errorToken()` provides stable non-revealing correlation; target-device hilog/file capture inspection remains.

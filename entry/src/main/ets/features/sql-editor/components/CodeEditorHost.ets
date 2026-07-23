@@ -115,7 +115,9 @@ export struct CodeEditorHost {
       } else if (event.event === 'executeRequested') {
         this.clearToolbarExecutionTimer();
         this.pendingToolbarExecutionRequestId = '';
+        this.onEditorEvent(event);
         this.requestExecutionSnapshot(event);
+        return;
       } else if (event.event === 'snapshot') {
         this.completeExecutionSnapshot(event);
       } else if (event.event === 'completionMetadataRequested') {

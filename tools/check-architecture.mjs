@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, relative, resolve, sep } from 'node:path';
 
 const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
+const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
   'entry/src/main/ets/dialog',
@@ -59,6 +60,13 @@ export function fileArchitectureViolations(relativePath, source) {
     if (match !== null) {
       violations.push(location(path, source, match.index) +
         ': MySQL-specific SQL belongs in the concrete driver');
+    }
+  }
+  if (path === RESULT_PANE) {
+    const observedStore = /@(Prop|State|Link|ObjectLink)\b[^\n]*\bstore\s*:\s*WorkspaceResultStore\b/.exec(source);
+    if (observedStore !== null) {
+      violations.push(location(path, source, observedStore.index) +
+        ': WorkspaceResultStore must stay outside ArkUI observation because rows contain typed arrays');
     }
   }
   const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
