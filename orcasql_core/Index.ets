@@ -11,7 +11,7 @@ export { DatabaseContext } from './src/main/ets/core/model/DatabaseContext';
 export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/core/model/ServerInfo';
 export { DbValueKind, ColumnDef, QueryResult } from './src/main/ets/core/model/QueryResult';
 export type { SqlValue } from './src/main/ets/core/model/QueryResult';
-export { DatabaseSessionStatus, QueryOptions, QueryResultMeta, QueryRowChunk,
+export { DatabaseSessionStatus, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta, QueryRowChunk,
 	QueryResultSummary, QueryExecutionSummary, estimateSqlValueBytes, estimateSqlRowBytes,
 	estimateSqlRowsBytes } from './src/main/ets/core/model/QueryStream';
 export type { QueryResultSink } from './src/main/ets/core/model/QueryStream';

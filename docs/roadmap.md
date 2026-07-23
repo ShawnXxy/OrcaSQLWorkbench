@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Companion docs** | [architecture.md](./architecture.md) (system design), per-module `design.md` / `plan.md` |
-| **Last updated** | 2026-07-20 |
+| **Last updated** | 2026-07-21 |
 | **Near-term goal** | Build the specified **SQL editor + bounded result workspace** on the runtime-verified MySQL connection/browser foundation. |
 
 This roadmap is a **living, additive** document: as functionality is planned it is sketched here, then the detail **graduates** into the relevant module's own `plan.md` when work begins. Milestones are user-visible outcomes; each **functional module owns a standalone phase plan** numbered from **P1** with no cross-module phase dependencies. The **UI has no separate plan** — it grows adaptively, and each module's plan includes the UI work to surface that module.

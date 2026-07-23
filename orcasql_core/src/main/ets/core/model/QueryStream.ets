@@ -1,5 +1,7 @@
 import { ColumnDef, SqlValue } from './QueryResult';
 
+export const MAX_STATEMENT_TIMEOUT_MS: number = 24 * 60 * 60 * 1000;
+
 export class DatabaseSessionStatus {
   autocommit: boolean = true;
   inTransaction: boolean = false;
@@ -20,6 +22,18 @@ export class QueryOptions {
   maxResultBytes: number = 32 * 1024 * 1024;
   maxResultSets: number = 64;
   maxDrainBytes: number = 32 * 1024 * 1024;
+
+  clone(): QueryOptions {
+    const options = new QueryOptions();
+    options.statementTimeoutMs = this.statementTimeoutMs;
+    options.maxRows = this.maxRows;
+    options.maxChunkRows = this.maxChunkRows;
+    options.maxChunkBytes = this.maxChunkBytes;
+    options.maxResultBytes = this.maxResultBytes;
+    options.maxResultSets = this.maxResultSets;
+    options.maxDrainBytes = this.maxDrainBytes;
+    return options;
+  }
 }
 
 export class QueryResultMeta {

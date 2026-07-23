@@ -1,4 +1,12 @@
 {
+  "scripts": {
+    "check:architecture": "node tools/check-architecture.mjs",
+    "test:architecture": "node --test tools/check-architecture.test.mjs",
+    "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check"
+  },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "@deveco-codegenie/mcp": "^0.2.6"
   }

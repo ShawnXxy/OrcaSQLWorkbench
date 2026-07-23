@@ -9,13 +9,13 @@ export default class EntryAbility extends UIAbility {
     try {
       Logger.enableFileSink(this.context.filesDir + '/logs', 'main', Logger.level);
     } catch (err) {
-      Logger.w(LogTag.Ability, 'file log sink unavailable: ' + (err as Error).message);
+      Logger.w(LogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(err as Object));
     }
 
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (err) {
-      Logger.e(LogTag.Ability, 'set colorMode failed: ' + (err as Error).message);
+      Logger.e(LogTag.Ability, 'set colorMode failed error=' + Logger.errorToken(err as Object));
     }
     Logger.i(LogTag.Ability, 'onCreate');
   }

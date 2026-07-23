@@ -3,7 +3,8 @@ import { PacketReader } from '../protocol/PacketReader';
 import { PacketWriter } from '../protocol/PacketWriter';
 import { Command, PacketType, Capabilities, StatusFlags } from '../protocol/Constants';
 import { QueryResult, ColumnDef, SqlValue } from '../../core/model/QueryResult';
-import { DatabaseSessionStatus, estimateSqlRowBytes, QueryExecutionSummary, QueryOptions,
+import { DatabaseSessionStatus, estimateSqlRowBytes, MAX_STATEMENT_TIMEOUT_MS,
+  QueryExecutionSummary, QueryOptions,
   QueryResultMeta, QueryResultSink, QueryResultSummary, QueryRowChunk } from '../../core/model/QueryStream';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../../core/model/OrcaSqlError';
 import { parseEof, parseOk, parseErr } from './ResultPackets';
@@ -23,7 +24,7 @@ export function buildComQuery(sql: string): Uint8Array {
 /** Parse a complete COM_QUERY response and emit each result through an awaited sink. */
 export async function parseQueryStream(source: MysqlPacketSource, capabilities: number,
   options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary> {
-  validateOptions(options);
+  validateQueryOptions(options);
   const started = Date.now();
   const execution = new QueryExecutionSummary();
   let first = await source.readPacket();
@@ -316,7 +317,12 @@ function throwServerError(payload: Uint8Array, capabilities: number): never {
   throw OrcaSqlError.server(error.message, error.code, error.sqlState);
 }
 
-function validateOptions(options: QueryOptions): void {
+export function validateQueryOptions(options: QueryOptions): void {
+  if (options.statementTimeoutMs < 0 || options.statementTimeoutMs > MAX_STATEMENT_TIMEOUT_MS ||
+    Math.floor(options.statementTimeoutMs) !== options.statementTimeoutMs) {
+    throw OrcaSqlError.validation('statementTimeoutMs must be between 0 and ' +
+      MAX_STATEMENT_TIMEOUT_MS);
+  }
   if (options.maxRows < 0 || Math.floor(options.maxRows) !== options.maxRows) {
     throw OrcaSqlError.validation('maxRows must be a non-negative integer');
   }

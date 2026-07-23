@@ -35,9 +35,9 @@
   ));
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
-  // tools/sql-editor-web/node_modules/nearley/lib/nearley.js
+  // node_modules/nearley/lib/nearley.js
   var require_nearley = __commonJS({
-    "tools/sql-editor-web/node_modules/nearley/lib/nearley.js"(exports, module) {
+    "node_modules/nearley/lib/nearley.js"(exports, module) {
       (function(root2, factory) {
         if (typeof module === "object" && module.exports) {
           module.exports = factory();
@@ -466,7 +466,7 @@
     }
   });
 
-  // tools/sql-editor-web/node_modules/@marijn/find-cluster-break/src/index.js
+  // node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
   var rangeTo = [];
   (() => {
@@ -540,7 +540,7 @@
     return code2 < 65536 ? 1 : 2;
   }
 
-  // tools/sql-editor-web/node_modules/@codemirror/state/dist/index.js
+  // node_modules/@codemirror/state/dist/index.js
   var Text = class _Text {
     /**
     Get the line description around the given position.
@@ -3914,7 +3914,7 @@
     return strict === true ? -1 : string3.length;
   }
 
-  // tools/sql-editor-web/node_modules/style-mod/src/style-mod.js
+  // node_modules/style-mod/src/style-mod.js
   var C = "ͼ";
   var COUNT = typeof Symbol == "undefined" ? "__" + C : Symbol.for(C);
   var SET = typeof Symbol == "undefined" ? "__styleSet" + Math.floor(Math.random() * 1e8) : /* @__PURE__ */ Symbol("styleSet");
@@ -4045,7 +4045,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/w3c-keyname/index.js
+  // node_modules/w3c-keyname/index.js
   var base = {
     8: "Backspace",
     9: "Tab",
@@ -4151,7 +4151,7 @@
     return name2;
   }
 
-  // tools/sql-editor-web/node_modules/crelt/index.js
+  // node_modules/crelt/index.js
   function crelt() {
     var elt = arguments[0];
     if (typeof elt == "string") elt = document.createElement(elt);
@@ -4180,7 +4180,7 @@
     }
   }
 
-  // tools/sql-editor-web/node_modules/@codemirror/view/dist/index.js
+  // node_modules/@codemirror/view/dist/index.js
   var nav = typeof navigator != "undefined" ? navigator : { userAgent: "", vendor: "", platform: "" };
   var doc = typeof document != "undefined" ? document : { documentElement: { style: {} } };
   var ie_edge = /* @__PURE__ */ /Edge\/(\d+)/.exec(nav.userAgent);
@@ -14304,7 +14304,7 @@
     return activeLineGutterHighlighter;
   }
 
-  // tools/sql-editor-web/node_modules/@lezer/common/dist/index.js
+  // node_modules/@lezer/common/dist/index.js
   var DefaultBufferLength = 1024;
   var nextPropID = 0;
   var Range2 = class {
@@ -15928,7 +15928,7 @@
   };
   var stoppedInner = new NodeProp({ perNode: true });
 
-  // tools/sql-editor-web/node_modules/@lezer/highlight/dist/index.js
+  // node_modules/@lezer/highlight/dist/index.js
   var nextTagID = 0;
   var Tag = class _Tag {
     /**
@@ -16652,7 +16652,7 @@
     { tag: tags.punctuation, class: "tok-punctuation" }
   ]);
 
-  // tools/sql-editor-web/node_modules/@codemirror/language/dist/index.js
+  // node_modules/@codemirror/language/dist/index.js
   var _a;
   var languageDataProp = /* @__PURE__ */ new NodeProp();
   function defineLanguageFacet(baseData) {
@@ -18183,7 +18183,7 @@
     auto: /* @__PURE__ */ Decoration.mark({ class: "cm-iso", inclusive: true, attributes: { dir: "auto" }, bidiIsolate: null })
   };
 
-  // tools/sql-editor-web/node_modules/@codemirror/autocomplete/dist/index.js
+  // node_modules/@codemirror/autocomplete/dist/index.js
   var CompletionContext = class {
     /**
     Create a new completion context. (Mostly useful for testing
@@ -19781,7 +19781,7 @@
   ];
   var completionKeymapExt = /* @__PURE__ */ Prec.highest(/* @__PURE__ */ keymap.computeN([completionConfig], (state) => state.facet(completionConfig).defaultKeymap ? [completionKeymap] : []));
 
-  // tools/sql-editor-web/node_modules/@codemirror/commands/dist/index.js
+  // node_modules/@codemirror/commands/dist/index.js
   var toggleComment = (target) => {
     let { state } = target, line = state.doc.lineAt(state.selection.main.from), config2 = getConfig(target.state, line.from);
     return config2.line ? toggleLineComment(target) : config2.block ? toggleBlockCommentByLine(target) : false;
@@ -20876,7 +20876,7 @@
   ].concat(standardKeymap);
   var indentWithTab = { key: "Tab", run: indentMore, shift: indentLess };
 
-  // tools/sql-editor-web/node_modules/@lezer/lr/dist/index.js
+  // node_modules/@lezer/lr/dist/index.js
   var Stack = class _Stack {
     /**
     @internal
@@ -22624,7 +22624,7 @@
     return spec.get;
   }
 
-  // tools/sql-editor-web/node_modules/@codemirror/lang-sql/dist/index.js
+  // node_modules/@codemirror/lang-sql/dist/index.js
   var whitespace = 36;
   var LineComment = 1;
   var BlockComment = 2;
@@ -23339,7 +23339,7 @@
     plsqlQuotingMechanism: true
   });
 
-  // tools/sql-editor-web/node_modules/@codemirror/search/dist/index.js
+  // node_modules/@codemirror/search/dist/index.js
   var basicNormalize = typeof String.prototype.normalize == "function" ? (x) => x.normalize("NFKD") : (x) => x;
   var SearchCursor = class {
     /**
@@ -24421,7 +24421,7 @@
     baseTheme4
   ];
 
-  // tools/sql-editor-web/node_modules/@codemirror/lint/dist/index.js
+  // node_modules/@codemirror/lint/dist/index.js
   var SelectedDiagnostic = class {
     constructor(from, to, diagnostic) {
       this.from = from;
@@ -25256,7 +25256,7 @@
     return [lintGutterConfig.of(config2), lintGutterMarkers, lintGutterExtension, lintGutterTheme, lintGutterTooltip];
   }
 
-  // tools/sql-editor-web/src/bridge.ts
+  // src/bridge.ts
   var EditorBridge = class {
     constructor(receiveCommand) {
       __publicField(this, "receiveCommand", receiveCommand);
@@ -25291,7 +25291,7 @@
     }
   };
 
-  // tools/sql-editor-web/src/completion-metadata.ts
+  // src/completion-metadata.ts
   function parseCompletionMetadata(json) {
     if (json.length === 0) return null;
     if (json.length > 4 * 1024 * 1024) throw new Error("Completion metadata payload is too large");
@@ -25411,7 +25411,7 @@
     };
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/allDialects.js
+  // node_modules/sql-formatter/dist/esm/allDialects.js
   var allDialects_exports = {};
   __export(allDialects_exports, {
     bigquery: () => bigquery,
@@ -25436,7 +25436,7 @@
     trino: () => trino
   });
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/expandPhrases.js
+  // node_modules/sql-formatter/dist/esm/expandPhrases.js
   var expandPhrases = (phrases) => phrases.flatMap(expandSinglePhrase);
   var expandSinglePhrase = (phrase2) => buildCombinations(parsePhrase(phrase2)).map(stripExtraWhitespace);
   var stripExtraWhitespace = (text) => text.replace(/ +/g, " ").trim();
@@ -25527,7 +25527,7 @@
     return results;
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/token.js
+  // node_modules/sql-formatter/dist/esm/lexer/token.js
   var TokenType;
   (function(TokenType2) {
     TokenType2["QUOTED_IDENTIFIER"] = "QUOTED_IDENTIFIER";
@@ -25593,7 +25593,7 @@
   var isReserved = (type) => type === TokenType.RESERVED_DATA_TYPE || type === TokenType.RESERVED_KEYWORD || type === TokenType.RESERVED_FUNCTION_NAME || type === TokenType.RESERVED_KEYWORD_PHRASE || type === TokenType.RESERVED_DATA_TYPE_PHRASE || type === TokenType.RESERVED_CLAUSE || type === TokenType.RESERVED_SELECT || type === TokenType.RESERVED_SET_OPERATION || type === TokenType.RESERVED_JOIN || type === TokenType.ARRAY_KEYWORD || type === TokenType.CASE || type === TokenType.END || type === TokenType.WHEN || type === TokenType.ELSE || type === TokenType.THEN || type === TokenType.LIMIT || type === TokenType.BETWEEN || type === TokenType.AND || type === TokenType.OR || type === TokenType.XOR;
   var isLogicalOperator = (type) => type === TokenType.AND || type === TokenType.OR || type === TokenType.XOR;
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/bigquery/bigquery.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/bigquery/bigquery.functions.js
   var functions = [
     // https://cloud.google.com/bigquery/docs/reference/standard-sql/aead_encryption_functions
     "KEYS.NEW_KEYSET",
@@ -26140,7 +26140,7 @@
     "UNPIVOT"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/bigquery/bigquery.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/bigquery/bigquery.keywords.js
   var keywords2 = [
     // https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#reserved_keywords
     "ALL",
@@ -26277,7 +26277,7 @@
     "TIMEZONE"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/bigquery/bigquery.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/bigquery/bigquery.formatter.js
   var reservedSelect = expandPhrases(["SELECT [ALL | DISTINCT] [AS STRUCT | AS VALUE]"]);
   var reservedClauses = expandPhrases([
     // Queries: https://cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax
@@ -26521,7 +26521,7 @@
     return tokens2.length - 1;
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/clickhouse/clickhouse.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/clickhouse/clickhouse.functions.js
   var functions2 = [
     // Derived from `select name from system.functions order by name;` on Clickhouse Cloud
     // as of November 14, 2025.
@@ -28275,7 +28275,7 @@
     "DataLakeCatalog"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/clickhouse/clickhouse.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/clickhouse/clickhouse.keywords.js
   var keywords3 = [
     // Derived from https://github.com/ClickHouse/ClickHouse/blob/827a7ef9f6d727ef511fea7785a1243541509efb/tests/fuzz/dictionaries/keywords.dict#L4
     "ACCESS",
@@ -28823,7 +28823,7 @@
     "BOOLEAN"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/clickhouse/clickhouse.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/clickhouse/clickhouse.formatter.js
   var reservedSelect2 = expandPhrases([
     "SELECT [DISTINCT]",
     // https://clickhouse.com/docs/sql-reference/statements/alter/view
@@ -29116,7 +29116,7 @@
     });
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/db2/db2.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/db2/db2.functions.js
   var functions3 = [
     // https://www.ibm.com/docs/en/db2/11.5?topic=bif-aggregate-functions
     "ARRAY_AGG",
@@ -29439,7 +29439,7 @@
     "CAST"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/db2/db2.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/db2/db2.keywords.js
   var keywords4 = [
     // https://www.ibm.com/docs/en/db2/11.5?topic=sql-reserved-schema-names-reserved-words
     "ACTIVATE",
@@ -29886,7 +29886,7 @@
     "VARGRAPHIC"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/db2/db2.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/db2/db2.formatter.js
   var reservedSelect3 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses3 = expandPhrases([
     // queries
@@ -30185,7 +30185,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/db2i/db2i.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/db2i/db2i.functions.js
   var functions4 = [
     // https://www.ibm.com/docs/en/i/7.5?topic=functions-aggregate
     // TODO: 'ANY', - conflicts with test for ANY predicate in 'operators.ys'!!
@@ -30522,7 +30522,7 @@
     "CAST"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/db2i/db2i.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/db2i/db2i.keywords.js
   var keywords5 = [
     // https://www.ibm.com/docs/en/i/7.5?topic=words-reserved
     // TODO: This list likely contains all keywords, not only the reserved ones,
@@ -31058,7 +31058,7 @@
     "XML"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/db2i/db2i.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/db2i/db2i.formatter.js
   var reservedSelect4 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses4 = expandPhrases([
     // queries
@@ -31233,7 +31233,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/duckdb/duckdb.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/duckdb/duckdb.functions.js
   var functions5 = [
     // Functions from DuckDB (excluding those that start with an underscore):
     // SELECT DISTINCT upper(function_name) AS function_name
@@ -31899,7 +31899,7 @@
     "ROW_NUMBER"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/duckdb/duckdb.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/duckdb/duckdb.keywords.js
   var keywords6 = [
     // Keywords from DuckDB:
     // SELECT upper(keyword_name)
@@ -32065,7 +32065,7 @@
     "VARCHAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/duckdb/duckdb.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/duckdb/duckdb.formatter.js
   var reservedSelect5 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses5 = expandPhrases([
     // queries
@@ -32273,7 +32273,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/hive/hive.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/hive/hive.functions.js
   var functions6 = [
     // https://cwiki.apache.org/confluence/display/Hive/LanguageManual+UDF
     // math
@@ -32484,7 +32484,7 @@
     "NTILE"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/hive/hive.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/hive/hive.keywords.js
   var keywords7 = [
     // https://cwiki.apache.org/confluence/display/hive/languagemanual+ddl
     // Non-reserved keywords have proscribed meanings in. HiveQL, but can still be used as table or column names
@@ -32824,7 +32824,7 @@
     "VARCHAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/hive/hive.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/hive/hive.formatter.js
   var reservedSelect6 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses6 = expandPhrases([
     // queries
@@ -32924,7 +32924,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mariadb/likeMariaDb.js
+  // node_modules/sql-formatter/dist/esm/languages/mariadb/likeMariaDb.js
   function postProcess3(tokens2) {
     return tokens2.map((token, i2) => {
       const nextToken = tokens2[i2 + 1] || EOF_TOKEN;
@@ -32939,7 +32939,7 @@
     });
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mariadb/mariadb.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/mariadb/mariadb.keywords.js
   var keywords8 = [
     // https://mariadb.com/kb/en/reserved-words/
     "ACCESSIBLE",
@@ -33211,7 +33211,7 @@
     // 'SET' // handled as special-case in postProcess
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mariadb/mariadb.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/mariadb/mariadb.functions.js
   var functions7 = [
     // https://mariadb.com/kb/en/information-schema-sql_functions-table/
     "ADDDATE",
@@ -33452,7 +33452,7 @@
     "NULLIF"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mariadb/mariadb.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/mariadb/mariadb.formatter.js
   var reservedSelect7 = expandPhrases(["SELECT [ALL | DISTINCT | DISTINCTROW]"]);
   var reservedClauses7 = expandPhrases([
     // queries
@@ -33763,7 +33763,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mysql/mysql.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/mysql/mysql.keywords.js
   var keywords9 = [
     // https://dev.mysql.com/doc/refman/8.0/en/keywords.html
     "ACCESSIBLE",
@@ -34050,7 +34050,7 @@
     // 'SET' // handled as special-case in postProcess
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mysql/mysql.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/mysql/mysql.functions.js
   var functions8 = [
     // https://dev.mysql.com/doc/refman/8.0/en/built-in-function-reference.html
     "ABS",
@@ -34476,7 +34476,7 @@
     "YEARWEEK"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/mysql/mysql.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/mysql/mysql.formatter.js
   var reservedSelect8 = expandPhrases(["SELECT [ALL | DISTINCT | DISTINCTROW]"]);
   var reservedClauses8 = expandPhrases([
     // queries
@@ -34754,7 +34754,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/tidb/tidb.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/tidb/tidb.keywords.js
   var keywords10 = [
     // https://docs.pingcap.com/tidb/stable/keywords
     "ADD",
@@ -34997,7 +34997,7 @@
     // 'SET' // handled as special-case in postProcess
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/tidb/tidb.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/tidb/tidb.functions.js
   var functions9 = [
     // https://docs.pingcap.com/tidb/stable/sql-statement-show-builtins
     // https://docs.pingcap.com/tidb/stable/functions-and-operators-overview
@@ -35326,7 +35326,7 @@
     "YEARWEEK"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/tidb/tidb.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/tidb/tidb.formatter.js
   var reservedSelect9 = expandPhrases(["SELECT [ALL | DISTINCT | DISTINCTROW]"]);
   var reservedClauses9 = expandPhrases([
     // queries
@@ -35538,7 +35538,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/n1ql/n1ql.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/n1ql/n1ql.functions.js
   var functions10 = [
     // https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/functions.html
     "ABORT",
@@ -35771,7 +35771,7 @@
     "CAST"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/n1ql/n1ql.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/n1ql/n1ql.keywords.js
   var keywords11 = [
     // https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/reservedwords.html
     "ADVISE",
@@ -35990,7 +35990,7 @@
     // https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/datatypes.html
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/n1ql/n1ql.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/n1ql/n1ql.formatter.js
   var reservedSelect10 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses10 = expandPhrases([
     // queries
@@ -36093,7 +36093,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/plsql/plsql.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/plsql/plsql.keywords.js
   var keywords12 = [
     // https://docs.oracle.com/cd/B19306_01/appdev.102/b14261/reservewords.htm
     // 'A',
@@ -36440,7 +36440,7 @@
     "VARCHAR2"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/plsql/plsql.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/plsql/plsql.functions.js
   var functions11 = [
     // https://docs.oracle.com/cd/B19306_01/server.102/b14200/functions001.htm
     // numeric
@@ -36708,7 +36708,7 @@
     "PREVIOUS"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/plsql/plsql.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/plsql/plsql.formatter.js
   var reservedSelect11 = expandPhrases(["SELECT [ALL | DISTINCT | UNIQUE]"]);
   var reservedClauses11 = expandPhrases([
     // queries
@@ -36841,7 +36841,7 @@
     });
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/postgresql/postgresql.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/postgresql/postgresql.functions.js
   var functions12 = [
     // https://www.postgresql.org/docs/14/functions.html
     //
@@ -37532,7 +37532,7 @@
     "CAST"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/postgresql/postgresql.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/postgresql/postgresql.keywords.js
   var keywords13 = [
     // https://www.postgresql.org/docs/14/sql-keywords-appendix.html
     "ALL",
@@ -37689,7 +37689,7 @@
     "ZONE"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/postgresql/postgresql.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/postgresql/postgresql.formatter.js
   var reservedSelect12 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses12 = expandPhrases([
     // queries
@@ -38088,7 +38088,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/redshift/redshift.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/redshift/redshift.functions.js
   var functions13 = [
     // https://docs.aws.amazon.com/redshift/latest/dg/c_Aggregate_Functions.html
     "ANY_VALUE",
@@ -38437,7 +38437,7 @@
     "VERSION"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/redshift/redshift.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/redshift/redshift.keywords.js
   var keywords14 = [
     // https://docs.aws.amazon.com/redshift/latest/dg/r_pg_keywords.html
     "AES128",
@@ -38651,7 +38651,7 @@
     "VARCHAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/redshift/redshift.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/redshift/redshift.formatter.js
   var reservedSelect13 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses13 = expandPhrases([
     // queries
@@ -38825,7 +38825,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/spark/spark.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/spark/spark.keywords.js
   var keywords15 = [
     // https://deepkb.com/CO_000013/en/kb/IMPORT-fbfa59f0-2bf1-31fe-bb7b-0f9efe9932c6/spark-sql-keywords
     "ADD",
@@ -39126,7 +39126,7 @@
     // No varchar type in Spark, only STRING. Added for the sake of tests
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/spark/spark.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/spark/spark.functions.js
   var functions14 = [
     // http://spark.apache.org/docs/latest/sql-ref-functions.html
     //
@@ -39450,7 +39450,7 @@
     "NULLIF"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/spark/spark.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/spark/spark.formatter.js
   var reservedSelect14 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses14 = expandPhrases([
     // queries
@@ -39605,7 +39605,7 @@
     });
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/sqlite/sqlite.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/sqlite/sqlite.functions.js
   var functions15 = [
     // https://www.sqlite.org/lang_corefunc.html
     "ABS",
@@ -39732,7 +39732,7 @@
     "CAST"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/sqlite/sqlite.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/sqlite/sqlite.keywords.js
   var keywords16 = [
     // https://www.sqlite.org/lang_keywords.html
     // Note: The keywords listed on that URL are not all reserved keywords.
@@ -39910,7 +39910,7 @@
     "VARYING CHARACTER"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/sqlite/sqlite.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/sqlite/sqlite.formatter.js
   var reservedSelect15 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses15 = expandPhrases([
     // queries
@@ -40010,7 +40010,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/sql/sql.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/sql/sql.functions.js
   var functions16 = [
     // https://jakewheat.github.io/sql-overview/sql-2008-foundation-grammar.html#_6_9_set_function_specification
     "GROUPING",
@@ -40110,7 +40110,7 @@
     "ATAN"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/sql/sql.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/sql/sql.keywords.js
   var keywords17 = [
     // https://jakewheat.github.io/sql-overview/sql-2008-foundation-grammar.html#reserved-word
     "ALL",
@@ -40352,7 +40352,7 @@
     "VARCHAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/sql/sql.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/sql/sql.formatter.js
   var reservedSelect16 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses16 = expandPhrases([
     // queries
@@ -40444,7 +40444,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/trino/trino.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/trino/trino.functions.js
   var functions17 = [
     // https://github.com/trinodb/trino/tree/432d2897bdef99388c1a47188743a061c4ac1f34/docs/src/main/sphinx/functions
     // rg '^\.\. function::' ./docs/src/main/sphinx/functions | cut -d' ' -f 3 | cut -d '(' -f 1 | sort | uniq
@@ -40881,7 +40881,7 @@
     "PREV"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/trino/trino.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/trino/trino.keywords.js
   var keywords18 = [
     // https://github.com/trinodb/trino/blob/432d2897bdef99388c1a47188743a061c4ac1f34/core/trino-parser/src/main/antlr4/io/trino/sql/parser/SqlBase.g4#L858-L1128
     "ABSENT",
@@ -41161,7 +41161,7 @@
     "JSONPATH"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/trino/trino.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/trino/trino.formatter.js
   var reservedSelect17 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses17 = expandPhrases([
     // queries
@@ -41317,7 +41317,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/transactsql/transactsql.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/transactsql/transactsql.functions.js
   var functions18 = [
     // https://docs.microsoft.com/en-us/sql/t-sql/functions/functions?view=sql-server-ver15
     // aggregate
@@ -41626,7 +41626,7 @@
     "NULLIF"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/transactsql/transactsql.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/transactsql/transactsql.keywords.js
   var keywords19 = [
     // https://docs.microsoft.com/en-us/sql/t-sql/language-elements/reserved-keywords-transact-sql?view=sql-server-ver15
     // standard
@@ -41838,7 +41838,7 @@
     "VARCHAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/transactsql/transactsql.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/transactsql/transactsql.formatter.js
   var reservedSelect18 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses18 = expandPhrases([
     // queries
@@ -42107,7 +42107,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/singlestoredb/singlestoredb.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/singlestoredb/singlestoredb.keywords.js
   var keywords20 = [
     // List of all keywords taken from:
     // https://docs.singlestore.com/managed-service/en/reference/sql-reference/restricted-keywords/list-of-restricted-keywords.html
@@ -42373,7 +42373,7 @@
     "YEAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/singlestoredb/singlestoredb.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/singlestoredb/singlestoredb.functions.js
   var functions19 = [
     // https://docs.singlestore.com/managed-service/en/reference/sql-reference/vector-functions/vector-functions.html
     // https://docs.singlestore.com/managed-service/en/reference/sql-reference/window-functions/window-functions.html
@@ -42656,7 +42656,7 @@
     "YEAR"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/singlestoredb/singlestoredb.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/singlestoredb/singlestoredb.formatter.js
   var reservedSelect19 = expandPhrases(["SELECT [ALL | DISTINCT | DISTINCTROW]"]);
   var reservedClauses19 = expandPhrases([
     // queries
@@ -42937,7 +42937,7 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/snowflake/snowflake.functions.js
+  // node_modules/sql-formatter/dist/esm/languages/snowflake/snowflake.functions.js
   var functions20 = [
     // https://docs.snowflake.com/en/sql-reference-functions.html
     //
@@ -43548,7 +43548,7 @@
     "ZIPF"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/snowflake/snowflake.keywords.js
+  // node_modules/sql-formatter/dist/esm/languages/snowflake/snowflake.keywords.js
   var keywords21 = [
     // https://docs.snowflake.com/en/sql-reference/reserved-keywords.html
     //
@@ -43686,7 +43686,7 @@
     "GEOMETRY"
   ];
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/languages/snowflake/snowflake.formatter.js
+  // node_modules/sql-formatter/dist/esm/languages/snowflake/snowflake.formatter.js
   var reservedSelect20 = expandPhrases(["SELECT [ALL | DISTINCT]"]);
   var reservedClauses20 = expandPhrases([
     // queries
@@ -44020,13 +44020,13 @@
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/utils.js
+  // node_modules/sql-formatter/dist/esm/utils.js
   var last = (arr) => arr[arr.length - 1];
   var sortByLengthDesc = (strings) => strings.sort((a, b) => b.length - a.length || a.localeCompare(b));
   var equalizeWhitespace = (s) => s.replace(/\s+/gu, " ");
   var isMultiline = (text) => /\n/.test(text);
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/regexUtil.js
+  // node_modules/sql-formatter/dist/esm/lexer/regexUtil.js
   var escapeRegExp = (string3) => string3.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   var WHITESPACE_REGEX = /\s+/uy;
   var patternToRegex = (pattern) => new RegExp(`(?:${pattern})`, "uy");
@@ -44034,7 +44034,7 @@
   var withDashes = (pattern) => pattern + "(?:-" + pattern + ")*";
   var prefixesPattern = ({ prefixes, requirePrefix }) => `(?:${prefixes.map(toCaseInsensitivePattern).join("|")}${requirePrefix ? "" : "|"})`;
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/regexFactory.js
+  // node_modules/sql-formatter/dist/esm/lexer/regexFactory.js
   var lineComment = (lineCommentTypes) => new RegExp(`(?:${lineCommentTypes.map(escapeRegExp).join("|")}).*?(?=\r
 |\r|
 |$)`, "uy");
@@ -44122,13 +44122,13 @@
     return dashes ? withDashes(pattern) : pattern;
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/lineColFromIndex.js
+  // node_modules/sql-formatter/dist/esm/lexer/lineColFromIndex.js
   function lineColFromIndex(source, index) {
     const lines = source.slice(0, index).split(/\n/);
     return { line: lines.length, col: lines[lines.length - 1].length + 1 };
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/TokenizerEngine.js
+  // node_modules/sql-formatter/dist/esm/lexer/TokenizerEngine.js
   var TokenizerEngine = class {
     constructor(rules, dialectName) {
       this.rules = rules;
@@ -44214,7 +44214,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/NestedComment.js
+  // node_modules/sql-formatter/dist/esm/lexer/NestedComment.js
   var START = /\/\*/uy;
   var ANY_CHAR = /[\s\S]/uy;
   var END2 = /\*\//uy;
@@ -44257,7 +44257,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/Tokenizer.js
+  // node_modules/sql-formatter/dist/esm/lexer/Tokenizer.js
   var Tokenizer = class {
     constructor(cfg, dialectName) {
       this.cfg = cfg;
@@ -44503,7 +44503,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
   };
   var toCanonical = (v) => equalizeWhitespace(v.toUpperCase());
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/dialect.js
+  // node_modules/sql-formatter/dist/esm/dialect.js
   var cache = /* @__PURE__ */ new Map();
   var createDialect = (options) => {
     let dialect2 = cache.get(options);
@@ -44527,7 +44527,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     };
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/config.js
+  // node_modules/sql-formatter/dist/esm/formatter/config.js
   function indentString2(cfg) {
     if (cfg.indentStyle === "tabularLeft" || cfg.indentStyle === "tabularRight") {
       return " ".repeat(10);
@@ -44541,7 +44541,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     return cfg.indentStyle === "tabularLeft" || cfg.indentStyle === "tabularRight";
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/Params.js
+  // node_modules/sql-formatter/dist/esm/formatter/Params.js
   var Params = class {
     constructor(params) {
       this.params = params;
@@ -44573,10 +44573,10 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/parser/createParser.js
+  // node_modules/sql-formatter/dist/esm/parser/createParser.js
   var import_nearley = __toESM(require_nearley(), 1);
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/lexer/disambiguateTokens.js
+  // node_modules/sql-formatter/dist/esm/lexer/disambiguateTokens.js
   function disambiguateTokens(tokens2) {
     return tokens2.map(propertyNameKeywordToIdent).map(funcNameToIdent).map(dataTypeToParameterizedDataType).map(identToArrayIdent).map(dataTypeToArrayKeyword);
   }
@@ -44641,7 +44641,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
   var isOpenBracket = (t2) => t2.type === TokenType.OPEN_PAREN && t2.text === "[";
   var isComment = (t2) => t2.type === TokenType.BLOCK_COMMENT || t2.type === TokenType.LINE_COMMENT;
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/parser/LexerAdapter.js
+  // node_modules/sql-formatter/dist/esm/parser/LexerAdapter.js
   var LexerAdapter = class {
     constructor(tokenize) {
       this.tokenize = tokenize;
@@ -44668,7 +44668,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/parser/ast.js
+  // node_modules/sql-formatter/dist/esm/parser/ast.js
   var NodeType2;
   (function(NodeType3) {
     NodeType3["statement"] = "statement";
@@ -44697,7 +44697,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
     NodeType3["disable_comment"] = "disable_comment";
   })(NodeType2 = NodeType2 || (NodeType2 = {}));
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/parser/grammar.js
+  // node_modules/sql-formatter/dist/esm/parser/grammar.js
   function id(d) {
     return d[0];
   }
@@ -45142,7 +45142,7 @@ If possible, please select a more specific dialect (like sqlite, postgresql, etc
   };
   var grammar_default = grammar;
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/parser/createParser.js
+  // node_modules/sql-formatter/dist/esm/parser/createParser.js
   var { Parser: NearleyParser, Grammar } = import_nearley.default;
   function createParser(tokenizer) {
     let paramTypesOverrides = {};
@@ -45167,7 +45167,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     };
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/Layout.js
+  // node_modules/sql-formatter/dist/esm/formatter/Layout.js
   var WS;
   (function(WS2) {
     WS2[WS2["SPACE"] = 0] = "SPACE";
@@ -45291,7 +45291,7 @@ ${JSON.stringify(results, void 0, 2)}`);
   var isHorizontalWhitespace = (item) => item === WS.SPACE || item === WS.SINGLE_INDENT;
   var isRemovableWhitespace = (item) => item === WS.SPACE || item === WS.SINGLE_INDENT || item === WS.NEWLINE;
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/tabularStyle.js
+  // node_modules/sql-formatter/dist/esm/formatter/tabularStyle.js
   function toTabularFormat(tokenText, indentStyle) {
     if (indentStyle === "standard") {
       return tokenText;
@@ -45311,7 +45311,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return isLogicalOperator(type) || type === TokenType.RESERVED_CLAUSE || type === TokenType.RESERVED_SELECT || type === TokenType.RESERVED_SET_OPERATION || type === TokenType.RESERVED_JOIN || type === TokenType.LIMIT;
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/Indentation.js
+  // node_modules/sql-formatter/dist/esm/formatter/Indentation.js
   var INDENT_TYPE_TOP_LEVEL = "top-level";
   var INDENT_TYPE_BLOCK_LEVEL = "block-level";
   var Indentation = class {
@@ -45370,7 +45370,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/InlineLayout.js
+  // node_modules/sql-formatter/dist/esm/formatter/InlineLayout.js
   var InlineLayout = class extends Layout {
     constructor(expressionWidth) {
       super(new Indentation(""));
@@ -45407,7 +45407,7 @@ ${JSON.stringify(results, void 0, 2)}`);
   var InlineLayoutError = class extends Error {
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/ExpressionFormatter.js
+  // node_modules/sql-formatter/dist/esm/formatter/ExpressionFormatter.js
   var ExpressionFormatter = class _ExpressionFormatter {
     constructor({ cfg, dialectCfg, params, layout, inline = false }) {
       this.inline = false;
@@ -45877,7 +45877,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/formatter/Formatter.js
+  // node_modules/sql-formatter/dist/esm/formatter/Formatter.js
   var Formatter = class {
     constructor(dialect2, cfg) {
       this.dialect = dialect2;
@@ -45917,7 +45917,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     }
   };
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/validateConfig.js
+  // node_modules/sql-formatter/dist/esm/validateConfig.js
   var ConfigError = class extends Error {
   };
   function validateConfig(cfg) {
@@ -45956,7 +45956,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return true;
   }
 
-  // tools/sql-editor-web/node_modules/sql-formatter/dist/esm/sqlFormatter.js
+  // node_modules/sql-formatter/dist/esm/sqlFormatter.js
   var __rest = function(s, e) {
     var t2 = {};
     for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p) && e.indexOf(p) < 0)
@@ -46022,7 +46022,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return new Formatter(createDialect(dialect2), options).format(query);
   };
 
-  // tools/sql-editor-web/src/formatting.ts
+  // src/formatting.ts
   function formatSelectionOrCurrentStatement(document2, selectionFrom, selectionTo, cursor, planner, keywordCase = "upper") {
     if (selectionFrom !== selectionTo) {
       return formatMySqlRange(document2, selectionFrom, selectionTo, planner, void 0, keywordCase);
@@ -46047,7 +46047,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     };
   }
 
-  // tools/sql-editor-web/src/editor-preferences.ts
+  // src/editor-preferences.ts
   function editorKeymap(behavior) {
     const bindings = [
       ...closeBracketsKeymap,
@@ -46092,7 +46092,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     }, { dark });
   }
 
-  // tools/sql-editor-web/src/parser-hints.ts
+  // src/parser-hints.ts
   var MAX_PARSER_HINTS = 100;
   function parserHintDiagnostics(state) {
     const diagnostics = [];
@@ -46125,7 +46125,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return parserHintDiagnostics(view2.state);
   }
 
-  // tools/sql-editor-web/src/protocol.ts
+  // src/protocol.ts
   var BRIDGE_VERSION = 2;
   var MAX_EDITOR_SCROLL_OFFSET = 1e9;
   var COMMAND_NAMES = /* @__PURE__ */ new Set([
@@ -46259,7 +46259,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return Number.isSafeInteger(value) && value >= 0 && value <= MAX_EDITOR_SCROLL_OFFSET;
   }
 
-  // tools/sql-editor-web/src/statement-planner.ts
+  // src/statement-planner.ts
   var SqlSourceRange = class {
     constructor() {
       __publicField(this, "from", 0);
@@ -46482,7 +46482,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return statement === null ? [] : [statement];
   }
 
-  // tools/sql-editor-web/src/tab-store.ts
+  // src/tab-store.ts
   var TabStateStore = class {
     constructor(extensions2) {
       __publicField(this, "tabs", /* @__PURE__ */ new Map());
@@ -46583,7 +46583,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     return Math.min(1e9, Math.max(0, Math.round(value)));
   }
 
-  // tools/sql-editor-web/src/main.ts
+  // src/main.ts
   var root = document.getElementById("editor");
   var status = document.getElementById("editor-status");
   if (root === null || status === null) throw new Error("Editor host elements are missing");

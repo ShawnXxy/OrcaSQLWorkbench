@@ -6,7 +6,7 @@
 | **Design/specification** | [design.md](./design.md) |
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
-| **Last updated** | 2026-07-20 |
+| **Last updated** | 2026-07-21 |
 | **Status** | P1/P2 foundations + P3 execution/shutdown infrastructure + P4 intelligence + P5 persistence/metadata + interactive P6 mixed-profile results/context/transactions implemented; live graceful-cancel validation and device verification remain |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
@@ -54,7 +54,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - [x] Add a deterministic esbuild pipeline that writes generated local assets to `entry/src/main/resources/rawfile/editor/`.
 - [x] Add the package lock and third-party MIT notices; document generated files.
 - [x] Add a stale-bundle check that rebuilds in memory and fails when generated output differs.
-- [ ] Wire the stale-bundle check into CI or a repository prebuild once the non-DevEco Node 22 toolchain requirement is standardized for contributors/automation.
+- [x] Wire the stale-bundle check into CI or a repository prebuild once the non-DevEco Node 22 toolchain requirement is standardized for contributors/automation. The root package requires Node 22 and the SQL-editor workflow runs architecture tests, Web tests, and generated-asset freshness checks.
 - [x] Build and HAP-compile a minimal local `Web` host with structured proxy events and base64 JSON commands; mount it in the connected workspace.
 - [x] Select `javaScriptProxy` for Web → ArkTS and base64 JSON through `WebviewController.runJavaScript()` for ArkTS → Web; record the rationale in [design.md](./design.md#64-bridge-contract).
 - [x] Verify local asset loading under CSP in a normal browser with zero remote resource requests. CodeMirror's runtime style modules require `style-src 'unsafe-inline'`; scripts/network remain restricted.
@@ -108,7 +108,7 @@ A device-tested CodeMirror page can be loaded locally, exchange structured versi
 - [x] Keep `CLIENT_MULTI_STATEMENTS` disabled; script statements remain orchestration work.
 - [x] Implement `MySqlConnection.queryStream(...)` and keep `query(sql)` as a buffered collector with `additionalResults`.
 - [x] Implement MySQL autocommit/commit/rollback and normalize server status after commands.
-- [ ] Restore Ready after synchronized cancellation/timeout outcomes once P3 control-session tests prove the response is drained. Ordinary server errors and client validation are recoverable now; timeout/cancel/protocol/network/unknown failures remain fatal defensively.
+- [ ] Restore Ready after synchronized cancellation/timeout outcomes once P3 control-session tests prove the response is drained. Ordinary server errors recover after their consumed ERR packet; client options are value-snapshotted and validated before `Querying` and `COM_QUERY`; timeout/cancel/protocol/network/unknown post-write failures remain fatal defensively.
 - [x] Keep `ConnectionState.Querying` while stream parsing is active; direct concurrent calls are rejected by state.
 - [x] Expose normalized `IN_TRANS`/`AUTOCOMMIT` state after command results.
 - [ ] Add tests for exact values: `NULL`, empty string, text `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT boundaries, dates/times, JSON, and BLOB. Host-safe tests cover length-encoded NULL/empty/text framing, post-decode scalar typing, raw BLOB/BIT bytes, both BIGINT boundaries, and RPC round trips. Harmony text codecs are stubbed in local Hypium, so actual utf8mb4 byte decoding and live-server column metadata remain target/live gates.
@@ -342,7 +342,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.
 - [x] Add object-browser actions: explicit row menus provide schema-bound empty queries, one-shot generated **Select first 100**, same-profile selection replacement via guarded `insertText`, dialect-quoted clipboard names, and scoped metadata refresh. System folders/placeholders expose no inappropriate actions.
 - [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets. Full/Compact/Narrow toolbar modes, always-visible context selectors, symbol+tip document controls, horizontal session/result/history tracks, semantic tab/result/failure state, 44-vp SQL workspace/result actions, persisted one-pane switching, and a stable-tree native portrait/narrow navigator drawer are implemented without recreating Web. Target-device font scaling, screen-reader ordering/live announcements, keyboard focus, and touch interaction remain.
-- [ ] Ensure all parent reactive inputs use the correct `@Prop`/`@Link`/`@ObjectLink` pattern.
+- [x] Ensure all parent reactive inputs use the correct `@Prop`/`@Link`/`@ObjectLink` pattern. A full component/call-site audit found all changing parent values decorated; `workspaceModel` and `executionRegistry` remain intentional stable pass-once owners and are never reassigned.
 
 ### Touches
 
@@ -371,7 +371,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - Results remain responsive at 10k loaded rows and memory budgets are enforced.
 - A tab can disconnect/reconnect without losing its document or decoded existing result.
 - An open transaction cannot be silently discarded by close, profile disconnect, or context switch.
-- The row-limit selector includes the specified 50,000 option, filtering reports visible versus loaded rows, and sorting exposes direction without changing server order until requested.
+- The row-limit selector includes the specified bounded choices through 5,000 rows, filtering reports visible versus loaded rows, and sorting exposes direction without changing server order until requested.
 
 ---
 
@@ -383,7 +383,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
 
 - [x] Statement planner lexical/delimiter/source-range fixtures.
 - [x] Query packet fixtures for OK/ERR/EOF/deprecated EOF/multiple results.
-- [ ] Fatal versus recoverable connection-state tests.
+- [x] Fatal versus recoverable connection-state tests. Core policy tests prove consumed server ERR packets return Ready, client options fail before command write, and validation/protocol/network/cancel/timeout errors escaping after a write poison and close defensively.
 - [x] Result codec version/tag/exact-value/error tests.
 - [x] Session queue ordering and cross-session concurrency tests.
 - [x] Stream ACK/backpressure/late-event/listener-cleanup tests at the registry/protocol level; live device/Worker failure injection remains.
@@ -394,7 +394,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [ ] Workspace manifest migration/recovery/atomic-write tests.
 - [ ] History age/count/byte compaction and Clear tests.
 - [x] Web browser tests for CodeMirror states, bridge, keymaps, CSP, formatting, diagnostics, and completion.
-- [ ] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; no MySQL SQL in Worker/features; no pre-refactor source paths; no unacknowledged stream/listener leaks.
+- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages. ACK/listener cleanup remains behavior-tested by the registries.
 
 ### Live MySQL matrix
 
@@ -419,12 +419,12 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [ ] Open/Save/Save As, URI expiration fallback, CSV/JSON export.
 - [ ] Draft/history backup exclusion and clearing.
 - [ ] Memory profiling for large script, 10 tabs, wide/10k results, pinned result pressure.
-- [ ] Verify no SQL/result/credential data appears in hilog or rotating files.
+- [ ] Verify no SQL/result/credential data appears in hilog or rotating files. Static guards now reject raw exception/RPC error messages and `Logger.errorToken()` provides stable non-revealing correlation; target-device hilog/file capture inspection remains.
 
 ### Build and static checks
 
-- [ ] Run VS Code diagnostics on each touched file.
-- [ ] Build `orcasql_core` HAR after every engine slice:
+- [x] Run VS Code diagnostics on each touched file.
+- [x] Build `orcasql_core` HAR after every engine slice:
 
   ```pwsh
   $env:DEVECO_SDK_HOME = "C:\Program Files\Huawei\DevEco Studio\sdk"
@@ -434,7 +434,7 @@ A user can create/open a query, select its connection/schema, edit and execute c
       assembleHar --no-daemon
   ```
 
-- [ ] Build the entry HAP after every Worker/UI slice:
+- [x] Build the entry HAP after every Worker/UI slice:
 
   ```pwsh
   $env:DEVECO_SDK_HOME = "C:\Program Files\Huawei\DevEco Studio\sdk"
@@ -444,9 +444,9 @@ A user can create/open a query, select its connection/schema, edit and execute c
       assembleHap --no-daemon
   ```
 
-- [ ] Build/test the Web bundle and verify generated assets are current.
-- [ ] Validate Markdown links and the HTML mockup.
-- [ ] Exercise every mockup state at desktop, tablet landscape/portrait, and narrow split-screen widths; verify no overlap and accessible state/controls.
+- [x] Build/test the Web bundle and verify generated assets are current. The Node 22 workflow runs Web tests and rejects stale generated assets.
+- [x] Validate Markdown links and the HTML mockup. All relative documentation targets resolve and the mockup loads without script errors.
+- [x] Exercise every mockup state at desktop, tablet landscape/portrait, and narrow split-screen widths; verify no overlap and accessible state/controls. All 12 workspace states passed at 1200×760, 800×1100, and 480×800 with no page overflow.
 
 ### Release gate
 

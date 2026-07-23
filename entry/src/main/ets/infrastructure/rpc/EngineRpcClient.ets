@@ -83,7 +83,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
         }
         const dur = Date.now() - p.started;
         Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
-          'ms dataLen=' + resp.dataJson.length + (resp.ok ? '' : ' err=' + resp.errorMessage));
+          'ms dataLen=' + resp.dataJson.length +
+          (resp.ok ? '' : ' kind=' + resp.errorKind + ' code=' + resp.errorCode));
         p.resolve(resp);
       } else {
         Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
@@ -389,17 +390,19 @@ export class EngineRpcClient implements MetadataCatalogSource {
   private failWorker(error: Error): void {
     if (this.terminated) return;
     this.terminated = true;
-    Logger.e(LogTag.Rpc, 'terminal worker failure: ' + error.message);
+    Logger.e(LogTag.Rpc, 'terminal worker failure error=' + Logger.errorToken(error));
     try {
       this.w.terminate();
     } catch (terminateError) {
-      Logger.e(LogTag.Rpc, 'worker termination failed: ' + (terminateError as Error).message);
+      Logger.e(LogTag.Rpc, 'worker termination failed error=' +
+        Logger.errorToken(terminateError as Object));
     }
     this.rejectAll(error);
     try {
       this.failureListener(error.message);
     } catch (listenerError) {
-      Logger.e(LogTag.Rpc, 'worker failure listener failed: ' + (listenerError as Error).message);
+      Logger.e(LogTag.Rpc, 'worker failure listener failed error=' +
+        Logger.errorToken(listenerError as Object));
     }
   }
 }

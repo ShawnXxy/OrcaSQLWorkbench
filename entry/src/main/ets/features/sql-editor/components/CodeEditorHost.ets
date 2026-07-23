@@ -137,7 +137,7 @@ export struct CodeEditorHost {
       }
       this.onEditorEvent(event);
     } catch (error) {
-      Logger.w(LogTag.App, 'editor bridge event rejected: ' + (error as Error).message);
+      Logger.w(LogTag.App, 'editor bridge event rejected error=' + Logger.errorToken(error as Object));
       this.markEditorFailure(EditorFailureKind.Bridge);
     }
   }
@@ -497,11 +497,11 @@ export struct CodeEditorHost {
       }
       this.controller.runJavaScript(script).catch((error: Object): void => {
         if (pageEpoch !== this.pageEpoch) return;
-        Logger.e(LogTag.App, 'editor command failed: ' + (error as Error).message);
+        Logger.e(LogTag.App, 'editor command failed error=' + Logger.errorToken(error));
         this.markEditorFailure(EditorFailureKind.Bridge);
       });
     } catch (error) {
-      Logger.e(LogTag.App, 'editor command encode failed: ' + (error as Error).message);
+      Logger.e(LogTag.App, 'editor command encode failed error=' + Logger.errorToken(error as Object));
       this.markEditorFailure(EditorFailureKind.Bridge);
     }
   }

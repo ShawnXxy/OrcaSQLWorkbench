@@ -15,7 +15,7 @@ import { cachingSha2Scramble, obfuscatePassword } from './auth/CachingSha2';
 import { rsaOaepEncrypt } from './auth/Crypto';
 import { buildHandshakeResponse, computeClientCapabilities, HandshakeResponseParams } from './auth/HandshakeResponse';
 import { parseErr, parseOk } from './command/ResultPackets';
-import { buildComQuery, parseQueryStream, parseResultSet } from './command/Query';
+import { buildComQuery, parseQueryStream, parseResultSet, validateQueryOptions } from './command/Query';
 import { Logger } from '../core/diagnostics/Logger';
 import { LogTag } from '../core/diagnostics/LogSink';
 
@@ -101,7 +101,8 @@ export class MySqlConnection implements DbConnection {
     } catch (e) {
       this.connState = ConnectionState.Error;
       const oe = toOrcaError(e);
-      Logger.e(LogTag.Conn, 'connect failed host=' + Logger.mask(this.config.host) + ' kind=' + String(oe.kind) + ': ' + oe.message);
+      Logger.e(LogTag.Conn, 'connect failed host=' + Logger.mask(this.config.host) +
+        ' kind=' + String(oe.kind) + ' error=' + Logger.errorToken(oe));
       await this.safeClose();
       throw oe;
     }
@@ -124,7 +125,8 @@ export class MySqlConnection implements DbConnection {
       return result;
     } catch (e) {
       const oe = await this.classifyQueryFailure(e);
-      Logger.e(LogTag.Query, 'query failed kind=' + String(oe.kind) + (oe.code !== undefined ? ' code=' + oe.code : '') + ': ' + oe.message);
+      Logger.e(LogTag.Query, 'query failed kind=' + String(oe.kind) +
+        (oe.code !== undefined ? ' code=' + oe.code : '') + ' error=' + Logger.errorToken(oe));
       throw oe;
     }
   }
@@ -132,11 +134,13 @@ export class MySqlConnection implements DbConnection {
   /** Run a text SQL statement and emit bounded result chunks through an awaited sink. */
   async queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary> {
     const channel = this.requireReady();
+    const executionOptions = options.clone();
+    validateQueryOptions(executionOptions);
     this.connState = ConnectionState.Querying;
     try {
       channel.resetSequence();
       await channel.writePacket(buildComQuery(sql));
-      const summary = await parseQueryStream(channel, this.clientCaps, options, sink);
+      const summary = await parseQueryStream(channel, this.clientCaps, executionOptions, sink);
       this.status = summary.status.clone();
       this.connState = ConnectionState.Ready;
       Logger.d(LogTag.Query, 'query stream ok results=' + summary.resultSetCount + ' rows=' +
@@ -145,7 +149,8 @@ export class MySqlConnection implements DbConnection {
     } catch (e) {
       const error = await this.classifyQueryFailure(e);
       Logger.e(LogTag.Query, 'query stream failed kind=' + String(error.kind) +
-        (error.code !== undefined ? ' code=' + error.code : '') + ': ' + error.message);
+        (error.code !== undefined ? ' code=' + error.code : '') +
+        ' error=' + Logger.errorToken(error));
       throw error;
     }
   }
@@ -343,12 +348,8 @@ export class MySqlConnection implements DbConnection {
 
   private async classifyQueryFailure(error: Object): Promise<OrcaSqlError> {
     const typed = toOrcaError(error);
-    if (typed.kind === OrcaSqlErrorKind.Server || typed.kind === OrcaSqlErrorKind.Validation) {
-      this.connState = ConnectionState.Ready;
-      return typed;
-    }
-    this.connState = ConnectionState.Error;
-    await this.safeClose();
+    this.connState = connectionStateAfterQueryFailure(typed.kind);
+    if (this.connState === ConnectionState.Error) await this.safeClose();
     return typed;
   }
 
@@ -360,6 +361,10 @@ export class MySqlConnection implements DbConnection {
     }
     this.channel = null;
   }
+}
+
+export function connectionStateAfterQueryFailure(kind: OrcaSqlErrorKind): ConnectionState {
+  return kind === OrcaSqlErrorKind.Server ? ConnectionState.Ready : ConnectionState.Error;
 }
 
 /** Convenience factory mirroring the documented public API. */

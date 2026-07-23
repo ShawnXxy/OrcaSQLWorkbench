@@ -27,7 +27,8 @@ export class ConnectionStore {
       }
       return JSON.parse(json) as ConnectionProfile[];
     } catch (e) {
-      Logger.w(LogTag.Store, 'connection load failed (returning empty): ' + (e as Error).message);
+      Logger.w(LogTag.Store, 'connection load failed (returning empty) error=' +
+        Logger.errorToken(e as Object));
       return [];
     }
   }

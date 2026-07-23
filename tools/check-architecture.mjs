@@ -1,0 +1,91 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join, relative, resolve, sep } from 'node:path';
+
+const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
+const RETIRED_SOURCE_DIRS = [
+  'entry/src/main/ets/pages',
+  'entry/src/main/ets/dialog',
+  'entry/src/main/ets/viewmodel'
+];
+const MYSQL_SQL = /\b(?:KILL\s+QUERY|SHOW\s+(?:DATABASES|FULL\s+TABLES|CREATE|INDEXES?|TRIGGERS?|EVENTS?|PROCEDURE|FUNCTION)|(?:FROM|JOIN)\s+(?:information_schema(?:\.|\b)|mysql\.|performance_schema(?:\.|\b)))/i;
+
+export function fileArchitectureViolations(relativePath, source) {
+  const path = normalize(relativePath);
+  const violations = [];
+  if (RETIRED_SOURCE_DIRS.some(directory => path.startsWith(directory + '/'))) {
+    violations.push(path + ': retired source path must remain empty');
+  }
+  if (path !== DRIVER_REGISTRY) {
+    const imports = source.match(/import[\s\S]*?from\s+['"][^'"]+['"]\s*;/g) ?? [];
+    for (const statement of imports) {
+      const factories = statement.match(/\b[A-Z][A-Za-z0-9]*DriverFactory\b/g) ?? [];
+      const concrete = factories.find(name => name !== 'DbDriverFactory');
+      if (concrete !== undefined) {
+        violations.push(location(path, source, source.indexOf(statement)) +
+          ': concrete driver factory imports belong in DriverRegistry');
+        break;
+      }
+    }
+  }
+  if (path.startsWith('entry/src/main/ets/workers/') ||
+    path.startsWith('entry/src/main/ets/features/')) {
+    const match = MYSQL_SQL.exec(source);
+    if (match !== null) {
+      violations.push(location(path, source, match.index) +
+        ': MySQL-specific SQL belongs in the concrete driver');
+    }
+  }
+  const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
+  for (const match of loggerCalls) {
+    if (/\.(?:message|errorMessage)\b/.test(match[0])) {
+      violations.push(location(path, source, match.index ?? 0) +
+        ': raw exception message in Logger call; use Logger.errorToken');
+    }
+  }
+  return violations;
+}
+
+export async function findArchitectureViolations(rootInput) {
+  const root = rootInput instanceof URL ? fileURLToPath(rootInput) : resolve(rootInput);
+  const violations = [];
+  const sourceRoots = [join(root, 'entry', 'src', 'main', 'ets'),
+    join(root, 'orcasql_core', 'src', 'main', 'ets')];
+  for (const sourceRoot of sourceRoots) {
+    for (const file of await sourceFiles(sourceRoot)) {
+      const path = normalize(relative(root, file));
+      violations.push(...fileArchitectureViolations(path, await readFile(file, 'utf8')));
+    }
+  }
+  return violations.sort();
+}
+
+async function sourceFiles(directory) {
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...await sourceFiles(path));
+    else if (entry.isFile() && entry.name.endsWith('.ets')) files.push(path);
+  }
+  return files;
+}
+
+function normalize(path) {
+  return path.split(sep).join('/');
+}
+
+function location(path, source, index) {
+  const line = source.slice(0, Math.max(0, index)).split(/\r?\n/).length;
+  return path + ':' + line;
+}
+
+if (process.argv[1] !== undefined &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const violations = await findArchitectureViolations(new URL('..', import.meta.url));
+  if (violations.length > 0) {
+    console.error(violations.join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.log('Architecture guards passed.');
+  }
+}

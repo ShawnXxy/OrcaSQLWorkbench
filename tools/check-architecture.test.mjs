@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fileArchitectureViolations, findArchitectureViolations } from './check-architecture.mjs';
+
+const registry = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
+
+test('allows concrete factories only in the driver registry', () => {
+  assert.deepEqual(fileArchitectureViolations(registry,
+    "import { MySqlDriverFactory } from '@arkdb/mysql';"), []);
+  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
+    "import { MySqlDriverFactory } from '@arkdb/mysql';")[0] ?? '', /concrete driver factory/);
+});
+
+test('rejects MySQL control and metadata SQL outside the driver', () => {
+  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
+    "const sql = 'KILL QUERY 42';")[0] ?? '', /MySQL-specific SQL/);
+  assert.match(fileArchitectureViolations('entry/src/main/ets/features/bad.ets',
+    "const sql = 'SELECT * FROM information_schema.tables';")[0] ?? '', /MySQL-specific SQL/);
+  assert.deepEqual(fileArchitectureViolations(
+    'entry/src/main/ets/features/sql-editor/services/ObjectBrowserSql.ets',
+    "return 'SELECT * FROM ' + name + ' LIMIT ' + maxRows;"), []);
+});
+
+test('rejects source files in retired root feature paths', () => {
+  assert.match(fileArchitectureViolations('entry/src/main/ets/pages/Index.ets', '')[0] ?? '',
+    /retired source path/);
+});
+
+test('rejects raw exception messages in logs', () => {
+  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
+    "Logger.e(LogTag.Worker, 'failed: ' + error.message);")[0] ?? '', /raw exception message/);
+  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
+    "Logger.e(LogTag.Worker, 'failed: ' + response.errorMessage);")[0] ?? '', /raw exception message/);
+  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
+    "Logger.e(LogTag.Worker, 'failed error=' + Logger.errorToken(error));"), []);
+});
+
+test('current workspace satisfies architecture guards', async () => {
+  assert.deepEqual(await findArchitectureViolations(new URL('..', import.meta.url)), []);
+});

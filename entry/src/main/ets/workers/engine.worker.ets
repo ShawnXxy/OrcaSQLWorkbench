@@ -1,7 +1,7 @@
 import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
-  OrcaSqlError, Logger, LogLevel, LogTag, QueryOptions, QueryResultMeta,
+  OrcaSqlError, Logger, LogLevel, LogTag, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
   QueryRowChunk, QueryResultSummary, QueryExecutionSummary, ColumnDef,
   DriverCapabilities } from '@arkdb/mysql';
 import type { DbConnection, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
@@ -187,7 +187,7 @@ workerPort.onmessage = (e: MessageEvents): void => {
 
 // Last-resort safety nets: surface anything that escapes a handler's try/catch.
 workerPort.onerror = (e: ErrorEvent): void => {
-  Logger.e(LogTag.Worker, 'uncaught worker error: ' + e.message);
+  Logger.e(LogTag.Worker, 'uncaught worker error=' + Logger.errorToken(e as Object));
 };
 workerPort.onmessageerror = (e: MessageEvents): void => {
   Logger.e(LogTag.Worker, 'message deserialization error');
@@ -338,7 +338,7 @@ async function handleTest(req: RpcRequest): Promise<void> {
   try {
     await conn.close();
   } catch (e) {
-    Logger.d(LogTag.Worker, 'close after test: ' + (e as Error).message);
+    Logger.d(LogTag.Worker, 'close after test error=' + Logger.errorToken(e as Object));
   }
   workerPort.postMessage(resp);
 }
@@ -354,11 +354,11 @@ async function handleConnect(req: RpcRequest): Promise<void> {
     Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
   } catch (err) {
     applyError(resp, err);
-    Logger.e(LogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind + ' err=' + resp.errorMessage);
+    Logger.e(LogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind);
     try {
       await conn.close();
     } catch (e) {
-      Logger.d(LogTag.Worker, 'close after failed connect: ' + (e as Error).message);
+      Logger.d(LogTag.Worker, 'close after failed connect error=' + Logger.errorToken(e as Object));
     }
   }
   workerPort.postMessage(resp);
@@ -387,14 +387,15 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
       try {
         await sessions.releaseControl(profileIdFor(req));
       } catch (releaseError) {
-        Logger.d(LogTag.Worker, 'release control after failed editor open: ' +
-          (releaseError as Error).message);
+        Logger.d(LogTag.Worker, 'release control after failed editor open error=' +
+          Logger.errorToken(releaseError as Object));
       }
     }
     try {
       await conn.close();
     } catch (error) {
-      Logger.d(LogTag.Worker, 'close after failed editor open: ' + (error as Error).message);
+      Logger.d(LogTag.Worker, 'close after failed editor open error=' +
+        Logger.errorToken(error as Object));
     }
   }
   workerPort.postMessage(resp);
@@ -404,8 +405,9 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   const timing = createStatementTimingTracker(req.statementId);
   if (!Number.isSafeInteger(req.statementTimeoutMs) || req.statementTimeoutMs < 0 ||
-    req.statementTimeoutMs > 24 * 60 * 60 * 1000) {
-    applyError(resp, OrcaSqlError.validation('statementTimeoutMs must be between 0 and 86400000.'));
+    req.statementTimeoutMs > MAX_STATEMENT_TIMEOUT_MS) {
+    applyError(resp, OrcaSqlError.validation('statementTimeoutMs must be between 0 and ' +
+      MAX_STATEMENT_TIMEOUT_MS + '.'));
     workerPort.postMessage(resp);
     return;
   }
@@ -638,7 +640,7 @@ async function handleListDatabases(req: RpcRequest): Promise<void> {
     Logger.d(LogTag.Worker, 'listDatabases OK rows=' + names.length);
   } catch (err) {
     applyError(resp, err);
-    Logger.e(LogTag.Worker, 'listDatabases FAILED kind=' + resp.errorKind + ' err=' + resp.errorMessage);
+    Logger.e(LogTag.Worker, 'listDatabases FAILED kind=' + resp.errorKind);
   }
   workerPort.postMessage(resp);
 }
@@ -700,7 +702,8 @@ async function handleDisconnect(req: RpcRequest): Promise<void> {
     }
     await sessions.closeProfile(profileIdFor(req));
   } catch (error) {
-    Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId + ': ' + (error as Error).message);
+    Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId +
+      ' error=' + Logger.errorToken(error as Object));
   }
   resp.ok = true;
   workerPort.postMessage(resp);

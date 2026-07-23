@@ -452,7 +452,8 @@ struct Index {
     const pwdPromise: Promise<string> = SecretStore.getPassword(profile.id)
       .then((pwd: string): string => pwd)
       .catch((e: Object): string => {
-        Logger.w(LogTag.App, 'password fetch failed conn=' + profile.id + ': ' + (e as Error).message);
+        Logger.w(LogTag.App, 'password fetch failed conn=' + profile.id +
+          ' error=' + Logger.errorToken(e));
         return '';
       });
     pwdPromise
@@ -464,7 +465,8 @@ struct Index {
       })
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
-        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId + ' server=' + res.serverVersion + (res.ok ? '' : ' err=' + res.errorMessage));
+        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId +
+          ' server=' + res.serverVersion);
         node.loading = false;
         if (res.ok) {
           this.markEngineAvailable();
@@ -507,7 +509,8 @@ struct Index {
       })
       .catch((e: Object): void => {
         if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
-        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId + ': ' + (e as Error).message);
+        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId +
+          ' error=' + Logger.errorToken(e));
         node.loading = false;
         node.metadataLoading = false;
         node.error = (e as Error).message;
@@ -647,7 +650,8 @@ struct Index {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
+      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
+        ' error=' + Logger.errorToken(e));
     });
     this.workspaceModel.markProfileDisconnected(p.id);
     this.workspaceRuntimeRevision++;
@@ -845,7 +849,8 @@ struct Index {
         }
       })
       .catch((e: Object): void => {
-        Logger.e(LogTag.Store, 'savePassword failed conn=' + profile.id + ': ' + (e as Error).message);
+        Logger.e(LogTag.Store, 'savePassword failed conn=' + profile.id +
+          ' error=' + Logger.errorToken(e));
         if (connect) {
           this.connectProfile(profile);
         }
@@ -885,7 +890,8 @@ struct Index {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
+      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
+        ' error=' + Logger.errorToken(e));
     });
     this.workspaceModel.markProfileDisconnected(p.id);
     this.workspaceRuntimeRevision++;
@@ -894,7 +900,8 @@ struct Index {
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
     SecretStore.deletePassword(p.id).catch((e: Object): void => {
-      Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id + ': ' + (e as Error).message);
+      Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id +
+        ' error=' + Logger.errorToken(e));
     });
     if (this.selectedId === p.id) {
       this.selectedId = '';

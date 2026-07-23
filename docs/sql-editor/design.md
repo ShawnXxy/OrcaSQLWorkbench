@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
-| **Last updated** | 2026-07-20 |
+| **Last updated** | 2026-07-21 |
 | **Status** | P1/P2 foundations, P3 execution/force/timeout infrastructure, P4 intelligence, P5 shared workspace/private persistence/history/files, and P6 mixed-profile tabs/results/context/transactions/history implemented; live graceful-cancel validation and device gates remain |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -550,7 +550,7 @@ sequenceDiagram
 |---|---|
 | Server ERR packet | Return to `Ready` |
 | Requested cancellation / query timeout | Return to `Ready` when protocol remains synchronized |
-| Client validation | Remain `Ready` |
+| Client validation | Reject before entering `Querying` or writing `COM_QUERY`; remain `Ready` |
 | Network/socket failure | Close and enter `Error`/`Closed` |
 | Framing/protocol desynchronization | Close and enter `Error` |
 | Unknown failure while response may remain unread | Close defensively |

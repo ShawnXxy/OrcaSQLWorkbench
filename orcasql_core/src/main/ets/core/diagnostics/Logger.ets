@@ -83,6 +83,11 @@ export class Logger {
     return '#' + token.substring(0, 4);
   }
 
+  static errorToken(error: Object): string {
+    const message = error instanceof Error ? error.message : String(error);
+    return Logger.mask(message);
+  }
+
   private static emit(level: LogLevel, tag: string, message: string): void {
     if (level < Logger.level) {
       return;
