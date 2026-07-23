@@ -32,8 +32,23 @@ test('keeps exact result values outside ArkUI observation', () => {
   assert.match(fileArchitectureViolations(path,
     '@Prop store: WorkspaceResultStore = new WorkspaceResultStore();')[0] ?? '',
   /typed arrays/);
+  assert.match(fileArchitectureViolations(path,
+    'resolveStore: () => WorkspaceResultStore = (): WorkspaceResultStore => new WorkspaceResultStore();')[0] ?? '',
+  /resolver must be reactive/);
   assert.deepEqual(fileArchitectureViolations(path,
-    'resolveStore: () => WorkspaceResultStore = (): WorkspaceResultStore => new WorkspaceResultStore();'), []);
+    'resolveStore: (activeTabId: string, revision: number) => WorkspaceResultStore = ' +
+      '(activeTabId: string, revision: number): WorkspaceResultStore => new WorkspaceResultStore();\n' +
+      'currentStore(): WorkspaceResultStore { return this.resolveStore(this.activeTabId, this.revision); }'), []);
+});
+
+test('updates editor activation seed before its watched trigger', () => {
+  const path = 'entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets';
+  assert.match(fileArchitectureViolations(path,
+    "@Prop @Watch('onActivationChanged') activationRevision: number;\n" +
+      '@Prop initialScrollTop: number;')[0] ?? '', /activation seed/);
+  assert.deepEqual(fileArchitectureViolations(path,
+    '@Prop initialScrollTop: number;\n' +
+      "@Prop @Watch('onActivationChanged') activationRevision: number;"), []);
 });
 
 test('rejects raw exception messages in logs', () => {

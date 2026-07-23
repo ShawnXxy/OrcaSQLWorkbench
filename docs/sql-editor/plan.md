@@ -6,8 +6,8 @@
 | **Design/specification** | [design.md](./design.md) |
 | **Visual reference** | [../ui/mockup.html](../ui/mockup.html) — **SQL Workspace** screen |
 | **Roadmap context** | [../roadmap.md](../roadmap.md) — Milestone 2 (Browse & Query) |
-| **Last updated** | 2026-07-21 |
-| **Status** | P1/P2 foundations + P3 execution/shutdown infrastructure + P4 intelligence + P5 persistence/metadata + interactive P6 mixed-profile results/context/transactions implemented; live graceful-cancel validation and device verification remain |
+| **Last updated** | 2026-07-23 |
+| **Status** | P1–P6 implemented; API-24/Azure MySQL bridge, exact values, bounded volume, stored programs/multi-results, graceful cancellation/timeout, and reuse verified; remaining P7 device/privacy/concurrency gates in progress |
 
 This is the SQL Editor module's standalone implementation plan. It includes required changes to the headless MySQL engine, Worker/RPC bridge, Web editor bundle, application state/stores, native ArkUI surface, and verification. Phases are numbered within this module and should be completed in order unless a task explicitly says it can run in parallel.
 
@@ -26,7 +26,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - **Legacy cleanup: complete (2026-07-18)** — inactive copies under `entry/src/main/ets/pages`, `dialog`, and `viewmodel` were removed and the HAP build remained green.
 - **Production code: integrated through initial execution.** The mounted CodeMirror host requests a document snapshot, lazily opens an isolated editor session, and executes bounded SQL through versioned Worker events with exact tagged rows and one-chunk ACK backpressure.
 - **Implemented foundation:** editor intelligence, acknowledged exact stream RPC, shared metadata, queued sessions, retained result/grid interactions, transaction controls, capability-gated Stop/timeout selector, deterministic interrupt/pending/shutdown cleanup, Worker-failure disconnection and recreation, shared workspace tab/runtime ownership, guarded profile context changes, private draft recovery, bounded history, system document Open/Save/Save As, and protocol/planner/result fixtures.
-- **Known remaining gaps:** live cancellation/timeout and concurrent-profile validation plus target-device retained-Web/performance/accessibility verification.
+- **Known remaining gaps:** concurrent-profile validation plus target-device retained-Web/performance/accessibility verification.
 
 ### Phase dependencies
 
@@ -168,12 +168,12 @@ The neutral HAR API can stream one or many result sets with backpressure and nor
 - [ ] Complete limit precedence from the design. Engine/RPC limits and a 64-MiB workspace decision that withholds ACK until explicit older-result release are implemented; discard/cancel choices and automatic driver cancellation/drain after truncation remain.
 - [x] Implement schema switch, autocommit, commit, rollback, ping, and session close operations.
 - [x] Implement the correlated `cancel(statementId)` path through `DbExecutionController`; live capability enablement remains gated below.
-- [x] Classify interruption errors inside the concrete controller, then map them to Cancelled only for user intent and Timeout only for timer intent; force intent wins. Live MySQL behavior remains a release gate.
+- [x] Classify interruption errors inside the concrete controller, then map them to Cancelled only for user intent and Timeout only for timer intent; force intent wins. API-24/Azure MySQL user Stop, timer timeout, completion behavior, and reuse now pass.
 - [x] Handle cancel/completion races as successful no-ops and ignore late stream events/ACKs safely at the RPC/controller layer; live next-query reuse remains an acceptance gate.
 - [x] Implement explicit force-disconnect fallback outside the busy session queue; require an inline destructive confirmation, reject blocked ACKs, close the socket, and mark the statement outcome unknown.
 - [x] On session/profile close, finalize listeners, reject pending operations, and clear statement/control records. Shutdown force-finalizes active statement ownership before rejecting ACK waiters; profile close attempts every captured session even if one connection close fails, then reports the first failure.
 - [x] On Worker error/termination, reject all pending requests/streams and mark runtime sessions disconnected. Terminal Worker, deserialization, protocol-version, and post failures now terminate the channel once, drain pending listeners/timers, reset every workspace runtime, detach object-browser loads with a reconnect message, discard the stale metadata source, and lazily create a fresh Worker on the next connection attempt.
-- [ ] Set `supportsGracefulCancel` only after the MySQL controller passes cancel/reuse/race tests.
+- [x] Set `supportsGracefulCancel` only after the MySQL controller passes cancel/reuse/race tests. API-24 validation enabled the capability only after user Stop, a 5-second timeout, successful-response-after-Stop, and same-session reuse all passed against Azure MySQL 8.0.44.
 
 ### Touches
 
@@ -199,7 +199,7 @@ Two query tabs on one saved profile use separate editor sessions, stream exact b
 
 - Concurrent operations on one session serialize; operations on different sessions can progress independently.
 - Two tab sessions expose different MySQL connection ids and independent transaction state.
-- `SELECT SLEEP(...)` stops, reports Cancelled, and the same session then runs `SELECT 1`.
+- A query with `SLEEP(...)` as a delayed predicate stops with MySQL error 1317, reports Cancelled, and the same session then runs `SELECT 1`. Standalone `SELECT SLEEP(...)` follows MySQL's documented exception: interruption returns the successful value `1`, so the statement stays successful while the run stops and the session remains reusable.
 - Timer cancellation reports Timeout; a late KILL does not corrupt the next command.
 - Result codec round-trips every supported `SqlValue` exactly.
 - Worker/UI queues never contain more unacknowledged result data than configured.
@@ -387,25 +387,25 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [x] Result codec version/tag/exact-value/error tests.
 - [x] Session queue ordering and cross-session concurrency tests.
 - [x] Stream ACK/backpressure/late-event/listener-cleanup tests at the registry/protocol level; live device/Worker failure injection remains.
-- [ ] Cancellation/timeout/completion-race tests. Pure first-intent/force/completion/late-request races, concrete interruption classification, progress decoding, and force teardown are covered; live MySQL cancel/reuse/timeout races remain.
+- [x] Cancellation/timeout/completion-race tests. Pure first-intent/force/completion/late-request races, concrete interruption classification, progress decoding, and force teardown are covered. Live API-24/Azure MySQL validation covered error-1317 user cancellation, 5-second timer cancellation, standalone-`SLEEP` successful-response-after-Stop behavior, and same-session reuse after each terminal path.
 - [x] Script sequencing and stop-on-error/continue policy tests, including Stop suppression, stale completion rejection, defensive plans, terminal progress, continued-run failure aggregation, and per-tab coordinator/result isolation.
 - [x] Result budget/truncation/pinning tests.
 - [x] Metadata cache/TTL/generation/invalidation tests.
 - [x] Workspace manifest migration/recovery/atomic-write tests. In-memory adapter tests verify v1 migration, draft-before-manifest commit ordering, retry, and old-manifest recovery after injected rename failure.
 - [x] History age/count/byte compaction and Clear tests. Model tests cover all three limits; injected-store tests verify persisted compaction, atomic rename failure, and Clear deletion.
 - [x] Web browser tests for CodeMirror states, bridge, keymaps, CSP, formatting, diagnostics, and completion.
-- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages; backup profile/module/store paths remain aligned; exact result stores stay outside ArkUI observation so typed arrays are never proxied. ACK/listener cleanup remains behavior-tested by the registries.
+- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages; backup profile/module/store paths remain aligned. Exact result stores stay outside ArkUI observation so typed arrays are never proxied, while their UI-safe resolver consumes active tab/revision props so lower-pane nodes refresh. `CodeEditorHost` activation seed props must precede the watched revision trigger in V1 update order. ACK/listener cleanup remains behavior-tested by the registries.
 
 ### Live MySQL matrix
 
 - [ ] MySQL 8.0 and 8.4; MySQL 5.7 where available. Azure MySQL 8.0.44 is verified from the API-24 emulator; 8.4 and 5.7 remain.
-- [ ] `SELECT`, DDL, DML, OK-only statements, and syntax/permission/constraint errors. Live `SELECT(1)` completed through lazy session open, streamed/rendered exact value `1`, and appended history; the remaining statement/error classes are open.
+- [x] `SELECT`, DDL, DML, OK-only statements, and syntax/permission/constraint errors. A session-local six-statement probe completed DROP/CREATE TEMPORARY TABLE, INSERT, UPDATE, DELETE, and SELECT; the recovered row was exactly `2, gamma`, and cleanup completed. Live server errors covered syntax, duplicate-key 1062, unknown-column, and protected-schema access denial; each consumed ERR left the same session reusable for `SELECT(1)`.
 - [x] Invalid SQL followed by successful reuse of the same connection. Live `SELECT(orcas_missing_column)` returned the expected server unknown-column error, retained authoritative Autocommit session state, and `SELECT(1)` then returned one row on the same editor tab/session.
 - [x] `NULL`, empty/text NULL, utf8mb4, DECIMAL, BIGINT boundaries, date/time, JSON, BLOB. One live Azure MySQL 8.0.44 statement returned all eleven values on the API-24 emulator. The virtual grid preserved `123.4500`, signed/unsigned 64-bit boundaries, `2026-07-23`, `12:34:56`, `{"k": "v"}`, and rendered `0x00FF` as `2 bytes · 00 ff` without terminating the app.
-- [ ] Empty, duplicate-name, wide-column, 10k+, and multi-result responses.
-- [ ] Stored procedure/function script using `DELIMITER`.
-- [ ] `SELECT SLEEP(...)` user cancel and query timeout followed by session reuse.
-- [ ] Manual transaction begin/write/commit/rollback and isolation between two tabs.
+- [x] Empty, duplicate-name, wide-column, 10k+, and multi-result responses. A zero-row SELECT and duplicate-name two-column SELECT completed together; the eleven-column exact-value matrix covered wide rendering. A 10,001-row recursive response completed in about 2.1 seconds, retained 1,000 rows, disclosed `truncated: rowLimit`, drained the remainder, and restored its session recursion limit. A stored-procedure `CALL` emitted three protocol results and two rows (`results=3 rows=2/2`) without losing either result set.
+- [x] Stored procedure/function script using `DELIMITER`. API-24 CodeMirror planned line-leading `DELIMITER //` scripts correctly; a procedure created two SELECT result sets, executed through `CALL`, and dropped, while a deterministic stored function separately created, returned one row, and dropped. No probe object remains.
+- [x] `SLEEP(...)` user cancel and query timeout followed by session reuse. On Azure MySQL 8.0.44, Stop mapped a delayed-predicate error 1317 to `Statement cancelled.`, the 5-second timer mapped the same server interruption to `Statement timed out.`, and `SELECT(1)` then returned one row on the same Query 3 session after each. Standalone `SELECT(SLEEP(60))` also exercised the completion path: MySQL returned `1` without an error, the run stopped without rewriting statement success, and the session remained reusable.
+- [x] Manual transaction begin/write/commit/rollback and isolation between two tabs. Query 3 entered manual mode with Commit/Rollback disabled until an InnoDB write opened a transaction. Query 4, on its own Autocommit session, saw `0 rows` before Query 3 committed and `1 row` afterward. A second Query 3 write was rolled back; Query 4 saw `0 rows` for that key. Both commands returned the owner to `Manual · no transaction`, the probe table was dropped, and Query 3 was restored to Autocommit.
 - [ ] Mid-query socket loss and unknown write outcome without replay.
 - [x] Metadata refresh after representative successful DDL; native leading-token classification covers create/alter/drop/rename/truncate and MySQL executable comments, then conservatively invalidates the profile catalog.
 
@@ -415,11 +415,11 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [ ] IME composition, hardware shortcuts, mouse/stylus/touch selection, focus escape.
 - [ ] Tab/pane resizing, orientation changes, font scaling, screen reader labels/announcements.
 - [ ] App background/foreground during idle, editing, streaming, cancellation, and open transaction.
-- [ ] Web/Worker recreation, offline documents, reconnect, and already-decoded-result retention.
+- [ ] Web/Worker recreation, offline documents, reconnect, and already-decoded-result retention. API-24 Web recovery preserved native decoded results, restored the active document, and then seeded a previously unseen retained tab with its own text/selection payload rather than the prior tab's seed; per-tab Messages changed `3 → 0 → 3`. Worker recreation, offline/reconnect cycles, and repeated Web crashes remain.
 - [ ] Open/Save/Save As, URI expiration fallback, CSV/JSON export. The API-24 matrix row, including `0x00FF`, passed CSV preflight/serialization and reached the document-location flow; the picker was cancelled, so actual URI writes and JSON export remain.
 - [ ] Draft/history backup exclusion and clearing.
 - [ ] Memory profiling for large script, 10 tabs, wide/10k results, pinned result pressure.
-- [ ] Verify no SQL/result/credential data appears in hilog or rotating files. Static guards now reject raw exception/RPC error messages and `Logger.errorToken()` provides stable non-revealing correlation; target-device hilog/file capture inspection remains.
+- [x] Verify no SQL/result/credential data appears in hilog or rotating files. API-24 capture scanned Orca-tagged hilog plus `main.log` and `engine.log`: zero matches for the known host/user, SQL/probe identifiers, exact decimal/BIGINT/binary/JSON/text results, or password/secret/salt/private-key markers. Engine output contained only stable masked `host=#…` and `user=#…` tokens. Static guards continue to reject raw exception/RPC error messages.
 
 ### Build and static checks
 

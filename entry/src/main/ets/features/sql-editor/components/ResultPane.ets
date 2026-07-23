@@ -62,7 +62,8 @@ export struct ResultPane {
   @State private exportQuoteIndex: number = 0;
   @State private exportLineEndingIndex: number = 0;
   @State private exportNullIndex: number = 0;
-  resolveStore: () => WorkspaceResultStore = (): WorkspaceResultStore => new WorkspaceResultStore();
+  resolveStore: (activeTabId: string, revision: number) => WorkspaceResultStore =
+    (_activeTabId: string, _revision: number): WorkspaceResultStore => new WorkspaceResultStore();
   onReleaseOlder: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
   onCloseResult: (resultSetId: string) => boolean = (resultSetId: string): boolean => false;
@@ -149,32 +150,36 @@ export struct ResultPane {
     this.refreshGridRows();
   }
 
+  private currentStore(): WorkspaceResultStore {
+    return this.resolveStore(this.activeTabId, this.revision);
+  }
+
   private activeRun(): RunResultState | null {
-    return this.resolveStore().activeRun();
+    return this.currentStore().activeRun();
   }
 
   private selectedResult(): ResultSetState | null {
     if (this.selectedResultSetId.length > 0) {
-      const selected = this.resolveStore().resultById(this.selectedResultSetId);
+      const selected = this.currentStore().resultById(this.selectedResultSetId);
       if (selected !== null) return selected;
     }
-    const active = this.resolveStore().activeResult();
+    const active = this.currentStore().activeResult();
     if (active !== null) return active;
-    const remaining = this.resolveStore().allResults();
+    const remaining = this.currentStore().allResults();
     return remaining.length > 0 ? remaining[remaining.length - 1] : null;
   }
 
   private selectedRun(): RunResultState | null {
     const result = this.selectedResult();
-    return result !== null ? this.resolveStore().runById(result.runId) : this.activeRun();
+    return result !== null ? this.currentStore().runById(result.runId) : this.activeRun();
   }
 
   private resultTabs(): ResultSetState[] {
-    return this.resolveStore().allResults();
+    return this.currentStore().allResults();
   }
 
   private messages(): QueryMessage[] {
-    return buildQueryMessages(this.resolveStore().runs);
+    return buildQueryMessages(this.currentStore().runs);
   }
 
   private revealNewFailureMessage(): void {
@@ -267,7 +272,7 @@ export struct ResultPane {
 
   private resultTabLabel(result: ResultSetState): string {
     let runNumber = 0;
-    const store = this.resolveStore();
+    const store = this.currentStore();
     for (let index = 0; index < store.runs.length; index++) {
       if (store.runs[index].runId === result.runId) {
         runNumber = index + 1;
@@ -431,7 +436,7 @@ export struct ResultPane {
   private requestExport(): void {
     const result = this.selectedResult();
     if (result === null || result.released || result.rows.length === 0 ||
-      !this.resolveStore().canCloseResult(result.resultSetId)) {
+      !this.currentStore().canCloseResult(result.resultSetId)) {
       this.copyStatus = 'Wait for a completed result with loaded rows';
       return;
     }
@@ -509,7 +514,7 @@ export struct ResultPane {
 
   private pruneColumnWidths(): void {
     const retained = new Set<string>();
-    for (const result of this.resolveStore().allResults()) retained.add(result.resultSetId);
+    for (const result of this.currentStore().allResults()) retained.add(result.resultSetId);
     const expired: string[] = [];
     this.columnWidthsByResult.forEach((widths: number[], resultSetId: string): void => {
       if (!retained.has(resultSetId)) expired.push(resultSetId);
@@ -1337,7 +1342,7 @@ export struct ResultPane {
                   .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.accent : AppColors.panel2)
                   .borderRadius({ topRight: 6, bottomRight: 6 })
-                  .enabled(this.resolveStore().canCloseResult(result.resultSetId))
+                  .enabled(this.currentStore().canCloseResult(result.resultSetId))
                     .accessibilityText('Close ' + this.resultTabLabel(result))
                     .bindTips('Close result')
                   .onClick((): void => this.closeResult(result.resultSetId))

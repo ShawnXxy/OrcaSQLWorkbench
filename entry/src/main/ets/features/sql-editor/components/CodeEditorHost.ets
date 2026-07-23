@@ -30,7 +30,6 @@ class EditorEventProxy {
 @Component
 export struct CodeEditorHost {
   @Prop tabId: string;
-  @Prop @Watch('onActivationChanged') activationRevision: number;
   @Prop closedTabId: string;
   @Prop closedTabVersion: number;
   @Prop @Watch('onCloseChanged') closeRevision: number;
@@ -60,6 +59,7 @@ export struct CodeEditorHost {
   @Prop initialSelectionHead: number;
   @Prop initialScrollLeft: number;
   @Prop initialScrollTop: number;
+  @Prop @Watch('onActivationChanged') activationRevision: number;
   @Prop codeMirrorDialect: string;
   @Prop formatterLanguage: string;
   @Prop @Watch('onDefaultSchemaChanged') defaultSchema: string;

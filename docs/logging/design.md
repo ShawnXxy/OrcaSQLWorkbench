@@ -80,9 +80,9 @@ flowchart TB
   end
 
   LU --> HSU["HilogSink"]
-    LU --> FSU["FileSink → orcas-main.log"]
+    LU --> FSU["FileSink → main.log"]
   LW --> HSW["HilogSink"]
-LW --> FSW["FileSink → orcas-engine.log"]
+LW --> FSW["FileSink → engine.log"]
 
   HSU --> HILOG[["hilog stream (DevEco / hdc) — both threads merge"]]
   HSW --> HILOG
@@ -187,7 +187,7 @@ Logger.enableFileSink(dirPath: string, baseName: string, level: LogLevel): void;
 ```
 
 - **Location:** `<context.filesDir>/logs/` — the app's private sandbox ("installer path"), readable via DevEco Device File Browser or `hdc file recv`.
-- **Files:** one active file per thread — `orcas-main.log` (UI) and `orcas-engine.log` (Worker) — plus rolled siblings `orcas-<base>.1.log … .N.log`.
+- **Files:** one active file per thread — `main.log` (UI) and `engine.log` (Worker) — plus rolled siblings `<base>.1.log … .N.log`.
 - **Rotation (size-based):** when the active file reaches **`maxBytes` (default 1 MiB)**, roll — prune `.N.log`, shift `.i → .(i+1)`, rename active → `.1.log`, reopen fresh. Keep **`maxFiles` (default 5)** ⇒ ~5 MiB/thread, ~10 MiB total. Both knobs are configurable.
 - **APIs:** `@kit.CoreFileKit` `fileIo` — `mkdirSync` (ensure dir), `openSync(CREATE|READ_WRITE|APPEND)`, `statSync().size` (rotation check), `renameSync`/`unlinkSync` (roll/prune), async `write` + `close`.
 - **Ordering & non-blocking:** a per-sink **serialized async write queue** (a `Promise` chain) appends lines in order and checks rotation before each write, keeping file I/O off the hot path. A failed write **degrades silently to `hilog`-only** — logging must never crash the app.

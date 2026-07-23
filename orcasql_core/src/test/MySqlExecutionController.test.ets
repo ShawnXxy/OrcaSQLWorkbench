@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../main/ets/core/model/OrcaSqlError';
+import { MySqlDriverFactory } from '../main/ets/mysql/driver/MySqlDriverFactory';
 import { isMySqlInterruptionError, mysqlKillQueryForHandle } from
   '../main/ets/mysql/execution/MySqlExecutionController';
 
@@ -29,6 +30,10 @@ export default function mySqlExecutionControllerTest() {
       expect(isMySqlInterruptionError(OrcaSqlError.server('Interrupted', 1317, '70100'))).assertTrue();
       expect(isMySqlInterruptionError(OrcaSqlError.server('No thread', 1094, 'HY000'))).assertFalse();
       expect(isMySqlInterruptionError(OrcaSqlError.timeout('Timed out'))).assertFalse();
+    });
+
+    it('advertisesGracefulCancellation', 0, () => {
+      expect(new MySqlDriverFactory().capabilities.supportsGracefulCancel).assertTrue();
     });
   });
 }

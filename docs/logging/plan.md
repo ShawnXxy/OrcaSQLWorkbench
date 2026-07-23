@@ -78,7 +78,7 @@ This is the **standalone plan** for the logging system designed in [design.md](.
 
 **Acceptance**
 - HAP builds (`assembleHap`).
-- On launch, `filesDir/logs/orcas-main.log` and `orcas-engine.log` both appear after a connect.
+- On launch, `filesDir/logs/main.log` and `engine.log` both appear after a connect.
 - No `'testTag'` / domain `0x0000` remains; ability logs show under `Orcas.Ability` / `0xF0C5`.
 - Debug build emits `DEBUG`; release build suppresses it.
 
@@ -122,7 +122,7 @@ This is the **standalone plan** for the logging system designed in [design.md](.
 
 **Touches:** [MySqlConnection.ets](../../orcasql_core/src/main/ets/mysql/MySqlConnection.ets), [TcpTransport.ets](../../orcasql_core/src/main/ets/core/transport/TcpTransport.ets), `mysql/auth/**`, [PacketChannel.ets](../../orcasql_core/src/main/ets/mysql/protocol/PacketChannel.ets), [Query.ets](../../orcasql_core/src/main/ets/mysql/command/Query.ets).
 
-**Deliverable:** a failed connect/auth/query leaves a readable `Orcas.Net→Conn→Auth→Proto→Query` trail in `hilog` and `orcas-engine.log`.
+**Deliverable:** a failed connect/auth/query leaves a readable `Orcas.Net→Conn→Auth→Proto→Query` trail in `hilog` and `engine.log`.
 
 **Acceptance**
 - HAR builds; a normal connect emits an ordered trace at `DEBUG`.

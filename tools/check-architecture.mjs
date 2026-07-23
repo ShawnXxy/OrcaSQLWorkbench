@@ -4,6 +4,7 @@ import { join, relative, resolve, sep } from 'node:path';
 
 const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
 const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
+const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
   'entry/src/main/ets/dialog',
@@ -67,6 +68,20 @@ export function fileArchitectureViolations(relativePath, source) {
     if (observedStore !== null) {
       violations.push(location(path, source, observedStore.index) +
         ': WorkspaceResultStore must stay outside ArkUI observation because rows contain typed arrays');
+    }
+    const resolver = /(^|\n)\s*resolveStore\s*:/.exec(source);
+    const keyedResolver = /resolveStore\(this\.activeTabId,\s*this\.revision\)/.test(source);
+    if (resolver !== null && !keyedResolver) {
+      violations.push(location(path, source, resolver.index) +
+        ': result store resolver must be reactive so tab changes refresh the lower pane');
+    }
+  }
+  if (path === CODE_EDITOR_HOST) {
+    const activation = source.indexOf("@Prop @Watch('onActivationChanged') activationRevision");
+    const seedEnd = source.indexOf('@Prop initialScrollTop');
+    if (activation >= 0 && seedEnd >= 0 && activation < seedEnd) {
+      violations.push(location(path, source, activation) +
+        ': editor activation seed must update before its watched revision trigger');
     }
   }
   const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);

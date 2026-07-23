@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — authoring, streaming, retained results, transactions, timeout/force reliability, and pending cleanup implemented; virtual grid/live graceful-cancel validation pending; TLS paused |
-| **Last updated** | 2026-07-18 |
+| **Status** | v1 in progress — authoring, streaming, virtual results, transactions, graceful cancellation/timeout, and recovery are API-24/Azure MySQL verified; broader device gates remain; TLS paused |
+| **Last updated** | 2026-07-23 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |

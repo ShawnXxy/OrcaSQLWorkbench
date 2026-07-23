@@ -33,7 +33,7 @@ function mysqlCapabilities(): DriverCapabilities {
   capabilities.supportsTransactions = true;
   capabilities.supportsMultipleResults = true;
   capabilities.supportsStreamingResults = true;
-  capabilities.supportsGracefulCancel = false;
+  capabilities.supportsGracefulCancel = true;
   capabilities.supportsExplain = true;
   capabilities.supportsPreparedStatements = false;
   return capabilities;

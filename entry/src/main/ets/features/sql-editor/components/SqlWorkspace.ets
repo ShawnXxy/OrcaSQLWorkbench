@@ -3302,7 +3302,7 @@ export struct SqlWorkspace {
         if (this.hasLowerPaneContent()) {
           Column() {
             ResultPane({
-          resolveStore: (): WorkspaceResultStore => this.resultStore,
+          resolveStore: (_activeTabId: string, _revision: number): WorkspaceResultStore => this.resultStore,
           activeTabId: this.tabId(),
           revision: this.resultRevision,
           retentionBlocked: this.retentionBlocked,
