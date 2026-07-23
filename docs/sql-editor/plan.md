@@ -64,7 +64,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - [ ] Validate retained scroll/undo state and memory on target hardware.
 - [ ] Benchmark practical large documents (for example 1 MiB/20k lines) and record target-device typing/tab-switch behavior.
 - [ ] Verify HarmonyOS document picker open/save and direct URI reuse across process restart on target devices. The implemented expired-access fallback preserves the recovered draft and requests Save As.
-- [ ] Prove a sandbox/no-backup path or backup rule that excludes drafts and query history. Update `backup_config.json` only after testing the platform behavior.
+- [ ] Prove a sandbox/no-backup path or backup rule that excludes drafts and query history. `backup_config.json`, module metadata, and both stores' shared `sql-editor-private` root are now locked together by CI; target-device backup behavior still requires verification.
 - [ ] Add a backup/restore spike demonstrating SQL drafts/history do not migrate.
 
 ### Touches
@@ -285,7 +285,7 @@ Pure workspace/history/settings models and stores may proceed after P1 alongside
 - [x] Route schemas, objects, and neutral `MetadataProvider.listColumns()` through `SessionRegistry`/RPC. MySQL metadata SQL remains inside `MySqlMetadataProvider`.
 - [x] Add cache generations/TTL, stale state, cancellable requests, explicit refresh invalidation, and conservative successful-DDL invalidation. Generations, TTL, in-flight deduplication, profile/schema/column invalidation, browser refresh hooks, mounted active-tab propagation, inactive-tab refresh-on-activation, rejection of pre-invalidation completion responses, non-destructive navigator stale indicators/reload behavior, per-node logical cancellation/detached-result suppression, and failure-isolated profile-wide invalidation after accepted DDL are implemented.
 - [x] Feed CodeMirror schema completion through strict versioned metadata snapshots; request table/view columns lazily when a known unloaded qualifier is typed.
-- [ ] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. Draft/history/metadata/sequential-run coverage plus tab ordering, profile filtering, dirty isolation, capability restoration, close policy, profile disconnect reset, sequential profile transaction failure, and per-tab transport/ACK/counter/action isolation exist; filesystem/device recovery and live concurrent-tab races remain.
+- [x] Add pure tests for workspace recovery/migration, history compaction, metadata cache/invalidation, script sequencing, and tab/session state. An injectable private-file adapter now covers draft-before-manifest ordering, v1 workspace migration, committed-snapshot recovery after rename failure, persisted history compaction, and Clear; target-device filesystem durability and live concurrent-tab races remain release gates.
 
 ### Touches
 
@@ -341,7 +341,7 @@ Open SQL documents survive process restart, history is useful but bounded/privat
 - [x] Provide production equivalents for every preview state: complete, row/byte truncation, empty, server error, cancelled, disconnected/unknown outcome, workspace memory pressure, full-value detail, export options, recovered drafts, transaction-close confirmation, and dedicated Worker/Web recovery surfaces. Target-device interaction/performance remains under P7.
 - [x] Add persistent plain-TCP warning while connector TLS remains paused; switch to TLS status only from authoritative session-open information.
 - [x] Add object-browser actions: explicit row menus provide schema-bound empty queries, one-shot generated **Select first 100**, same-profile selection replacement via guarded `insertText`, dialect-quoted clipboard names, and scoped metadata refresh. System folders/placeholders expose no inappropriate actions.
-- [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets. Full/Compact/Narrow toolbar modes, always-visible context selectors, symbol+tip document controls, horizontal session/result/history tracks, semantic tab/result/failure state, 44-vp SQL workspace/result actions, persisted one-pane switching, and a stable-tree native portrait/narrow navigator drawer are implemented without recreating Web. Target-device font scaling, screen-reader ordering/live announcements, keyboard focus, and touch interaction remain.
+- [ ] Adapt navigator/toolbars/panes with label-to-icon collapse, portrait navigator drawer, narrow Editor/Results primary-pane switching, stable scrollable tracks, font scaling, keyboard/touch focus, live announcements, non-color state text, and 44-vp hit targets. Full/Compact/Narrow toolbar modes, always-visible context selectors, symbol+tip document controls, horizontal session/result/history tracks, semantic tab/result/failure state, 44-vp SQL workspace/result actions, persisted one-pane switching, a stable-tree native portrait/narrow navigator drawer, and failure-isolated API-24 announcements for execution, truncation, and transaction transitions are implemented without recreating Web. Target-device font scaling, screen-reader ordering/interruption behavior, keyboard focus, and touch interaction remain.
 - [x] Ensure all parent reactive inputs use the correct `@Prop`/`@Link`/`@ObjectLink` pattern. A full component/call-site audit found all changing parent values decorated; `workspaceModel` and `executionRegistry` remain intentional stable pass-once owners and are never reassigned.
 
 ### Touches
@@ -391,10 +391,10 @@ A user can create/open a query, select its connection/schema, edit and execute c
 - [x] Script sequencing and stop-on-error/continue policy tests, including Stop suppression, stale completion rejection, defensive plans, terminal progress, continued-run failure aggregation, and per-tab coordinator/result isolation.
 - [x] Result budget/truncation/pinning tests.
 - [x] Metadata cache/TTL/generation/invalidation tests.
-- [ ] Workspace manifest migration/recovery/atomic-write tests.
-- [ ] History age/count/byte compaction and Clear tests.
+- [x] Workspace manifest migration/recovery/atomic-write tests. In-memory adapter tests verify v1 migration, draft-before-manifest commit ordering, retry, and old-manifest recovery after injected rename failure.
+- [x] History age/count/byte compaction and Clear tests. Model tests cover all three limits; injected-store tests verify persisted compaction, atomic rename failure, and Clear deletion.
 - [x] Web browser tests for CodeMirror states, bridge, keymaps, CSP, formatting, diagnostics, and completion.
-- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages. ACK/listener cleanup remains behavior-tested by the registries.
+- [x] Architecture guard tests/searches: only `DriverRegistry` imports concrete factories in `entry`; MySQL-specific control/metadata SQL stays in the concrete driver; retired root source paths stay empty; Logger calls cannot include raw exception or RPC error messages; backup profile/module/store paths remain aligned. ACK/listener cleanup remains behavior-tested by the registries.
 
 ### Live MySQL matrix
 

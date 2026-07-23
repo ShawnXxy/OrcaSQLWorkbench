@@ -10,6 +10,31 @@ const RETIRED_SOURCE_DIRS = [
 ];
 const MYSQL_SQL = /\b(?:KILL\s+QUERY|SHOW\s+(?:DATABASES|FULL\s+TABLES|CREATE|INDEXES?|TRIGGERS?|EVENTS?|PROCEDURE|FUNCTION)|(?:FROM|JOIN)\s+(?:information_schema(?:\.|\b)|mysql\.|performance_schema(?:\.|\b)))/i;
 
+export function backupConfigurationViolations(configSource, moduleSource, workspaceSource) {
+  const violations = [];
+  let config;
+  try {
+    config = JSON.parse(configSource);
+  } catch {
+    return ['entry/src/main/resources/base/profile/backup_config.json: invalid JSON'];
+  }
+  const excludes = Array.isArray(config?.excludes) ? config.excludes : [];
+  if (!excludes.some(entry => entry?.path === 'file://<files>/sql-editor-private')) {
+    violations.push('backup_config.json must exclude sql-editor-private');
+  }
+  if (!/"resource"\s*:\s*"\$profile:backup_config"/.test(moduleSource)) {
+    violations.push('entry module must reference $profile:backup_config');
+  }
+  const ownsPrivateRoot = /privateDir\s*=\s*ctx\.filesDir\s*\+\s*['"]\/sql-editor-private['"]/.test(
+    workspaceSource);
+  const workspaceUsesRoot = /new\s+EditorWorkspaceStore\(privateDir\)/.test(workspaceSource);
+  const historyUsesRoot = /new\s+QueryHistoryStore\(privateDir\s*[,)]/.test(workspaceSource);
+  if (!ownsPrivateRoot || !workspaceUsesRoot || !historyUsesRoot) {
+    violations.push('workspace and history stores must use the same private directory');
+  }
+  return violations;
+}
+
 export function fileArchitectureViolations(relativePath, source) {
   const path = normalize(relativePath);
   const violations = [];
@@ -57,6 +82,12 @@ export async function findArchitectureViolations(rootInput) {
       violations.push(...fileArchitectureViolations(path, await readFile(file, 'utf8')));
     }
   }
+  const backupConfig = await readFile(join(root, 'entry', 'src', 'main', 'resources', 'base',
+    'profile', 'backup_config.json'), 'utf8');
+  const moduleProfile = await readFile(join(root, 'entry', 'src', 'main', 'module.json5'), 'utf8');
+  const workspace = await readFile(join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
+  violations.push(...backupConfigurationViolations(backupConfig, moduleProfile, workspace));
   return violations.sort();
 }
 

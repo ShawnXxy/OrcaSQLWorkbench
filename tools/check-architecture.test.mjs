@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fileArchitectureViolations, findArchitectureViolations } from './check-architecture.mjs';
+import { backupConfigurationViolations, fileArchitectureViolations,
+  findArchitectureViolations } from './check-architecture.mjs';
 
 const registry = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
 
@@ -33,6 +34,19 @@ test('rejects raw exception messages in logs', () => {
     "Logger.e(LogTag.Worker, 'failed: ' + response.errorMessage);")[0] ?? '', /raw exception message/);
   assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
     "Logger.e(LogTag.Worker, 'failed error=' + Logger.errorToken(error));"), []);
+});
+
+test('requires private SQL stores to match the backup exclusion', () => {
+  const validConfig = '{"allowToBackupRestore":true,"excludes":[' +
+    '{"path":"file://<files>/sql-editor-private"}]}';
+  const validModule = '"resource": "$profile:backup_config"';
+  const validWorkspace = "const privateDir = ctx.filesDir + '/sql-editor-private';\n" +
+    'new EditorWorkspaceStore(privateDir);\nnew QueryHistoryStore(privateDir);';
+  assert.deepEqual(backupConfigurationViolations(validConfig, validModule, validWorkspace), []);
+  assert.match(backupConfigurationViolations('{"allowToBackupRestore":true,"excludes":[]}',
+    validModule, validWorkspace)[0] ?? '', /exclude sql-editor-private/);
+  assert.match(backupConfigurationViolations(validConfig, validModule,
+    "new EditorWorkspaceStore(ctx.filesDir + '/drafts');")[0] ?? '', /same private directory/);
 });
 
 test('current workspace satisfies architecture guards', async () => {

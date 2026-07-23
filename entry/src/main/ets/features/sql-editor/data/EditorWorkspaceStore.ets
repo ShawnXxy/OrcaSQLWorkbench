@@ -1,7 +1,6 @@
-import { util } from '@kit.ArkTS';
-import { fileIo } from '@kit.CoreFileKit';
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace,
   EDITOR_WORKSPACE_VERSION } from '../model/EditorTab';
+import { HarmonyPrivateFileSystem, PrivateFileSystem } from './PrivateFileSystem';
 
 const MANIFEST_NAME: string = 'manifest.json';
 const MAX_MANIFEST_BYTES: number = 1024 * 1024;
@@ -36,20 +35,23 @@ export class EditorWorkspaceStore {
   private pending: EditorWorkspaceSnapshot | null = null;
   private timerId: number = 0;
   private saveSequence: number = 0;
+  private files: PrivateFileSystem;
 
-  constructor(privateDir: string, debounceMs: number = DEFAULT_DEBOUNCE_MS) {
+  constructor(privateDir: string, debounceMs: number = DEFAULT_DEBOUNCE_MS,
+    files: PrivateFileSystem = new HarmonyPrivateFileSystem()) {
     this.dir = privateDir;
     this.manifestPath = privateDir + '/' + MANIFEST_NAME;
     this.debounceMs = debounceMs;
+    this.files = files;
   }
 
   load(): EditorWorkspaceSnapshot {
     if (!this.exists(this.manifestPath)) return new EditorWorkspaceSnapshot();
     try {
-      if (fileIo.statSync(this.manifestPath).size > MAX_MANIFEST_BYTES) {
+      if (this.files.statSize(this.manifestPath) > MAX_MANIFEST_BYTES) {
         return new EditorWorkspaceSnapshot();
       }
-      const raw = JSON.parse(fileIo.readTextSync(this.manifestPath)) as StoredWorkspaceManifest;
+      const raw = JSON.parse(this.files.readText(this.manifestPath)) as StoredWorkspaceManifest;
       if (raw === null || (raw.version !== 1 && raw.version !== EDITOR_WORKSPACE_VERSION) ||
         typeof raw.activeTabId !== 'string' || !Array.isArray(raw.tabs)) {
         return new EditorWorkspaceSnapshot();
@@ -65,13 +67,13 @@ export class EditorWorkspaceStore {
         }
         draftFiles.add(stored.draftFile);
         const draftPath = this.dir + '/' + stored.draftFile;
-        if (!this.exists(draftPath) || fileIo.statSync(draftPath).size > MAX_DRAFT_BYTES) {
+        if (!this.exists(draftPath) || this.files.statSize(draftPath) > MAX_DRAFT_BYTES) {
           return new EditorWorkspaceSnapshot();
         }
         const tab = new EditorTab();
         tab.id = stored.id;
         tab.title = stored.title;
-        tab.text = fileIo.readTextSync(draftPath);
+        tab.text = this.files.readText(draftPath);
         tab.documentVersion = stored.documentVersion;
         tab.dirty = stored.dirty;
         tab.profileId = stored.profileId;
@@ -146,19 +148,9 @@ export class EditorWorkspaceStore {
 
   private writeAtomic(path: string, text: string): void {
     const tempPath = path + '.tmp';
-    const file = fileIo.openSync(tempPath,
-      fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
     try {
-      const written = fileIo.writeSync(file.fd, text);
-      if (written !== new util.TextEncoder().encodeInto(text).length) {
-        throw new Error('Incomplete editor workspace write.');
-      }
-      fileIo.fsyncSync(file.fd);
-    } finally {
-      fileIo.closeSync(file);
-    }
-    try {
-      fileIo.renameSync(tempPath, path);
+      this.files.writeDurable(tempPath, text);
+      this.files.rename(tempPath, path);
     } catch (error) {
       this.unlinkQuiet(tempPath);
       throw error as Error;
@@ -166,7 +158,7 @@ export class EditorWorkspaceStore {
   }
 
   private removeOrphanedDrafts(retainedFiles: Set<string>): void {
-    const names = fileIo.listFileSync(this.dir);
+    const names = this.files.list(this.dir);
     for (const name of names) {
       if (/^draft-[0-9]+-[0-9]+-[0-9]+\.sql$/.test(name) && !retainedFiles.has(name)) {
         this.unlinkQuiet(this.dir + '/' + name);
@@ -177,20 +169,16 @@ export class EditorWorkspaceStore {
   }
 
   private ensureDir(): void {
-    if (!this.exists(this.dir)) fileIo.mkdirSync(this.dir, true);
+    if (!this.exists(this.dir)) this.files.mkdir(this.dir);
   }
 
   private exists(path: string): boolean {
-    try {
-      return fileIo.accessSync(path);
-    } catch (error) {
-      return false;
-    }
+    return this.files.exists(path);
   }
 
   private unlinkQuiet(path: string): void {
     try {
-      if (this.exists(path)) fileIo.unlinkSync(path);
+      if (this.exists(path)) this.files.unlink(path);
     } catch (error) {
     }
   }

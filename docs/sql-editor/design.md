@@ -1038,6 +1038,8 @@ On Worker recreation, do not assume previous sessions or transactions survived. 
 - Result grid exposes row/column semantics and selected-cell coordinates as ArkUI accessibility permits.
 - Touch targets are at least 44 vp; resize handles have an expanded invisible hit region.
 - IME composition must not trigger execution/completion state corruption.
+
+The implemented announcer uses API-24 `announceForAccessibility` only for semantic transitions: run start, terminal completion/failure/cancel/timeout, the first row/byte truncation result, and transaction open/close. Streaming progress remains silent, announcements contain no SQL/server error text, and delivery failure cannot affect query state. Target-device ordering and interruption behavior remain a P7 gate.
 - Text remains readable under system font scaling without overlapping fixed toolbars or grid headers.
 
 Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live announcements remain release gates.
@@ -1150,6 +1152,7 @@ No raw SQL or result data is logged.
 | `features/sql-editor/model/EditorTab.ets` *(new)* | Lightweight tab/session state |
 | `features/sql-editor/model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
 | `features/sql-editor/data/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
+| `features/sql-editor/data/PrivateFileSystem.ets` *(new)* | Injectable durable-write adapter shared by private workspace/history stores |
 | `features/sql-editor/data/QueryHistoryStore.ets` *(new)* | Capped private history |
 | `features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)* | Limits, formatting, history, layout preferences |
 

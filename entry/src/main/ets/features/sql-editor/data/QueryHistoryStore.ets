@@ -1,7 +1,7 @@
-import { fileIo } from '@kit.CoreFileKit';
 import { appendQueryHistory, compactQueryHistory, decodeQueryHistory, encodeQueryHistory,
-  QueryHistoryEntry, QueryHistoryLimits, QueryHistorySnapshot, searchQueryHistory,
-  serializedQueryHistoryBytes } from '../model/QueryHistory';
+  QueryHistoryEntry, QueryHistoryLimits, QueryHistorySnapshot, searchQueryHistory } from
+  '../model/QueryHistory';
+import { HarmonyPrivateFileSystem, PrivateFileSystem } from './PrivateFileSystem';
 
 const HISTORY_FILE_NAME: string = 'history.json';
 const MAX_HISTORY_FILE_BYTES: number = 16 * 1024 * 1024;
@@ -12,11 +12,14 @@ export class QueryHistoryStore {
   private limits: QueryHistoryLimits;
   private snapshot: QueryHistorySnapshot = new QueryHistorySnapshot();
   private loaded: boolean = false;
+  private files: PrivateFileSystem;
 
-  constructor(privateDir: string, limits: QueryHistoryLimits = new QueryHistoryLimits()) {
+  constructor(privateDir: string, limits: QueryHistoryLimits = new QueryHistoryLimits(),
+    files: PrivateFileSystem = new HarmonyPrivateFileSystem()) {
     this.dir = privateDir;
     this.path = privateDir + '/' + HISTORY_FILE_NAME;
     this.limits = limits;
+    this.files = files;
   }
 
   load(nowMs: number = Date.now()): QueryHistoryEntry[] {
@@ -26,10 +29,10 @@ export class QueryHistoryStore {
       return [];
     }
     try {
-      if (fileIo.statSync(this.path).size > MAX_HISTORY_FILE_BYTES) {
+      if (this.files.statSize(this.path) > MAX_HISTORY_FILE_BYTES) {
         throw new Error('Query history file is too large.');
       }
-      const decoded = decodeQueryHistory(fileIo.readTextSync(this.path));
+      const decoded = decodeQueryHistory(this.files.readText(this.path));
       const compacted = compactQueryHistory(decoded.entries, this.limits, nowMs);
       this.snapshot = compacted;
       this.loaded = true;
@@ -80,14 +83,15 @@ export class QueryHistoryStore {
   }
 
   clear(): boolean {
-    this.snapshot = new QueryHistorySnapshot();
-    this.loaded = true;
+    const empty = new QueryHistorySnapshot();
     try {
-      this.writeAtomic(this.snapshot);
+      this.writeAtomic(empty);
       try {
-        fileIo.unlinkSync(this.path);
+        this.files.unlink(this.path);
       } catch (error) {
       }
+      this.snapshot = empty;
+      this.loaded = true;
       return true;
     } catch (error) {
       return false;
@@ -102,19 +106,9 @@ export class QueryHistoryStore {
     this.ensureDir();
     const json = encodeQueryHistory(snapshot);
     const tempPath = this.path + '.tmp';
-    const file = fileIo.openSync(tempPath,
-      fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
     try {
-      const written = fileIo.writeSync(file.fd, json);
-      if (written !== serializedQueryHistoryBytes(snapshot)) {
-        throw new Error('Incomplete query history write.');
-      }
-      fileIo.fsyncSync(file.fd);
-    } finally {
-      fileIo.closeSync(file);
-    }
-    try {
-      fileIo.renameSync(tempPath, this.path);
+      this.files.writeDurable(tempPath, json);
+      this.files.rename(tempPath, this.path);
     } catch (error) {
       this.unlinkQuiet(tempPath);
       throw error as Error;
@@ -122,20 +116,16 @@ export class QueryHistoryStore {
   }
 
   private ensureDir(): void {
-    if (!this.exists(this.dir)) fileIo.mkdirSync(this.dir, true);
+    if (!this.exists(this.dir)) this.files.mkdir(this.dir);
   }
 
   private exists(path: string): boolean {
-    try {
-      return fileIo.accessSync(path);
-    } catch (error) {
-      return false;
-    }
+    return this.files.exists(path);
   }
 
   private unlinkQuiet(path: string): void {
     try {
-      if (this.exists(path)) fileIo.unlinkSync(path);
+      if (this.exists(path)) this.files.unlink(path);
     } catch (error) {
     }
   }

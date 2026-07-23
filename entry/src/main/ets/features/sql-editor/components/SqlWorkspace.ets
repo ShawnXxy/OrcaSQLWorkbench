@@ -29,6 +29,7 @@ import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
 import { serverDiagnosticsJson } from '../services/ServerDiagnostics';
+import { announceSqlAccessibility, SqlAnnouncementKind } from '../services/SqlAccessibility';
 import { queryTabStatusDescription, queryTabStatusMarker } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
@@ -523,6 +524,12 @@ export struct SqlWorkspace {
   private setContextStatus(context: WorkspaceExecutionContext, status: string): void {
     context.status = status;
     if (this.isActiveContext(context)) this.editorStatus = status;
+  }
+
+  private announceContext(context: WorkspaceExecutionContext,
+    kind: SqlAnnouncementKind, count: number = 0): void {
+    if (!this.workspaceVisible || !this.isActiveContext(context)) return;
+    announceSqlAccessibility(getContext(this) as common.Context, kind, count);
   }
 
   private syncActiveContextUi(context: WorkspaceExecutionContext): void {
@@ -1304,6 +1311,7 @@ export struct SqlWorkspace {
   private applyContextSessionStatus(context: WorkspaceExecutionContext,
     autocommit: boolean, inTransaction: boolean): void {
     const runtime = this.workspaceModel.runtime(context.tabId);
+    const transactionChanged = runtime.inTransaction !== inTransaction;
     this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Ready,
       this.sessionId(context.tabId), runtime.supportsTransactions, autocommit,
       inTransaction, runtime.supportsGracefulCancel, runtime.tlsActive);
@@ -1312,6 +1320,10 @@ export struct SqlWorkspace {
       this.sessionConnected = true;
       this.autocommit = autocommit;
       this.inTransaction = inTransaction;
+      if (transactionChanged) {
+        this.announceContext(context, inTransaction ?
+          SqlAnnouncementKind.TransactionOpened : SqlAnnouncementKind.TransactionClosed);
+      }
     }
     this.refreshVisibleTabs();
   }
@@ -1720,6 +1732,7 @@ export struct SqlWorkspace {
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
       context.results.beginRun(dispatch.runId, dispatch.startedAtMs);
       this.bumpResultRevision(context);
+      this.announceContext(context, SqlAnnouncementKind.Started);
       this.executeDispatch(context, dispatch);
     } catch (error) {
       context.coordinator.abort();
@@ -1769,6 +1782,7 @@ export struct SqlWorkspace {
     const statementCount = context.coordinator.statementCount;
     const failureCount = context.coordinator.failureCount;
     const runId = context.coordinator.runId;
+    const timedOut = context.timeoutStopRequested;
     if (advance.kind === ExecutionAdvanceKind.Stopped) {
       context.results.stopRun(runId, context.timeoutStopRequested ?
         QueryExecutionState.TimedOut : QueryExecutionState.Cancelled);
@@ -1777,12 +1791,16 @@ export struct SqlWorkspace {
     this.clearRun(context);
     if (advance.kind === ExecutionAdvanceKind.Stopped) {
       this.setContextStatus(context, 'Stopped after current statement · ' + context.loadedRows + ' rows');
+      this.announceContext(context, timedOut ?
+        SqlAnnouncementKind.TimedOut : SqlAnnouncementKind.Cancelled);
     } else if (advance.kind === ExecutionAdvanceKind.CompletedWithErrors) {
       this.setContextStatus(context, 'Completed ' + statementCount + ' statements · ' + failureCount +
         ' failed · ' + context.loadedRows + ' rows');
+      this.announceContext(context, SqlAnnouncementKind.CompletedWithErrors, failureCount);
     } else {
       this.setContextStatus(context, 'Completed ' + statementCount + ' statement' +
         (statementCount === 1 ? '' : 's') + ' · ' + context.loadedRows + ' rows');
+      this.announceContext(context, SqlAnnouncementKind.Completed, context.loadedRows);
     }
     this.syncActiveContextUi(context);
   }
@@ -1808,6 +1826,10 @@ export struct SqlWorkspace {
         this.bumpResultRevision(context);
         this.setContextStatus(context,
           this.statementProgress(context, 'Finalizing ' + context.loadedRows + ' rows'));
+        if (resultEnd.truncated) {
+          this.announceContext(context, resultEnd.truncationReason === 'rowLimit' ?
+            SqlAnnouncementKind.RowLimitTruncated : SqlAnnouncementKind.ByteLimitTruncated);
+        }
       } else if (event.event === 'progress') {
         const progress = decodeStatementProgress(event.dataJson);
         if (progress.kind === 'timing') {
@@ -2059,8 +2081,11 @@ export struct SqlWorkspace {
         this.setContextStatus(context, 'Statement failed · continuing script');
         this.executeDispatch(context, advance.dispatch!);
       } else {
+        let announcement = SqlAnnouncementKind.Failed;
+        if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
+        if (response.errorKind === 'timeout') announcement = SqlAnnouncementKind.TimedOut;
         this.failRun(context,
-          response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed');
+          response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed', announcement);
       }
     }
     this.syncActiveContextUi(context);
@@ -2448,13 +2473,15 @@ export struct SqlWorkspace {
       this.running, this.sessionCommandPending, this.inTransaction);
   }
 
-  private failRun(context: WorkspaceExecutionContext, message: string): void {
+  private failRun(context: WorkspaceExecutionContext, message: string,
+    announcement: SqlAnnouncementKind = SqlAnnouncementKind.Failed): void {
     const activeIndex = context.coordinator.lastStatementIndex;
     const statementCount = context.coordinator.statementCount;
     const progress = activeIndex >= 0 && statementCount > 1 ?
       ' · statement ' + (activeIndex + 1) + ' / ' + statementCount : '';
     this.clearRun(context);
     this.setContextStatus(context, message + progress);
+    this.announceContext(context, announcement);
     this.syncActiveContextUi(context);
   }
 
