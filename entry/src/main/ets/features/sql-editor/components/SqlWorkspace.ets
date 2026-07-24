@@ -34,8 +34,8 @@ import { announceSqlAccessibility, SqlAnnouncementKind } from '../services/SqlAc
 import { queryTabStatusDescription, queryTabStatusMarker } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
-  ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
-  SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
+  schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
   transactionCommandEnabled } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
@@ -2136,10 +2136,15 @@ export struct SqlWorkspace {
       }
     } else {
       const executionTimeMs = this.activeStatementElapsed(context);
-      context.results.failStatement(response.runId, response.statementId, response.errorKind,
-        response.errorCode, response.errorSqlState, response.errorMessage, executionTimeMs);
+      const outcomeErrorKind = executionOutcomeErrorKind(response.errorKind);
+      const outcomeMessage = outcomeErrorKind === 'unknownOutcome' ?
+        'Statement outcome is unknown. ' + (response.errorMessage.length > 0 ?
+          response.errorMessage : 'The editor connection failed after execution started.') :
+        response.errorMessage;
+      context.results.failStatement(response.runId, response.statementId, outcomeErrorKind,
+        response.errorCode, response.errorSqlState, outcomeMessage, executionTimeMs);
       this.bumpResultRevision(context);
-      this.recordHistory(context, this.historyOutcome(response.errorKind), response.errorCode,
+      this.recordHistory(context, this.historyOutcome(outcomeErrorKind), response.errorCode,
         response.errorSqlState, executionTimeMs);
       const advance = context.coordinator.completeFailure(response.statementId,
         response.errorKind === 'server');
@@ -2150,8 +2155,9 @@ export struct SqlWorkspace {
         let announcement = SqlAnnouncementKind.Failed;
         if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
         if (response.errorKind === 'timeout') announcement = SqlAnnouncementKind.TimedOut;
+        if (outcomeErrorKind === 'unknownOutcome') announcement = SqlAnnouncementKind.UnknownOutcome;
         this.failRun(context,
-          response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed', announcement);
+          outcomeMessage.length > 0 ? outcomeMessage : 'Statement failed', announcement);
       }
       if (invalidatesSession) {
         this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Disconnected, '',
@@ -2747,7 +2753,8 @@ export struct SqlWorkspace {
               .borderRadius(6)
               .border({ width: 1, color: tab.id === this.tabId() ? AppColors.accent : AppColors.border })
             }
-          }, (tab: EditorTab): string => tab.id)
+          }, (tab: EditorTab): string => tab.id + ':' + this.tabLabel(tab) + ':' +
+            (tab.dirty ? 'dirty' : 'clean'))
         }
         .layoutWeight(1)
         .height(48)

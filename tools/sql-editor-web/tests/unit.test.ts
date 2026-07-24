@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MySQL, sql } from '@codemirror/lang-sql';
 import { EditorState } from '@codemirror/state';
+import { history, undo, undoDepth } from '@codemirror/commands';
 import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
   parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
@@ -61,6 +62,31 @@ test('retains independent viewport offsets for inactive tabs', () => {
   assert.equal(store.snapshot('first').scrollTop, 420);
   assert.equal(store.snapshot('second').scrollLeft, 4);
   assert.equal(store.snapshot('second').scrollTop, 80);
+});
+
+test('retains independent undo history across tab switches', () => {
+  const store = new TabStateStore([history()]);
+  let active = store.activate({ id: 'first', text: 'SELECT 1;', documentVersion: 1 });
+  active = active.update({ changes: { from: 7, to: 8, insert: '11' } }).state;
+  assert.equal(active.doc.toString(), 'SELECT 11;');
+  assert.equal(undoDepth(active), 1);
+
+  active = store.activate({ id: 'second', text: 'SELECT 2;', documentVersion: 1 }, active);
+  active = active.update({ changes: { from: 7, to: 8, insert: '22' } }).state;
+  assert.equal(active.doc.toString(), 'SELECT 22;');
+  assert.equal(undoDepth(active), 1);
+
+  active = store.activate({ id: 'first', text: '', documentVersion: 1 }, active);
+  assert.equal(active.doc.toString(), 'SELECT 11;');
+  assert.equal(undoDepth(active), 1);
+  active = undoState(active);
+  assert.equal(active.doc.toString(), 'SELECT 1;');
+
+  active = store.activate({ id: 'second', text: '', documentVersion: 1 }, active);
+  assert.equal(active.doc.toString(), 'SELECT 22;');
+  assert.equal(undoDepth(active), 1);
+  active = undoState(active);
+  assert.equal(active.doc.toString(), 'SELECT 2;');
 });
 
 test('closes the active tab and activates a chosen retained state', () => {
@@ -434,3 +460,13 @@ test('validates bounded activation viewport offsets', () => {
     ...command, payload: { scrollLeft: 0, scrollTop: 1_000_000_001 }
   }), /viewport/);
 });
+
+function undoState(state: EditorState): EditorState {
+  let current = state;
+  const applied = undo({
+    state,
+    dispatch(transaction) { current = transaction.state; }
+  });
+  assert.equal(applied, true);
+  return current;
+}

@@ -37,6 +37,10 @@ export function sessionInvalidatedByExecutionError(errorKind: string): boolean {
     errorKind === 'protocol';
 }
 
+export function executionOutcomeErrorKind(errorKind: string): string {
+  return sessionInvalidatedByExecutionError(errorKind) ? 'unknownOutcome' : errorKind;
+}
+
 export enum SchemaChangeAction {
   Ignore = 'ignore',
   RebindOffline = 'rebindOffline',

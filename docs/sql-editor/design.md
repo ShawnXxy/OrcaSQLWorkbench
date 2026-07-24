@@ -623,6 +623,8 @@ This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitra
 
 Truncation is a successful bounded result, not a query failure. If statement completion wins a cancellation race, the late cancel is ignored and the completed result state wins.
 
+API-24 live validation against local MySQL 8.0.44 covers both first-hit paths: a delayed stream stopped at 100 rows and a large-value stream stopped at 83 rows under the 32-MiB result budget. Both reported truncation, refreshed authoritative Autocommit state, retained the same connection id, and completed a subsequent scalar query. The Azure profile remains blocked by its `require_secure_transport` policy while connector TLS is deferred; validation did not weaken that policy.
+
 | Event | Result state | Stream/session action |
 |---|---|---|
 | Chunk stays within all budgets | `streaming` | ACK and request the next chunk |
@@ -1024,6 +1026,8 @@ export class ResultSetState {
 | History/recovery write failure | Keep in-memory document, show storage warning, retry on next flush |
 | Result memory limit | Stop accepting rows, cancel/close safely, retain bounded rows and explain limit |
 | Cancel race | Successful completed statement wins if completion arrived first; no error on late KILL |
+
+After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses are conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is never replayed, and the user must explicitly run a later command to open a fresh session. API-24 validation committed one marker inside a stored procedure, killed the connection during its delayed response, showed Outcome unknown, and confirmed the marker remained exactly once after explicit recovery.
 | Graceful cancel denied/fails | Offer force disconnect and explain transaction/session consequence |
 | App backgrounds | Flush drafts; do not promise continued background execution; reconcile/ping on foreground |
 

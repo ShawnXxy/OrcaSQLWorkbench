@@ -13,6 +13,8 @@ export default function sqlAccessibilityTest() {
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.CompletedWithErrors, 2))
         .assertEqual('Script completed with 2 failed statements');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.Failed)).assertEqual('Query failed');
+      expect(sqlAccessibilityMessage(SqlAnnouncementKind.UnknownOutcome))
+        .assertEqual('Query outcome unknown');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.Cancelled)).assertEqual('Query cancelled');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.TimedOut)).assertEqual('Query timed out');
     });

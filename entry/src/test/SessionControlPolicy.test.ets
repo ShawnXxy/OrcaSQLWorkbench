@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
-  ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
-  SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
+  schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
   transactionCommandEnabled } from
   '../main/ets/features/sql-editor/services/SessionControlPolicy';
 
@@ -40,6 +40,17 @@ export default function sessionControlPolicyTest() {
       expect(sessionInvalidatedByExecutionError('cancelled')).assertFalse();
       expect(sessionInvalidatedByExecutionError('timeout')).assertFalse();
       expect(sessionInvalidatedByExecutionError('unknownOutcome')).assertFalse();
+    });
+
+    it('marksFatalPostDispatchFailuresAsUnknownOutcomes', 0, () => {
+      expect(executionOutcomeErrorKind('network')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('tls')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('auth')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('protocol')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('server')).assertEqual('server');
+      expect(executionOutcomeErrorKind('validation')).assertEqual('validation');
+      expect(executionOutcomeErrorKind('cancelled')).assertEqual('cancelled');
+      expect(executionOutcomeErrorKind('timeout')).assertEqual('timeout');
     });
 
     it('choosesSafeSchemaChangeContinuation', 0, () => {

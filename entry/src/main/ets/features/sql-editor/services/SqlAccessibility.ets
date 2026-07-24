@@ -6,6 +6,7 @@ export enum SqlAnnouncementKind {
   Completed = 'completed',
   CompletedWithErrors = 'completedWithErrors',
   Failed = 'failed',
+  UnknownOutcome = 'unknownOutcome',
   Cancelled = 'cancelled',
   TimedOut = 'timedOut',
   RowLimitTruncated = 'rowLimitTruncated',
@@ -23,6 +24,7 @@ export function sqlAccessibilityMessage(kind: SqlAnnouncementKind, count: number
   if (kind === SqlAnnouncementKind.CompletedWithErrors) {
     return 'Script completed with ' + count + ' failed statement' + (count === 1 ? '' : 's');
   }
+  if (kind === SqlAnnouncementKind.UnknownOutcome) return 'Query outcome unknown';
   if (kind === SqlAnnouncementKind.Cancelled) return 'Query cancelled';
   if (kind === SqlAnnouncementKind.TimedOut) return 'Query timed out';
   if (kind === SqlAnnouncementKind.RowLimitTruncated) {
