@@ -34,7 +34,8 @@ import { queryTabStatusDescription, queryTabStatusMarker } from '../services/Que
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, schemaChangeAction, schemaOptionIndex,
-  SchemaChangeAction, stopAction, StopAction, transactionCommandEnabled } from
+  SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  transactionCommandEnabled } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
 import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
@@ -2045,7 +2046,8 @@ export struct SqlWorkspace {
     context.cancelling = false;
     context.forceDisconnectAvailable = false;
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
-    this.applyResponseStatus(context, response);
+    const invalidatesSession = !response.ok && sessionInvalidatedByExecutionError(response.errorKind);
+    if (!invalidatesSession) this.applyResponseStatus(context, response);
     if (response.ok) {
       try {
         const summary = decodeExecutionSummary(response.dataJson);
@@ -2086,6 +2088,15 @@ export struct SqlWorkspace {
         if (response.errorKind === 'timeout') announcement = SqlAnnouncementKind.TimedOut;
         this.failRun(context,
           response.errorMessage.length > 0 ? response.errorMessage : 'Statement failed', announcement);
+      }
+      if (invalidatesSession) {
+        this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Disconnected, '',
+          false, true, false, false, false);
+        if (this.isActiveContext(context)) {
+          this.applyActiveTab(this.workspaceModel.tabById(context.tabId)!);
+        }
+        this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
+          .catch((closeError: Object): void => {});
       }
     }
     this.syncActiveContextUi(context);

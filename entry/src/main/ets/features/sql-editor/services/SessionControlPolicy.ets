@@ -32,6 +32,11 @@ export function stopAction(running: boolean, cancelling: boolean, statementId: s
   return supportsGracefulCancel ? StopAction.GracefulCancel : StopAction.ConfirmForceDisconnect;
 }
 
+export function sessionInvalidatedByExecutionError(errorKind: string): boolean {
+  return errorKind === 'network' || errorKind === 'tls' || errorKind === 'auth' ||
+    errorKind === 'protocol';
+}
+
 export enum SchemaChangeAction {
   Ignore = 'ignore',
   RebindOffline = 'rebindOffline',
