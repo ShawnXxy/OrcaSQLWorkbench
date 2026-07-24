@@ -76,6 +76,12 @@ export function fileArchitectureViolations(relativePath, source) {
       violations.push(location(path, source, resolver.index) +
         ': result store resolver must be reactive so tab changes refresh the lower pane');
     }
+    if (!source.includes('onDiscardIncoming:') || !source.includes('onCancelRetention:') ||
+      !source.includes("Button('Release older')") ||
+      !source.includes("Button('Discard incoming')") ||
+      !source.includes("Button('Cancel query')")) {
+      violations.push(path + ': retention pressure must offer Release, Discard, and Cancel decisions');
+    }
   }
   if (path === CODE_EDITOR_HOST) {
     const activation = source.indexOf("@Prop @Watch('onActivationChanged') activationRevision");
@@ -90,6 +96,11 @@ export function fileArchitectureViolations(relativePath, source) {
       !source.includes("{ value: 'Rows: 50,000' }") ||
       !source.includes('[100, 500, 1000, 5000, 10000, 50000]'))) {
     violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
+  }
+  if (path === SQL_WORKSPACE &&
+    (!source.includes('onDiscardIncoming: (): void => { this.discardIncomingResult(); },') ||
+      !source.includes('onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'))) {
+    violations.push(path + ': retention pressure actions must remain wired to workspace ownership');
   }
   const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
   for (const match of loggerCalls) {

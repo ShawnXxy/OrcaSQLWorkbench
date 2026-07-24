@@ -65,6 +65,8 @@ export struct ResultPane {
   resolveStore: (activeTabId: string, revision: number) => WorkspaceResultStore =
     (_activeTabId: string, _revision: number): WorkspaceResultStore => new WorkspaceResultStore();
   onReleaseOlder: () => void = (): void => {};
+  onDiscardIncoming: () => void = (): void => {};
+  onCancelRetention: () => void = (): void => {};
   onTogglePin: (runId: string) => void = (runId: string): void => {};
   onCloseResult: (resultSetId: string) => boolean = (resultSetId: string): boolean => false;
   onExportResult: (resultSetId: string, format: string, options: ResultCsvOptions) => void =
@@ -740,6 +742,7 @@ export struct ResultPane {
   }
 
   private resultLabel(result: ResultSetState): string {
+    if (result.state === QueryExecutionState.Discarded) return 'Incoming result discarded';
     if (result.released) return 'Result data released';
     if (result.truncated) return result.loadedRowCount + ' rows · truncated (' + result.truncationReason + ')';
     if (result.state === QueryExecutionState.UnknownOutcome) return result.rows.length + ' rows retained · outcome unknown';
@@ -1500,22 +1503,43 @@ export struct ResultPane {
       }
 
       if (this.retentionBlocked) {
-        Row({ space: 10 }) {
-          Text('Workspace result memory is full. Release all older results, including pinned results, to continue.')
+        Column({ space: 4 }) {
+          Text('Workspace result memory is full. Choose how to continue.')
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.warn)
-            .layoutWeight(1)
-          Button('Release all older')
-            .height(44)
-            .fontSize(AppFonts.sm)
-            .fontColor(AppColors.panel)
-            .backgroundColor(AppColors.warn)
-            .accessibilityText('Release all older results')
-            .onClick((): void => this.onReleaseOlder())
+            .width('100%')
+          Row({ space: 8 }) {
+            Button('Release older')
+              .width(108)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.panel)
+              .backgroundColor(AppColors.warn)
+              .accessibilityText('Release all older results, including pinned results')
+              .onClick((): void => this.onReleaseOlder())
+            Button('Discard incoming')
+              .width(124)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.err)
+              .backgroundColor(AppColors.panel)
+              .border({ width: 1, color: AppColors.err })
+              .accessibilityText('Discard the incoming result and cancel the query')
+              .onClick((): void => this.onDiscardIncoming())
+            Button('Cancel query')
+              .width(104)
+              .height(44)
+              .fontSize(AppFonts.xs)
+              .fontColor(AppColors.panel)
+              .backgroundColor(AppColors.err)
+              .accessibilityText('Cancel query and retain loaded result rows')
+              .onClick((): void => this.onCancelRetention())
+          }
+          .width('100%')
         }
         .width('100%')
-        .height(56)
-        .padding({ left: 12, right: 12 })
+        .height(84)
+        .padding({ left: 12, right: 12, top: 4 })
         .backgroundColor(AppColors.warnBg)
       }
 
@@ -1531,7 +1555,9 @@ export struct ResultPane {
         .justifyContent(FlexAlign.Center)
       } else if (this.selectedResult()!.released) {
         Column() {
-          Text('This result was released to free workspace memory.')
+          Text(this.selectedResult()!.state === QueryExecutionState.Discarded ?
+            'This incoming result was discarded.' :
+            'This result was released to free workspace memory.')
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
         }

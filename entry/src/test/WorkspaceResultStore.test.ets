@@ -32,6 +32,96 @@ export default function workspaceResultStoreTest() {
       expect(store.retainedBytes).assertEqual(12);
     });
 
+    it('discardsBlockedResultWithoutDroppingProtocolIdentity', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      expect(store.appendChunk('run', 'statement', 'result', 0, [['ab', 1]]).accepted).assertTrue();
+      expect(store.appendChunk('run', 'statement', 'result', 1, [['cd', 2]]).accepted).assertFalse();
+
+      expect(store.discardBlockedResult('run', 'statement', 'result')).assertEqual(12);
+      const result = store.resultById('result')!;
+      expect(result.state).assertEqual('discarded');
+      expect(result.released).assertTrue();
+      expect(result.rows.length).assertEqual(0);
+      expect(result.retainedBytes).assertEqual(0);
+      expect(store.retainedBytes).assertEqual(0);
+
+      store.failStatement('run', 'statement', 'cancelled', 0, '', 'Statement cancelled');
+      expect(store.resultById('result')!.state).assertEqual('discarded');
+      expect(store.activeRun()!.statements[0].state).assertEqual('cancelled');
+    });
+
+    it('preservesDiscardedResultWhenCompletionWinsCancelRace', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result', 0, [['ab', 1]]);
+      store.appendChunk('run', 'statement', 'result', 1, [['cd', 2]]);
+      store.discardBlockedResult('run', 'statement', 'result');
+
+      const end = new ResultEndPayload();
+      end.rowCount = 2;
+      end.loadedRowCount = 2;
+      end.loadedBytes = 24;
+      store.finishResult('run', 'statement', 'result', end);
+      const summary = new ExecutionSummaryPayload();
+      summary.resultSetCount = 1;
+      summary.rowCount = 2;
+      summary.loadedRowCount = 2;
+      summary.loadedBytes = 24;
+      store.finishStatement('run', 'statement', summary);
+
+      const result = store.resultById('result')!;
+      expect(result.state).assertEqual('discarded');
+      expect(result.loadedRowCount).assertEqual(0);
+      expect(store.activeRun()!.statements[0].state).assertEqual('succeeded');
+    });
+
+    it('retainsLoadedRowsWhenCancellingBlockedResult', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result', 0, [['ab', 1]]);
+      store.appendChunk('run', 'statement', 'result', 1, [['cd', 2]]);
+
+      store.cancelBlockedResult('run', 'statement', 'result');
+      const end = new ResultEndPayload();
+      end.rowCount = 2;
+      end.loadedRowCount = 2;
+      end.loadedBytes = 24;
+      store.finishResult('run', 'statement', 'result', end);
+      const summary = new ExecutionSummaryPayload();
+      summary.resultSetCount = 1;
+      store.finishStatement('run', 'statement', summary);
+
+      const result = store.resultById('result')!;
+      expect(result.state).assertEqual('cancelled');
+      expect(result.rows.length).assertEqual(1);
+      expect(result.loadedRowCount).assertEqual(1);
+      expect(store.retainedBytes).assertEqual(12);
+      expect(store.activeRun()!.statements[0].state).assertEqual('succeeded');
+    });
+
+    it('restoresBlockedResultWhenCancellationRequestFails', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result', 0, [['ab', 1]]);
+      store.appendChunk('run', 'statement', 'result', 1, [['cd', 2]]);
+      store.cancelBlockedResult('run', 'statement', 'result');
+
+      store.restoreBlockedResultAfterCancelFailure('run', 'statement', 'result');
+
+      expect(store.resultById('result')!.state).assertEqual('retentionBlocked');
+      expect(store.activeRun()!.statements[0].state).assertEqual('retentionBlocked');
+      expect(store.activeRun()!.state).assertEqual('retentionBlocked');
+    });
+
     it('retainsExactRowsAndValidatesSummaries', 0, () => {
       const store = new WorkspaceResultStore(1024);
       store.beginRun('run');

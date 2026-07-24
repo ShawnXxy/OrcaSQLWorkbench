@@ -1601,6 +1601,19 @@ export struct SqlWorkspace {
       return;
     }
     if (action !== StopAction.GracefulCancel) return;
+    const blockedEvent = context.pendingChunkEvent;
+    if (context.retentionBlocked && blockedEvent !== null) {
+      try {
+        context.results.cancelBlockedResult(blockedEvent.runId,
+          blockedEvent.statementId, blockedEvent.resultSetId);
+        context.retentionBlocked = false;
+        this.bumpResultRevision(context);
+      } catch (error) {
+        this.setContextStatus(context, (error as Error).message);
+        this.syncActiveContextUi(context);
+        return;
+      }
+    }
     context.coordinator.requestStop(statementId);
     context.cancelling = true;
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
@@ -1608,6 +1621,14 @@ export struct SqlWorkspace {
     this.syncActiveContextUi(context);
     this.cancelStatement(context.profileId, this.sessionId(context.tabId), statementId)
       .catch((error: Object): void => {
+      if (blockedEvent !== null) {
+        try {
+          context.results.restoreBlockedResultAfterCancelFailure(blockedEvent.runId,
+            blockedEvent.statementId, blockedEvent.resultSetId);
+          context.retentionBlocked = true;
+          this.bumpResultRevision(context);
+        } catch (restoreError) {}
+      }
       context.cancelling = false;
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
       context.forceDisconnectAvailable = true;
@@ -1909,6 +1930,30 @@ export struct SqlWorkspace {
       this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
         .catch((closeError: Object): void => {});
     }
+  }
+
+  private discardIncomingResult(): void {
+    const context = this.executionContext();
+    const event = context.pendingChunkEvent;
+    if (event === null) return;
+    if (!this.supportsGracefulCancel) {
+      this.requestStop();
+      return;
+    }
+    try {
+      context.results.discardBlockedResult(event.runId, event.statementId, event.resultSetId);
+      context.retentionBlocked = false;
+      this.bumpResultRevision(context);
+      this.syncActiveContextUi(context);
+      this.requestStop();
+    } catch (error) {
+      this.setContextStatus(context, (error as Error).message);
+      this.syncActiveContextUi(context);
+    }
+  }
+
+  private cancelRetentionBlockedStatement(): void {
+    this.requestStop();
   }
 
   private toggleRunPin(runId: string): void {
@@ -3328,6 +3373,8 @@ export struct SqlWorkspace {
           lowerPaneMode: this.lowerPaneMode,
           primaryPaneMode: this.narrowPrimaryMode(),
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
+          onDiscardIncoming: (): void => { this.discardIncomingResult(); },
+          onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },
           onTogglePin: (runId: string): void => { this.toggleRunPin(runId); },
           onCloseResult: (resultSetId: string): boolean => this.closeResult(resultSetId),
           onRevealMessage: (message: QueryMessage): boolean => this.revealMessage(message),

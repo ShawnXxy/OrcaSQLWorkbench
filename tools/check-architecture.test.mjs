@@ -38,7 +38,9 @@ test('keeps exact result values outside ArkUI observation', () => {
   assert.deepEqual(fileArchitectureViolations(path,
     'resolveStore: (activeTabId: string, revision: number) => WorkspaceResultStore = ' +
       '(activeTabId: string, revision: number): WorkspaceResultStore => new WorkspaceResultStore();\n' +
-      'currentStore(): WorkspaceResultStore { return this.resolveStore(this.activeTabId, this.revision); }'), []);
+      'currentStore(): WorkspaceResultStore { return this.resolveStore(this.activeTabId, this.revision); }\n' +
+      'onDiscardIncoming: () => void; onCancelRetention: () => void;\n' +
+      "Button('Release older'); Button('Discard incoming'); Button('Cancel query');"), []);
 });
 
 test('updates editor activation seed before its watched trigger', () => {
@@ -59,7 +61,27 @@ test('keeps documented SQL result limits available', () => {
   /10,000 and 50,000/);
   assert.deepEqual(fileArchitectureViolations(path,
     "{ value: 'Rows: 10,000' }, { value: 'Rows: 50,000' }\n" +
-      'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];'), []);
+      'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];\n' +
+      'onDiscardIncoming: (): void => { this.discardIncomingResult(); },\n' +
+      'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'), []);
+});
+
+test('keeps all workspace retention pressure decisions available', () => {
+  const resultPane = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
+  const resolver = 'resolveStore: (activeTabId: string, revision: number) => WorkspaceResultStore;\n' +
+    'currentStore(): WorkspaceResultStore { return this.resolveStore(this.activeTabId, this.revision); }\n';
+  assert.match(fileArchitectureViolations(resultPane, resolver).join('\n'), /retention pressure/);
+  assert.deepEqual(fileArchitectureViolations(resultPane, resolver +
+    'onDiscardIncoming: () => void; onCancelRetention: () => void;\n' +
+    "Button('Release older'); Button('Discard incoming'); Button('Cancel query');"), []);
+
+  const sqlWorkspace = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
+  const limits = "{ value: 'Rows: 10,000' }, { value: 'Rows: 50,000' }\n" +
+    'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];\n';
+  assert.match(fileArchitectureViolations(sqlWorkspace, limits).join('\n'), /retention pressure/);
+  assert.deepEqual(fileArchitectureViolations(sqlWorkspace, limits +
+    'onDiscardIncoming: (): void => { this.discardIncomingResult(); },\n' +
+    'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'), []);
 });
 
 test('rejects raw exception messages in logs', () => {

@@ -126,12 +126,14 @@ export class WorkspaceResultStore {
     payload: ResultEndPayload): void {
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
-    if (result.state === QueryExecutionState.RetentionBlocked ||
-      payload.loadedRowCount !== result.rows.length || payload.loadedBytes !== result.retainedBytes) {
+    const discarded = result.state === QueryExecutionState.Discarded;
+    const cancelled = result.state === QueryExecutionState.Cancelled;
+    if (!discarded && !cancelled && (result.state === QueryExecutionState.RetentionBlocked ||
+      payload.loadedRowCount !== result.rows.length || payload.loadedBytes !== result.retainedBytes)) {
       throw new Error('Result summary does not match retained rows.');
     }
     result.rowCount = payload.rowCount;
-    result.loadedRowCount = payload.loadedRowCount;
+    result.loadedRowCount = discarded ? 0 : cancelled ? result.rows.length : payload.loadedRowCount;
     result.affectedRows = payload.affectedRows;
     result.lastInsertId = payload.lastInsertId;
     result.warningCount = payload.warningCount;
@@ -139,10 +141,10 @@ export class WorkspaceResultStore {
     result.truncationReason = payload.truncationReason;
     result.autocommit = payload.autocommit;
     result.inTransaction = payload.inTransaction;
-    result.state = QueryExecutionState.Succeeded;
+    if (!discarded && !cancelled) result.state = QueryExecutionState.Succeeded;
     statement.resultSetCount = Math.max(statement.resultSetCount, result.resultIndex + 1);
     statement.rowCount += payload.rowCount;
-    statement.loadedRowCount += payload.loadedRowCount;
+    statement.loadedRowCount += result.loadedRowCount;
     statement.affectedRows += payload.affectedRows;
     if (payload.lastInsertId !== 0n) statement.lastInsertId = payload.lastInsertId;
     statement.warningCount += payload.warningCount;
@@ -283,6 +285,47 @@ export class WorkspaceResultStore {
     this.runs = keptRuns;
     this.retainedBytes -= released;
     return released;
+  }
+
+  discardBlockedResult(runId: string, statementId: string, resultSetId: string): number {
+    const run = this.requireRun(runId);
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
+    if (result.state !== QueryExecutionState.RetentionBlocked) {
+      throw new Error('Only a retention-blocked result can be discarded.');
+    }
+    const released = result.retainedBytes;
+    result.rows = [];
+    result.loadedRowCount = 0;
+    result.retainedBytes = 0;
+    result.released = true;
+    result.state = QueryExecutionState.Discarded;
+    statement.retainedBytes -= released;
+    run.retainedBytes -= released;
+    this.retainedBytes -= released;
+    return released;
+  }
+
+  cancelBlockedResult(runId: string, statementId: string, resultSetId: string): void {
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
+    if (result.state !== QueryExecutionState.RetentionBlocked) {
+      throw new Error('Only a retention-blocked result can be cancelled.');
+    }
+    result.state = QueryExecutionState.Cancelled;
+  }
+
+  restoreBlockedResultAfterCancelFailure(runId: string,
+    statementId: string, resultSetId: string): void {
+    const run = this.requireRun(runId);
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
+    if (result.state !== QueryExecutionState.Cancelled) {
+      throw new Error('Only a cancelled blocked result can be restored.');
+    }
+    result.state = QueryExecutionState.RetentionBlocked;
+    statement.state = QueryExecutionState.RetentionBlocked;
+    run.state = QueryExecutionState.RetentionBlocked;
   }
 
   activeRun(): RunResultState | null {

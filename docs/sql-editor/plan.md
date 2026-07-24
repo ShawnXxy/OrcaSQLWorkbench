@@ -62,7 +62,7 @@ This is the SQL Editor module's standalone implementation plan. It includes requ
 - [ ] Verify IME composition, selection handles, copy/paste, hardware shortcuts, focus transfer, and CodeMirror tab-focus escape on target hardware.
 - [x] Verify one CodeMirror view can retain and swap 10 independent `EditorState`s (text and selection) without reload in browser tests.
 - [ ] Validate retained scroll/undo state and memory on target hardware.
-- [ ] Benchmark practical large documents (for example 1 MiB/20k lines) and record target-device typing/tab-switch behavior.
+- [x] Benchmark practical large documents (for example 1 MiB/20k lines) and record target-device typing/tab-switch behavior. A 1,020,000-byte, 20,000-line document rendered through line 20,000, retained its viewport across tab switches, accepted an edit plus undo, and raised main RSS from 387,436 to 402,176 KiB with a 414,944 KiB high-water.
 - [x] Verify HarmonyOS document picker open/save and direct URI reuse across process restart on target devices. API-24 Save As wrote the matrix document, process restart restored the URI-backed tab, direct Save reused that URI without a picker, and Open read back the appended marker exactly. After deleting the provider file, direct Save reported expired access, opened Save As, and picker cancellation preserved the dirty draft without recreating a file.
 - [ ] Prove a sandbox/no-backup path or backup rule that excludes drafts and query history. `backup_config.json`, module metadata, and both stores' shared `sql-editor-private` root are now locked together by CI; target-device backup behavior still requires verification.
 - [ ] Add a backup/restore spike demonstrating SQL drafts/history do not migrate.
