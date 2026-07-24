@@ -32,6 +32,7 @@ interface RawResultStart {
 interface RawResultEnd {
   version: number;
   rowCount: number;
+  rowCountKnown?: boolean;
   loadedRowCount: number;
   loadedBytes: number;
   affectedRows: number;
@@ -39,6 +40,7 @@ interface RawResultEnd {
   warningCount: number;
   truncated: boolean;
   truncationReason: string;
+  statusKnown?: boolean;
   autocommit: boolean;
   inTransaction: boolean;
 }
@@ -47,6 +49,7 @@ interface RawExecutionSummary {
   version: number;
   resultSetCount: number;
   rowCount: number;
+  rowCountKnown?: boolean;
   loadedRowCount: number;
   loadedBytes: number;
   executionTimeMs: number;
@@ -87,11 +90,14 @@ export function decodeResultEnd(json: string): ResultEndPayload {
     !nonNegativeInteger(raw.warningCount) || typeof raw.lastInsertId !== 'string' ||
     typeof raw.truncated !== 'boolean' || typeof raw.truncationReason !== 'string' ||
     raw.truncationReason.length > 128 || typeof raw.autocommit !== 'boolean' ||
-    typeof raw.inTransaction !== 'boolean') {
+    typeof raw.inTransaction !== 'boolean' ||
+    (raw.rowCountKnown !== undefined && typeof raw.rowCountKnown !== 'boolean') ||
+    (raw.statusKnown !== undefined && typeof raw.statusKnown !== 'boolean')) {
     throw new Error('Invalid result-end payload.');
   }
   const payload = new ResultEndPayload();
   payload.rowCount = raw.rowCount;
+  payload.rowCountKnown = raw.rowCountKnown !== false;
   payload.loadedRowCount = raw.loadedRowCount;
   payload.loadedBytes = raw.loadedBytes;
   payload.affectedRows = raw.affectedRows;
@@ -100,6 +106,7 @@ export function decodeResultEnd(json: string): ResultEndPayload {
   payload.warningCount = raw.warningCount;
   payload.truncated = raw.truncated;
   payload.truncationReason = raw.truncationReason;
+  payload.statusKnown = raw.statusKnown !== false;
   payload.autocommit = raw.autocommit;
   payload.inTransaction = raw.inTransaction;
   return payload;
@@ -115,12 +122,14 @@ export function decodeExecutionSummary(json: string): ExecutionSummaryPayload {
   if (raw === null || raw.version !== EVENT_VERSION || !nonNegativeInteger(raw.resultSetCount) ||
     !nonNegativeInteger(raw.rowCount) || !nonNegativeInteger(raw.loadedRowCount) ||
     raw.loadedRowCount > raw.rowCount || !nonNegativeInteger(raw.loadedBytes) ||
-    !nonNegativeInteger(raw.executionTimeMs)) {
+    !nonNegativeInteger(raw.executionTimeMs) ||
+    (raw.rowCountKnown !== undefined && typeof raw.rowCountKnown !== 'boolean')) {
     throw new Error('Invalid execution-summary payload.');
   }
   const payload = new ExecutionSummaryPayload();
   payload.resultSetCount = raw.resultSetCount;
   payload.rowCount = raw.rowCount;
+  payload.rowCountKnown = raw.rowCountKnown !== false;
   payload.loadedRowCount = raw.loadedRowCount;
   payload.loadedBytes = raw.loadedBytes;
   payload.executionTimeMs = raw.executionTimeMs;

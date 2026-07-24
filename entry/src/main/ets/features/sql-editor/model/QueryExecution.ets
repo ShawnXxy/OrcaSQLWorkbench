@@ -24,6 +24,7 @@ export class ResultSetState {
   rows: SqlValue[][] = [];
   state: QueryExecutionState = QueryExecutionState.Running;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   retainedBytes: number = 0;
   affectedRows: number = 0;
@@ -35,6 +36,7 @@ export class ResultSetState {
   discardPending: boolean = false;
   autocommit: boolean = true;
   inTransaction: boolean = false;
+  statusKnown: boolean = true;
 }
 
 export class StatementResultState {
@@ -50,6 +52,7 @@ export class StatementResultState {
   results: ResultSetState[] = [];
   resultSetCount: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   affectedRows: number = 0;
   lastInsertId: bigint = 0n;
@@ -100,6 +103,7 @@ export class QueryMessage {
   failureCount: number = 0;
   resultSetCount: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   affectedRows: number = 0;
   lastInsertId: bigint = 0n;
@@ -125,6 +129,7 @@ export class ResultStartPayload {
 
 export class ResultEndPayload {
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   affectedRows: number = 0;
@@ -132,6 +137,7 @@ export class ResultEndPayload {
   warningCount: number = 0;
   truncated: boolean = false;
   truncationReason: string = '';
+  statusKnown: boolean = true;
   autocommit: boolean = true;
   inTransaction: boolean = false;
 }
@@ -139,6 +145,7 @@ export class ResultEndPayload {
 export class ExecutionSummaryPayload {
   resultSetCount: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   executionTimeMs: number = 0;

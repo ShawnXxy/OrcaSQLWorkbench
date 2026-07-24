@@ -4,14 +4,16 @@ import { PacketWriter } from '../protocol/PacketWriter';
 import { Command, PacketType, Capabilities, StatusFlags } from '../protocol/Constants';
 import { QueryResult, ColumnDef, SqlValue } from '../../core/model/QueryResult';
 import { DatabaseSessionStatus, estimateSqlRowBytes, MAX_STATEMENT_TIMEOUT_MS,
-  QueryExecutionSummary, QueryOptions,
-  QueryResultMeta, QueryResultSink, QueryResultSummary, QueryRowChunk } from '../../core/model/QueryStream';
+  MAX_QUERY_DRAIN_TIME_MS, QueryExecutionSummary, QueryOptions,
+  QueryResultMeta, QueryResultSink, QueryResultSummary, QueryRowChunk,
+  QueryTruncation } from '../../core/model/QueryStream';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../../core/model/OrcaSqlError';
 import { parseEof, parseOk, parseErr } from './ResultPackets';
 import { parseColumnDef } from './ColumnDefinition';
 import { mapTextValue } from '../value/TypeMapper';
 import { Logger } from '../../core/diagnostics/Logger';
 import { LogTag } from '../../core/diagnostics/LogSink';
+import { monotonicNowMs } from '../../core/time/MonotonicClock';
 
 /** Build a COM_QUERY command packet for a text SQL statement. */
 export function buildComQuery(sql: string): Uint8Array {
@@ -23,10 +25,12 @@ export function buildComQuery(sql: string): Uint8Array {
 
 /** Parse a complete COM_QUERY response and emit each result through an awaited sink. */
 export async function parseQueryStream(source: MysqlPacketSource, capabilities: number,
-  options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary> {
+  options: QueryOptions, sink: QueryResultSink,
+  fallbackStatus: DatabaseSessionStatus = new DatabaseSessionStatus()): Promise<QueryExecutionSummary> {
   validateQueryOptions(options);
-  const started = Date.now();
+  const started = monotonicNowMs();
   const execution = new QueryExecutionSummary();
+  const streamState = new QueryStreamState();
   let first = await source.readPacket();
   let resultIndex = 0;
   let hasMoreResults = true;
@@ -35,23 +39,36 @@ export async function parseQueryStream(source: MysqlPacketSource, capabilities: 
     if (execution.resultSetCount >= options.maxResultSets) {
       throw OrcaSqlError.protocol('Result-set count exceeds configured limit ' + options.maxResultSets);
     }
-    const result = await parseOneResult(source, first, capabilities, options, sink, resultIndex);
+    const result = await parseOneResult(source, first, capabilities, options, sink,
+      resultIndex, fallbackStatus, streamState);
+    if (result === null) {
+      execution.rowCountKnown = false;
+      execution.statusKnown = false;
+      execution.truncationInterrupted = streamState.cancellationRequested;
+      break;
+    }
     execution.resultSetCount += 1;
     execution.rowCount += result.rowCount;
+    execution.rowCountKnown = execution.rowCountKnown && result.rowCountKnown;
     execution.loadedRowCount += result.loadedRowCount;
     execution.loadedBytes += result.loadedBytes;
     execution.status = result.status.clone();
+    execution.statusKnown = execution.statusKnown && result.statusKnown;
+    execution.truncationInterrupted = execution.truncationInterrupted || result.truncationInterrupted;
     hasMoreResults = (result.statusFlags & StatusFlags.MORE_RESULTS_EXISTS) !== 0;
     resultIndex += 1;
     if (hasMoreResults) {
       if (execution.resultSetCount >= options.maxResultSets) {
         throw OrcaSqlError.protocol('Result-set count exceeds configured limit ' + options.maxResultSets);
       }
-      first = await source.readPacket();
+      first = await readStreamPacket(source, capabilities, options, streamState);
     }
   }
 
-  execution.executionTimeMs = Date.now() - started;
+  execution.executionTimeMs = monotonicNowMs() - started;
+  if (execution.truncationInterrupted && streamState.drainStartedAtMs >= 0) {
+    execution.synchronizationDeadlineMs = streamState.drainStartedAtMs + options.maxDrainTimeMs;
+  }
   return execution;
 }
 
@@ -65,15 +82,29 @@ export async function parseResultSet(source: MysqlPacketSource, capabilities: nu
 class ParsedResult {
   statusFlags: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
+  statusKnown: boolean = true;
+  truncationInterrupted: boolean = false;
   status: DatabaseSessionStatus = new DatabaseSessionStatus();
 }
 
+class QueryStreamState {
+  truncationActive: boolean = false;
+  cancellationRequested: boolean = false;
+  truncationReason: string = '';
+  drainStartedAtMs: number = -1;
+  drainedBytes: number = 0;
+}
+
 async function parseOneResult(source: MysqlPacketSource, first: MysqlPacket, capabilities: number,
-  options: QueryOptions, sink: QueryResultSink, resultIndex: number): Promise<ParsedResult> {
+  options: QueryOptions, sink: QueryResultSink, resultIndex: number,
+  fallbackStatus: DatabaseSessionStatus,
+  streamState: QueryStreamState): Promise<ParsedResult | null> {
   const firstByte = packetFirstByte(first);
   if (firstByte === PacketType.ERR) {
+    if (isExpectedTruncationError(first, capabilities, streamState)) return null;
     throwServerError(first.payload, capabilities);
   }
   if (firstByte === PacketType.LOCAL_INFILE) {
@@ -84,7 +115,8 @@ async function parseOneResult(source: MysqlPacketSource, first: MysqlPacket, cap
   if (firstByte === PacketType.OK) {
     return await emitOkResult(first, capabilities, sink, resultIndex);
   }
-  return await emitRowResult(source, first, capabilities, options, sink, resultIndex);
+  return await emitRowResult(source, first, capabilities, options, sink,
+    resultIndex, fallbackStatus, streamState);
 }
 
 async function emitOkResult(packet: MysqlPacket, capabilities: number, sink: QueryResultSink,
@@ -110,14 +142,17 @@ async function emitOkResult(packet: MysqlPacket, capabilities: number, sink: Que
 }
 
 async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capabilities: number,
-  options: QueryOptions, sink: QueryResultSink, resultIndex: number): Promise<ParsedResult> {
+  options: QueryOptions, sink: QueryResultSink, resultIndex: number,
+  fallbackStatus: DatabaseSessionStatus,
+  streamState: QueryStreamState): Promise<ParsedResult | null> {
   const header = first.reader();
   const countValue = header.readLenEncInt();
   const columnCount = countValue === null ? 0 : Number(countValue);
   const columns: ColumnDef[] = [];
   for (let index = 0; index < columnCount; index += 1) {
-    const columnPacket = await source.readPacket();
+    const columnPacket = await readStreamPacket(source, capabilities, options, streamState);
     if (packetFirstByte(columnPacket) === PacketType.ERR) {
+      if (isExpectedTruncationError(columnPacket, capabilities, streamState)) return null;
       throwServerError(columnPacket.payload, capabilities);
     }
     columns.push(parseColumnDef(columnPacket.payload));
@@ -125,8 +160,9 @@ async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capa
 
   const deprecateEof = (capabilities & Capabilities.DEPRECATE_EOF) !== 0;
   if (!deprecateEof) {
-    const columnTerminator = await source.readPacket();
+    const columnTerminator = await readStreamPacket(source, capabilities, options, streamState);
     if (packetFirstByte(columnTerminator) === PacketType.ERR) {
+      if (isExpectedTruncationError(columnTerminator, capabilities, streamState)) return null;
       throwServerError(columnTerminator.payload, capabilities);
     }
   }
@@ -143,13 +179,17 @@ async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capa
   let emittedRows = 0;
   let loadedBytes = 0;
   let totalRows = 0;
-  let truncationReason = '';
-  let drainedBytes = 0;
+  let truncationReason = streamState.truncationActive ? streamState.truncationReason : '';
 
   while (true) {
-    const rowPacket = await source.readPacket();
+    const rowPacket = await readStreamPacket(source, capabilities, options, streamState);
     const rowFirstByte = packetFirstByte(rowPacket);
     if (rowFirstByte === PacketType.ERR) {
+      const error = parseErr(rowPacket.payload, capabilities);
+      if (streamState.cancellationRequested && error.code === 1317) {
+        return await finishCancelledRowResult(sink, resultIndex, totalRows,
+          emittedRows, loadedBytes, truncationReason, fallbackStatus);
+      }
       throwServerError(rowPacket.payload, capabilities);
     }
     if (isResultTerminator(rowPacket)) {
@@ -162,15 +202,23 @@ async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capa
 
     totalRows += 1;
     if (truncationReason.length > 0) {
-      drainedBytes += rowPacket.payload.length;
-      ensureDrainBudget(drainedBytes, options.maxDrainBytes);
       continue;
     }
 
     if (options.maxRows > 0 && emittedRows >= options.maxRows) {
       truncationReason = 'rowLimit';
-      drainedBytes += rowPacket.payload.length;
-      ensureDrainBudget(drainedBytes, options.maxDrainBytes);
+      beginStreamTruncation(streamState, truncationReason);
+      recordTriggerPacket(streamState, rowPacket, options.maxDrainBytes);
+      if (chunkRows.length > 0) {
+        await emitChunkBeforeDeadline(sink, resultIndex, emittedRows - chunkRows.length,
+          chunkBytes, chunkRows, streamState.drainStartedAtMs, options.maxDrainTimeMs);
+        chunkRows = [];
+        chunkBytes = 0;
+      }
+      if (await requestTruncation(sink, resultIndex, emittedRows, loadedBytes,
+        truncationReason, streamState.drainStartedAtMs, options.maxDrainTimeMs)) {
+        streamState.cancellationRequested = true;
+      }
       continue;
     }
 
@@ -178,8 +226,18 @@ async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capa
     const rowBytes = estimateSqlRowBytes(row);
     if (loadedBytes + rowBytes > options.maxResultBytes) {
       truncationReason = 'resultBytes';
-      drainedBytes += rowPacket.payload.length;
-      ensureDrainBudget(drainedBytes, options.maxDrainBytes);
+      beginStreamTruncation(streamState, truncationReason);
+      recordTriggerPacket(streamState, rowPacket, options.maxDrainBytes);
+      if (chunkRows.length > 0) {
+        await emitChunkBeforeDeadline(sink, resultIndex, emittedRows - chunkRows.length,
+          chunkBytes, chunkRows, streamState.drainStartedAtMs, options.maxDrainTimeMs);
+        chunkRows = [];
+        chunkBytes = 0;
+      }
+      if (await requestTruncation(sink, resultIndex, emittedRows, loadedBytes,
+        truncationReason, streamState.drainStartedAtMs, options.maxDrainTimeMs)) {
+        streamState.cancellationRequested = true;
+      }
       continue;
     }
 
@@ -194,6 +252,150 @@ async function emitRowResult(source: MysqlPacketSource, first: MysqlPacket, capa
     emittedRows += 1;
     loadedBytes += rowBytes;
   }
+}
+
+async function finishCancelledRowResult(sink: QueryResultSink, resultIndex: number,
+  totalRows: number, emittedRows: number, loadedBytes: number,
+  truncationReason: string, fallbackStatus: DatabaseSessionStatus): Promise<ParsedResult> {
+  const summary = new QueryResultSummary();
+  summary.resultIndex = resultIndex;
+  summary.rowCount = totalRows;
+  summary.rowCountKnown = false;
+  summary.loadedRowCount = emittedRows;
+  summary.loadedBytes = loadedBytes;
+  summary.truncated = true;
+  summary.truncationReason = truncationReason;
+  summary.statusKnown = false;
+  summary.status = fallbackStatus.clone();
+  await sink.onResultEnd(summary);
+
+  const parsed = new ParsedResult();
+  parsed.statusFlags = statusFlagsFromStatus(summary.status);
+  parsed.rowCount = totalRows;
+  parsed.rowCountKnown = false;
+  parsed.loadedRowCount = emittedRows;
+  parsed.loadedBytes = loadedBytes;
+  parsed.statusKnown = false;
+  parsed.truncationInterrupted = true;
+  parsed.status = summary.status.clone();
+  return parsed;
+}
+
+async function requestTruncation(sink: QueryResultSink, resultIndex: number,
+  loadedRowCount: number, loadedBytes: number, reason: string,
+  drainStartedAtMs: number, maxDrainTimeMs: number): Promise<boolean> {
+  if (sink.onTruncation === undefined) return false;
+  const truncation = new QueryTruncation();
+  truncation.resultIndex = resultIndex;
+  truncation.loadedRowCount = loadedRowCount;
+  truncation.loadedBytes = loadedBytes;
+  truncation.reason = reason;
+  const timeoutMs = remainingDrainTimeMs(drainStartedAtMs, maxDrainTimeMs);
+  if (timeoutMs <= 0) {
+    return Promise.reject(OrcaSqlError.protocol(
+      'Truncated result exceeded synchronization drain time budget'));
+  }
+  return new Promise<boolean>((resolve: (value: boolean | PromiseLike<boolean>) => void,
+    reject: (reason?: Object) => void): void => {
+    let settled = false;
+    const timeoutId = setTimeout((): void => {
+      if (settled) return;
+      settled = true;
+      reject(OrcaSqlError.protocol(
+        'Truncated result exceeded synchronization drain time budget'));
+    }, timeoutMs);
+    try {
+      sink.onTruncation!(truncation).then(
+        (cancelled: boolean): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve(cancelled);
+        },
+        (error: Object): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve(false);
+        }
+      );
+    } catch (error) {
+      settled = true;
+      clearTimeout(timeoutId);
+      resolve(false);
+    }
+  });
+}
+
+function emitChunkBeforeDeadline(sink: QueryResultSink, resultIndex: number,
+  rowOffset: number, encodedBytes: number, rows: SqlValue[][],
+  drainStartedAtMs: number, maxDrainTimeMs: number): Promise<void> {
+  const timeoutMs = remainingDrainTimeMs(drainStartedAtMs, maxDrainTimeMs);
+  if (timeoutMs <= 0) {
+    return Promise.reject(OrcaSqlError.protocol(
+      'Truncated result exceeded synchronization drain time budget'));
+  }
+  return new Promise<void>((resolve: () => void,
+    reject: (reason?: Object) => void): void => {
+    let settled = false;
+    const timeoutId = setTimeout((): void => {
+      if (settled) return;
+      settled = true;
+      reject(OrcaSqlError.protocol(
+        'Truncated result exceeded synchronization drain time budget'));
+    }, timeoutMs);
+    emitChunk(sink, resultIndex, rowOffset, encodedBytes, rows).then(
+      (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve();
+      },
+      (error: Object): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        reject(error);
+      }
+    );
+  });
+}
+
+function isExpectedTruncationError(packet: MysqlPacket, capabilities: number,
+  streamState: QueryStreamState): boolean {
+  return streamState.cancellationRequested && packetFirstByte(packet) === PacketType.ERR &&
+    parseErr(packet.payload, capabilities).code === 1317;
+}
+
+async function readStreamPacket(source: MysqlPacketSource, capabilities: number,
+  options: QueryOptions, streamState: QueryStreamState): Promise<MysqlPacket> {
+  if (!streamState.truncationActive) return await source.readPacket();
+  const remaining = remainingDrainTimeMs(streamState.drainStartedAtMs, options.maxDrainTimeMs);
+  if (remaining <= 0) throw OrcaSqlError.protocol(
+    'Truncated result exceeded synchronization drain time budget');
+  const packet = await source.readPacket(remaining);
+  if (!isExpectedTruncationError(packet, capabilities, streamState)) {
+    streamState.drainedBytes += packet.payload.length;
+    ensureDrainBudget(streamState.drainedBytes, options.maxDrainBytes);
+  }
+  return packet;
+}
+
+function remainingDrainTimeMs(drainStartedAtMs: number, maxDrainTimeMs: number): number {
+  return maxDrainTimeMs - (monotonicNowMs() - drainStartedAtMs);
+}
+
+function beginStreamTruncation(streamState: QueryStreamState, reason: string): void {
+  if (streamState.truncationActive) return;
+  streamState.truncationActive = true;
+  streamState.truncationReason = reason;
+  streamState.drainStartedAtMs = monotonicNowMs();
+}
+
+function recordTriggerPacket(streamState: QueryStreamState,
+  packet: MysqlPacket, maxDrainBytes: number): void {
+  streamState.drainedBytes += packet.payload.length;
+  ensureDrainBudget(streamState.drainedBytes, maxDrainBytes);
 }
 
 async function finishRowResult(terminator: MysqlPacket, capabilities: number, sink: QueryResultSink,
@@ -259,6 +461,11 @@ class BufferedResultCollector implements QueryResultSink {
     await Promise.resolve();
   }
 
+  async onTruncation(truncation: QueryTruncation): Promise<boolean> {
+    await Promise.resolve();
+    return false;
+  }
+
   async onResultEnd(summary: QueryResultSummary): Promise<void> {
     const result = this.results[summary.resultIndex];
     result.affectedRows = summary.affectedRows;
@@ -304,6 +511,13 @@ function statusFromFlags(statusFlags: number): DatabaseSessionStatus {
   return status;
 }
 
+function statusFlagsFromStatus(status: DatabaseSessionStatus): number {
+  let flags = 0;
+  if (status.autocommit) flags |= StatusFlags.AUTOCOMMIT;
+  if (status.inTransaction) flags |= StatusFlags.IN_TRANS;
+  return flags;
+}
+
 function isResultTerminator(packet: MysqlPacket): boolean {
   return packetFirstByte(packet) === PacketType.EOF && packet.payload.length < 9;
 }
@@ -340,6 +554,11 @@ export function validateQueryOptions(options: QueryOptions): void {
   }
   if (options.maxDrainBytes < 1 || Math.floor(options.maxDrainBytes) !== options.maxDrainBytes) {
     throw OrcaSqlError.validation('maxDrainBytes must be a positive integer');
+  }
+  if (options.maxDrainTimeMs < 1 || options.maxDrainTimeMs > MAX_QUERY_DRAIN_TIME_MS ||
+    Math.floor(options.maxDrainTimeMs) !== options.maxDrainTimeMs) {
+    throw OrcaSqlError.validation('maxDrainTimeMs must be between 1 and ' +
+      MAX_QUERY_DRAIN_TIME_MS);
   }
 }
 

@@ -6,6 +6,7 @@ const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry
 const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
 const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets';
 const SQL_WORKSPACE = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
+const ENGINE_WORKER = 'entry/src/main/ets/workers/engine.worker.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
   'entry/src/main/ets/dialog',
@@ -123,6 +124,14 @@ export function fileArchitectureViolations(relativePath, source) {
       violations.push(location(path, source, activation) +
         ': editor activation seed must update before its watched revision trigger');
     }
+  }
+  if (path === ENGINE_WORKER &&
+    (!source.includes('async onTruncation(truncation: QueryTruncation): Promise<boolean>') ||
+      !source.includes('requestStatementTruncation(this.request.statementId)') ||
+      !source.includes('activeStatements.requestTruncation(statementId)') ||
+      (source.match(/active\.cancellation\.request\(/g) ?? []).length < 3 ||
+      /await\s+sessions\.cancel\(/.test(source))) {
+    violations.push(path + ': result truncation cancellation must use the single-flight graceful control session');
   }
   if (path === SQL_WORKSPACE &&
     (!source.includes("{ value: 'Rows: 10,000' }") ||

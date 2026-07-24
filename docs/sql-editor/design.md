@@ -581,6 +581,7 @@ rollback(): Promise<DatabaseSessionStatus>;
 export interface QueryResultSink {
   onResultStart(meta: QueryResultMeta): Promise<void>;
   onRows(chunk: QueryRowChunk): Promise<void>;
+  onTruncation?(truncation: QueryTruncation): Promise<boolean>;
   onResultEnd(summary: QueryResultSummary): Promise<void>;
 }
 
@@ -611,8 +612,12 @@ For row-limit detection, the parser reads at most the selected limit plus one ro
 1. mark `truncated = true` and record `truncationReason`;
 2. stop forwarding additional values to the UI;
 3. request cancellation through `DbExecutionController` so the server stops producing the remaining result;
-4. drain/discard only within a documented byte/time synchronization budget;
+4. drain/discard only within a 32-MiB/5-second synchronization budget; the one monotonic deadline includes the final row-chunk ACK, control request, packet reads, and authoritative status refresh;
 5. preserve the editor session when synchronization is proven, otherwise close it and explain the fallback.
+
+The truncation callback is additive: sinks that do not implement it retain bounded drain-only behavior. A cancellation-aware sink returns `true` only after its control request succeeds. Truncation intent is execution-wide across all result sets. User Stop or timeout may promote it through one per-statement single-flight cancellation; promotion joins a successful KILL and retries exactly once only if the original control request fails.
+
+When expected MySQL error 1317 proves synchronization, observed row packets are not presented as a complete total (`rowCountKnown = false`). Result status remains provisional (`statusKnown = false`) until a bounded `COM_PING` refreshes authoritative transaction state. If synchronization, row delivery, control cancellation, or status refresh exceeds the byte/time budget, the editor connection is closed.
 
 This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitrary user SQL to append `LIMIT`, because doing so safely across dialect syntax, CTEs, existing limits, compound statements, and procedures is not reliable.
 

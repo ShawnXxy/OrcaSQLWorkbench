@@ -1839,7 +1839,9 @@ export struct SqlWorkspace {
       } else if (event.event === 'resultEnd') {
         const resultEnd = decodeResultEnd(event.dataJson);
         context.results.finishResult(event.runId, event.statementId, event.resultSetId, resultEnd);
-        this.applyResultStatus(context, resultEnd.autocommit, resultEnd.inTransaction);
+        if (resultEnd.statusKnown) {
+          this.applyResultStatus(context, resultEnd.autocommit, resultEnd.inTransaction);
+        }
         this.bumpResultRevision(context);
         this.setContextStatus(context,
           this.statementProgress(context, 'Finalizing ' + context.loadedRows + ' rows'));

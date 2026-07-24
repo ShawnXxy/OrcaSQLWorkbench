@@ -2,7 +2,7 @@ import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
   OrcaSqlError, Logger, LogLevel, LogTag, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
-  QueryRowChunk, QueryResultSummary, QueryExecutionSummary, ColumnDef,
+  QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef,
   DriverCapabilities } from '@arkdb/mysql';
 import type { DbConnection, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from '../infrastructure/rpc/RpcMessages';
@@ -12,6 +12,7 @@ import { SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from './ActiveStatementRegistry';
 import { StatementTimingProgress, StatementTimingTracker } from './StatementTimingTracker';
+import { terminalErrorKindAfterTruncation } from './StatementInterruptionPolicy';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -44,6 +45,7 @@ class ResultStartData {
 class ResultEndData {
   version: number = 1;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   affectedRows: number = 0;
@@ -51,6 +53,7 @@ class ResultEndData {
   warningCount: number = 0;
   truncated: boolean = false;
   truncationReason: string = '';
+  statusKnown: boolean = true;
   autocommit: boolean = true;
   inTransaction: boolean = false;
 }
@@ -59,6 +62,7 @@ class ExecutionSummaryData {
   version: number = 1;
   resultSetCount: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   executionTimeMs: number = 0;
@@ -107,9 +111,14 @@ class WorkerQuerySink implements QueryResultSink {
     await acknowledged;
   }
 
+  async onTruncation(truncation: QueryTruncation): Promise<boolean> {
+    return await requestStatementTruncation(this.request.statementId);
+  }
+
   async onResultEnd(summary: QueryResultSummary): Promise<void> {
     const data = new ResultEndData();
     data.rowCount = summary.rowCount;
+    data.rowCountKnown = summary.rowCountKnown;
     data.loadedRowCount = summary.loadedRowCount;
     data.loadedBytes = summary.loadedBytes;
     data.affectedRows = summary.affectedRows;
@@ -117,6 +126,7 @@ class WorkerQuerySink implements QueryResultSink {
     data.warningCount = summary.warningCount;
     data.truncated = summary.truncated;
     data.truncationReason = summary.truncationReason;
+    data.statusKnown = summary.statusKnown;
     data.autocommit = summary.status.autocommit;
     data.inTransaction = summary.status.inTransaction;
     const event = this.event('resultEnd', summary.resultIndex);
@@ -435,6 +445,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   options.maxResultBytes = req.maxResultBytes;
   options.maxResultSets = req.maxResultSets;
   options.maxDrainBytes = req.maxDrainBytes;
+  options.maxDrainTimeMs = req.maxDrainTimeMs;
   try {
     const summary = await sessions.withConnection(sessionIdFor(req),
       async (connection: DbConnection): Promise<QueryExecutionSummary> => {
@@ -456,11 +467,20 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     const data = new ExecutionSummaryData();
     data.resultSetCount = summary.resultSetCount;
     data.rowCount = summary.rowCount;
+    data.rowCountKnown = summary.rowCountKnown;
     data.loadedRowCount = summary.loadedRowCount;
     data.loadedBytes = summary.loadedBytes;
     data.executionTimeMs = summary.executionTimeMs;
-    resp.dataJson = JSON.stringify(data);
-    resp.ok = true;
+    const terminalErrorKind = terminalErrorKindAfterTruncation(
+      summary.truncationInterrupted, active.interruptKind);
+    if (terminalErrorKind === 'cancelled') {
+      applyError(resp, OrcaSqlError.cancelled('Statement cancelled.'));
+    } else if (terminalErrorKind === 'timeout') {
+      applyError(resp, OrcaSqlError.timeout('Statement timed out.'));
+    } else {
+      resp.dataJson = JSON.stringify(data);
+      resp.ok = true;
+    }
   } catch (err) {
     if (active.interruptKind === StatementInterruptKind.Force) {
       applyError(resp, OrcaSqlError.network('Editor session force-disconnected; statement outcome is unknown.'));
@@ -558,7 +578,8 @@ async function handleCancelStatement(req: RpcRequest): Promise<void> {
     return;
   }
   try {
-    await sessions.cancel(active.profileId, active.sessionId);
+    await active.cancellation.request(
+      (): Promise<void> => sessions.cancel(active.profileId, active.sessionId), true);
     streamAcks.releaseRequest(active.requestId);
     resp.ok = true;
   } catch (err) {
@@ -572,7 +593,8 @@ function requestStatementTimeout(statementId: string): void {
   const active = activeStatements.requestTimeout(statementId);
   if (active === null) return;
   postStatementProgress(active, 'timeoutRequested');
-  sessions.cancel(active.profileId, active.sessionId).then(
+  active.cancellation.request(
+    (): Promise<void> => sessions.cancel(active.profileId, active.sessionId), true).then(
     (): void => {
       streamAcks.releaseRequest(active.requestId);
     },
@@ -582,6 +604,20 @@ function requestStatementTimeout(statementId: string): void {
       Logger.w(LogTag.Worker, 'statement timeout cancellation failed statementId=' + statementId);
     }
   );
+}
+
+async function requestStatementTruncation(statementId: string): Promise<boolean> {
+  const active = activeStatements.requestTruncation(statementId);
+  if (active === null) return false;
+  try {
+    await active.cancellation.request(
+      (): Promise<void> => sessions.cancel(active.profileId, active.sessionId), false);
+    return true;
+  } catch (error) {
+    activeStatements.clearInterrupt(statementId, StatementInterruptKind.Truncation);
+    Logger.w(LogTag.Worker, 'statement truncation cancellation unavailable statementId=' + statementId);
+    return false;
+  }
 }
 
 function postStatementProgress(active: ActiveStatementRecord, kind: string): void {

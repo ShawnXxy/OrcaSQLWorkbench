@@ -60,14 +60,17 @@ export default function queryMessagesTest() {
       const unknown = statement('statement', 0, QueryExecutionState.UnknownOutcome, 10, 0, 8);
       unknown.errorMessage = 'Statement outcome unknown';
       unknown.results = [result('result', 4, 0, 0, true, 'rowLimit')];
+      unknown.results[0].rowCountKnown = false;
       run.statements = [unknown];
 
       const messages = buildQueryMessages([run]);
 
       expect(messages[0].truncated).assertTrue();
       expect(messages[0].truncationReason).assertEqual('rowLimit');
+      expect(messages[0].rowCountKnown).assertFalse();
       expect(messages[0].state).assertEqual(QueryExecutionState.UnknownOutcome);
       expect(messages[1].state).assertEqual(QueryExecutionState.UnknownOutcome);
+      expect(messages[1].rowCountKnown).assertFalse();
     });
 
     it('requestsFailureAttentionAtMostOncePerRun', 0, () => {

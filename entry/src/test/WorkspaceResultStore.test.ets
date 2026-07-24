@@ -313,6 +313,48 @@ export default function workspaceResultStoreTest() {
       expect(store.activeRun()!.statements[0].executionTimeMs).assertEqual(37);
     });
 
+    it('appliesPromotedTerminalStateOnlyToInterruptedProvisionalResults', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'completed', 0, startPayload());
+      store.appendChunk('run', 'statement', 'completed', 0, [['one', 1]]);
+      finishResult(store, 'completed', 14);
+      store.startResult('run', 'statement', 'interrupted', 1, startPayload());
+      store.appendChunk('run', 'statement', 'interrupted', 0, [['two', 2]]);
+      const interruptedEnd = new ResultEndPayload();
+      interruptedEnd.rowCount = 1;
+      interruptedEnd.rowCountKnown = false;
+      interruptedEnd.loadedRowCount = 1;
+      interruptedEnd.loadedBytes = 14;
+      interruptedEnd.truncated = true;
+      interruptedEnd.truncationReason = 'rowLimit';
+      interruptedEnd.statusKnown = false;
+      store.finishResult('run', 'statement', 'interrupted', interruptedEnd);
+
+      store.failStatement('run', 'statement', 'cancelled', 0, '', 'Statement cancelled');
+
+      expect(store.resultById('completed')!.state).assertEqual('succeeded');
+      expect(store.resultById('interrupted')!.state).assertEqual('cancelled');
+    });
+
+    it('appliesTimeoutToInterruptedProvisionalResult', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      const end = new ResultEndPayload();
+      end.rowCountKnown = false;
+      end.truncated = true;
+      end.truncationReason = 'rowLimit';
+      end.statusKnown = false;
+      store.finishResult('run', 'statement', 'result', end);
+
+      store.failStatement('run', 'statement', 'timeout', 0, '', 'Statement timed out');
+
+      expect(store.resultById('result')!.state).assertEqual('timedOut');
+    });
+
     it('recordsForceDisconnectAsUnknownOutcome', 0, () => {
       const store = new WorkspaceResultStore(1024);
       store.beginRun('run');

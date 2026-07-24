@@ -18,6 +18,7 @@ import { parseErr, parseOk } from './command/ResultPackets';
 import { buildComQuery, parseQueryStream, parseResultSet, validateQueryOptions } from './command/Query';
 import { Logger } from '../core/diagnostics/Logger';
 import { LogTag } from '../core/diagnostics/LogSink';
+import { monotonicNowMs } from '../core/time/MonotonicClock';
 
 /**
  * A single MySQL/MariaDB connection over plain TCP (TLS lands in P3).
@@ -140,7 +141,17 @@ export class MySqlConnection implements DbConnection {
     try {
       channel.resetSequence();
       await channel.writePacket(buildComQuery(sql));
-      const summary = await parseQueryStream(channel, this.clientCaps, executionOptions, sink);
+      const summary = await parseQueryStream(channel, this.clientCaps,
+        executionOptions, sink, this.status);
+      if (!summary.statusKnown) {
+        try {
+          await this.refreshSessionStatus(channel, summary.synchronizationDeadlineMs);
+        } catch (error) {
+          throw synchronizationRefreshFailure(error as Object);
+        }
+        summary.status = this.status.clone();
+        summary.statusKnown = true;
+      }
       this.status = summary.status.clone();
       this.connState = ConnectionState.Ready;
       Logger.d(LogTag.Query, 'query stream ok results=' + summary.resultSetCount + ' rows=' +
@@ -322,6 +333,28 @@ export class MySqlConnection implements DbConnection {
     this.applyStatusFlags(parseOk(pkt.payload, this.clientCaps).statusFlags);
   }
 
+  private async refreshSessionStatus(channel: PacketChannel,
+    synchronizationDeadlineMs: number): Promise<void> {
+    if (remainingSynchronizationTimeMs(synchronizationDeadlineMs, monotonicNowMs()) <= 0) {
+      throw OrcaSqlError.protocol('Truncated result exceeded synchronization drain time budget');
+    }
+    channel.resetSequence();
+    const writer = new PacketWriter();
+    writer.writeUInt8(Command.PING);
+    let remaining = remainingSynchronizationTimeMs(
+      synchronizationDeadlineMs, monotonicNowMs());
+    if (remaining <= 0) {
+      throw OrcaSqlError.protocol('Truncated result exceeded synchronization drain time budget');
+    }
+    await channel.writePacket(writer.toUint8Array(), remaining);
+    remaining = remainingSynchronizationTimeMs(
+      synchronizationDeadlineMs, monotonicNowMs());
+    if (remaining <= 0) {
+      throw OrcaSqlError.protocol('Truncated result exceeded synchronization drain time budget');
+    }
+    this.expectOk(await channel.readPacket(remaining));
+  }
+
   private applyServerInfo(hp: HandshakePacket): void {
     const si = new ServerInfo();
     si.family = hp.family;
@@ -365,6 +398,15 @@ export class MySqlConnection implements DbConnection {
 
 export function connectionStateAfterQueryFailure(kind: OrcaSqlErrorKind): ConnectionState {
   return kind === OrcaSqlErrorKind.Server ? ConnectionState.Ready : ConnectionState.Error;
+}
+
+export function remainingSynchronizationTimeMs(deadlineMs: number, nowMs: number): number {
+  if (!Number.isFinite(deadlineMs) || !Number.isFinite(nowMs) || deadlineMs < 0) return 0;
+  return Math.max(0, deadlineMs - nowMs);
+}
+
+export function synchronizationRefreshFailure(error: Object): OrcaSqlError {
+  return OrcaSqlError.protocol('Could not verify session status after result truncation');
 }
 
 /** Convenience factory mirroring the documented public API. */

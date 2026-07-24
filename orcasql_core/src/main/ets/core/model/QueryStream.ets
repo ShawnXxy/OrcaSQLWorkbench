@@ -1,6 +1,7 @@
 import { ColumnDef, SqlValue } from './QueryResult';
 
 export const MAX_STATEMENT_TIMEOUT_MS: number = 24 * 60 * 60 * 1000;
+export const MAX_QUERY_DRAIN_TIME_MS: number = 60 * 1000;
 
 export class DatabaseSessionStatus {
   autocommit: boolean = true;
@@ -22,6 +23,7 @@ export class QueryOptions {
   maxResultBytes: number = 32 * 1024 * 1024;
   maxResultSets: number = 64;
   maxDrainBytes: number = 32 * 1024 * 1024;
+  maxDrainTimeMs: number = 5000;
 
   clone(): QueryOptions {
     const options = new QueryOptions();
@@ -32,6 +34,7 @@ export class QueryOptions {
     options.maxResultBytes = this.maxResultBytes;
     options.maxResultSets = this.maxResultSets;
     options.maxDrainBytes = this.maxDrainBytes;
+    options.maxDrainTimeMs = this.maxDrainTimeMs;
     return options;
   }
 }
@@ -49,9 +52,17 @@ export class QueryRowChunk {
   rows: SqlValue[][] = [];
 }
 
+export class QueryTruncation {
+  resultIndex: number = 0;
+  loadedRowCount: number = 0;
+  loadedBytes: number = 0;
+  reason: string = '';
+}
+
 export class QueryResultSummary {
   resultIndex: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   affectedRows: number = 0;
@@ -59,21 +70,27 @@ export class QueryResultSummary {
   warningCount: number = 0;
   truncated: boolean = false;
   truncationReason: string = '';
+  statusKnown: boolean = true;
   status: DatabaseSessionStatus = new DatabaseSessionStatus();
 }
 
 export class QueryExecutionSummary {
   resultSetCount: number = 0;
   rowCount: number = 0;
+  rowCountKnown: boolean = true;
   loadedRowCount: number = 0;
   loadedBytes: number = 0;
   executionTimeMs: number = 0;
+  statusKnown: boolean = true;
+  truncationInterrupted: boolean = false;
+  synchronizationDeadlineMs: number = -1;
   status: DatabaseSessionStatus = new DatabaseSessionStatus();
 }
 
 export interface QueryResultSink {
   onResultStart(meta: QueryResultMeta): Promise<void>;
   onRows(chunk: QueryRowChunk): Promise<void>;
+  onTruncation?(truncation: QueryTruncation): Promise<boolean>;
   onResultEnd(summary: QueryResultSummary): Promise<void>;
 }
 

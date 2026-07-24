@@ -244,6 +244,7 @@ export struct ResultPane {
     if (message.warningCount > 0) parts.push(message.warningCount + ' warning' +
       (message.warningCount === 1 ? '' : 's'));
     if (message.truncated) parts.push('truncated: ' + message.truncationReason);
+    if (message.truncated && !message.rowCountKnown) parts.push('total rows unknown');
     if (message.kind === QueryMessageKind.Statement && message.timingPhase.length > 0) {
       parts.push(message.queueTimeMs + ' ms queued');
       if (message.timingPhase === 'firstResponse' || message.timingPhase === 'complete') {
@@ -460,7 +461,8 @@ export struct ResultPane {
     AlertDialog.show({
       title: 'Export loaded rows',
       message: 'This result is truncated. Export only the ' + result.loadedRowCount +
-        ' loaded rows out of ' + result.rowCount + '?',
+        (result.rowCountKnown ? ' loaded rows out of ' + result.rowCount :
+          ' loaded rows (total unknown)') + '?',
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
@@ -751,7 +753,8 @@ export struct ResultPane {
     if (result.discardPending) return result.rows.length + ' rows retained · discarding';
     if (result.state === QueryExecutionState.Discarded) return 'Incoming result discarded';
     if (result.released) return 'Result data released';
-    if (result.truncated) return result.loadedRowCount + ' rows · truncated (' + result.truncationReason + ')';
+    if (result.truncated) return result.loadedRowCount + ' rows · truncated (' +
+      result.truncationReason + ')' + (result.rowCountKnown ? '' : ' · total unknown');
     if (result.state === QueryExecutionState.UnknownOutcome) return result.rows.length + ' rows retained · outcome unknown';
     if (result.state === QueryExecutionState.Cancelled) return result.rows.length + ' rows retained · cancelled';
     if (result.state === QueryExecutionState.TimedOut) return result.rows.length + ' rows retained · timed out';

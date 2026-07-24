@@ -1,7 +1,10 @@
+import { StatementCancellationFlight } from './StatementCancellationFlight';
+
 export enum StatementInterruptKind {
   None = 'none',
   User = 'user',
   Timeout = 'timeout',
+  Truncation = 'truncation',
   Force = 'force'
 }
 
@@ -12,6 +15,7 @@ export class ActiveStatementRecord {
   runId: string;
   statementId: string;
   interruptKind: StatementInterruptKind = StatementInterruptKind.None;
+  cancellation: StatementCancellationFlight = new StatementCancellationFlight();
 
   constructor(requestId: number, profileId: string, sessionId: string, runId: string, statementId: string) {
     this.requestId = requestId;
@@ -52,8 +56,16 @@ export class ActiveStatementRegistry {
 
   requestTimeout(statementId: string): ActiveStatementRecord | null {
     const record = this.get(statementId);
-    if (record === null || record.interruptKind !== StatementInterruptKind.None) return null;
+    if (record === null || (record.interruptKind !== StatementInterruptKind.None &&
+      record.interruptKind !== StatementInterruptKind.Truncation)) return null;
     record.interruptKind = StatementInterruptKind.Timeout;
+    return record;
+  }
+
+  requestTruncation(statementId: string): ActiveStatementRecord | null {
+    const record = this.get(statementId);
+    if (record === null || record.interruptKind !== StatementInterruptKind.None) return null;
+    record.interruptKind = StatementInterruptKind.Truncation;
     return record;
   }
 
@@ -87,7 +99,8 @@ export class ActiveStatementRegistry {
     kind: StatementInterruptKind): ActiveStatementRecord | null {
     const record = this.get(statementId);
     if (record === null || record.profileId !== profileId || record.sessionId !== sessionId ||
-      record.interruptKind !== StatementInterruptKind.None) {
+      (record.interruptKind !== StatementInterruptKind.None &&
+        record.interruptKind !== StatementInterruptKind.Truncation)) {
       return null;
     }
     record.interruptKind = kind;

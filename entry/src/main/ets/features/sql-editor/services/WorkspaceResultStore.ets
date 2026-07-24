@@ -133,6 +133,7 @@ export class WorkspaceResultStore {
       throw new Error('Result summary does not match retained rows.');
     }
     result.rowCount = payload.rowCount;
+    result.rowCountKnown = payload.rowCountKnown;
     result.loadedRowCount = discarded ? 0 : cancelled ? result.rows.length : payload.loadedRowCount;
     result.affectedRows = payload.affectedRows;
     result.lastInsertId = payload.lastInsertId;
@@ -141,9 +142,11 @@ export class WorkspaceResultStore {
     result.truncationReason = payload.truncationReason;
     result.autocommit = payload.autocommit;
     result.inTransaction = payload.inTransaction;
+    result.statusKnown = payload.statusKnown;
     if (!discarded && !cancelled) result.state = QueryExecutionState.Succeeded;
     statement.resultSetCount = Math.max(statement.resultSetCount, result.resultIndex + 1);
     statement.rowCount += payload.rowCount;
+    statement.rowCountKnown = statement.rowCountKnown && payload.rowCountKnown;
     statement.loadedRowCount += result.loadedRowCount;
     statement.affectedRows += payload.affectedRows;
     if (payload.lastInsertId !== 0n) statement.lastInsertId = payload.lastInsertId;
@@ -162,6 +165,7 @@ export class WorkspaceResultStore {
     }
     statement.executionTimeMs = payload.executionTimeMs;
     statement.resultSetCount = payload.resultSetCount;
+    statement.rowCountKnown = statement.rowCountKnown && payload.rowCountKnown;
     statement.state = QueryExecutionState.Succeeded;
     run.state = finalRunState(run);
   }
@@ -184,7 +188,8 @@ export class WorkspaceResultStore {
       errorKind === 'unknownOutcome' ? QueryExecutionState.UnknownOutcome : QueryExecutionState.Failed;
     for (const result of statement.results) {
       if (result.state === QueryExecutionState.Running ||
-        result.state === QueryExecutionState.RetentionBlocked) {
+        result.state === QueryExecutionState.RetentionBlocked ||
+        (!result.statusKnown && result.state === QueryExecutionState.Succeeded)) {
         result.state = statement.state;
       }
     }

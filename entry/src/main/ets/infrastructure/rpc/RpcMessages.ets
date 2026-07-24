@@ -34,6 +34,7 @@ export class RpcRequest {
   maxResultBytes: number = 32 * 1024 * 1024;
   maxResultSets: number = 64;
   maxDrainBytes: number = 32 * 1024 * 1024;
+  maxDrainTimeMs: number = 5000;
 
   // connect / test config
   host: string = '';

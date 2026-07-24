@@ -152,6 +152,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.maxResultBytes = options.maxResultBytes;
     req.maxResultSets = options.maxResultSets;
     req.maxDrainBytes = options.maxDrainBytes;
+    req.maxDrainTimeMs = options.maxDrainTimeMs;
     const finalResponse = this.send(req, onEvent, 0);
     return new StatementExecutionHandle(req.id, finalResponse, (sequence: number): void => {
       this.acknowledgeStatementChunk(req, sequence);

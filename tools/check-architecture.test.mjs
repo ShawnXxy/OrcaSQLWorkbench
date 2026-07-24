@@ -27,6 +27,31 @@ test('rejects source files in retired root feature paths', () => {
     /retired source path/);
 });
 
+test('keeps result truncation wired to graceful control cancellation', () => {
+  const path = 'entry/src/main/ets/workers/engine.worker.ets';
+  assert.match(fileArchitectureViolations(path,
+    'class WorkerQuerySink implements QueryResultSink {}').join('\n'), /truncation cancellation/);
+  assert.match(fileArchitectureViolations(path,
+    'async onTruncation(truncation: QueryTruncation): Promise<boolean> { ' +
+      'return await requestStatementTruncation(this.request.statementId); }\n' +
+      'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
+      'const active = activeStatements.requestTruncation(statementId);\n' +
+      'await sessions.cancel(active.profileId, active.sessionId);\n}\n' +
+      'active.cancellation.request(cancel, true); active.cancellation.request(cancel, true); ' +
+      'active.cancellation.request(cancel, false);').join('\n'), /single-flight/);
+  assert.deepEqual(fileArchitectureViolations(path,
+    'async onTruncation(truncation: QueryTruncation): Promise<boolean> { ' +
+      'return await requestStatementTruncation(this.request.statementId); }\n' +
+      'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
+      'const active = activeStatements.requestTruncation(statementId);\n' +
+      'await active.cancellation.request((): Promise<void> => ' +
+      'sessions.cancel(active.profileId, active.sessionId), false);\n}\n' +
+      'active.cancellation.request((): Promise<void> => ' +
+      'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+      'active.cancellation.request((): Promise<void> => ' +
+      'sessions.cancel(active.profileId, active.sessionId), true);'), []);
+});
+
 test('keeps exact result values outside ArkUI observation', () => {
   const path = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
   assert.match(fileArchitectureViolations(path,

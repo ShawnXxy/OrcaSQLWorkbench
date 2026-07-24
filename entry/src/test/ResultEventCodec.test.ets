@@ -12,12 +12,16 @@ export default function resultEventCodecTest() {
         '"type":8,"charset":63,"columnLength":20,"flags":0,"decimals":0}]}');
       const end = decodeResultEnd('{"version":1,"rowCount":1,"loadedRowCount":1,"loadedBytes":2,' +
         '"affectedRows":0,"lastInsertId":"0","warningCount":0,"truncated":false,' +
-        '"truncationReason":"","autocommit":true,"inTransaction":false}');
+        '"truncationReason":"","rowCountKnown":false,"statusKnown":false,' +
+        '"autocommit":true,"inTransaction":false}');
       const summary = decodeExecutionSummary('{"version":1,"resultSetCount":1,"rowCount":1,' +
-        '"loadedRowCount":1,"loadedBytes":2,"executionTimeMs":9}');
+        '"rowCountKnown":false,"loadedRowCount":1,"loadedBytes":2,"executionTimeMs":9}');
       expect(start.columns[0].valueKind).assertEqual(DbValueKind.BigInteger);
       expect(end.lastInsertId.toString()).assertEqual('0');
+      expect(end.rowCountKnown).assertFalse();
+      expect(end.statusKnown).assertFalse();
       expect(summary.executionTimeMs).assertEqual(9);
+      expect(summary.rowCountKnown).assertFalse();
       expect(decodeStatementProgress('{"version":1,"kind":"timeoutRequested"}').kind)
         .assertEqual('timeoutRequested');
       const timing = decodeStatementProgress('{"version":1,"kind":"timing","phase":"complete",' +

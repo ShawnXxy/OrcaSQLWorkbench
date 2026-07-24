@@ -29,6 +29,8 @@ import sqlExecutionCoordinatorTest from './SqlExecutionCoordinator.test';
 import sqlDialectRegistryTest from './SqlDialectRegistry.test';
 import sqlAccessibilityTest from './SqlAccessibility.test';
 import streamAckRegistryTest from './StreamAckRegistry.test';
+import statementInterruptionPolicyTest from './StatementInterruptionPolicy.test';
+import statementCancellationFlightTest from './StatementCancellationFlight.test';
 import statementTimingTrackerTest from './StatementTimingTracker.test';
 import workspaceResultStoreTest from './WorkspaceResultStore.test';
 import workspaceExecutionRegistryTest from './WorkspaceExecutionRegistry.test';
@@ -67,6 +69,8 @@ export default function testsuite() {
   sqlAccessibilityTest();
   sqlDialectRegistryTest();
   streamAckRegistryTest();
+  statementInterruptionPolicyTest();
+  statementCancellationFlightTest();
   statementTimingTrackerTest();
   workspaceExecutionRegistryTest();
   workspaceFailurePolicyTest();

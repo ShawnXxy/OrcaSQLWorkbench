@@ -39,5 +39,35 @@ export default function activeStatementRegistryTest() {
       expect(registry.clearInterrupt('statement', StatementInterruptKind.Timeout)).assertTrue();
       expect(registry.get('statement')!.interruptKind).assertEqual(StatementInterruptKind.None);
     });
+
+    it('promotesTruncationToUserAndRestoresAfterControlFailure', 0, () => {
+      const registry = new ActiveStatementRegistry();
+      registry.register(5, 'profile', 'session', 'run', 'statement');
+
+      expect(registry.requestTruncation('statement')!.interruptKind)
+        .assertEqual(StatementInterruptKind.Truncation);
+      const promoted = registry.requestUser('statement', 'profile', 'session')!;
+      expect(promoted.interruptKind).assertEqual(StatementInterruptKind.User);
+      expect(registry.clearInterrupt('statement', StatementInterruptKind.Truncation)).assertFalse();
+
+      registry.register(6, 'profile', 'session', 'run', 'failed-truncation');
+      registry.requestTruncation('failed-truncation');
+      expect(registry.clearInterrupt('failed-truncation', StatementInterruptKind.Truncation)).assertTrue();
+      expect(registry.requestUser('failed-truncation', 'profile', 'session')!.interruptKind)
+        .assertEqual(StatementInterruptKind.User);
+    });
+
+    it('promotesTruncationToTimeoutWithoutOverridingAUserIntent', 0, () => {
+      const registry = new ActiveStatementRegistry();
+      registry.register(7, 'profile', 'session', 'run', 'timeout');
+      registry.requestTruncation('timeout');
+      expect(registry.requestTimeout('timeout')!.interruptKind)
+        .assertEqual(StatementInterruptKind.Timeout);
+
+      registry.register(8, 'profile', 'session', 'run', 'user');
+      registry.requestUser('user', 'profile', 'session');
+      expect(registry.requestTruncation('user') === null).assertTrue();
+      expect(registry.requestTimeout('user') === null).assertTrue();
+    });
   });
 }

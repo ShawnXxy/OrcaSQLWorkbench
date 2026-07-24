@@ -85,6 +85,7 @@ function runMessage(run: RunResultState, statements: QueryMessage[]): QueryMessa
     message.totalTimeMs += statement.totalTimeMs;
     message.resultSetCount += statement.resultSetCount;
     message.rowCount += statement.rowCount;
+    message.rowCountKnown = message.rowCountKnown && statement.rowCountKnown;
     message.loadedRowCount += statement.loadedRowCount;
     message.affectedRows += statement.affectedRows;
     if (statement.lastInsertId !== 0n) message.lastInsertId = statement.lastInsertId;
@@ -106,6 +107,7 @@ function runMessage(run: RunResultState, statements: QueryMessage[]): QueryMessa
 function applyStatementTotals(message: QueryMessage, statement: StatementResultState): void {
   message.resultSetCount = Math.max(statement.resultSetCount, statement.results.length);
   message.rowCount = statement.rowCount;
+  message.rowCountKnown = statement.rowCountKnown;
   message.loadedRowCount = statement.loadedRowCount;
   message.affectedRows = statement.affectedRows;
   message.lastInsertId = statement.lastInsertId;
@@ -118,6 +120,7 @@ function applyStatementTotals(message: QueryMessage, statement: StatementResultS
   let liveWarnings = 0;
   for (const result of statement.results) {
     liveRows += result.rowCount;
+    if (!result.rowCountKnown) message.rowCountKnown = false;
     liveLoaded += Math.max(result.loadedRowCount, result.rows.length);
     liveAffected += result.affectedRows;
     liveWarnings += result.warningCount;
