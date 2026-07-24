@@ -4,6 +4,7 @@ import { EditorExecutionStatement } from
 import { StatementExecutionHandle, TestResult } from
   '../main/ets/infrastructure/rpc/EngineRpcClient';
 import { RpcEvent, RpcResponse } from '../main/ets/infrastructure/rpc/RpcMessages';
+import { QueryExecutionState } from '../main/ets/features/sql-editor/model/QueryExecution';
 import { WorkspaceExecutionRegistry } from
   '../main/ets/features/sql-editor/services/WorkspaceExecutionRegistry';
 import { ScriptErrorPolicy } from
@@ -51,6 +52,8 @@ export default function workspaceExecutionRegistryTest() {
       first.pendingChunkExecution = first.activeExecution;
       first.loadedRows = 12;
       first.retentionBlocked = true;
+      first.retentionStopRequested = true;
+      first.retentionStopState = QueryExecutionState.Cancelled;
       first.cancelling = true;
       first.timeoutStopRequested = true;
       first.forceDisconnectAvailable = true;
@@ -66,6 +69,8 @@ export default function workspaceExecutionRegistryTest() {
       expect(second.pendingChunkEvent === null).assertTrue();
       expect(second.loadedRows).assertEqual(0);
       expect(second.retentionBlocked).assertFalse();
+      expect(second.retentionStopRequested).assertFalse();
+      expect(second.retentionStopState).assertEqual(QueryExecutionState.Pending);
       expect(second.cancelling).assertFalse();
       expect(second.timeoutStopRequested).assertFalse();
       expect(second.forceDisconnectAvailable).assertFalse();

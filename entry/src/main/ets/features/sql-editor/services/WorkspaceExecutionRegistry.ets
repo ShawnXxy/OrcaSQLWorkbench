@@ -1,5 +1,6 @@
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { RpcEvent } from '../../../infrastructure/rpc/RpcMessages';
+import { QueryExecutionState } from '../model/QueryExecution';
 import { ScriptErrorPolicy, SqlExecutionCoordinator } from './SqlExecutionCoordinator';
 import { WorkspaceResultStore } from './WorkspaceResultStore';
 
@@ -14,6 +15,8 @@ export class WorkspaceExecutionContext {
   pendingChunkExecution: StatementExecutionHandle | null = null;
   loadedRows: number = 0;
   retentionBlocked: boolean = false;
+  retentionStopRequested: boolean = false;
+  retentionStopState: QueryExecutionState = QueryExecutionState.Pending;
   cancelling: boolean = false;
   timeoutStopRequested: boolean = false;
   forceDisconnectAvailable: boolean = false;

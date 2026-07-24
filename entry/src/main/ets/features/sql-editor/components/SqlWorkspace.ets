@@ -28,6 +28,7 @@ import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
   decodeStatementProgress } from '../services/ResultEventCodec';
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
+import { requestRetentionStop } from '../services/RetentionPressurePolicy';
 import { serverDiagnosticsJson } from '../services/ServerDiagnostics';
 import { announceSqlAccessibility, SqlAnnouncementKind } from '../services/SqlAccessibility';
 import { queryTabStatusDescription, queryTabStatusMarker } from '../services/QueryTabStatus';
@@ -38,6 +39,8 @@ import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   transactionCommandEnabled } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
+import { beginStatementCancellation, recoverFailedStatementCancellation,
+  requestStatementCancellation } from '../services/CancellationPolicy';
 import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
   SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
 import { WorkspaceExecutionContext, WorkspaceExecutionRegistry } from
@@ -1592,6 +1595,10 @@ export struct SqlWorkspace {
 
   private requestStop(): void {
     const context = this.executionContext();
+    if (context.retentionBlocked && context.pendingChunkEvent !== null) {
+      this.requestRetentionStopDecision(QueryExecutionState.Cancelled);
+      return;
+    }
     const statementId = context.coordinator.activeStatementId;
     const action = stopAction(context.coordinator.isActive, context.cancelling, statementId,
       this.supportsGracefulCancel);
@@ -1601,35 +1608,13 @@ export struct SqlWorkspace {
       return;
     }
     if (action !== StopAction.GracefulCancel) return;
-    const blockedEvent = context.pendingChunkEvent;
-    if (context.retentionBlocked && blockedEvent !== null) {
-      try {
-        context.results.cancelBlockedResult(blockedEvent.runId,
-          blockedEvent.statementId, blockedEvent.resultSetId);
-        context.retentionBlocked = false;
-        this.bumpResultRevision(context);
-      } catch (error) {
-        this.setContextStatus(context, (error as Error).message);
-        this.syncActiveContextUi(context);
-        return;
-      }
-    }
-    context.coordinator.requestStop(statementId);
-    context.cancelling = true;
+    const request = requestStatementCancellation(context, statementId,
+      (): Promise<void> => this.cancelStatement(context.profileId,
+        this.sessionId(context.tabId), statementId));
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
     this.setContextStatus(context, 'Cancelling statement…');
     this.syncActiveContextUi(context);
-    this.cancelStatement(context.profileId, this.sessionId(context.tabId), statementId)
-      .catch((error: Object): void => {
-      if (blockedEvent !== null) {
-        try {
-          context.results.restoreBlockedResultAfterCancelFailure(blockedEvent.runId,
-            blockedEvent.statementId, blockedEvent.resultSetId);
-          context.retentionBlocked = true;
-          this.bumpResultRevision(context);
-        } catch (restoreError) {}
-      }
-      context.cancelling = false;
+    request.catch((error: Object): void => {
       this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
       context.forceDisconnectAvailable = true;
       if (this.isActiveContext(context)) this.showForceDisconnectConfirm = true;
@@ -1834,10 +1819,18 @@ export struct SqlWorkspace {
     if (context.activeExecution === null || event.requestId !== context.activeExecution.requestId) {
       return;
     }
+    if (context.retentionStopRequested && event.event === 'rowChunk') {
+      if (execution !== null) execution.acknowledge(event.sequence);
+      return;
+    }
     try {
       if (event.event === 'resultStart') {
         context.results.startResult(event.runId, event.statementId, event.resultSetId,
           event.resultIndex, decodeResultStart(event.dataJson));
+        if (context.retentionStopRequested) {
+          context.results.markResultForRetentionStop(event.runId, event.statementId,
+            event.resultSetId, context.retentionStopState);
+        }
         this.bumpResultRevision(context);
         this.setContextStatus(context,
           this.statementProgress(context, 'Receiving result ' + (event.resultIndex + 1)));
@@ -1867,13 +1860,13 @@ export struct SqlWorkspace {
               'First response after ' + progress.firstResponseTimeMs + ' ms'));
           }
         } else if (progress.kind === 'timeoutRequested') {
-          context.timeoutStopRequested = true;
-          context.coordinator.requestStop(context.coordinator.activeStatementId);
-          context.cancelling = true;
+          const statementId = context.coordinator.activeStatementId;
+          if (!beginStatementCancellation(context, statementId, true)) return;
           this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
           this.setContextStatus(context, 'Statement timeout reached · cancelling…');
         } else {
-          context.cancelling = false;
+          const statementId = context.coordinator.activeStatementId;
+          if (!recoverFailedStatementCancellation(context, statementId, true)) return;
           this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
           context.forceDisconnectAvailable = true;
           if (this.isActiveContext(context)) this.showForceDisconnectConfirm = true;
@@ -1933,27 +1926,49 @@ export struct SqlWorkspace {
   }
 
   private discardIncomingResult(): void {
-    const context = this.executionContext();
-    const event = context.pendingChunkEvent;
-    if (event === null) return;
-    if (!this.supportsGracefulCancel) {
-      this.requestStop();
-      return;
-    }
-    try {
-      context.results.discardBlockedResult(event.runId, event.statementId, event.resultSetId);
-      context.retentionBlocked = false;
-      this.bumpResultRevision(context);
-      this.syncActiveContextUi(context);
-      this.requestStop();
-    } catch (error) {
-      this.setContextStatus(context, (error as Error).message);
-      this.syncActiveContextUi(context);
-    }
+    this.requestRetentionStopDecision(QueryExecutionState.Discarded);
   }
 
   private cancelRetentionBlockedStatement(): void {
-    this.requestStop();
+    this.requestRetentionStopDecision(QueryExecutionState.Cancelled);
+  }
+
+  private requestRetentionStopDecision(state: QueryExecutionState): void {
+    const context = this.executionContext();
+    const event = context.pendingChunkEvent;
+    const statementId = context.coordinator.activeStatementId;
+    const action = stopAction(context.coordinator.isActive, context.cancelling, statementId,
+      this.supportsGracefulCancel);
+    if (action === StopAction.ConfirmForceDisconnect) {
+      context.forceDisconnectAvailable = true;
+      this.showForceDisconnectConfirm = true;
+      return;
+    }
+    if (action !== StopAction.GracefulCancel || event === null) return;
+    context.cancelling = true;
+    this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
+    this.setContextStatus(context, state === QueryExecutionState.Discarded ?
+      'Discarding incoming result…' : 'Cancelling statement…');
+    const request = requestRetentionStop(context, event, state,
+      (): Promise<void> => this.cancelStatement(context.profileId,
+        this.sessionId(context.tabId), statementId));
+    this.bumpResultRevision(context);
+    this.syncActiveContextUi(context);
+    request.then(
+      (): void => {
+        this.bumpResultRevision(context);
+        this.syncActiveContextUi(context);
+      },
+      (error: Object): void => {
+        context.cancelling = false;
+        this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
+        context.forceDisconnectAvailable = true;
+        if (this.isActiveContext(context)) this.showForceDisconnectConfirm = true;
+        this.bumpResultRevision(context);
+        this.setContextStatus(context, 'Graceful Stop failed; pressure decision restored');
+        this.syncActiveContextUi(context);
+      }
+    );
   }
 
   private toggleRunPin(runId: string): void {
@@ -2550,6 +2565,8 @@ export struct SqlWorkspace {
     context.pendingChunkEvent = null;
     context.pendingChunkExecution = null;
     context.retentionBlocked = false;
+    context.retentionStopRequested = false;
+    context.retentionStopState = QueryExecutionState.Pending;
     context.cancelling = false;
     context.timeoutStopRequested = false;
     context.forceDisconnectAvailable = false;
@@ -3298,7 +3315,7 @@ export struct SqlWorkspace {
         }
           })
             .width('100%')
-            .height('100%')
+            .height(this.editorTrackHidden() ? 0 : '100%')
         }
         .flexGrow(this.editorTrackHidden() ? 0 : 1)
         .flexBasis(0)
@@ -3391,7 +3408,7 @@ export struct SqlWorkspace {
           onClearHistory: (): boolean => this.clearHistory()
             })
               .width('100%')
-              .height('100%')
+              .height(this.resultTrackHidden() ? 0 : '100%')
           }
           .flexGrow(this.resultTrackExpanded() ? 1 : 0)
           .flexBasis(this.resultTrackBasis())

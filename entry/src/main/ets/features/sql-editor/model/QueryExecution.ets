@@ -32,6 +32,7 @@ export class ResultSetState {
   truncated: boolean = false;
   truncationReason: string = '';
   released: boolean = false;
+  discardPending: boolean = false;
   autocommit: boolean = true;
   inTransaction: boolean = false;
 }

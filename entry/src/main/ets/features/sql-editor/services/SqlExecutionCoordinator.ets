@@ -123,6 +123,15 @@ export class SqlExecutionCoordinator {
     return true;
   }
 
+  restoreAfterStopFailure(statementId: string): boolean {
+    if (this.coordinatorState !== ExecutionCoordinatorState.CancelRequested ||
+      this.currentDispatch === null || this.currentDispatch.statementId !== statementId) {
+      return false;
+    }
+    this.coordinatorState = ExecutionCoordinatorState.Running;
+    return true;
+  }
+
   completeSuccess(statementId: string): ExecutionAdvance {
     this.requireActive(statementId);
     this.currentDispatch = null;

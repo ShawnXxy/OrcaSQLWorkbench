@@ -40,7 +40,15 @@ test('keeps exact result values outside ArkUI observation', () => {
       '(activeTabId: string, revision: number): WorkspaceResultStore => new WorkspaceResultStore();\n' +
       'currentStore(): WorkspaceResultStore { return this.resolveStore(this.activeTabId, this.revision); }\n' +
       'onDiscardIncoming: () => void; onCancelRetention: () => void;\n' +
-      "Button('Release older'); Button('Discard incoming'); Button('Cancel query');"), []);
+      "Button('Release older'); Button('Discard incoming'); Button('Cancel query');\n" +
+      'if (this.resultTabs().length > 0 && !this.retentionBlocked) {}\n' +
+      'if (!this.retentionBlocked && this.selectedResult() !== null) {}\n' +
+      'if (!this.retentionBlocked && this.showExportOptions) {}\n' +
+      'contentMode() { return resultPaneContentMode(this.retentionBlocked, this.selectedPane); }\n' +
+      'if (this.contentMode() === ResultPaneContentMode.Pressure) {}\n' +
+      "retentionPressureContent() { Scroll() { Button('Release older').height(44); " +
+      "Button('Discard incoming').height(44); Button('Cancel query').height(44); }\n" +
+      '.scrollable(ScrollDirection.Horizontal) }'), []);
 });
 
 test('updates editor activation seed before its watched trigger', () => {
@@ -63,7 +71,25 @@ test('keeps documented SQL result limits available', () => {
     "{ value: 'Rows: 10,000' }, { value: 'Rows: 50,000' }\n" +
       'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];\n' +
       'onDiscardIncoming: (): void => { this.discardIncomingResult(); },\n' +
-      'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'), []);
+      'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },\n' +
+      "if (context.retentionStopRequested && event.event === 'rowChunk') {\n" +
+      '  if (execution !== null) execution.acknowledge(event.sequence);\n' +
+      "  return;\n}\n.height(this.editorTrackHidden() ? 0 : '100%')\n" +
+      ".height(this.resultTrackHidden() ? 0 : '100%')"), []);
+});
+
+test('collapses hidden narrow primary tracks to zero height', () => {
+  const path = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
+  const required = "{ value: 'Rows: 10,000' }, { value: 'Rows: 50,000' }\n" +
+    'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];\n' +
+    'onDiscardIncoming: (): void => { this.discardIncomingResult(); },\n' +
+    'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },\n' +
+    "if (context.retentionStopRequested && event.event === 'rowChunk') {\n" +
+    '  if (execution !== null) execution.acknowledge(event.sequence);\n  return;\n}\n';
+  assert.match(fileArchitectureViolations(path, required).join('\n'), /zero height/);
+  assert.deepEqual(fileArchitectureViolations(path, required +
+    ".height(this.editorTrackHidden() ? 0 : '100%')\n" +
+    ".height(this.resultTrackHidden() ? 0 : '100%')"), []);
 });
 
 test('keeps all workspace retention pressure decisions available', () => {
@@ -71,17 +97,41 @@ test('keeps all workspace retention pressure decisions available', () => {
   const resolver = 'resolveStore: (activeTabId: string, revision: number) => WorkspaceResultStore;\n' +
     'currentStore(): WorkspaceResultStore { return this.resolveStore(this.activeTabId, this.revision); }\n';
   assert.match(fileArchitectureViolations(resultPane, resolver).join('\n'), /retention pressure/);
-  assert.deepEqual(fileArchitectureViolations(resultPane, resolver +
+  const panePressureActions =
     'onDiscardIncoming: () => void; onCancelRetention: () => void;\n' +
-    "Button('Release older'); Button('Discard incoming'); Button('Cancel query');"), []);
+    "Button('Release older'); Button('Discard incoming'); Button('Cancel query');\n";
+  assert.match(fileArchitectureViolations(resultPane, resolver + panePressureActions).join('\n'),
+    /remain visible/);
+  const visiblePressureActions = resolver + panePressureActions +
+    'if (this.resultTabs().length > 0 && !this.retentionBlocked) {}\n' +
+    'if (!this.retentionBlocked && this.selectedResult() !== null) {}\n' +
+    'if (!this.retentionBlocked && this.showExportOptions) {}\n';
+  assert.match(fileArchitectureViolations(resultPane, visiblePressureActions).join('\n'),
+    /take precedence/);
+  const prioritizedPressureActions = visiblePressureActions +
+    'contentMode() { return resultPaneContentMode(this.retentionBlocked, this.selectedPane); }\n' +
+    'if (this.contentMode() === ResultPaneContentMode.Pressure) {}\n';
+  assert.match(fileArchitectureViolations(resultPane, prioritizedPressureActions).join('\n'),
+    /horizontally scrollable/);
+  assert.deepEqual(fileArchitectureViolations(resultPane, prioritizedPressureActions +
+    "retentionPressureContent() { Scroll() { Row({ space: 8 }) { Button('Release older').height(44); " +
+    "Button('Discard incoming').height(44); Button('Cancel query').height(44); } }\n" +
+    '.scrollable(ScrollDirection.Horizontal) }'), []);
 
   const sqlWorkspace = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
   const limits = "{ value: 'Rows: 10,000' }, { value: 'Rows: 50,000' }\n" +
     'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];\n';
   assert.match(fileArchitectureViolations(sqlWorkspace, limits).join('\n'), /retention pressure/);
-  assert.deepEqual(fileArchitectureViolations(sqlWorkspace, limits +
+  const pressureActions =
     'onDiscardIncoming: (): void => { this.discardIncomingResult(); },\n' +
-    'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'), []);
+    'onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },\n';
+  assert.match(fileArchitectureViolations(sqlWorkspace, limits + pressureActions).join('\n'),
+    /post-decision/);
+  assert.deepEqual(fileArchitectureViolations(sqlWorkspace, limits + pressureActions +
+    "if (context.retentionStopRequested && event.event === 'rowChunk') {\n" +
+    '  if (execution !== null) execution.acknowledge(event.sequence);\n' +
+    "  return;\n}\n.height(this.editorTrackHidden() ? 0 : '100%')\n" +
+    ".height(this.resultTrackHidden() ? 0 : '100%')"), []);
 });
 
 test('rejects raw exception messages in logs', () => {

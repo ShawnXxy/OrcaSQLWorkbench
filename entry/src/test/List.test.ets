@@ -1,4 +1,5 @@
 import activeStatementRegistryTest from './ActiveStatementRegistry.test';
+import cancellationPolicyTest from './CancellationPolicy.test';
 import connectionProfileMapperTest from './ConnectionProfileMapper.test';
 import editorTabTest from './EditorTab.test';
 import localUnitTest from './LocalUnit.test';
@@ -16,8 +17,10 @@ import queryTabStatusTest from './QueryTabStatus.test';
 import resultExportModelTest from './ResultExportModel.test';
 import resultEventCodecTest from './ResultEventCodec.test';
 import resultGridModelTest from './ResultGridModel.test';
+import resultPaneContentPolicyTest from './ResultPaneContentPolicy.test';
 import resultRowDataSourceTest from './ResultRowDataSource.test';
 import resultCodecTest from './ResultCodec.test';
+import retentionPressurePolicyTest from './RetentionPressurePolicy.test';
 import sessionRegistryTest from './SessionRegistry.test';
 import serverDiagnosticsTest from './ServerDiagnostics.test';
 import sessionControlPolicyTest from './SessionControlPolicy.test';
@@ -34,6 +37,7 @@ import workspaceViewModelTest from './WorkspaceViewModel.test';
 
 export default function testsuite() {
   activeStatementRegistryTest();
+  cancellationPolicyTest();
   connectionProfileMapperTest();
   editorTabTest();
   localUnitTest();
@@ -51,8 +55,10 @@ export default function testsuite() {
   resultExportModelTest();
   resultEventCodecTest();
   resultGridModelTest();
+  resultPaneContentPolicyTest();
   resultRowDataSourceTest();
   resultCodecTest();
+  retentionPressurePolicyTest();
   sessionRegistryTest();
   serverDiagnosticsTest();
   sessionControlPolicyTest();

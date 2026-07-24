@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ColumnDef, DbValueKind } from '@arkdb/mysql';
-import { ExecutionSummaryPayload, ResultEndPayload, ResultStartPayload,
+import { ExecutionSummaryPayload, QueryExecutionState, ResultEndPayload, ResultStartPayload,
   StatementProgressPayload } from
   '../main/ets/features/sql-editor/model/QueryExecution';
 import { WorkspaceResultStore } from '../main/ets/features/sql-editor/services/WorkspaceResultStore';
@@ -120,6 +120,75 @@ export default function workspaceResultStoreTest() {
       expect(store.resultById('result')!.state).assertEqual('retentionBlocked');
       expect(store.activeRun()!.statements[0].state).assertEqual('retentionBlocked');
       expect(store.activeRun()!.state).assertEqual('retentionBlocked');
+    });
+
+    it('restoresPreparedDiscardWithRowsAndAccountingWhenCancellationFails', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result', 0, [['ab', 1]]);
+      store.appendChunk('run', 'statement', 'result', 1, [['cd', 2]]);
+
+      store.prepareDiscardBlockedResult('run', 'statement', 'result');
+      expect(store.resultById('result')!.rows.length).assertEqual(1);
+      expect(store.resultById('result')!.retainedBytes).assertEqual(12);
+      expect(store.retainedBytes).assertEqual(12);
+      expect(store.resultById('result')!.released).assertFalse();
+      expect(store.activeRun()!.retainedBytes).assertEqual(12);
+      expect(store.activeRun()!.statements[0].retainedBytes).assertEqual(12);
+
+      store.restoreBlockedResultAfterCancelFailure('run', 'statement', 'result');
+      expect(store.resultById('result')!.state).assertEqual('retentionBlocked');
+      expect(store.resultById('result')!.rows.length).assertEqual(1);
+      expect(store.resultById('result')!.retainedBytes).assertEqual(12);
+      expect(store.retainedBytes).assertEqual(12);
+      expect(store.activeRun()!.retainedBytes).assertEqual(12);
+      expect(store.activeRun()!.statements[0].retainedBytes).assertEqual(12);
+    });
+
+    it('commitsPreparedDiscardAfterCancellationSucceeds', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'result', 0, startPayload());
+      store.appendChunk('run', 'statement', 'result', 0, [['ab', 1]]);
+      store.appendChunk('run', 'statement', 'result', 1, [['cd', 2]]);
+      store.prepareDiscardBlockedResult('run', 'statement', 'result');
+
+      expect(store.commitPreparedDiscardResult('run', 'statement', 'result')).assertEqual(12);
+
+      const result = store.resultById('result')!;
+      expect(result.state).assertEqual('discarded');
+      expect(result.discardPending).assertFalse();
+      expect(result.released).assertTrue();
+      expect(result.rows.length).assertEqual(0);
+      expect(result.retainedBytes).assertEqual(0);
+      expect(store.retainedBytes).assertEqual(0);
+      expect(store.activeRun()!.retainedBytes).assertEqual(0);
+      expect(store.activeRun()!.statements[0].retainedBytes).assertEqual(0);
+    });
+
+    it('marksLaterResultSetsWithTheActiveRetentionStopDecision', 0, () => {
+      const store = new WorkspaceResultStore(16);
+      store.beginRun('run');
+      store.beginStatement('run', 'statement', 0, 1, 1);
+      store.startResult('run', 'statement', 'first', 0, startPayload());
+      store.appendChunk('run', 'statement', 'first', 0, [['ab', 1]]);
+      store.appendChunk('run', 'statement', 'first', 1, [['cd', 2]]);
+      store.cancelBlockedResult('run', 'statement', 'first');
+
+      store.startResult('run', 'statement', 'second', 1, startPayload());
+      store.markResultForRetentionStop('run', 'statement', 'second', QueryExecutionState.Cancelled);
+      const end = new ResultEndPayload();
+      end.rowCount = 1;
+      end.loadedRowCount = 1;
+      end.loadedBytes = 12;
+      store.finishResult('run', 'statement', 'second', end);
+
+      expect(store.resultById('second')!.state).assertEqual('cancelled');
+      expect(store.resultById('second')!.rows.length).assertEqual(0);
+      expect(store.resultById('second')!.loadedRowCount).assertEqual(0);
     });
 
     it('retainsExactRowsAndValidatesSummaries', 0, () => {

@@ -288,18 +288,33 @@ export class WorkspaceResultStore {
   }
 
   discardBlockedResult(runId: string, statementId: string, resultSetId: string): number {
-    const run = this.requireRun(runId);
+    this.prepareDiscardBlockedResult(runId, statementId, resultSetId);
+    return this.commitPreparedDiscardResult(runId, statementId, resultSetId);
+  }
+
+  prepareDiscardBlockedResult(runId: string, statementId: string, resultSetId: string): void {
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
     if (result.state !== QueryExecutionState.RetentionBlocked) {
-      throw new Error('Only a retention-blocked result can be discarded.');
+      throw new Error('Only a retention-blocked result can be prepared for discard.');
+    }
+    result.state = QueryExecutionState.Discarded;
+    result.discardPending = true;
+  }
+
+  commitPreparedDiscardResult(runId: string, statementId: string, resultSetId: string): number {
+    const run = this.requireRun(runId);
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
+    if (result.state !== QueryExecutionState.Discarded || !result.discardPending) {
+      throw new Error('Only a prepared discard can be committed.');
     }
     const released = result.retainedBytes;
     result.rows = [];
     result.loadedRowCount = 0;
     result.retainedBytes = 0;
     result.released = true;
-    result.state = QueryExecutionState.Discarded;
+    result.discardPending = false;
     statement.retainedBytes -= released;
     run.retainedBytes -= released;
     this.retainedBytes -= released;
@@ -320,12 +335,27 @@ export class WorkspaceResultStore {
     const run = this.requireRun(runId);
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
-    if (result.state !== QueryExecutionState.Cancelled) {
-      throw new Error('Only a cancelled blocked result can be restored.');
+    if (result.state !== QueryExecutionState.Cancelled &&
+      !(result.state === QueryExecutionState.Discarded && result.discardPending)) {
+      throw new Error('Only a pending retention stop can be restored.');
     }
     result.state = QueryExecutionState.RetentionBlocked;
+    result.discardPending = false;
+    result.released = false;
     statement.state = QueryExecutionState.RetentionBlocked;
     run.state = QueryExecutionState.RetentionBlocked;
+  }
+
+  markResultForRetentionStop(runId: string, statementId: string,
+    resultSetId: string, state: QueryExecutionState): void {
+    const statement = this.requireStatement(runId, statementId);
+    const result = this.requireResult(statement, resultSetId);
+    if ((state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.Discarded) ||
+      result.state !== QueryExecutionState.Running || result.rows.length !== 0) {
+      throw new Error('A new result requires a cancelled or discarded retention decision.');
+    }
+    result.state = state;
+    result.released = state === QueryExecutionState.Discarded;
   }
 
   activeRun(): RunResultState | null {

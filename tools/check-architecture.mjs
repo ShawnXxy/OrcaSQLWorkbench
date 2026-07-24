@@ -82,6 +82,39 @@ export function fileArchitectureViolations(relativePath, source) {
       !source.includes("Button('Cancel query')")) {
       violations.push(path + ': retention pressure must offer Release, Discard, and Cancel decisions');
     }
+    if (source.includes('onCancelRetention:') &&
+      (!source.includes('this.resultTabs().length > 0 && !this.retentionBlocked') ||
+        !source.includes('!this.retentionBlocked && this.selectedResult() !== null') ||
+        !source.includes('!this.retentionBlocked && this.showExportOptions'))) {
+      violations.push(path + ': retention pressure actions must remain visible above secondary result controls');
+    }
+    if (source.includes('onCancelRetention:') &&
+      (!source.includes('resultPaneContentMode(this.retentionBlocked, this.selectedPane)') ||
+        !source.includes('this.contentMode() === ResultPaneContentMode.Pressure'))) {
+      violations.push(path + ': retention pressure must take precedence over Results, Messages, and History');
+    }
+    if (source.includes("Button('Cancel query')")) {
+      const pressureStart = source.indexOf('retentionPressureContent() {');
+      const pressureEnd = pressureStart >= 0 ? source.indexOf('\n  @Builder', pressureStart) : -1;
+      const pressureSource = pressureStart >= 0 ? source.slice(pressureStart,
+        pressureEnd > pressureStart ? pressureEnd : source.length) : source;
+      if (!pressureSource.includes('Scroll()') ||
+        !pressureSource.includes('.scrollable(ScrollDirection.Horizontal)')) {
+        violations.push(path + ': retention pressure actions must remain horizontally scrollable');
+      }
+      const pressureButtons = ["Button('Release older')", "Button('Discard incoming')",
+        "Button('Cancel query')"];
+      for (const button of pressureButtons) {
+        const buttonStart = pressureSource.indexOf(button);
+        const nextButton = pressureSource.indexOf('Button(', buttonStart + button.length);
+        const buttonSource = buttonStart >= 0 ? pressureSource.slice(buttonStart,
+          nextButton > buttonStart ? nextButton : pressureSource.length) : '';
+        if (!buttonSource.includes('.height(44)')) {
+          violations.push(path + ': retention pressure actions must retain 44-vp targets');
+          break;
+        }
+      }
+    }
   }
   if (path === CODE_EDITOR_HOST) {
     const activation = source.indexOf("@Prop @Watch('onActivationChanged') activationRevision");
@@ -101,6 +134,16 @@ export function fileArchitectureViolations(relativePath, source) {
     (!source.includes('onDiscardIncoming: (): void => { this.discardIncomingResult(); },') ||
       !source.includes('onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'))) {
     violations.push(path + ': retention pressure actions must remain wired to workspace ownership');
+  }
+  if (path === SQL_WORKSPACE && source.includes('onCancelRetention:') &&
+    (!source.includes("context.retentionStopRequested && event.event === 'rowChunk'") ||
+      !source.includes('execution.acknowledge(event.sequence)'))) {
+    violations.push(path + ': post-decision result rows must be acknowledged and dropped');
+  }
+  if (path === SQL_WORKSPACE &&
+    (!source.includes(".height(this.editorTrackHidden() ? 0 : '100%')") ||
+      !source.includes(".height(this.resultTrackHidden() ? 0 : '100%')"))) {
+    violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
   }
   const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
   for (const match of loggerCalls) {

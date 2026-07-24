@@ -9,6 +9,8 @@ import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
 import { QueryExecutionState, QueryMessage, QueryMessageKind, ResultSetState,
   RunResultState, StatementResultState } from '../model/QueryExecution';
 import { ResultCsvOptions } from '../services/ResultExportModel';
+import { resultPaneContentMode, ResultPaneContentMode } from
+  '../services/ResultPaneContentPolicy';
 import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COLUMN_WIDTH,
   formatSqlValue, formatSqlValuePreview, nextSortDirection, resizedResultColumnWidth,
   resultCellsToTsv, resultGridWidth, RESULT_ROW_ORDINAL_WIDTH, moveResultCell,
@@ -154,6 +156,10 @@ export struct ResultPane {
 
   private currentStore(): WorkspaceResultStore {
     return this.resolveStore(this.activeTabId, this.revision);
+  }
+
+  private contentMode(): ResultPaneContentMode {
+    return resultPaneContentMode(this.retentionBlocked, this.selectedPane);
   }
 
   private activeRun(): RunResultState | null {
@@ -742,6 +748,7 @@ export struct ResultPane {
   }
 
   private resultLabel(result: ResultSetState): string {
+    if (result.discardPending) return result.rows.length + ' rows retained · discarding';
     if (result.state === QueryExecutionState.Discarded) return 'Incoming result discarded';
     if (result.released) return 'Result data released';
     if (result.truncated) return result.loadedRowCount + ' rows · truncated (' + result.truncationReason + ')';
@@ -839,6 +846,54 @@ export struct ResultPane {
     if (entry.outcome === QueryHistoryOutcome.Cancelled) return AppColors.muted;
     if (entry.outcome === QueryHistoryOutcome.TimedOut) return AppColors.warn;
     return AppColors.err;
+  }
+
+  @Builder
+  retentionPressureContent() {
+    Column({ space: 4 }) {
+      Text('Workspace result memory is full. Choose how to continue.')
+        .fontSize(AppFonts.sm)
+        .fontColor(AppColors.warn)
+        .width('100%')
+      Scroll() {
+        Row({ space: 8 }) {
+          Button('Release older')
+            .width(108)
+            .height(44)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.panel)
+            .backgroundColor(AppColors.warn)
+            .accessibilityText('Release all older results, including pinned results')
+            .onClick((): void => this.onReleaseOlder())
+          Button('Discard incoming')
+            .width(124)
+            .height(44)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.err)
+            .backgroundColor(AppColors.panel)
+            .border({ width: 1, color: AppColors.err })
+            .accessibilityText('Discard the incoming result and cancel the query')
+            .onClick((): void => this.onDiscardIncoming())
+          Button('Cancel query')
+            .width(104)
+            .height(44)
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.panel)
+            .backgroundColor(AppColors.err)
+            .accessibilityText('Cancel query and retain loaded result rows')
+            .onClick((): void => this.onCancelRetention())
+        }
+        .height(44)
+      }
+      .width('100%')
+      .height(44)
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+    }
+    .width('100%')
+    .height(84)
+    .padding({ left: 12, right: 12, top: 4 })
+    .backgroundColor(AppColors.warnBg)
   }
 
   @Builder
@@ -1316,12 +1371,14 @@ export struct ResultPane {
       .border({ width: { top: 1, bottom: 1 }, color: AppColors.border })
 
       if (this.primaryPaneMode || this.lowerPaneMode !== 'collapsed') {
-        if (this.selectedPane === 'history') {
+        if (this.contentMode() === ResultPaneContentMode.Pressure) {
+          this.retentionPressureContent()
+        } else if (this.contentMode() === ResultPaneContentMode.History) {
           this.historyContent()
-        } else if (this.selectedPane === 'messages') {
+        } else if (this.contentMode() === ResultPaneContentMode.Messages) {
           this.messagesContent()
         } else {
-      if (this.resultTabs().length > 0) {
+      if (this.resultTabs().length > 0 && !this.retentionBlocked) {
         List({ space: 4 }) {
           ForEach(this.resultTabs(), (result: ResultSetState) => {
             ListItem() {
@@ -1364,7 +1421,8 @@ export struct ResultPane {
         .scrollBar(BarState.Off)
       }
 
-      if (this.selectedResult() !== null && this.selectedResult()!.hasRows && !this.selectedResult()!.released) {
+      if (!this.retentionBlocked && this.selectedResult() !== null &&
+        this.selectedResult()!.hasRows && !this.selectedResult()!.released) {
         Scroll() {
           Row({ space: 8 }) {
             TextInput({ placeholder: 'Filter loaded rows', text: this.filterText })
@@ -1429,7 +1487,7 @@ export struct ResultPane {
         .border({ width: { bottom: 1 }, color: AppColors.border })
       }
 
-      if (this.showExportOptions && this.selectedResult() !== null) {
+      if (!this.retentionBlocked && this.showExportOptions && this.selectedResult() !== null) {
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
           Select(this.exportFormatOptions)
             .selected(this.exportFormatIndex)
@@ -1500,47 +1558,6 @@ export struct ResultPane {
         .padding({ left: 8, right: 8, top: 4 })
         .backgroundColor(AppColors.panel2)
         .border({ width: { bottom: 1 }, color: AppColors.border })
-      }
-
-      if (this.retentionBlocked) {
-        Column({ space: 4 }) {
-          Text('Workspace result memory is full. Choose how to continue.')
-            .fontSize(AppFonts.sm)
-            .fontColor(AppColors.warn)
-            .width('100%')
-          Row({ space: 8 }) {
-            Button('Release older')
-              .width(108)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .fontColor(AppColors.panel)
-              .backgroundColor(AppColors.warn)
-              .accessibilityText('Release all older results, including pinned results')
-              .onClick((): void => this.onReleaseOlder())
-            Button('Discard incoming')
-              .width(124)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .fontColor(AppColors.err)
-              .backgroundColor(AppColors.panel)
-              .border({ width: 1, color: AppColors.err })
-              .accessibilityText('Discard the incoming result and cancel the query')
-              .onClick((): void => this.onDiscardIncoming())
-            Button('Cancel query')
-              .width(104)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .fontColor(AppColors.panel)
-              .backgroundColor(AppColors.err)
-              .accessibilityText('Cancel query and retain loaded result rows')
-              .onClick((): void => this.onCancelRetention())
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .height(84)
-        .padding({ left: 12, right: 12, top: 4 })
-        .backgroundColor(AppColors.warnBg)
       }
 
       if (this.selectedResult() === null) {
