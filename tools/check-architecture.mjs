@@ -5,6 +5,7 @@ import { join, relative, resolve, sep } from 'node:path';
 const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
 const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
 const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets';
+const SQL_WORKSPACE = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
   'entry/src/main/ets/dialog',
@@ -83,6 +84,12 @@ export function fileArchitectureViolations(relativePath, source) {
       violations.push(location(path, source, activation) +
         ': editor activation seed must update before its watched revision trigger');
     }
+  }
+  if (path === SQL_WORKSPACE &&
+    (!source.includes("{ value: 'Rows: 10,000' }") ||
+      !source.includes("{ value: 'Rows: 50,000' }") ||
+      !source.includes('[100, 500, 1000, 5000, 10000, 50000]'))) {
+    violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
   }
   const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
   for (const match of loggerCalls) {

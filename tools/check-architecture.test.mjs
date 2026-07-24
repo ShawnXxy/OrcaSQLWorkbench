@@ -51,6 +51,17 @@ test('updates editor activation seed before its watched trigger', () => {
       "@Prop @Watch('onActivationChanged') activationRevision: number;"), []);
 });
 
+test('keeps documented SQL result limits available', () => {
+  const path = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
+  assert.match(fileArchitectureViolations(path,
+    "{ value: 'Rows: 100' }, { value: 'Rows: 5,000' }\n" +
+      'private resultLimitValues: number[] = [100, 500, 1000, 5000];')[0] ?? '',
+  /10,000 and 50,000/);
+  assert.deepEqual(fileArchitectureViolations(path,
+    "{ value: 'Rows: 10,000' }, { value: 'Rows: 50,000' }\n" +
+      'private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];'), []);
+});
+
 test('rejects raw exception messages in logs', () => {
   assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
     "Logger.e(LogTag.Worker, 'failed: ' + error.message);")[0] ?? '', /raw exception message/);

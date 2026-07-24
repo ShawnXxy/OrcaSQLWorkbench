@@ -235,9 +235,11 @@ export struct SqlWorkspace {
     { value: 'Rows: 100' },
     { value: 'Rows: 500' },
     { value: 'Rows: 1,000' },
-    { value: 'Rows: 5,000' }
+    { value: 'Rows: 5,000' },
+    { value: 'Rows: 10,000' },
+    { value: 'Rows: 50,000' }
   ];
-  private resultLimitValues: number[] = [100, 500, 1000, 5000];
+  private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];
   private scriptErrorPolicyOptions: SelectOption[] = [
     { value: 'Stop on error' },
     { value: 'Continue on error' }
