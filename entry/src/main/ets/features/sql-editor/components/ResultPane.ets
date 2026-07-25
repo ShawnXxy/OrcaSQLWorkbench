@@ -28,6 +28,8 @@ const MAX_CLIPBOARD_CHARS: number = 8 * 1024 * 1024;
  */
 const ACTION_ICON_SIZE: number = 17;
 const ACTION_ICON_WEIGHT: FontWeight = FontWeight.Bold;
+/** System symbols carry their own weight, so they are sized like the toolbar's symbols. */
+const ACTION_SYMBOL_SIZE: number = 20;
 
 @Component
 export struct ResultPane {
@@ -288,6 +290,22 @@ export struct ResultPane {
   private revealMessage(message: QueryMessage): void {
     this.messageActionStatus = this.onRevealMessage(message) ?
       'Source range revealed' : 'Source range is stale';
+  }
+
+  /**
+   * Filter and its toggles only apply to a live result that still holds rows, and must
+   * stay hidden under retention pressure so the Release/Discard/Cancel decision stays visible.
+   */
+  private filterControlsAvailable(): boolean {
+    const live = !this.retentionBlocked && this.selectedResult() !== null;
+    if (!live) return false;
+    const result = this.selectedResult()!;
+    return result.hasRows && !result.released;
+  }
+
+  /** Fixed tab width so result tabs read like the query tabs; long labels ellipsize. */
+  private resultTabWidth(): number {
+    return this.primaryPaneMode ? 200 : 220;
   }
 
   private resultTabLabel(result: ResultSetState): string {
@@ -1379,13 +1397,15 @@ export struct ResultPane {
           .onClick((): void => { this.selectedPane = 'history'; })
           Blank()
           if (this.selectedPane === 'results' && this.selectedRun() !== null) {
-            Button(this.selectedRun()!.pinned ? '◆' : '◈')
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph(this.selectedRun()!.pinned ?
+                $r('sys.symbol.pin_fill') : $r('sys.symbol.pin'))
+                .fontSize(ACTION_SYMBOL_SIZE)
+                .fontColor([this.selectedRun()!.pinned ? AppColors.accent : AppColors.text])
+            }
             .width(44)
             .height(44)
             .padding(0)
-            .fontSize(ACTION_ICON_SIZE)
-            .fontWeight(ACTION_ICON_WEIGHT)
-            .fontColor(this.selectedRun()!.pinned ? AppColors.accent : AppColors.text)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.selectedRun()!.pinned ? 'Unpin selected result run' : 'Pin selected result run')
             .bindTips(this.selectedRun()!.pinned ? 'Unpin result' : 'Pin result')
@@ -1453,13 +1473,16 @@ export struct ResultPane {
             .accessibilityText(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
             .bindTips(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
             .onClick((): void => this.toggleCollapsed())
-            Button(this.lowerPaneMode === 'maximized' ? '↙' : '▣')
+            Button({ type: ButtonType.Normal }) {
+              SymbolGlyph(this.lowerPaneMode === 'maximized' ?
+                $r('sys.symbol.arrow_down_right_and_arrow_up_left') :
+                $r('sys.symbol.arrow_up_left_and_arrow_down_right'))
+                .fontSize(ACTION_SYMBOL_SIZE)
+                .fontColor([AppColors.text])
+            }
             .width(44)
             .height(44)
             .padding(0)
-            .fontSize(ACTION_ICON_SIZE)
-            .fontWeight(ACTION_ICON_WEIGHT)
-            .fontColor(AppColors.text)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.lowerPaneMode === 'maximized' ?
               'Restore lower pane size' : 'Maximize lower pane')
@@ -1487,18 +1510,20 @@ export struct ResultPane {
           this.messagesContent()
         } else {
       if (this.resultTabs().length > 0 && !this.retentionBlocked) {
+        // Tabs scroll on the left; filter and its toggles stay pinned right, as in the mockup.
+        Row({ space: 8 }) {
         List({ space: 4 }) {
           ForEach(this.resultTabs(), (result: ResultSetState) => {
             ListItem() {
               Row({ space: 0 }) {
                 Button(this.resultTabLabel(result))
+                  .layoutWeight(1)
                   .height(44)
+                  .padding({ left: 10, right: 2 })
                   .fontSize(AppFonts.xs)
                   .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.panel : AppColors.text)
-                  .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
-                    AppColors.accent : AppColors.panel2)
-                  .borderRadius({ topLeft: 6, bottomLeft: 6 })
+                  .backgroundColor(Color.Transparent)
                   .accessibilityText('Show ' + this.resultTabLabel(result))
                   .onClick((): void => this.selectResult(result.resultSetId))
                 Button('×')
@@ -1509,34 +1534,43 @@ export struct ResultPane {
                   .fontWeight(ACTION_ICON_WEIGHT)
                   .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.panel : AppColors.text)
-                  .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
-                    AppColors.accent : AppColors.panel2)
-                  .borderRadius({ topRight: 6, bottomRight: 6 })
+                  .backgroundColor(Color.Transparent)
                   .enabled(this.currentStore().canCloseResult(result.resultSetId))
-                    .accessibilityText('Close ' + this.resultTabLabel(result))
-                    .bindTips('Close result')
+                  .accessibilityText('Close ' + this.resultTabLabel(result))
+                  .bindTips('Close result')
                   .onClick((): void => this.closeResult(result.resultSetId))
               }
-                  .height(44)
+              // One background/radius on the wrapper so the label and × read as a single
+              // browser-style tab instead of two abutting boxes.
+              .width(this.resultTabWidth())
+              .height(44)
+              .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
+                AppColors.accent : AppColors.panel2)
               .borderRadius(6)
               .border({ width: 1, color: this.selectedResult()!.resultSetId === result.resultSetId ?
                 AppColors.accent : AppColors.border })
             }
           }, (result: ResultSetState): string => result.resultSetId)
         }
-        .width('100%')
+        .layoutWeight(1)
         .height(52)
-        .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+        .padding({ left: 8, right: 0, top: 3, bottom: 3 })
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)
-      }
 
-      if (!this.retentionBlocked && this.selectedResult() !== null &&
-        this.selectedResult()!.hasRows && !this.selectedResult()!.released) {
-        Scroll() {
-          Row({ space: 8 }) {
-            TextInput({ placeholder: 'Filter loaded rows', text: this.filterText })
-            .width(190)
+        if (this.filterControlsAvailable()) {
+          Text(this.copyStatus.length > 0 ? this.copyStatus :
+            this.resultViewRows().length + ' / ' + this.selectedResult()!.rows.length)
+            .fontSize(AppFonts.xs)
+            .fontColor(this.copyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 160 })
+            .accessibilityText(this.copyStatus.length > 0 ? this.copyStatus :
+              this.resultViewRows().length + ' rows visible of ' +
+              this.selectedResult()!.rows.length + ' loaded')
+          TextInput({ placeholder: 'Filter rows', text: this.filterText })
+            .width(170)
             .height(44)
             .fontSize(AppFonts.sm)
             .accessibilityText('Filter loaded result rows')
@@ -1548,39 +1582,38 @@ export struct ResultPane {
               this.cachedViewKey = '';
               this.refreshGridRows();
             })
-            Text(this.resultViewRows().length + ' visible / ' + this.selectedResult()!.rows.length + ' loaded')
-            .fontSize(AppFonts.xs)
-            .fontColor(AppColors.muted)
-            if (this.copyStatus.length > 0) {
-              Text(this.copyStatus)
-              .fontSize(AppFonts.xs)
-              .fontColor(this.copyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
-              .maxLines(1)
-            }
-            Button('Range')
-            .height(44)
-            .fontSize(AppFonts.xs)
-            .fontColor(this.rangeMode ? AppColors.panel : AppColors.text)
-            .backgroundColor(this.rangeMode ? AppColors.accent : AppColors.panel2)
-            .accessibilityText('Toggle cell range selection')
-            .onClick((): void => this.toggleRangeMode())
-            Button(this.compactDensity ? 'Compact' : 'Comfortable')
-            .height(44)
-            .fontSize(AppFonts.xs)
-            .fontColor(AppColors.text)
-            .backgroundColor(AppColors.panel2)
-            .accessibilityText('Result row density, ' +
-              (this.compactDensity ? 'compact' : 'comfortable'))
-            .onClick((): void => { this.compactDensity = !this.compactDensity; })
+          Button({ type: ButtonType.Normal }) {
+            SymbolGlyph($r('sys.symbol.crop'))
+              .fontSize(ACTION_SYMBOL_SIZE)
+              .fontColor([this.rangeMode ? AppColors.panel : AppColors.text])
           }
-          .height(52)
-          .padding({ left: 8, right: 8 })
+          .width(44)
+          .height(44)
+          .padding(0)
+          .backgroundColor(this.rangeMode ? AppColors.accent : Color.Transparent)
+          .borderRadius(6)
+          .accessibilityText('Toggle cell range selection, ' + (this.rangeMode ? 'on' : 'off'))
+          .bindTips(this.rangeMode ? 'Cell range selection on' : 'Select a cell range')
+          .onClick((): void => this.toggleRangeMode())
+          Button({ type: ButtonType.Normal }) {
+            SymbolGlyph($r('sys.symbol.text_arrow_up_and_down'))
+              .fontSize(ACTION_SYMBOL_SIZE)
+              .fontColor([this.compactDensity ? AppColors.text : AppColors.panel])
+          }
+          .width(44)
+          .height(44)
+          .padding(0)
+          .backgroundColor(this.compactDensity ? Color.Transparent : AppColors.accent)
+          .borderRadius(6)
+          .accessibilityText('Result row density, ' +
+            (this.compactDensity ? 'compact' : 'comfortable'))
+          .bindTips(this.compactDensity ? 'Comfortable rows' : 'Compact rows')
+          .onClick((): void => { this.compactDensity = !this.compactDensity; })
+        }
         }
         .width('100%')
         .height(52)
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .border({ width: { bottom: 1 }, color: AppColors.border })
+        .padding({ right: 8 })
       }
 
       if (!this.retentionBlocked && this.showExportOptions && this.selectedResult() !== null) {

@@ -765,14 +765,14 @@
               <button class="pane-tab" data-workpane="messagesPane" onclick="switchWorkspacePane(this)">Messages <span class="count" id="messageCount">1</span></button>
               <button class="pane-tab" data-workpane="historyPane" onclick="switchWorkspacePane(this)">History</button>
               <div class="pane-tools">
-                <button class="pane-icon" id="pinResult" onclick="toggleResultPin()" title="Pin result">◈</button>
+                <button class="pane-icon" id="pinResult" onclick="toggleResultPin()" title="Pin result">📌</button>
                 <button class="pane-icon" onclick="openValueDetail()" title="Inspect selected value" aria-label="Inspect selected value">☰</button>
                 <select class="mini-select pane-limit" id="rowLimit" title="Maximum rows returned" aria-label="Maximum rows returned">
                   <option>100 rows</option><option>500 rows</option><option selected>1,000 rows</option><option>5,000 rows</option><option>10,000 rows</option><option>50,000 rows</option>
                 </select>
                 <button class="pane-icon" title="Copy selected cells" aria-label="Copy selected cells">⧉</button>
                 <button class="pane-icon" onclick="openExportDialog()" title="Export loaded rows" aria-label="Export loaded rows">⇩</button>
-                <button class="pane-icon" onclick="toggleResultMax()" title="Maximize results">▣</button>
+                <button class="pane-icon" onclick="toggleResultMax()" title="Maximize results">⤢</button>
               </div>
             </div>
 
@@ -782,6 +782,8 @@
                   <span class="result-set-tab">Result 1.1 · ranked_orders</span>
                   <span>Read-only · loaded rows only</span>
                   <input class="filter-box" id="resultFilter" placeholder="Filter loaded rows…" oninput="filterResultRows()" />
+                  <button class="pane-icon" title="Select a cell range" aria-label="Toggle cell range selection">⛶</button>
+                  <button class="pane-icon" title="Row density" aria-label="Toggle result row density">≡</button>
                 </div>
                 <div class="result-notice" id="resultNotice" role="status"></div>
                 <div class="results-grid-wrap">
@@ -1202,7 +1204,7 @@
     function toggleResultPin() {
       const pin = document.getElementById('pinResult');
       const active = pin.classList.toggle('active');
-      pin.textContent = active ? '◆' : '◈';
+      pin.textContent = active ? '📍' : '📌';
       pin.title = active ? 'Unpin result' : 'Pin result';
     }
 
