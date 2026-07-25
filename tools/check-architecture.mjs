@@ -6,6 +6,7 @@ const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry
 const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
 const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets';
 const SQL_WORKSPACE = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
+const SQL_EDITOR_CONTEXT = 'entry/src/main/ets/features/sql-editor/model/SqlEditorContext.ets';
 const ENGINE_WORKER = 'entry/src/main/ets/workers/engine.worker.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
@@ -133,10 +134,13 @@ export function fileArchitectureViolations(relativePath, source) {
       /await\s+sessions\.cancel\(/.test(source))) {
     violations.push(path + ': result truncation cancellation must use the single-flight graceful control session');
   }
-  if (path === SQL_WORKSPACE &&
-    (!source.includes("{ value: 'Rows: 10,000' }") ||
-      !source.includes("{ value: 'Rows: 50,000' }") ||
-      !source.includes('[100, 500, 1000, 5000, 10000, 50000]'))) {
+  // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog
+  // share one list; the documented choices must still exist, alongside the backing values.
+  if (path === SQL_EDITOR_CONTEXT &&
+    (!source.includes("'Rows: 10,000'") || !source.includes("'Rows: 50,000'"))) {
+    violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
+  }
+  if (path === SQL_WORKSPACE && !source.includes('[100, 500, 1000, 5000, 10000, 50000]')) {
     violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
   }
   if (path === SQL_WORKSPACE &&

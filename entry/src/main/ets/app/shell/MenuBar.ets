@@ -13,6 +13,7 @@ export struct MenuBar {
   onNewConnection: () => void = () => {};
   onToggleSidebar: () => void = () => {};
   onRefresh: () => void = () => {};
+  onPreferences: () => void = () => {};
 
   build() {
     Row() {
@@ -30,7 +31,7 @@ export struct MenuBar {
         .bindMenu([
           { value: 'Copy', action: (): void => {} },
           { value: 'Paste', action: (): void => {} },
-          { value: 'Preferences…', action: (): void => {} }
+          { value: 'Preferences…', action: (): void => this.onPreferences() }
         ])
 
       Text('View')

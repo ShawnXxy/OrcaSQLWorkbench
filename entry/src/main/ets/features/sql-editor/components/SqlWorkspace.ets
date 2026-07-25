@@ -19,7 +19,9 @@ import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, Ed
 import { EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
 import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
-import { SqlEditorContext, sqlEditorContextLabel } from '../model/SqlEditorContext';
+import { ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, ROW_LIMIT_LABELS, SqlEditorContext,
+  SqlEditorContextHandlers, sqlEditorContextLabel, TAB_KEY_LABELS,
+  TIMEOUT_LABELS } from '../model/SqlEditorContext';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
   besidePaneLayout, narrowPrimaryLayout, narrowResultsVisible, resizedBesidePaneWidth,
@@ -72,10 +74,8 @@ export struct SqlWorkspace {
    * resolve their index against this component's current option values, so the toolbar
    * cannot rebind a stale profile or schema.
    */
-  onEditorContextChanged: (context: SqlEditorContext, selectConnection: (index: number) => void,
-    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void,
-    selectTabKey: (index: number) => void) => void =
-    (): void => {};
+  onEditorContextChanged: (context: SqlEditorContext,
+    handlers: SqlEditorContextHandlers) => void = (): void => {};
   @Prop @Watch('onRequestedProfileChanged') profileId: string;
   @Prop profileName: string;
   @Prop driverId: string;
@@ -98,6 +98,8 @@ export struct SqlWorkspace {
   @State private supportsTransactions: boolean = false;
   @State private supportsGracefulCancel: boolean = false;
   @State private autocommit: boolean = true;
+  /** Workspace-wide desired autocommit mode; applied to every live editor session. */
+  @State private autocommitPreference: boolean = true;
   @State private inTransaction: boolean = false;
   @State private tlsActive: boolean = false;
   @State @Watch('onEditorGuardStateChanged') private sessionCommandPending: boolean = false;
@@ -233,43 +235,21 @@ export struct SqlWorkspace {
   private initialScrollLeft: number = 0;
   private initialScrollTop: number = 0;
   private editorDirty: boolean = true;
-  private timeoutOptions: SelectOption[] = [
-    { value: 'Timeout: Off' },
-    { value: 'Timeout: 5 s' },
-    { value: 'Timeout: 15 s' },
-    { value: 'Timeout: 30 s' },
-    { value: 'Timeout: 60 s' }
-  ];
-  private timeoutLabels: string[] = ['Timeout: Off', 'Timeout: 5 s', 'Timeout: 15 s',
-    'Timeout: 30 s', 'Timeout: 60 s'];
   private timeoutValues: number[] = [0, 5000, 15000, 30000, 60000];
   private resultLimitOptions: SelectOption[] = [
-    { value: 'Rows: 100' },
-    { value: 'Rows: 500' },
-    { value: 'Rows: 1,000' },
-    { value: 'Rows: 5,000' },
-    { value: 'Rows: 10,000' },
-    { value: 'Rows: 50,000' }
+    { value: ROW_LIMIT_LABELS[0] },
+    { value: ROW_LIMIT_LABELS[1] },
+    { value: ROW_LIMIT_LABELS[2] },
+    { value: ROW_LIMIT_LABELS[3] },
+    { value: ROW_LIMIT_LABELS[4] },
+    { value: ROW_LIMIT_LABELS[5] }
   ];
   private resultLimitValues: number[] = [100, 500, 1000, 5000, 10000, 50000];
-  private scriptErrorPolicyOptions: SelectOption[] = [
-    { value: 'Stop on error' },
-    { value: 'Continue on error' }
-  ];
-  private scriptErrorPolicyLabels: string[] = ['Stop on error', 'Continue on error'];
   private scriptErrorPolicies: ScriptErrorPolicy[] = [
     ScriptErrorPolicy.StopOnError,
     ScriptErrorPolicy.ContinueAfterError
   ];
-  private keywordCaseOptions: SelectOption[] = [
-    { value: 'Aa · UPPER' },
-    { value: 'Aa · lower' }
-  ];
   private keywordCaseValues: string[] = ['upper', 'lower'];
-  private tabKeyOptions: SelectOption[] = [
-    { value: 'Tab: Indent' },
-    { value: 'Tab: Move focus' }
-  ];
 
   private dialectProfile(): SqlDialectProfile {
     return requireSqlDialectProfile(this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId);
@@ -351,41 +331,96 @@ export struct SqlWorkspace {
     context.schemaDisplay = this.schemasLoading ? 'Loading schemas...' :
       sqlEditorContextLabel(schemaLabels, this.schemaSelectionIndex(), 'No default schema');
     context.schemaEnabled = !contextBusy && !this.schemasLoading;
-    const keywordLabels: string[] = [];
-    for (const option of this.keywordCaseOptions) keywordLabels.push(option.value as string);
-    context.keywordLabels = keywordLabels;
+    context.keywordLabels = KEYWORD_CASE_LABELS;
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
-    const tabKeyLabels: string[] = [];
-    for (const option of this.tabKeyOptions) tabKeyLabels.push(option.value as string);
-    context.tabKeyLabels = tabKeyLabels;
+    context.tabKeyLabels = TAB_KEY_LABELS;
     context.tabKeyIndex = this.tabKeyBehavior === 'focus' ? 1 : 0;
+    context.timeoutLabels = TIMEOUT_LABELS;
+    context.timeoutIndex = this.timeoutIndex;
+    context.errorPolicyLabels = ERROR_POLICY_LABELS;
+    context.errorPolicyIndex = this.scriptErrorPolicyIndex;
+    context.autocommitEnabled = this.autocommitPreference;
+    context.autocommitEditable = !contextBusy && !this.running &&
+      !this.sessionCommandPending && !this.profileOperationActive;
+    context.rowLimitLabels = ROW_LIMIT_LABELS;
+    context.rowLimitIndex = this.resultLimitIndex;
+    const executionIdle = this.editorExecutionRequestId.length === 0 &&
+      !this.sessionCommandPending && !this.profileOperationActive && !this.closePending &&
+      !this.showConnectionResolution && !this.showAutocommitResolution &&
+      !this.showSchemaResolution;
+    context.canRun = !this.running && executionIdle;
+    context.canStop = this.running && this.coordinator().isActive && !this.cancelling;
+    context.cancelling = this.cancelling;
+    context.documentActionsEnabled = !this.documentOperationPending && !this.closePending;
+    context.editorThemeDark = this.editorTheme === 'dark';
+    context.resultsBeside = this.paneOrientation === 'beside';
     this.publishSessionIdentity(context);
-    this.onEditorContextChanged(context,
-      (index: number): void => {
-        if (index >= 0 && index < this.connectionValues.length) {
-          this.requestConnectionChange(this.connectionValues[index]);
-        }
-      },
-      (index: number): void => {
-        if (index >= 0 && index < this.schemaValues.length) {
-          this.requestSchemaChange(this.schemaValues[index]);
-        }
-      },
-      (index: number): void => {
-        if (index < 0 || index >= this.keywordCaseValues.length) return;
-        const keywordCase = this.keywordCaseValues[index];
-        this.editorStatus = this.setKeywordCase(keywordCase) ?
-          'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
-        this.publishEditorContext();
-      },
-      (index: number): void => {
-        if (index < 0 || index >= this.tabKeyOptions.length) return;
-        const behavior = index === 1 ? 'focus' : 'indent';
-        this.editorStatus = this.setTabKeyBehavior(behavior) ?
-          (behavior === 'focus' ? 'Tab moves focus out of the editor' : 'Tab indents SQL') :
-          'Editor setting could not be saved';
-        this.publishEditorContext();
-      });
+    const handlers = new SqlEditorContextHandlers();
+    handlers.selectConnection = (index: number): void => {
+      if (index >= 0 && index < this.connectionValues.length) {
+        this.requestConnectionChange(this.connectionValues[index]);
+      }
+    };
+    handlers.selectSchema = (index: number): void => {
+      if (index >= 0 && index < this.schemaValues.length) {
+        this.requestSchemaChange(this.schemaValues[index]);
+      }
+    };
+    handlers.selectKeywordCase = (index: number): void => {
+      if (index < 0 || index >= this.keywordCaseValues.length) return;
+      const keywordCase = this.keywordCaseValues[index];
+      this.editorStatus = this.setKeywordCase(keywordCase) ?
+        'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
+      this.publishEditorContext();
+    };
+    handlers.selectTabKey = (index: number): void => {
+      if (index < 0 || index >= TAB_KEY_LABELS.length) return;
+      const behavior = index === 1 ? 'focus' : 'indent';
+      this.editorStatus = this.setTabKeyBehavior(behavior) ?
+        (behavior === 'focus' ? 'Tab moves focus out of the editor' : 'Tab indents SQL') :
+        'Editor setting could not be saved';
+      this.publishEditorContext();
+    };
+    handlers.selectTimeout = (index: number): void => {
+      if (index < 0 || index >= this.timeoutValues.length) return;
+      this.timeoutIndex = index;
+      this.publishEditorContext();
+    };
+    handlers.selectErrorPolicy = (index: number): void => {
+      if (index < 0 || index >= this.scriptErrorPolicies.length) return;
+      this.scriptErrorPolicyIndex = index;
+      this.publishEditorContext();
+    };
+    handlers.setAutocommit = (enabled: boolean): void => {
+      this.requestSharedAutocommit(enabled);
+    };
+    handlers.selectRowLimit = (index: number): void => {
+      if (index < 0 || index >= this.resultLimitValues.length) return;
+      this.resultLimitIndex = index;
+      this.publishEditorContext();
+    };
+    handlers.runStatement = (): void => { this.requestToolbarExecution('statement'); };
+    handlers.stopRun = (): void => { this.requestStop(); };
+    handlers.openDocument = (): void => { this.openDocument(); };
+    handlers.saveDocument = (): void => { this.requestDocumentSave(false); };
+    handlers.saveDocumentAs = (): void => { this.requestDocumentSave(true); };
+    handlers.toggleTheme = (): void => {
+      const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
+      this.editorStatus = this.setEditorTheme(theme) ?
+        'Editor theme set to ' + theme : 'Editor setting could not be saved';
+      this.publishEditorContext();
+    };
+    handlers.togglePaneOrientation = (): void => {
+      const orientation = this.paneOrientation === 'beside' ? 'below' : 'beside';
+      this.editorStatus = this.setPaneOrientation(orientation) ?
+        (orientation === 'beside' && !besidePaneLayout(orientation,
+          this.workspaceBodyWidth, this.workspaceBodyHeight) ?
+          'Beside layout saved; using below until the workspace is wide enough' :
+          'Results pane moved ' + orientation) :
+        'Editor setting could not be saved';
+      this.publishEditorContext();
+    };
+    this.onEditorContextChanged(context, handlers);
   }
 
   private onEditorGuardStateChanged(): void {
@@ -1398,17 +1433,6 @@ export struct SqlWorkspace {
     this.refreshVisibleTabs();
   }
 
-  private requestAutocommit(enabled: boolean): void {
-    if (this.closePending || this.profileOperationActive) return;
-    const action = autocommitChangeAction(this.sessionConnected, this.supportsTransactions,
-      this.running, this.sessionCommandPending, this.autocommit, this.inTransaction, enabled);
-    if (action === AutocommitChangeAction.ResolveTransaction) {
-      this.showAutocommitResolution = true;
-      return;
-    }
-    if (action === AutocommitChangeAction.Apply) this.applyAutocommit(enabled);
-  }
-
   private applyAutocommit(enabled: boolean): void {
     const context = this.executionContext();
     this.setWorkspaceCommandPending(true);
@@ -1423,6 +1447,63 @@ export struct SqlWorkspace {
         this.editorStatus = (error as Error).message;
       }
     );
+  }
+
+  /**
+   * Applies one autocommit mode to every live editor session.
+   *
+   * A tab with an open transaction is never changed implicitly: MySQL commits on
+   * `SET autocommit=1`, so silently fanning out would commit work the user never
+   * confirmed. Those tabs block the change until the user resolves them.
+   */
+  private requestSharedAutocommit(enabled: boolean): void {
+    if (this.closePending || this.profileOperationActive || this.sessionCommandPending) return;
+    const blocked: string[] = [];
+    const targets: EditorTab[] = [];
+    for (const tab of this.workspaceModel.tabs()) {
+      const runtime = this.workspaceModel.runtime(tab.id);
+      if (runtime.sessionState !== WorkspaceSessionState.Ready ||
+        !runtime.supportsTransactions || runtime.autocommit === enabled) continue;
+      if (runtime.inTransaction) blocked.push(this.tabLabel(tab));
+      else targets.push(tab);
+    }
+    if (blocked.length > 0) {
+      this.editorStatus = 'Resolve the open transaction in ' + blocked.join(', ') +
+        ' before changing autocommit';
+      return;
+    }
+    this.autocommitPreference = enabled;
+    if (targets.length === 0) {
+      this.editorStatus = enabled ? 'Autocommit enabled' : 'Manual transaction mode';
+      this.publishEditorContext();
+      return;
+    }
+    this.setWorkspaceCommandPending(true);
+    let pending = targets.length;
+    let failure = '';
+    for (const tab of targets) {
+      const tabId = tab.id;
+      this.setSessionAutocommit(tab.profileId, this.sessionId(tabId), enabled).then(
+        (status: DatabaseSessionStatus): void => {
+          this.applyContextSessionStatus(this.executionContext(tabId),
+            status.autocommit, status.inTransaction);
+          pending--;
+          if (pending === 0) this.finishSharedAutocommit(enabled, failure);
+        },
+        (error: Object): void => {
+          failure = (error as Error).message;
+          pending--;
+          if (pending === 0) this.finishSharedAutocommit(enabled, failure);
+        }
+      );
+    }
+  }
+
+  private finishSharedAutocommit(enabled: boolean, failure: string): void {
+    this.setWorkspaceCommandPending(false);
+    this.editorStatus = failure.length > 0 ? failure :
+      (enabled ? 'Autocommit enabled on all tabs' : 'Manual transaction mode on all tabs');
+    this.publishEditorContext();
   }
 
   private runTransactionCommand(commit: boolean): void {
@@ -1773,13 +1854,24 @@ export struct SqlWorkspace {
     this.setContextStatus(context, 'Opening editor session...');
     this.syncActiveContextUi(context);
     this.ensureSession(context)
-      .then((result: TestResult): void => {
-        if (lifecycle !== this.lifecycleVersion) {
-          return;
-        }
+      .then((result: TestResult): Promise<boolean> => {
+        if (lifecycle !== this.lifecycleVersion) return Promise.resolve(false);
         if (!result.ok) {
           throw new Error(result.errorMessage.length > 0 ? result.errorMessage : 'Editor session failed to open');
         }
+        // A session opened with the profile default must adopt the shared preference
+        // before any statement runs, otherwise the first run uses the wrong mode.
+        if (!result.supportsTransactions || result.autocommit === this.autocommitPreference) {
+          return Promise.resolve(true);
+        }
+        return this.setSessionAutocommit(context.profileId, this.sessionId(context.tabId),
+          this.autocommitPreference).then((status: DatabaseSessionStatus): boolean => {
+            this.applyContextSessionStatus(context, status.autocommit, status.inTransaction);
+            return true;
+          });
+      })
+      .then((proceed: boolean): void => {
+        if (!proceed || lifecycle !== this.lifecycleVersion) return;
         this.beginRun(context, request.statements, request.documentVersion);
       })
       .catch((error: Object): void => {
@@ -2591,18 +2683,6 @@ export struct SqlWorkspace {
       ' / ' + context.coordinator.statementCount;
   }
 
-  private sessionStatusText(): string {
-    if (!this.sessionConnected) return 'Session opens on first run';
-    if (this.inTransaction) return 'Transaction open';
-    return this.autocommit ? 'Autocommit' : 'Manual · no transaction';
-  }
-
-  private transactionActionsEnabled(): boolean {
-    return !this.profileOperationActive && transactionCommandEnabled(
-      this.sessionConnected, this.supportsTransactions,
-      this.running, this.sessionCommandPending, this.inTransaction);
-  }
-
   private failRun(context: WorkspaceExecutionContext, message: string,
     announcement: SqlAnnouncementKind = SqlAnnouncementKind.Failed): void {
     const activeIndex = context.coordinator.lastStatementIndex;
@@ -2646,8 +2726,7 @@ export struct SqlWorkspace {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
     const hiddenContext = new SqlEditorContext();
-    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {},
-      (): void => {});
+    this.onEditorContextChanged(hiddenContext, new SqlEditorContextHandlers());
     this.schemaLoadEpoch++;
     this.clearSaveSnapshotTimer();
     this.clearRevealPendingTimer();
@@ -2750,94 +2829,8 @@ export struct SqlWorkspace {
         .height(48)
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)
-
-        Button({ type: ButtonType.Normal }) {
-          SymbolGlyph($r('sys.symbol.folder'))
-            .fontSize(20)
-            .fontColor([AppColors.text])
-        }
-          .width(44)
-          .height(44)
-          .enabled(!this.documentOperationPending && !this.closePending)
-          .fontColor(AppColors.text)
-          .backgroundColor(AppColors.panel)
-          .border({ width: 1, color: AppColors.border })
-          .accessibilityText('Open SQL document')
-          .bindTips('Open SQL document')
-          .onClick((): void => this.openDocument())
-        Button({ type: ButtonType.Normal }) {
-          SymbolGlyph($r('sys.symbol.save'))
-            .fontSize(20)
-            .fontColor([AppColors.text])
-        }
-          .width(44)
-          .height(44)
-          .enabled(!this.documentOperationPending && !this.closePending)
-          .fontColor(AppColors.text)
-          .backgroundColor(AppColors.panel)
-          .border({ width: 1, color: AppColors.border })
-          .accessibilityText('Save SQL document')
-          .bindTips('Save SQL document')
-          .onClick((): void => this.requestDocumentSave(false))
-        Button({ type: ButtonType.Normal }) {
-          Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph($r('sys.symbol.save'))
-              .fontSize(19)
-              .fontColor([AppColors.text])
-            Text('✎')
-              .fontSize(10)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(AppColors.accent)
-              .position({ x: 13, y: 12 })
-          }
-          .width(24)
-          .height(24)
-        }
-          .width(44)
-          .height(44)
-          .enabled(!this.documentOperationPending && !this.closePending)
-          .fontColor(AppColors.text)
-          .backgroundColor(AppColors.panel)
-          .border({ width: 1, color: AppColors.border })
-          .accessibilityText('Save SQL document as')
-          .bindTips('Save SQL document as')
-          .onClick((): void => this.requestDocumentSave(true))
-        Button(this.editorTheme === 'dark' ? '☾' : '☀')
-          .width(44)
-          .height(44)
-          .padding(0)
-          .fontSize(AppFonts.lg)
-          .fontColor(this.editorTheme === 'dark' ? AppColors.ocean : AppColors.warn)
-          .backgroundColor(AppColors.panel)
-          .border({ width: 1, color: AppColors.border })
-          .accessibilityText(this.editorTheme === 'dark' ? 'Switch editor to light theme' :
-            'Switch editor to dark theme')
-          .bindTips(this.editorTheme === 'dark' ? 'Light theme' : 'Dark theme')
-          .onClick((): void => {
-            const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
-            this.editorStatus = this.setEditorTheme(theme) ?
-              'Editor theme set to ' + theme : 'Editor setting could not be saved';
-          })
-        Button(this.paneOrientation === 'beside' ? '▥' : '▤')
-          .width(44)
-          .height(44)
-          .padding(0)
-          .fontSize(AppFonts.lg)
-          .fontColor(AppColors.text)
-          .backgroundColor(AppColors.panel)
-          .border({ width: 1, color: AppColors.border })
-          .accessibilityText(this.paneOrientation === 'beside' ?
-            'Place results below editor' : 'Place results beside editor')
-          .bindTips(this.paneOrientation === 'beside' ? 'Results below' : 'Results beside')
-          .onClick((): void => {
-            const orientation = this.paneOrientation === 'beside' ? 'below' : 'beside';
-            this.editorStatus = this.setPaneOrientation(orientation) ?
-              (orientation === 'beside' && !besidePaneLayout(orientation,
-                this.workspaceBodyWidth, this.workspaceBodyHeight) ?
-                'Beside layout saved; using below until the workspace is wide enough' :
-                'Results pane moved ' + orientation) :
-              'Editor setting could not be saved';
-          })
+        // Run/Stop and the document + layout icons are rendered by the shell connection band
+        // (Index.workspaceActionIcons) so this row is entirely tabs.
       }
       .width('100%')
       .height(52)
@@ -2920,136 +2913,6 @@ export struct SqlWorkspace {
         .padding({ left: 12, right: 12 })
         .backgroundColor(AppColors.errBg)
       }
-
-      Scroll() {
-        Row({ space: 8 }) {
-          Text(this.sessionStatusText())
-            .fontSize(AppFonts.xs)
-            .fontColor(this.inTransaction ? AppColors.warn : AppColors.muted)
-          Text(this.tlsActive ? 'TLS' : 'Plain TCP')
-            .fontSize(AppFonts.xs)
-            .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
-          if (!this.running) {
-            Button('▶')
-              .width(48)
-              .height(44)
-              .padding(0)
-              .fontSize(AppFonts.md)
-              .fontColor(AppColors.panel)
-              .backgroundColor(AppColors.accent)
-              .enabled(this.editorExecutionRequestId.length === 0 &&
-                !this.sessionCommandPending && !this.profileOperationActive &&
-                !this.closePending && !this.showConnectionResolution &&
-                !this.showAutocommitResolution && !this.showSchemaResolution)
-              .accessibilityText('Run current statement or selection')
-              .bindTips('Run current statement or selection')
-              .onClick((): void => this.requestToolbarExecution('statement'))
-            Button('Script')
-              .width(64)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .fontColor(AppColors.text)
-              .backgroundColor(AppColors.panel)
-              .enabled(this.editorExecutionRequestId.length === 0 &&
-                !this.sessionCommandPending && !this.profileOperationActive &&
-                !this.closePending && !this.showConnectionResolution &&
-                !this.showAutocommitResolution && !this.showSchemaResolution)
-              .accessibilityText('Run SQL script')
-              .bindTips('Run SQL script')
-              .onClick((): void => this.requestToolbarExecution('script'))
-          }
-          if (this.running && this.coordinator().isActive) {
-            Button(this.cancelling ? 'Cancelling…' : 'Stop')
-              .width(this.cancelling ? 92 : 60)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .enabled(!this.cancelling)
-              .fontColor(AppColors.panel)
-              .backgroundColor(this.cancelling ? AppColors.muted : AppColors.err)
-              .accessibilityText(this.cancelling ? 'Query cancellation in progress' : 'Stop query')
-              .onClick((): void => this.requestStop())
-          }
-          if (!this.hasLowerPaneContent()) {
-            Select(this.resultLimitOptions)
-              .selected(this.resultLimitIndex)
-              .value(this.resultLimitOptions[this.resultLimitIndex].value)
-              .font({ size: AppFonts.xs })
-              .width(104)
-              .height(44)
-              .enabled(!this.running && this.editorExecutionRequestId.length === 0)
-              .accessibilityText('Maximum rows per result')
-              .onSelect((index: number, value: string): void => { this.resultLimitIndex = index; })
-          }
-          Select(this.timeoutOptions)
-            .selected(this.timeoutIndex)
-            .value(this.timeoutLabels[this.timeoutIndex])
-            .font({ size: AppFonts.xs })
-            .width(112)
-            .height(44)
-            .accessibilityText('Statement timeout')
-            .enabled(this.sessionConnected && this.supportsGracefulCancel &&
-              !this.running && this.editorExecutionRequestId.length === 0 &&
-              !this.sessionCommandPending && !this.profileOperationActive)
-            .onSelect((index: number, value: string): void => {
-              this.timeoutIndex = index;
-            })
-          Select(this.scriptErrorPolicyOptions)
-            .selected(this.scriptErrorPolicyIndex)
-            .value(this.scriptErrorPolicyLabels[this.scriptErrorPolicyIndex])
-            .font({ size: AppFonts.xs })
-            .width(132)
-            .height(44)
-            .accessibilityText('Script error policy')
-            .enabled(!this.running && this.editorExecutionRequestId.length === 0 &&
-              !this.sessionCommandPending && !this.profileOperationActive)
-            .onSelect((index: number, value: string): void => {
-              this.scriptErrorPolicyIndex = index;
-            })
-          // Transaction controls stay in place and disable themselves; hiding them made the
-          // row reflow every time a tab without a live session was activated or created.
-          Row({ space: 5 }) {
-            Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
-              .accessibilityText('Autocommit')
-              .accessibilityDescription(this.autocommit ? 'Autocommit enabled' : 'Manual transactions')
-              .enabled(this.sessionConnected && this.supportsTransactions &&
-                !this.running && !this.sessionCommandPending && !this.profileOperationActive)
-              .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
-            Text('Autocommit')
-              .fontSize(AppFonts.xs)
-              .fontColor(AppColors.text)
-              .accessibilityLevel('no')
-          }
-          .height(44)
-          Button('Commit')
-            .width(72)
-            .height(44)
-            .fontSize(AppFonts.xs)
-            .enabled(this.transactionActionsEnabled())
-            .fontColor(AppColors.text)
-            .backgroundColor(AppColors.panel)
-            .border({ width: 1, color: AppColors.border })
-            .accessibilityText('Commit active transaction')
-            .onClick((): void => this.runTransactionCommand(true))
-          Button('Rollback')
-            .width(80)
-            .height(44)
-            .fontSize(AppFonts.xs)
-            .enabled(this.transactionActionsEnabled())
-            .fontColor(AppColors.text)
-            .backgroundColor(AppColors.panel)
-            .border({ width: 1, color: AppColors.border })
-            .accessibilityText('Roll back active transaction')
-            .onClick((): void => this.runTransactionCommand(false))
-        }
-        .height(52)
-        .padding({ left: 12, right: 12 })
-      }
-      .width('100%')
-      .height(52)
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .backgroundColor(AppColors.panel2)
-      .border({ width: { bottom: 1 }, color: AppColors.border })
 
       if (this.showForceDisconnectConfirm) {
         Row({ space: 8 }) {

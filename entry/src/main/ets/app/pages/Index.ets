@@ -25,7 +25,8 @@ import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancel
 import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
-import { SqlEditorContext } from '../../features/sql-editor/model/SqlEditorContext';
+import { SqlEditorContext, SqlEditorContextHandlers } from '../../features/sql-editor/model/SqlEditorContext';
+import { PreferencesDialog } from '../../features/sql-editor/dialog/PreferencesDialog';
 import { qualifiedObjectName, selectFirstRowsSql } from
   '../../features/sql-editor/services/ObjectBrowserSql';
 import { requireSqlDialectProfile } from '../../features/sql-editor/services/SqlDialectRegistry';
@@ -72,10 +73,7 @@ struct Index {
   @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
   @State private sqlEditorContext: SqlEditorContext = new SqlEditorContext();
-  private selectEditorConnection: (index: number) => void = (): void => {};
-  private selectEditorSchema: (index: number) => void = (): void => {};
-  private selectEditorKeywordCase: (index: number) => void = (): void => {};
-  private selectEditorTabKey: (index: number) => void = (): void => {};
+  private sqlEditorHandlers: SqlEditorContextHandlers = new SqlEditorContextHandlers();
   @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
   @State private profileContextProfileId: string = '';
   @State private profileContextProfileName: string = '';
@@ -970,6 +968,21 @@ struct Index {
     alignment: DialogAlignment.Center
   });
 
+  private preferencesController: CustomDialogController = new CustomDialogController({
+    builder: PreferencesDialog({
+      context: this.sqlEditorContext,
+      onKeywordSelected: (index: number): void => this.sqlEditorHandlers.selectKeywordCase(index),
+      onTabKeySelected: (index: number): void => this.sqlEditorHandlers.selectTabKey(index),
+      onTimeoutSelected: (index: number): void => this.sqlEditorHandlers.selectTimeout(index),
+      onErrorPolicySelected: (index: number): void => this.sqlEditorHandlers.selectErrorPolicy(index),
+      onRowLimitSelected: (index: number): void => this.sqlEditorHandlers.selectRowLimit(index),
+      onAutocommitChanged: (enabled: boolean): void => this.sqlEditorHandlers.setAutocommit(enabled)
+    }),
+    customStyle: true,
+    autoCancel: true,
+    alignment: DialogAlignment.Center
+  });
+
   // New connection -> open the engine picker (defaults to MySQL).
   private openNewDialog(): void {
     this.dialogDriverId = 'mysql';
@@ -1208,6 +1221,87 @@ struct Index {
     .border({ width: { bottom: 1 }, color: AppColors.warn })
   }
 
+  /**
+   * Document and execution icons for the mounted SQL workspace. They live in the connection
+   * band so the workspace keeps its rows for tabs and the editor itself. Run and Stop occupy
+   * the same slot: Run disables while a statement is active and Stop takes its place.
+   */
+  @Builder
+  workspaceActionIcons() {
+    Row({ space: 6 }) {
+      if (this.sqlEditorContext.canStop || this.sqlEditorContext.cancelling) {
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.stop_circle_fill'))
+            .fontSize(20)
+            .fontColor([AppColors.panel])
+        }
+        .width(44)
+        .height(44)
+        .padding(0)
+        .borderRadius(6)
+        .backgroundColor(this.sqlEditorContext.cancelling ? AppColors.muted : AppColors.err)
+        .enabled(!this.sqlEditorContext.cancelling)
+        .accessibilityText(this.sqlEditorContext.cancelling ?
+          'Query cancellation in progress' : 'Stop query')
+        .bindTips(this.sqlEditorContext.cancelling ? 'Cancelling…' : 'Stop query')
+        .onClick((): void => this.sqlEditorHandlers.stopRun())
+      } else {
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.play_fill'))
+            .fontSize(20)
+            .fontColor([AppColors.panel])
+        }
+        .width(44)
+        .height(44)
+        .padding(0)
+        .borderRadius(6)
+        .backgroundColor(AppColors.accent)
+        .enabled(this.sqlEditorContext.canRun)
+        .accessibilityText('Run current statement or selection')
+        .bindTips('Run current statement or selection')
+        .onClick((): void => this.sqlEditorHandlers.runStatement())
+      }
+      this.workspaceActionIcon('sys.symbol.folder', 'Open SQL document',
+        this.sqlEditorContext.documentActionsEnabled,
+        (): void => this.sqlEditorHandlers.openDocument())
+      this.workspaceActionIcon('sys.symbol.save', 'Save SQL document',
+        this.sqlEditorContext.documentActionsEnabled,
+        (): void => this.sqlEditorHandlers.saveDocument())
+      this.workspaceActionIcon('sys.symbol.arrow_down_to_line', 'Save SQL document as',
+        this.sqlEditorContext.documentActionsEnabled,
+        (): void => this.sqlEditorHandlers.saveDocumentAs())
+      this.workspaceActionIcon(this.sqlEditorContext.editorThemeDark ?
+        'sys.symbol.moon' : 'sys.symbol.sun_max',
+        this.sqlEditorContext.editorThemeDark ?
+          'Switch editor to light theme' : 'Switch editor to dark theme',
+        true, (): void => this.sqlEditorHandlers.toggleTheme())
+      this.workspaceActionIcon(this.sqlEditorContext.resultsBeside ?
+        'sys.symbol.rectangle_grid_2x1' : 'sys.symbol.rectangle_grid_1x2',
+        this.sqlEditorContext.resultsBeside ?
+          'Place results below editor' : 'Place results beside editor',
+        true, (): void => this.sqlEditorHandlers.togglePaneOrientation())
+    }
+  }
+
+  @Builder
+  workspaceActionIcon(symbol: string, label: string, enabled: boolean, action: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      SymbolGlyph($r(symbol))
+        .fontSize(20)
+        .fontColor([AppColors.text])
+    }
+    .width(44)
+    .height(44)
+    .padding(0)
+    .borderRadius(6)
+    .backgroundColor(AppColors.panel)
+    .border({ width: 1, color: AppColors.border })
+    .enabled(enabled)
+    .accessibilityText(label)
+    .bindTips(label)
+    .onClick(action)
+  }
+
   @Builder
   workspacePane() {
     Column() {
@@ -1227,11 +1321,25 @@ struct Index {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        Button('Disconnect')
-          .height(34).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
+        if (this.sqlEditorContext.visible) {
+          this.workspaceActionIcons()
+          Divider().vertical(true).height(28).color(AppColors.border)
+        }
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.powercord_up'))
+            .fontSize(20)
+            .fontColor([AppColors.text])
+        }
+          .width(44)
+          .height(44)
+          .padding(0)
+          .borderRadius(8)
+          .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
           .enabled(this.activeProfile() !== null &&
             this.profileContextAction === ProfileContextAction.None)
+          .accessibilityText('Disconnect this connection')
+          .bindTips('Disconnect')
           .onClick((): void => {
             const profile = this.activeProfile();
             if (profile !== null) this.disconnectProfile(profile);
@@ -1244,15 +1352,9 @@ struct Index {
 
       SqlWorkspace({
         onEditorContextChanged: (context: SqlEditorContext,
-          selectConnection: (index: number) => void,
-          selectSchema: (index: number) => void,
-          selectKeywordCase: (index: number) => void,
-          selectTabKey: (index: number) => void): void => {
+          handlers: SqlEditorContextHandlers): void => {
           this.sqlEditorContext = context;
-          this.selectEditorConnection = selectConnection;
-          this.selectEditorSchema = selectSchema;
-          this.selectEditorKeywordCase = selectKeywordCase;
-          this.selectEditorTabKey = selectTabKey;
+          this.sqlEditorHandlers = handlers;
         },
         workspaceModel: this.workspaceModel,
         executionRegistry: this.executionRegistry,
@@ -1365,7 +1467,8 @@ struct Index {
       MenuBar({
         onNewConnection: (): void => { this.openNewDialog(); },
         onToggleSidebar: (): void => { this.sideBarShown = !this.sideBarShown; },
-        onRefresh: (): void => { this.refreshSelected(); }
+        onRefresh: (): void => { this.refreshSelected(); },
+        onPreferences: (): void => { this.preferencesController.open(); }
       })
       Toolbar({
         onNewConnection: (): void => { this.openNewDialog(); },
@@ -1381,14 +1484,8 @@ struct Index {
         schemaIndex: this.sqlEditorContext.schemaIndex,
         schemaDisplay: this.sqlEditorContext.schemaDisplay,
         schemaEnabled: this.sqlEditorContext.schemaEnabled,
-        keywordLabels: this.sqlEditorContext.keywordLabels,
-        keywordIndex: this.sqlEditorContext.keywordIndex,
-        tabKeyLabels: this.sqlEditorContext.tabKeyLabels,
-        tabKeyIndex: this.sqlEditorContext.tabKeyIndex,
-        onConnectionSelected: (index: number): void => this.selectEditorConnection(index),
-        onSchemaSelected: (index: number): void => this.selectEditorSchema(index),
-        onKeywordSelected: (index: number): void => this.selectEditorKeywordCase(index),
-        onTabKeySelected: (index: number): void => this.selectEditorTabKey(index)
+        onConnectionSelected: (index: number): void => this.sqlEditorHandlers.selectConnection(index),
+        onSchemaSelected: (index: number): void => this.sqlEditorHandlers.selectSchema(index)
       })
 
       SideBarContainer(this.navigatorDrawer() ? SideBarContainerType.Overlay : SideBarContainerType.Embed) {
