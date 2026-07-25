@@ -345,7 +345,8 @@
   .pane-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
   .pane-tab .count { margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: #edf2f5; color: var(--muted); font-size: 10px; }
   .pane-tools { margin-left: auto; display: flex; align-items: center; gap: 5px; }
-  .pane-icon { width: 27px; height: 25px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
+  /* Glyph icons read as hairlines at caption size, so draw them larger, bold and in text colour. */
+  .pane-icon { width: 27px; height: 25px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--text); font-size: 15px; font-weight: 700; line-height: 1; cursor: pointer; }
   .pane-icon:hover, .pane-icon.active { border-color: var(--border); background: var(--panel-2); color: var(--accent); }
   .pane-limit { width: 108px; height: 27px; font-size: 11px; }
   .pane-content { flex: 1; min-height: 0; position: relative; overflow: hidden; }
@@ -764,14 +765,14 @@
               <button class="pane-tab" data-workpane="messagesPane" onclick="switchWorkspacePane(this)">Messages <span class="count" id="messageCount">1</span></button>
               <button class="pane-tab" data-workpane="historyPane" onclick="switchWorkspacePane(this)">History</button>
               <div class="pane-tools">
-                <button class="pane-icon" id="pinResult" onclick="toggleResultPin()" title="Pin result">◇</button>
-                <button class="pane-icon" onclick="openValueDetail()" title="Inspect selected value" aria-label="Inspect selected value">▤</button>
+                <button class="pane-icon" id="pinResult" onclick="toggleResultPin()" title="Pin result">◈</button>
+                <button class="pane-icon" onclick="openValueDetail()" title="Inspect selected value" aria-label="Inspect selected value">☰</button>
                 <select class="mini-select pane-limit" id="rowLimit" title="Maximum rows returned" aria-label="Maximum rows returned">
                   <option>100 rows</option><option>500 rows</option><option selected>1,000 rows</option><option>5,000 rows</option><option>10,000 rows</option><option>50,000 rows</option>
                 </select>
                 <button class="pane-icon" title="Copy selected cells" aria-label="Copy selected cells">⧉</button>
                 <button class="pane-icon" onclick="openExportDialog()" title="Export loaded rows" aria-label="Export loaded rows">⇩</button>
-                <button class="pane-icon" onclick="toggleResultMax()" title="Maximize results">□</button>
+                <button class="pane-icon" onclick="toggleResultMax()" title="Maximize results">▣</button>
               </div>
             </div>
 
@@ -1201,7 +1202,7 @@
     function toggleResultPin() {
       const pin = document.getElementById('pinResult');
       const active = pin.classList.toggle('active');
-      pin.textContent = active ? '◆' : '◇';
+      pin.textContent = active ? '◆' : '◈';
       pin.title = active ? 'Unpin result' : 'Pin result';
     }
 

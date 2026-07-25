@@ -22,6 +22,12 @@ import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 
 const MAX_COPY_ROWS: number = 10000;
 const MAX_CLIPBOARD_CHARS: number = 8 * 1024 * 1024;
+/**
+ * Action-row icons are single Unicode glyphs whose default strokes read as too thin at
+ * caption size, so they are drawn larger, bold, and in body text colour rather than muted.
+ */
+const ACTION_ICON_SIZE: number = 17;
+const ACTION_ICON_WEIGHT: FontWeight = FontWeight.Bold;
 
 @Component
 export struct ResultPane {
@@ -1373,23 +1379,27 @@ export struct ResultPane {
           .onClick((): void => { this.selectedPane = 'history'; })
           Blank()
           if (this.selectedPane === 'results' && this.selectedRun() !== null) {
-            Button(this.selectedRun()!.pinned ? '◆' : '◇')
+            Button(this.selectedRun()!.pinned ? '◆' : '◈')
             .width(44)
             .height(44)
-            .fontSize(15)
-            .fontColor(this.selectedRun()!.pinned ? AppColors.accent : AppColors.muted)
+            .padding(0)
+            .fontSize(ACTION_ICON_SIZE)
+            .fontWeight(ACTION_ICON_WEIGHT)
+            .fontColor(this.selectedRun()!.pinned ? AppColors.accent : AppColors.text)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.selectedRun()!.pinned ? 'Unpin selected result run' : 'Pin selected result run')
             .bindTips(this.selectedRun()!.pinned ? 'Unpin result' : 'Pin result')
             .onClick((): void => this.onTogglePin(this.selectedRun()!.runId))
           }
           if (this.selectedPane === 'results') {
-            Button('▤')
+            Button('☰')
               .width(44)
               .height(44)
-              .fontSize(AppFonts.sm)
+              .padding(0)
+              .fontSize(ACTION_ICON_SIZE)
+              .fontWeight(ACTION_ICON_WEIGHT)
               .enabled(this.cellDetailAvailable())
-              .fontColor(this.showCellDetail ? AppColors.accent : AppColors.muted)
+              .fontColor(this.showCellDetail ? AppColors.accent : AppColors.text)
               .backgroundColor(Color.Transparent)
               .accessibilityText(this.showCellDetail ? 'Hide selected value detail' : 'Inspect selected value')
               .bindTips(this.showCellDetail ? 'Hide value detail' : 'Inspect selected value')
@@ -1397,7 +1407,8 @@ export struct ResultPane {
             Select(this.resultLimitOptions)
               .selected(this.resultLimitIndex)
               .value(this.resultLimitOptions[this.resultLimitIndex].value)
-              .width(104)
+              // Fits the longest label ('Rows: 50,000') plus the dropdown arrow; 104 truncated it.
+              .width(140)
               .height(44)
               .font({ size: AppFonts.xs })
               .enabled(this.resultLimitEnabled)
@@ -1406,10 +1417,12 @@ export struct ResultPane {
             Button('⧉')
               .width(44)
               .height(44)
-              .fontSize(AppFonts.sm)
+              .padding(0)
+              .fontSize(ACTION_ICON_SIZE)
+              .fontWeight(ACTION_ICON_WEIGHT)
               .enabled(this.selectedResult() !== null && this.selectedResult()!.hasRows &&
                 !this.selectedResult()!.released)
-              .fontColor(AppColors.muted)
+              .fontColor(AppColors.text)
               .backgroundColor(Color.Transparent)
               .accessibilityText(this.copyButtonLabel())
               .bindTips(this.copyButtonLabel())
@@ -1417,10 +1430,12 @@ export struct ResultPane {
             Button('⇩')
               .width(44)
               .height(44)
-              .fontSize(AppFonts.sm)
+              .padding(0)
+              .fontSize(ACTION_ICON_SIZE)
+              .fontWeight(ACTION_ICON_WEIGHT)
               .enabled(this.selectedResult() !== null && this.selectedResult()!.hasRows &&
                 !this.selectedResult()!.released)
-              .fontColor(this.showExportOptions ? AppColors.accent : AppColors.muted)
+              .fontColor(this.showExportOptions ? AppColors.accent : AppColors.text)
               .backgroundColor(Color.Transparent)
               .accessibilityText(this.showExportOptions ? 'Hide export options' : 'Export loaded rows')
               .bindTips(this.showExportOptions ? 'Hide export options' : 'Export loaded rows')
@@ -1430,17 +1445,21 @@ export struct ResultPane {
             Button(this.lowerPaneMode === 'collapsed' ? '⌃' : '⌄')
             .width(44)
             .height(44)
-            .fontSize(AppFonts.sm)
-            .fontColor(AppColors.muted)
+            .padding(0)
+            .fontSize(ACTION_ICON_SIZE)
+            .fontWeight(ACTION_ICON_WEIGHT)
+            .fontColor(AppColors.text)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
             .bindTips(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
             .onClick((): void => this.toggleCollapsed())
-            Button(this.lowerPaneMode === 'maximized' ? '↙' : '□')
+            Button(this.lowerPaneMode === 'maximized' ? '↙' : '▣')
             .width(44)
             .height(44)
-            .fontSize(AppFonts.sm)
-            .fontColor(AppColors.muted)
+            .padding(0)
+            .fontSize(ACTION_ICON_SIZE)
+            .fontWeight(ACTION_ICON_WEIGHT)
+            .fontColor(AppColors.text)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.lowerPaneMode === 'maximized' ?
               'Restore lower pane size' : 'Maximize lower pane')
@@ -1485,9 +1504,11 @@ export struct ResultPane {
                 Button('×')
                   .width(44)
                   .height(44)
-                  .fontSize(AppFonts.xs)
+                  .padding(0)
+                  .fontSize(ACTION_ICON_SIZE)
+                  .fontWeight(ACTION_ICON_WEIGHT)
                   .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
-                    AppColors.panel : AppColors.muted)
+                    AppColors.panel : AppColors.text)
                   .backgroundColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.accent : AppColors.panel2)
                   .borderRadius({ topRight: 6, bottomRight: 6 })
