@@ -21,7 +21,7 @@ export interface SqlAccessibilityEventPayload {
   bundleName: string;
   triggerAction: accessibility.Action;
   componentType: string;
-  text: string;
+  textAnnouncedForAccessibility: string;
   description: string;
   contents: string[];
 }
@@ -56,7 +56,7 @@ export function createSqlAccessibilityEventPayload(bundleName: string,
     bundleName: bundleName,
     triggerAction: 'common',
     componentType: 'text',
-    text: message,
+    textAnnouncedForAccessibility: message,
     description: message,
     contents: [message]
   };

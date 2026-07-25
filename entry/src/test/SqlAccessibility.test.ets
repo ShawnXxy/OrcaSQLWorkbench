@@ -36,7 +36,7 @@ export default function sqlAccessibilityTest() {
       expect(payload.bundleName).assertEqual('dev.orcas.orcasql');
       expect(payload.triggerAction).assertEqual('common');
       expect(payload.componentType).assertEqual('text');
-      expect(payload.text).assertEqual('Query started');
+      expect(payload.textAnnouncedForAccessibility).assertEqual('Query started');
       expect(payload.description).assertEqual('Query started');
       expect(payload.contents[0]).assertEqual('Query started');
     });
