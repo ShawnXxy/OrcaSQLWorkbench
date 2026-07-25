@@ -11,11 +11,14 @@ export class SqlEditorContext {
   visible: boolean = false;
   connectionLabels: string[] = [];
   connectionIndex: number = 0;
+  connectionEnabled: boolean = false;
   schemaLabels: string[] = [];
   schemaIndex: number = 0;
   schemaDisplay: string = '';
+  schemaEnabled: boolean = false;
   keywordLabels: string[] = [];
   keywordIndex: number = 0;
+  darkTheme: boolean = false;
 }
 
 export function sqlEditorContextLabel(labels: string[], index: number, fallback: string): string {

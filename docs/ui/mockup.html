@@ -544,6 +544,7 @@
         <button class="context-select schema" title="Default schema"><span>🗄</span><span class="ctx-label">sales</span><span>⌄</span></button>
         <button class="context-select" title="Keyword case"><span aria-hidden="true">Aa</span><span class="ctx-label">UPPER</span><span>⌄</span></button>
         <div class="spacer"></div>
+        <button class="tbtn icon-only" id="themeBtn" onclick="toggleEditorTheme()" title="Switch editor theme" aria-label="Switch editor theme">☀</button>
         <span class="chip">🔎 Search connections…</span>
       </div>
       <div class="toolbar sql-tools">
@@ -551,7 +552,7 @@
         <button class="tbtn optional" title="Open SQL file"><span aria-hidden="true">⌘</span><span class="btn-label">Open</span></button>
         <button class="tbtn optional" title="Save SQL file"><span aria-hidden="true">▣</span><span class="btn-label">Save</span></button>
         <span class="tool-sep"></span>
-        <button class="tbtn run" id="runBtn" onclick="runQuery()" title="Execute selection or current statement (Ctrl+Enter)">▶ Run</button>
+        <button class="tbtn run icon-only" id="runBtn" onclick="runQuery()" title="Execute selection or current statement (Ctrl+Enter)" aria-label="Run current statement or selection">▶</button>
         <button class="tbtn optional" id="scriptBtn" onclick="runScript()" title="Execute selected or full script (Alt+X)"><span aria-hidden="true">▷</span><span class="btn-label">Script</span></button>
         <button class="tbtn stop" id="stopBtn" onclick="stopQuery()" title="Stop the running statement" disabled>■ Stop</button>
         <button class="tbtn optional" title="Format selection or current statement (Ctrl+Shift+F)"><span aria-hidden="true">≡</span><span class="btn-label">Format</span></button>
@@ -1334,6 +1335,11 @@
       }
     }
     function hideRecovery() { document.getElementById('recoveryBanner').classList.remove('show'); }
+    function toggleEditorTheme() {
+      const button = document.getElementById('themeBtn');
+      button.textContent = button.textContent === '☀' ? '☾' : '☀';
+      button.title = button.textContent === '☾' ? 'Switch editor to light theme' : 'Switch editor to dark theme';
+    }
     function toggleNavigator() { document.querySelector('#browser .nav-tree').classList.toggle('open'); }
     function setMobilePane(pane) {
       const main = document.getElementById('workspaceMain');

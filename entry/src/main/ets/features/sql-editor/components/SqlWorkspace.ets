@@ -73,8 +73,8 @@ export struct SqlWorkspace {
    * cannot rebind a stale profile or schema.
    */
   onEditorContextChanged: (context: SqlEditorContext, selectConnection: (index: number) => void,
-    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void) => void =
-    (): void => {};
+    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void,
+    toggleTheme: () => void) => void = (): void => {};
   @Prop @Watch('onRequestedProfileChanged') profileId: string;
   @Prop profileName: string;
   @Prop driverId: string;
@@ -82,7 +82,7 @@ export struct SqlWorkspace {
   @Prop @Watch('onConnectionsChanged') connections: ConnectionProfile[];
   @Prop @Watch('onWorkspaceMetadataRefresh') metadataRefreshToken: string;
   @Prop @Watch('onWorkspaceRuntimeRefresh') workspaceRuntimeRevision: number;
-  @Prop profileOperationActive: boolean;
+  @Prop @Watch('onEditorGuardStateChanged') profileOperationActive: boolean;
   @Prop @Watch('onObjectBrowserActionRequest') objectActionRevision: number;
   @Prop objectActionKind: string;
   @Prop objectActionProfileId: string;
@@ -90,7 +90,7 @@ export struct SqlWorkspace {
   @Prop objectActionText: string;
   @State private editorStatus: string = 'Loading local editor...';
   @State private loadedRows: number = 0;
-  @State private running: boolean = false;
+  @State @Watch('onEditorGuardStateChanged') private running: boolean = false;
   @State private resultRevision: number = 0;
   @State private retentionBlocked: boolean = false;
   @State private sessionConnected: boolean = false;
@@ -99,12 +99,12 @@ export struct SqlWorkspace {
   @State private autocommit: boolean = true;
   @State private inTransaction: boolean = false;
   @State private tlsActive: boolean = false;
-  @State private sessionCommandPending: boolean = false;
+  @State @Watch('onEditorGuardStateChanged') private sessionCommandPending: boolean = false;
   @State private cancelling: boolean = false;
   @State private showForceDisconnectConfirm: boolean = false;
-  @State private showAutocommitResolution: boolean = false;
-  @State private showConnectionResolution: boolean = false;
-  @State private showSchemaResolution: boolean = false;
+  @State @Watch('onEditorGuardStateChanged') private showAutocommitResolution: boolean = false;
+  @State @Watch('onEditorGuardStateChanged') private showConnectionResolution: boolean = false;
+  @State @Watch('onEditorGuardStateChanged') private showSchemaResolution: boolean = false;
   @State private pendingProfileId: string = '';
   @State private pendingSchema: string = '';
   @State private schemaOptions: SelectOption[] = [{ value: 'No default schema' }];
@@ -137,7 +137,7 @@ export struct SqlWorkspace {
   @State private visibleTabs: EditorTab[] = [];
   @State private closingTabId: string = '';
   @State private closeResolution: TabCloseResolution = TabCloseResolution.None;
-  @State private closePending: boolean = false;
+  @State @Watch('onEditorGuardStateChanged') private closePending: boolean = false;
   @State private documentOperationPending: boolean = false;
   @State private editorSaveRevision: number = 0;
   @State private editorSaveRequestId: string = '';
@@ -266,10 +266,6 @@ export struct SqlWorkspace {
     { value: 'Aa · lower' }
   ];
   private keywordCaseValues: string[] = ['upper', 'lower'];
-  private editorThemeOptions: SelectOption[] = [
-    { value: 'Theme: Light' },
-    { value: 'Theme: Dark' }
-  ];
   private tabKeyOptions: SelectOption[] = [
     { value: 'Tab: Indent' },
     { value: 'Tab: Move focus' }
@@ -337,16 +333,22 @@ export struct SqlWorkspace {
     for (const option of this.connectionOptions) connectionLabels.push(option.value as string);
     context.connectionLabels = connectionLabels;
     context.connectionIndex = this.connectionSelectionIndex();
+    const contextBusy = this.running || this.sessionCommandPending || this.closePending ||
+      this.profileOperationActive || this.showConnectionResolution ||
+      this.showSchemaResolution || this.showAutocommitResolution;
+    context.connectionEnabled = this.connectionOptions.length > 1 && !contextBusy;
     const schemaLabels: string[] = [];
     for (const option of this.schemaOptions) schemaLabels.push(option.value as string);
     context.schemaLabels = schemaLabels;
     context.schemaIndex = this.schemaSelectionIndex();
     context.schemaDisplay = this.schemasLoading ? 'Loading schemas...' :
       sqlEditorContextLabel(schemaLabels, this.schemaSelectionIndex(), 'No default schema');
+    context.schemaEnabled = !contextBusy && !this.schemasLoading;
     const keywordLabels: string[] = [];
     for (const option of this.keywordCaseOptions) keywordLabels.push(option.value as string);
     context.keywordLabels = keywordLabels;
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
+    context.darkTheme = this.editorTheme === 'dark';
     this.onEditorContextChanged(context,
       (index: number): void => {
         if (index >= 0 && index < this.connectionValues.length) {
@@ -364,7 +366,17 @@ export struct SqlWorkspace {
         this.editorStatus = this.setKeywordCase(keywordCase) ?
           'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
         this.publishEditorContext();
+      },
+      (): void => {
+        const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
+        this.editorStatus = this.setEditorTheme(theme) ?
+          'Editor theme set to ' + theme : 'Editor setting could not be saved';
+        this.publishEditorContext();
       });
+  }
+
+  private onEditorGuardStateChanged(): void {
+    if (this.workspaceVisible) this.publishEditorContext();
   }
 
   private connectionSelectionIndex(): number {
@@ -2639,7 +2651,8 @@ export struct SqlWorkspace {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
     const hiddenContext = new SqlEditorContext();
-    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {});
+    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {},
+      (): void => {});
     this.schemaLoadEpoch++;
     this.clearSaveSnapshotTimer();
     this.clearRevealPendingTimer();
@@ -2892,10 +2905,10 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .fontColor(this.tlsActive ? AppColors.ok : AppColors.warn)
           if (!this.running) {
-            Button('Run')
-              .width(60)
+            Button('▶')
+              .width(48)
               .height(44)
-              .fontSize(AppFonts.xs)
+              .fontSize(AppFonts.md)
               .fontColor(AppColors.panel)
               .backgroundColor(AppColors.accent)
               .enabled(this.editorExecutionRequestId.length === 0 &&
@@ -2963,18 +2976,6 @@ export struct SqlWorkspace {
               !this.sessionCommandPending && !this.profileOperationActive)
             .onSelect((index: number, value: string): void => {
               this.scriptErrorPolicyIndex = index;
-            })
-          Select(this.editorThemeOptions)
-            .selected(this.editorTheme === 'dark' ? 1 : 0)
-            .value(this.editorThemeOptions[this.editorTheme === 'dark' ? 1 : 0].value)
-            .width(108)
-            .height(44)
-            .font({ size: AppFonts.xs })
-            .accessibilityText('SQL editor theme')
-            .onSelect((index: number, value: string): void => {
-              const theme = index === 1 ? 'dark' : 'light';
-              this.editorStatus = this.setEditorTheme(theme) ?
-                'Editor theme set to ' + theme : 'Editor setting could not be saved';
             })
           Select(this.tabKeyOptions)
             .selected(this.tabKeyBehavior === 'focus' ? 1 : 0)

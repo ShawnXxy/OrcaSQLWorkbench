@@ -12,14 +12,18 @@ export struct Toolbar {
   @Prop sqlEditorVisible: boolean = false;
   @Prop connectionLabels: string[] = [];
   @Prop connectionIndex: number = 0;
+  @Prop connectionEnabled: boolean = false;
   @Prop schemaLabels: string[] = [];
   @Prop schemaIndex: number = 0;
   @Prop schemaDisplay: string = '';
+  @Prop schemaEnabled: boolean = false;
   @Prop keywordLabels: string[] = [];
   @Prop keywordIndex: number = 0;
+  @Prop darkTheme: boolean = false;
   onConnectionSelected: (index: number) => void = (): void => {};
   onSchemaSelected: (index: number) => void = (): void => {};
   onKeywordSelected: (index: number) => void = (): void => {};
+  onToggleTheme: () => void = (): void => {};
 
   private options(labels: string[]): SelectOption[] {
     const options: SelectOption[] = [];
@@ -82,6 +86,7 @@ export struct Toolbar {
           .width(170)
           .height(40)
           .font({ size: AppFonts.xs })
+          .enabled(this.connectionEnabled)
           .accessibilityText('Active database connection')
           .onSelect((index: number, value: string): void => this.onConnectionSelected(index))
         Select(this.options(this.schemaLabels))
@@ -90,6 +95,7 @@ export struct Toolbar {
           .width(150)
           .height(40)
           .font({ size: AppFonts.xs })
+          .enabled(this.schemaEnabled)
           .accessibilityText('Default database schema')
           .onSelect((index: number, value: string): void => this.onSchemaSelected(index))
         Select(this.options(this.keywordLabels))
@@ -103,6 +109,23 @@ export struct Toolbar {
       }
 
       Blank()
+
+      if (this.sqlEditorVisible) {
+        Button({ type: ButtonType.Normal }) {
+          Text(this.darkTheme ? '☾' : '☀')
+            .fontSize(18)
+            .fontColor(this.darkTheme ? AppColors.ocean : AppColors.warn)
+        }
+        .width(44)
+        .height(40)
+        .borderRadius(AppDimens.radiusSm)
+        .backgroundColor(AppColors.panel)
+        .border({ width: 1, color: AppColors.border })
+        .accessibilityText(this.darkTheme ? 'Switch editor to light theme' :
+          'Switch editor to dark theme')
+        .bindTips(this.darkTheme ? 'Light theme' : 'Dark theme')
+        .onClick((): void => this.onToggleTheme())
+      }
 
       Search({ placeholder: 'Search connections…' })
         .width(240)
