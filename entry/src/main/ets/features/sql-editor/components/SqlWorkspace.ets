@@ -545,8 +545,7 @@ export struct SqlWorkspace {
     const tab = new EditorTab();
     tab.id = tabId;
     tab.title = title;
-    const context = this.defaultSchemaFor(profileId) || 'your database';
-    tab.text = '-- ' + this.profileNameFor(profileId) + ' / ' + context + '\n\nSELECT 1;';
+    tab.text = 'SELECT 1;';
     tab.documentVersion = 0;
     tab.dirty = true;
     tab.profileId = profileId;
