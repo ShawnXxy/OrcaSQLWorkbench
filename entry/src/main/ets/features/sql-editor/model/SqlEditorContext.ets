@@ -18,7 +18,6 @@ export class SqlEditorContext {
   schemaEnabled: boolean = false;
   keywordLabels: string[] = [];
   keywordIndex: number = 0;
-  darkTheme: boolean = false;
 }
 
 export function sqlEditorContextLabel(labels: string[], index: number, fallback: string): string {

@@ -73,7 +73,6 @@ struct Index {
   private selectEditorConnection: (index: number) => void = (): void => {};
   private selectEditorSchema: (index: number) => void = (): void => {};
   private selectEditorKeywordCase: (index: number) => void = (): void => {};
-  private toggleEditorTheme: () => void = (): void => {};
   @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
   @State private profileContextProfileId: string = '';
   @State private profileContextProfileName: string = '';
@@ -1202,13 +1201,11 @@ struct Index {
         onEditorContextChanged: (context: SqlEditorContext,
           selectConnection: (index: number) => void,
           selectSchema: (index: number) => void,
-          selectKeywordCase: (index: number) => void,
-          toggleTheme: () => void): void => {
+          selectKeywordCase: (index: number) => void): void => {
           this.sqlEditorContext = context;
           this.selectEditorConnection = selectConnection;
           this.selectEditorSchema = selectSchema;
           this.selectEditorKeywordCase = selectKeywordCase;
-          this.toggleEditorTheme = toggleTheme;
         },
         workspaceModel: this.workspaceModel,
         executionRegistry: this.executionRegistry,
@@ -1339,11 +1336,9 @@ struct Index {
         schemaEnabled: this.sqlEditorContext.schemaEnabled,
         keywordLabels: this.sqlEditorContext.keywordLabels,
         keywordIndex: this.sqlEditorContext.keywordIndex,
-        darkTheme: this.sqlEditorContext.darkTheme,
         onConnectionSelected: (index: number): void => this.selectEditorConnection(index),
         onSchemaSelected: (index: number): void => this.selectEditorSchema(index),
-        onKeywordSelected: (index: number): void => this.selectEditorKeywordCase(index),
-        onToggleTheme: (): void => this.toggleEditorTheme()
+        onKeywordSelected: (index: number): void => this.selectEditorKeywordCase(index)
       })
 
       SideBarContainer(this.navigatorDrawer() ? SideBarContainerType.Overlay : SideBarContainerType.Embed) {

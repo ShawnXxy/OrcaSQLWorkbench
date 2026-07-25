@@ -36,6 +36,9 @@ export struct ResultPane {
   @Prop historyMaxBytesMiB: number;
   @Prop lowerPaneMode: string;
   @Prop primaryPaneMode: boolean;
+  @Prop resultLimitOptions: SelectOption[];
+  @Prop resultLimitIndex: number;
+  @Prop resultLimitEnabled: boolean;
   @State private selectedResultSetId: string = '';
   @State private selectedPane: string = 'results';
   @State private filterText: string = '';
@@ -48,6 +51,7 @@ export struct ResultPane {
   @State private copyStatus: string = '';
   @State private detailSourceRow: number = -1;
   @State private detailColumn: number = -1;
+  @State private showCellDetail: boolean = false;
   @State private detailCopyStatus: string = '';
   @State private rangeMode: boolean = false;
   @State private rangeAwaitingFocus: boolean = false;
@@ -82,6 +86,7 @@ export struct ResultPane {
     maxBytesMiB: number) => boolean =
     (maxAgeDays: number, maxEntries: number, maxBytesMiB: number): boolean => false;
   onLowerPaneModeChanged: (lowerPaneMode: string) => void = (lowerPaneMode: string): void => {};
+  onResultLimitChanged: (index: number) => void = (index: number): void => {};
   onClearHistory: () => boolean = (): boolean => false;
 
   private cachedViewKey: string = '';
@@ -348,6 +353,7 @@ export struct ResultPane {
   private clearCellDetail(): void {
     this.detailSourceRow = -1;
     this.detailColumn = -1;
+    this.showCellDetail = false;
     this.detailCopyStatus = '';
   }
 
@@ -356,6 +362,7 @@ export struct ResultPane {
     this.selectedSourceRows = [];
     this.detailSourceRow = sourceRow;
     this.detailColumn = column;
+    this.showCellDetail = true;
     this.detailCopyStatus = '';
     if (extend && this.selectionAnchorRow >= 0) {
       this.selectionFocusRow = viewRow;
@@ -1297,72 +1304,151 @@ export struct ResultPane {
   build() {
     Column() {
       Scroll() {
-        Row({ space: 8 }) {
-          Button('Results')
+        Row({ space: 2 }) {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 5 }) {
+              Text('Results')
+                .fontSize(AppFonts.sm)
+                .fontWeight(FontWeight.Bold)
+              Text(String(this.selectedResult() === null ? 0 : this.selectedResult()!.loadedRowCount))
+                .fontSize(9)
+                .fontColor(AppColors.muted)
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(10)
+                .backgroundColor(AppColors.panel2)
+            }
+          }
           .height(44)
-          .fontSize(AppFonts.sm)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.selectedPane === 'results' ? AppColors.panel : AppColors.text)
-          .backgroundColor(this.selectedPane === 'results' ? AppColors.accent : Color.Transparent)
+          .padding({ left: 10, right: 10 })
+          .fontColor(this.selectedPane === 'results' ? AppColors.accent : AppColors.muted)
+          .backgroundColor(Color.Transparent)
+          .border({ width: { bottom: 2 }, color: this.selectedPane === 'results' ?
+            AppColors.accent : Color.Transparent })
           .accessibilityText('Show query results')
           .accessibilityDescription(this.selectedPane === 'results' ? 'Selected lower pane' : 'Show results pane')
           .onClick((): void => { this.selectedPane = 'results'; })
-          Button('Messages ' + this.messages().length)
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 5 }) {
+              Text('Messages')
+                .fontSize(AppFonts.sm)
+                .fontWeight(FontWeight.Bold)
+              Text(String(this.messages().length))
+                .fontSize(9)
+                .fontColor(AppColors.muted)
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(10)
+                .backgroundColor(AppColors.panel2)
+            }
+          }
           .height(44)
-          .fontSize(AppFonts.sm)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.selectedPane === 'messages' ? AppColors.panel : AppColors.text)
-          .backgroundColor(this.selectedPane === 'messages' ? AppColors.accent : Color.Transparent)
+          .padding({ left: 10, right: 10 })
+          .fontColor(this.selectedPane === 'messages' ? AppColors.accent : AppColors.muted)
+          .backgroundColor(Color.Transparent)
+          .border({ width: { bottom: 2 }, color: this.selectedPane === 'messages' ?
+            AppColors.accent : Color.Transparent })
           .accessibilityText('Show execution messages, ' + this.messages().length)
           .accessibilityDescription(this.selectedPane === 'messages' ? 'Selected lower pane' : 'Show messages pane')
           .onClick((): void => { this.selectedPane = 'messages'; })
-          Button('History ' + this.historyEntries.length)
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 5 }) {
+              Text('History')
+                .fontSize(AppFonts.sm)
+                .fontWeight(FontWeight.Bold)
+              Text(String(this.historyEntries.length))
+                .fontSize(9)
+                .fontColor(AppColors.muted)
+                .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+                .borderRadius(10)
+                .backgroundColor(AppColors.panel2)
+            }
+          }
           .height(44)
-          .fontSize(AppFonts.sm)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.selectedPane === 'history' ? AppColors.panel : AppColors.text)
-          .backgroundColor(this.selectedPane === 'history' ? AppColors.accent : Color.Transparent)
+          .padding({ left: 10, right: 10 })
+          .fontColor(this.selectedPane === 'history' ? AppColors.accent : AppColors.muted)
+          .backgroundColor(Color.Transparent)
+          .border({ width: { bottom: 2 }, color: this.selectedPane === 'history' ?
+            AppColors.accent : Color.Transparent })
           .accessibilityText('Show query history, ' + this.historyEntries.length)
           .accessibilityDescription(this.selectedPane === 'history' ? 'Selected lower pane' : 'Show history pane')
           .onClick((): void => { this.selectedPane = 'history'; })
-          if (this.selectedPane === 'results' && this.selectedResult() !== null) {
-            Text(this.resultLabel(this.selectedResult()!))
-            .fontSize(AppFonts.xs)
-            .fontColor(AppColors.muted)
-            .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
+          Blank()
           if (this.selectedPane === 'results' && this.selectedRun() !== null) {
-            Button(this.selectedRun()!.pinned ? 'Pinned' : 'Pin')
-            .width(62)
+            Button(this.selectedRun()!.pinned ? '◆' : '◇')
+            .width(44)
             .height(44)
             .fontSize(15)
             .fontColor(this.selectedRun()!.pinned ? AppColors.accent : AppColors.muted)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.selectedRun()!.pinned ? 'Unpin selected result run' : 'Pin selected result run')
+            .bindTips(this.selectedRun()!.pinned ? 'Unpin result' : 'Pin result')
             .onClick((): void => this.onTogglePin(this.selectedRun()!.runId))
           }
+          if (this.selectedPane === 'results') {
+            Button('▤')
+              .width(44)
+              .height(44)
+              .fontSize(AppFonts.sm)
+              .enabled(this.cellDetailAvailable())
+              .fontColor(this.showCellDetail ? AppColors.accent : AppColors.muted)
+              .backgroundColor(Color.Transparent)
+              .accessibilityText(this.showCellDetail ? 'Hide selected value detail' : 'Inspect selected value')
+              .bindTips(this.showCellDetail ? 'Hide value detail' : 'Inspect selected value')
+              .onClick((): void => { this.showCellDetail = !this.showCellDetail; })
+            Select(this.resultLimitOptions)
+              .selected(this.resultLimitIndex)
+              .value(this.resultLimitOptions[this.resultLimitIndex].value)
+              .width(104)
+              .height(44)
+              .font({ size: AppFonts.xs })
+              .enabled(this.resultLimitEnabled)
+              .accessibilityText('Maximum rows per result')
+              .onSelect((index: number, value: string): void => this.onResultLimitChanged(index))
+            Button('⧉')
+              .width(44)
+              .height(44)
+              .fontSize(AppFonts.sm)
+              .enabled(this.selectedResult() !== null && this.selectedResult()!.hasRows &&
+                !this.selectedResult()!.released)
+              .fontColor(AppColors.muted)
+              .backgroundColor(Color.Transparent)
+              .accessibilityText(this.copyButtonLabel())
+              .bindTips(this.copyButtonLabel())
+              .onClick((): void => this.copyRows())
+            Button('⇩')
+              .width(44)
+              .height(44)
+              .fontSize(AppFonts.sm)
+              .enabled(this.selectedResult() !== null && this.selectedResult()!.hasRows &&
+                !this.selectedResult()!.released)
+              .fontColor(this.showExportOptions ? AppColors.accent : AppColors.muted)
+              .backgroundColor(Color.Transparent)
+              .accessibilityText(this.showExportOptions ? 'Hide export options' : 'Export loaded rows')
+              .bindTips(this.showExportOptions ? 'Hide export options' : 'Export loaded rows')
+              .onClick((): void => { this.showExportOptions = !this.showExportOptions; })
+          }
           if (!this.primaryPaneMode) {
-            Button(this.lowerPaneMode === 'collapsed' ? 'Show' : 'Hide')
-            .width(50)
+            Button(this.lowerPaneMode === 'collapsed' ? '⌃' : '⌄')
+            .width(44)
             .height(44)
-            .fontSize(AppFonts.xs)
+            .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
+            .bindTips(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
             .onClick((): void => this.toggleCollapsed())
-            Button(this.lowerPaneMode === 'maximized' ? 'Restore' : 'Max')
-            .width(58)
+            Button(this.lowerPaneMode === 'maximized' ? '↙' : '□')
+            .width(44)
             .height(44)
-            .fontSize(AppFonts.xs)
+            .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.lowerPaneMode === 'maximized' ?
               'Restore lower pane size' : 'Maximize lower pane')
+            .bindTips(this.lowerPaneMode === 'maximized' ? 'Restore lower pane' : 'Maximize lower pane')
             .onClick((): void => this.toggleMaximized())
           }
         }
+        .width('100%')
         .height(52)
         .padding({ left: 12, right: 8 })
       }
@@ -1450,13 +1536,6 @@ export struct ResultPane {
               .fontColor(this.copyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
               .maxLines(1)
             }
-            Button(this.copyButtonLabel())
-            .height(44)
-            .fontSize(AppFonts.xs)
-            .fontColor(AppColors.text)
-            .backgroundColor(AppColors.panel2)
-            .accessibilityText(this.copyButtonLabel())
-            .onClick((): void => this.copyRows())
             Button('Range')
             .height(44)
             .fontSize(AppFonts.xs)
@@ -1472,13 +1551,6 @@ export struct ResultPane {
             .accessibilityText('Result row density, ' +
               (this.compactDensity ? 'compact' : 'comfortable'))
             .onClick((): void => { this.compactDensity = !this.compactDensity; })
-            Button('Export')
-            .height(44)
-            .fontSize(AppFonts.xs)
-            .fontColor(this.showExportOptions ? AppColors.panel : AppColors.text)
-            .backgroundColor(this.showExportOptions ? AppColors.accent : AppColors.panel2)
-            .accessibilityText(this.showExportOptions ? 'Hide export options' : 'Show export options')
-            .onClick((): void => { this.showExportOptions = !this.showExportOptions; })
           }
           .height(52)
           .padding({ left: 8, right: 8 })
@@ -1621,7 +1693,7 @@ export struct ResultPane {
         .focusOnTouch(true)
         .onKeyEvent((event: KeyEvent): boolean => this.handleGridKey(event))
 
-        if (this.cellDetailAvailable()) {
+        if (this.cellDetailAvailable() && this.showCellDetail) {
           this.cellDetail()
         }
         }

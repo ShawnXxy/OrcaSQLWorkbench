@@ -96,6 +96,8 @@
   .tbtn.run { background: var(--accent); border-color: var(--accent); color: #fff; }
   .tbtn.stop:not(:disabled) { background: var(--err); border-color: var(--err); color: #fff; }
   .tbtn.icon-only { width: 30px; padding: 0; justify-content: center; }
+  .save-as-icon { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; }
+  .save-as-icon small { position: absolute; right: -2px; bottom: -3px; font-size: 10px; color: var(--accent); }
   .spacer { flex: 1; }
   .chip { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
   .tool-sep { width: 1px; height: 22px; background: var(--border); flex: none; }
@@ -339,6 +341,7 @@
   .pane-tools { margin-left: auto; display: flex; align-items: center; gap: 5px; }
   .pane-icon { width: 27px; height: 25px; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
   .pane-icon:hover, .pane-icon.active { border-color: var(--border); background: var(--panel-2); color: var(--accent); }
+  .pane-limit { width: 108px; height: 27px; font-size: 11px; }
   .pane-content { flex: 1; min-height: 0; position: relative; overflow: hidden; }
   .pane-view { display: none; width: 100%; height: 100%; }
   .pane-view.active { display: flex; flex-direction: column; }
@@ -541,25 +544,23 @@
         <button class="tbtn ghost">↻ Refresh</button>
         <span class="tool-sep"></span>
         <button class="context-select" title="Active connection"><span class="conn-dot"></span><span class="ctx-label">OrcaSQL Prod</span><span>⌄</span></button>
-        <button class="context-select schema" title="Default schema"><span>🗄</span><span class="ctx-label">sales</span><span>⌄</span></button>
         <button class="context-select" title="Keyword case"><span aria-hidden="true">Aa</span><span class="ctx-label">UPPER</span><span>⌄</span></button>
         <div class="spacer"></div>
-        <button class="tbtn icon-only" id="themeBtn" onclick="toggleEditorTheme()" title="Switch editor theme" aria-label="Switch editor theme">☀</button>
         <span class="chip">🔎 Search connections…</span>
       </div>
       <div class="toolbar sql-tools">
         <button class="tbtn" title="New query tab">＋ Query</button>
-        <button class="tbtn optional" title="Open SQL file"><span aria-hidden="true">⌘</span><span class="btn-label">Open</span></button>
-        <button class="tbtn optional" title="Save SQL file"><span aria-hidden="true">▣</span><span class="btn-label">Save</span></button>
+        <button class="tbtn icon-only" title="Open SQL file" aria-label="Open SQL file">📂</button>
+        <button class="tbtn icon-only" title="Save SQL file" aria-label="Save SQL file">💾</button>
+        <button class="tbtn icon-only" title="Save SQL document as" aria-label="Save SQL document as"><span class="save-as-icon">💾<small>✎</small></span></button>
+        <button class="tbtn icon-only" id="themeBtn" onclick="toggleEditorTheme()" title="Switch editor theme" aria-label="Switch editor theme">☀</button>
+        <button class="tbtn icon-only" id="paneOrientationBtn" onclick="togglePaneOrientation()" title="Place results beside editor" aria-label="Place results beside editor">▤</button>
         <span class="tool-sep"></span>
         <button class="tbtn run icon-only" id="runBtn" onclick="runQuery()" title="Execute selection or current statement (Ctrl+Enter)" aria-label="Run current statement or selection">▶</button>
         <button class="tbtn optional" id="scriptBtn" onclick="runScript()" title="Execute selected or full script (Alt+X)"><span aria-hidden="true">▷</span><span class="btn-label">Script</span></button>
         <button class="tbtn stop" id="stopBtn" onclick="stopQuery()" title="Stop the running statement" disabled>■ Stop</button>
         <button class="tbtn optional" title="Format selection or current statement (Ctrl+Shift+F)"><span aria-hidden="true">≡</span><span class="btn-label">Format</span></button>
         <span class="tool-sep"></span>
-        <select class="mini-select" id="rowLimit" title="Maximum rows returned" aria-label="Maximum rows returned">
-          <option>100 rows</option><option>500 rows</option><option selected>1,000 rows</option><option>5,000 rows</option><option>10,000 rows</option><option>50,000 rows</option>
-        </select>
         <button class="txn-chip" id="autoBtn" onclick="toggleAutocommit()" title="Toggle autocommit">AUTO</button>
         <button class="tbtn icon-only" id="commitBtn" onclick="finishTransaction('Committed')" title="Commit transaction" disabled>✓</button>
         <button class="tbtn icon-only" id="rollbackBtn" onclick="finishTransaction('Rolled back')" title="Roll back transaction" disabled>↶</button>
@@ -741,6 +742,9 @@
               <div class="pane-tools">
                 <button class="pane-icon" id="pinResult" onclick="toggleResultPin()" title="Pin result">◇</button>
                 <button class="pane-icon" onclick="openValueDetail()" title="Inspect selected value" aria-label="Inspect selected value">▤</button>
+                <select class="mini-select pane-limit" id="rowLimit" title="Maximum rows returned" aria-label="Maximum rows returned">
+                  <option>100 rows</option><option>500 rows</option><option selected>1,000 rows</option><option>5,000 rows</option><option>10,000 rows</option><option>50,000 rows</option>
+                </select>
                 <button class="pane-icon" title="Copy selected cells" aria-label="Copy selected cells">⧉</button>
                 <button class="pane-icon" onclick="openExportDialog()" title="Export loaded rows" aria-label="Export loaded rows">⇩</button>
                 <button class="pane-icon" onclick="toggleResultMax()" title="Maximize results">□</button>
@@ -1339,6 +1343,12 @@
       const button = document.getElementById('themeBtn');
       button.textContent = button.textContent === '☀' ? '☾' : '☀';
       button.title = button.textContent === '☾' ? 'Switch editor to light theme' : 'Switch editor to dark theme';
+    }
+    function togglePaneOrientation() {
+      const button = document.getElementById('paneOrientationBtn');
+      button.textContent = button.textContent === '▤' ? '▥' : '▤';
+      button.title = button.textContent === '▥' ? 'Place results below editor' : 'Place results beside editor';
+      button.setAttribute('aria-label', button.title);
     }
     function toggleNavigator() { document.querySelector('#browser .nav-tree').classList.toggle('open'); }
     function setMobilePane(pane) {

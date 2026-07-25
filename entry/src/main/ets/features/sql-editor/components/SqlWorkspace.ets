@@ -73,8 +73,8 @@ export struct SqlWorkspace {
    * cannot rebind a stale profile or schema.
    */
   onEditorContextChanged: (context: SqlEditorContext, selectConnection: (index: number) => void,
-    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void,
-    toggleTheme: () => void) => void = (): void => {};
+    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void) => void =
+    (): void => {};
   @Prop @Watch('onRequestedProfileChanged') profileId: string;
   @Prop profileName: string;
   @Prop driverId: string;
@@ -270,10 +270,6 @@ export struct SqlWorkspace {
     { value: 'Tab: Indent' },
     { value: 'Tab: Move focus' }
   ];
-  private paneOrientationOptions: SelectOption[] = [
-    { value: 'Pane: Below' },
-    { value: 'Pane: Beside' }
-  ];
 
   private dialectProfile(): SqlDialectProfile {
     return requireSqlDialectProfile(this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId);
@@ -348,7 +344,6 @@ export struct SqlWorkspace {
     for (const option of this.keywordCaseOptions) keywordLabels.push(option.value as string);
     context.keywordLabels = keywordLabels;
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
-    context.darkTheme = this.editorTheme === 'dark';
     this.onEditorContextChanged(context,
       (index: number): void => {
         if (index >= 0 && index < this.connectionValues.length) {
@@ -365,12 +360,6 @@ export struct SqlWorkspace {
         const keywordCase = this.keywordCaseValues[index];
         this.editorStatus = this.setKeywordCase(keywordCase) ?
           'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
-        this.publishEditorContext();
-      },
-      (): void => {
-        const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
-        this.editorStatus = this.setEditorTheme(theme) ?
-          'Editor theme set to ' + theme : 'Editor setting could not be saved';
         this.publishEditorContext();
       });
   }
@@ -1246,15 +1235,6 @@ export struct SqlWorkspace {
 
   private compactToolbar(): boolean {
     return this.toolbarLayout() !== SqlToolbarLayout.Full;
-  }
-
-  private documentCommandText(label: string, symbol: string): string {
-    return this.compactToolbar() ? symbol : label;
-  }
-
-  private documentCommandWidth(label: string): number {
-    if (this.compactToolbar()) return 44;
-    return label === 'New query' || label === 'Save As' ? 82 : 62;
   }
 
   private editorTabWidth(): number {
@@ -2651,8 +2631,7 @@ export struct SqlWorkspace {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
     const hiddenContext = new SqlEditorContext();
-    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {},
-      (): void => {});
+    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {});
     this.schemaLoadEpoch++;
     this.clearSaveSnapshotTimer();
     this.clearRevealPendingTimer();
@@ -2675,26 +2654,6 @@ export struct SqlWorkspace {
 
   build() {
     Column() {
-      Row({ space: 10 }) {
-        if (this.toolbarLayout() === SqlToolbarLayout.Full) {
-          Text('SQL Editor')
-            .fontSize(AppFonts.lg)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(AppColors.ocean)
-        }
-        Text(this.editorStatus)
-          .layoutWeight(1)
-          .fontSize(AppFonts.xs)
-          .fontColor(AppColors.muted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .height(52)
-      .padding({ left: 12, right: 12 })
-      .backgroundColor(AppColors.panel2)
-      .border({ width: { bottom: 1 }, color: AppColors.border })
-
       Row({ space: 6 }) {
         List({ space: 4 }) {
           ForEach(this.visibleTabs, (tab: EditorTab) => {
@@ -2780,10 +2739,13 @@ export struct SqlWorkspace {
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)
 
-        Button(this.documentCommandText('Open', '↥'))
-          .width(this.documentCommandWidth('Open'))
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.folder'))
+            .fontSize(20)
+            .fontColor([AppColors.text])
+        }
+          .width(44)
           .height(44)
-          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .enabled(!this.documentOperationPending && !this.closePending)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel)
@@ -2791,10 +2753,13 @@ export struct SqlWorkspace {
           .accessibilityText('Open SQL document')
           .bindTips('Open SQL document')
           .onClick((): void => this.openDocument())
-        Button(this.documentCommandText('Save', '↓'))
-          .width(this.documentCommandWidth('Save'))
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.save'))
+            .fontSize(20)
+            .fontColor([AppColors.text])
+        }
+          .width(44)
           .height(44)
-          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .enabled(!this.documentOperationPending && !this.closePending)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel)
@@ -2802,10 +2767,22 @@ export struct SqlWorkspace {
           .accessibilityText('Save SQL document')
           .bindTips('Save SQL document')
           .onClick((): void => this.requestDocumentSave(false))
-        Button(this.documentCommandText('Save As', '⇩'))
-          .width(this.documentCommandWidth('Save As'))
+        Button({ type: ButtonType.Normal }) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.save'))
+              .fontSize(19)
+              .fontColor([AppColors.text])
+            Text('✎')
+              .fontSize(10)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(AppColors.accent)
+              .position({ x: 13, y: 12 })
+          }
+          .width(24)
+          .height(24)
+        }
+          .width(44)
           .height(44)
-          .fontSize(this.compactToolbar() ? AppFonts.lg : AppFonts.xs)
           .enabled(!this.documentOperationPending && !this.closePending)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel)
@@ -2813,6 +2790,40 @@ export struct SqlWorkspace {
           .accessibilityText('Save SQL document as')
           .bindTips('Save SQL document as')
           .onClick((): void => this.requestDocumentSave(true))
+        Button(this.editorTheme === 'dark' ? '☾' : '☀')
+          .width(44)
+          .height(44)
+          .fontSize(AppFonts.lg)
+          .fontColor(this.editorTheme === 'dark' ? AppColors.ocean : AppColors.warn)
+          .backgroundColor(AppColors.panel)
+          .border({ width: 1, color: AppColors.border })
+          .accessibilityText(this.editorTheme === 'dark' ? 'Switch editor to light theme' :
+            'Switch editor to dark theme')
+          .bindTips(this.editorTheme === 'dark' ? 'Light theme' : 'Dark theme')
+          .onClick((): void => {
+            const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
+            this.editorStatus = this.setEditorTheme(theme) ?
+              'Editor theme set to ' + theme : 'Editor setting could not be saved';
+          })
+        Button(this.paneOrientation === 'beside' ? '▥' : '▤')
+          .width(44)
+          .height(44)
+          .fontSize(AppFonts.lg)
+          .fontColor(AppColors.text)
+          .backgroundColor(AppColors.panel)
+          .border({ width: 1, color: AppColors.border })
+          .accessibilityText(this.paneOrientation === 'beside' ?
+            'Place results below editor' : 'Place results beside editor')
+          .bindTips(this.paneOrientation === 'beside' ? 'Results below' : 'Results beside')
+          .onClick((): void => {
+            const orientation = this.paneOrientation === 'beside' ? 'below' : 'beside';
+            this.editorStatus = this.setPaneOrientation(orientation) ?
+              (orientation === 'beside' && !besidePaneLayout(orientation,
+                this.workspaceBodyWidth, this.workspaceBodyHeight) ?
+                'Beside layout saved; using below until the workspace is wide enough' :
+                'Results pane moved ' + orientation) :
+              'Editor setting could not be saved';
+          })
       }
       .width('100%')
       .height(52)
@@ -2943,15 +2954,17 @@ export struct SqlWorkspace {
               .accessibilityText(this.cancelling ? 'Query cancellation in progress' : 'Stop query')
               .onClick((): void => this.requestStop())
           }
-          Select(this.resultLimitOptions)
-            .selected(this.resultLimitIndex)
-            .value(this.resultLimitOptions[this.resultLimitIndex].value)
-            .font({ size: AppFonts.xs })
-            .width(104)
-            .height(44)
-            .enabled(!this.running && this.editorExecutionRequestId.length === 0)
-            .accessibilityText('Maximum rows per result')
-            .onSelect((index: number, value: string): void => { this.resultLimitIndex = index; })
+          if (!this.hasLowerPaneContent()) {
+            Select(this.resultLimitOptions)
+              .selected(this.resultLimitIndex)
+              .value(this.resultLimitOptions[this.resultLimitIndex].value)
+              .font({ size: AppFonts.xs })
+              .width(104)
+              .height(44)
+              .enabled(!this.running && this.editorExecutionRequestId.length === 0)
+              .accessibilityText('Maximum rows per result')
+              .onSelect((index: number, value: string): void => { this.resultLimitIndex = index; })
+          }
           Select(this.timeoutOptions)
             .selected(this.timeoutIndex)
             .value(this.timeoutLabels[this.timeoutIndex])
@@ -3005,22 +3018,6 @@ export struct SqlWorkspace {
               .accessibilityLevel('no')
           }
           .height(44)
-          Select(this.paneOrientationOptions)
-            .selected(this.paneOrientation === 'beside' ? 1 : 0)
-            .value(this.paneOrientationOptions[this.paneOrientation === 'beside' ? 1 : 0].value)
-            .width(116)
-            .height(44)
-            .font({ size: AppFonts.xs })
-            .accessibilityText('Editor and results orientation')
-            .onSelect((index: number, value: string): void => {
-              const orientation = index === 1 ? 'beside' : 'below';
-              this.editorStatus = this.setPaneOrientation(orientation) ?
-                (orientation === 'beside' && !besidePaneLayout(orientation,
-                  this.workspaceBodyWidth, this.workspaceBodyHeight) ?
-                  'Beside layout saved; using below until the workspace is wide enough' :
-                  'Results pane moved ' + orientation) :
-                'Editor setting could not be saved';
-            })
           if (this.sessionConnected && this.supportsTransactions) {
             Row({ space: 5 }) {
               Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
@@ -3381,6 +3378,9 @@ export struct SqlWorkspace {
           historyMaxBytesMiB: this.historyMaxBytesMiB,
           lowerPaneMode: this.lowerPaneMode,
           primaryPaneMode: this.narrowPrimaryMode(),
+          resultLimitOptions: this.resultLimitOptions,
+          resultLimitIndex: this.resultLimitIndex,
+          resultLimitEnabled: !this.running && this.editorExecutionRequestId.length === 0,
           onReleaseOlder: (): void => { this.releaseOlderResultsAndContinue(); },
           onDiscardIncoming: (): void => { this.discardIncomingResult(); },
           onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },
@@ -3397,6 +3397,7 @@ export struct SqlWorkspace {
           onHistoryLimitsChanged: (maxAgeDays: number, maxEntries: number,
             maxBytesMiB: number): boolean => this.setHistoryLimits(maxAgeDays, maxEntries, maxBytesMiB),
           onLowerPaneModeChanged: (lowerPaneMode: string): void => this.setLowerPaneMode(lowerPaneMode),
+          onResultLimitChanged: (index: number): void => { this.resultLimitIndex = index; },
           onClearHistory: (): boolean => this.clearHistory()
             })
               .width('100%')
