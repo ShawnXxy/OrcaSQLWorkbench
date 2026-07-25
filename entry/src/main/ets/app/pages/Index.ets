@@ -1308,7 +1308,10 @@ struct Index {
       })
       Toolbar({
         onNewConnection: (): void => { this.openNewDialog(); },
-        onRefresh: (): void => { this.refreshSelected(); }
+        onRefresh: (): void => { this.refreshSelected(); },
+        showNavigatorToggle: this.navigatorDrawer(),
+        navigatorShown: this.sideBarShown,
+        onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; }
       })
 
       SideBarContainer(this.navigatorDrawer() ? SideBarContainerType.Overlay : SideBarContainerType.Embed) {
@@ -1330,7 +1333,7 @@ struct Index {
       .sideBarWidth(AppDimens.sideBarW)
       .minSideBarWidth(200)
       .maxSideBarWidth(330)
-      .showControlButton(this.navigatorDrawer())
+      .showControlButton(false)
       .layoutWeight(1)
       .width('100%')
 

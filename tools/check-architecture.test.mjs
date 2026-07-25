@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { backupConfigurationViolations, fileArchitectureViolations,
-  findArchitectureViolations } from './check-architecture.mjs';
+import { accessibilityAnnouncementViolations, backupConfigurationViolations,
+  fileArchitectureViolations, findArchitectureViolations,
+  templateStringViolations } from './check-architecture.mjs';
 
 const registry = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
 
@@ -179,6 +180,26 @@ test('requires private SQL stores to match the backup exclusion', () => {
     validModule, validWorkspace)[0] ?? '', /exclude sql-editor-private/);
   assert.match(backupConfigurationViolations(validConfig, validModule,
     "new EditorWorkspaceStore(ctx.filesDir + '/drafts');")[0] ?? '', /same private directory/);
+});
+
+test('rejects unreplaced DevEco template strings', () => {
+  const shipped = '{"string":[{"name":"EntryAbility_label","value":"OrcaSQL"},' +
+    '{"name":"EntryAbility_desc","value":"Run SQL queries"}]}';
+  assert.deepEqual(templateStringViolations(shipped), []);
+  assert.match(templateStringViolations(
+    '{"string":[{"name":"EntryAbility_label","value":"label"}]}')[0] ?? '',
+  /EntryAbility_label still uses the DevEco template value/);
+  assert.match(templateStringViolations(
+    '{"string":[{"name":"module_desc","value":"module description"}]}')[0] ?? '',
+  /module_desc still uses the DevEco template value/);
+});
+
+test('requires the platform announcement field for accessibility', () => {
+  assert.deepEqual(accessibilityAnnouncementViolations(
+    'textAnnouncedForAccessibility: message,'), []);
+  assert.match(accessibilityAnnouncementViolations(
+    'text: message,\ndescription: message,\ncontents: [message]')[0] ?? '',
+  /must send textAnnouncedForAccessibility/);
 });
 
 test('current workspace satisfies architecture guards', async () => {

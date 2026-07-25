@@ -2,15 +2,15 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "module description"
+      "value": "OrcaSQL database client entry module"
     },
     {
       "name": "EntryAbility_desc",
-      "value": "description"
+      "value": "Connect to MySQL servers, browse schemas, and run SQL queries"
     },
     {
       "name": "EntryAbility_label",
-      "value": "label"
+      "value": "OrcaSQL"
     }
   ]
 }

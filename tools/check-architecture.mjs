@@ -164,6 +164,32 @@ export function fileArchitectureViolations(relativePath, source) {
   return violations;
 }
 
+export function templateStringViolations(stringSource) {
+  const violations = [];
+  let parsed;
+  try {
+    parsed = JSON.parse(stringSource);
+  } catch {
+    return ['entry/src/main/resources/base/element/string.json: invalid JSON'];
+  }
+  const placeholders = new Set(['label', 'description', 'module description']);
+  for (const entry of Array.isArray(parsed?.string) ? parsed.string : []) {
+    if (placeholders.has(entry?.value)) {
+      violations.push(`string.json: ${entry.name} still uses the DevEco template value "${entry.value}"`);
+    }
+  }
+  return violations;
+}
+
+export function accessibilityAnnouncementViolations(accessibilitySource) {
+  // The screen reader reads announcements from EventInfo.textAnnouncedForAccessibility.
+  // description/contents/text do not carry announcement text and produce silent events.
+  if (!/textAnnouncedForAccessibility\s*:/.test(accessibilitySource)) {
+    return ['SqlAccessibility must send textAnnouncedForAccessibility for announcements'];
+  }
+  return [];
+}
+
 export async function findArchitectureViolations(rootInput) {
   const root = rootInput instanceof URL ? fileURLToPath(rootInput) : resolve(rootInput);
   const violations = [];
@@ -181,6 +207,12 @@ export async function findArchitectureViolations(rootInput) {
   const workspace = await readFile(join(root, 'entry', 'src', 'main', 'ets', 'features',
     'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
   violations.push(...backupConfigurationViolations(backupConfig, moduleProfile, workspace));
+  const appStrings = await readFile(join(root, 'entry', 'src', 'main', 'resources', 'base',
+    'element', 'string.json'), 'utf8');
+  violations.push(...templateStringViolations(appStrings));
+  const accessibility = await readFile(join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'services', 'SqlAccessibility.ets'), 'utf8');
+  violations.push(...accessibilityAnnouncementViolations(accessibility));
   return violations.sort();
 }
 

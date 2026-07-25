@@ -5,9 +5,27 @@ import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 export struct Toolbar {
   onNewConnection: () => void = () => {};
   onRefresh: () => void = () => {};
+  /** True while the navigator is an overlay drawer (portrait/narrow shells). */
+  @Prop showNavigatorToggle: boolean = false;
+  @Prop navigatorShown: boolean = false;
+  onToggleNavigator: () => void = () => {};
 
   build() {
     Row({ space: 8 }) {
+      if (this.showNavigatorToggle) {
+        Button({ type: ButtonType.Normal }) {
+          Text('☰').fontSize(18).fontColor(AppColors.text)
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(AppDimens.radiusSm)
+        .backgroundColor(AppColors.panel)
+        .border({ width: 1, color: AppColors.border })
+        .accessibilityText(this.navigatorShown ? 'Hide connections navigator' :
+          'Show connections navigator')
+        .onClick((): void => this.onToggleNavigator())
+      }
+
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
           Text('＋').fontSize(16).fontColor(Color.White)
