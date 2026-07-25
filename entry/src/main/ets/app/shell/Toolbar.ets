@@ -19,9 +19,12 @@ export struct Toolbar {
   @Prop schemaEnabled: boolean = false;
   @Prop keywordLabels: string[] = [];
   @Prop keywordIndex: number = 0;
+  @Prop tabKeyLabels: string[] = [];
+  @Prop tabKeyIndex: number = 0;
   onConnectionSelected: (index: number) => void = (): void => {};
   onSchemaSelected: (index: number) => void = (): void => {};
   onKeywordSelected: (index: number) => void = (): void => {};
+  onTabKeySelected: (index: number) => void = (): void => {};
 
   private options(labels: string[]): SelectOption[] {
     const options: SelectOption[] = [];
@@ -95,6 +98,16 @@ export struct Toolbar {
           .font({ size: AppFonts.xs })
           .accessibilityText('SQL keyword case')
           .onSelect((index: number, value: string): void => this.onKeywordSelected(index))
+        if (this.tabKeyLabels.length > 0) {
+          Select(this.options(this.tabKeyLabels))
+            .selected(this.selectedIndex(this.tabKeyLabels, this.tabKeyIndex))
+            .value(this.tabKeyLabels[this.selectedIndex(this.tabKeyLabels, this.tabKeyIndex)])
+            .width(150)
+            .height(40)
+            .font({ size: AppFonts.xs })
+            .accessibilityText('Tab key behavior')
+            .onSelect((index: number, value: string): void => this.onTabKeySelected(index))
+        }
       }
 
       Blank()

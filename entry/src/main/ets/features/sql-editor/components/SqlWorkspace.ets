@@ -73,7 +73,8 @@ export struct SqlWorkspace {
    * cannot rebind a stale profile or schema.
    */
   onEditorContextChanged: (context: SqlEditorContext, selectConnection: (index: number) => void,
-    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void) => void =
+    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void,
+    selectTabKey: (index: number) => void) => void =
     (): void => {};
   @Prop @Watch('onRequestedProfileChanged') profileId: string;
   @Prop profileName: string;
@@ -121,7 +122,6 @@ export struct SqlWorkspace {
   @State private keywordCase: string = 'upper';
   @State private editorTheme: string = 'light';
   @State private tabKeyBehavior: string = 'indent';
-  @State private readOnly: boolean = false;
   @State private lowerPaneMode: string = 'normal';
   @State private lowerPaneHeight: number = 240;
   @State private paneOrientation: string = 'below';
@@ -355,6 +355,10 @@ export struct SqlWorkspace {
     for (const option of this.keywordCaseOptions) keywordLabels.push(option.value as string);
     context.keywordLabels = keywordLabels;
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
+    const tabKeyLabels: string[] = [];
+    for (const option of this.tabKeyOptions) tabKeyLabels.push(option.value as string);
+    context.tabKeyLabels = tabKeyLabels;
+    context.tabKeyIndex = this.tabKeyBehavior === 'focus' ? 1 : 0;
     this.publishSessionIdentity(context);
     this.onEditorContextChanged(context,
       (index: number): void => {
@@ -372,6 +376,14 @@ export struct SqlWorkspace {
         const keywordCase = this.keywordCaseValues[index];
         this.editorStatus = this.setKeywordCase(keywordCase) ?
           'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
+        this.publishEditorContext();
+      },
+      (index: number): void => {
+        if (index < 0 || index >= this.tabKeyOptions.length) return;
+        const behavior = index === 1 ? 'focus' : 'indent';
+        this.editorStatus = this.setTabKeyBehavior(behavior) ?
+          (behavior === 'focus' ? 'Tab moves focus out of the editor' : 'Tab indents SQL') :
+          'Editor setting could not be saved';
         this.publishEditorContext();
       });
   }
@@ -1264,7 +1276,6 @@ export struct SqlWorkspace {
     if (status.length > 0) parts.push(status);
     if (this.tabInTransaction(tab.id)) parts.push('transaction open');
     if (tab.dirty) parts.push('unsaved changes');
-    if (this.readOnly) parts.push('read only');
     return parts.join(', ');
   }
 
@@ -2342,7 +2353,6 @@ export struct SqlWorkspace {
     settings.narrowPrimaryPane = this.narrowPrimaryPane;
     settings.editorTheme = this.editorTheme;
     settings.tabKeyBehavior = this.tabKeyBehavior;
-    settings.readOnly = this.readOnly;
     settings.paneOrientation = this.paneOrientation;
     settings.besidePaneWidth = this.besidePaneWidth;
     return settings;
@@ -2359,7 +2369,6 @@ export struct SqlWorkspace {
     this.narrowPrimaryPane = settings.narrowPrimaryPane;
     this.editorTheme = settings.editorTheme;
     this.tabKeyBehavior = settings.tabKeyBehavior;
-    this.readOnly = settings.readOnly;
     this.paneOrientation = settings.paneOrientation;
     this.besidePaneWidth = settings.besidePaneWidth;
   }
@@ -2425,19 +2434,6 @@ export struct SqlWorkspace {
     if (this.settingsStore === null) return false;
     const settings = this.currentEditorSettings();
     settings.tabKeyBehavior = tabKeyBehavior;
-    try {
-      this.settingsStore.save(settings);
-      this.applyEditorSettings(settings);
-      return true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  private setEditorReadOnly(readOnly: boolean): boolean {
-    if (this.settingsStore === null) return false;
-    const settings = this.currentEditorSettings();
-    settings.readOnly = readOnly;
     try {
       this.settingsStore.save(settings);
       this.applyEditorSettings(settings);
@@ -2650,7 +2646,8 @@ export struct SqlWorkspace {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
     const hiddenContext = new SqlEditorContext();
-    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {});
+    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {},
+      (): void => {});
     this.schemaLoadEpoch++;
     this.clearSaveSnapshotTimer();
     this.clearRevealPendingTimer();
@@ -2703,12 +2700,6 @@ export struct SqlWorkspace {
                         .fontSize(AppFonts.sm)
                         .fontWeight(FontWeight.Bold)
                         .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
-                    }
-                    if (this.readOnly) {
-                      Text('RO')
-                        .fontSize(9)
-                        .fontWeight(FontWeight.Bold)
-                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.muted)
                     }
                   }
                   .width('100%')
@@ -3014,68 +3005,41 @@ export struct SqlWorkspace {
             .onSelect((index: number, value: string): void => {
               this.scriptErrorPolicyIndex = index;
             })
-          Select(this.tabKeyOptions)
-            .selected(this.tabKeyBehavior === 'focus' ? 1 : 0)
-            .value(this.tabKeyOptions[this.tabKeyBehavior === 'focus' ? 1 : 0].value)
-            .width(126)
-            .height(44)
-            .font({ size: AppFonts.xs })
-            .accessibilityText('Tab key behavior')
-            .onSelect((index: number, value: string): void => {
-              const behavior = index === 1 ? 'focus' : 'indent';
-              this.editorStatus = this.setTabKeyBehavior(behavior) ?
-                (behavior === 'focus' ? 'Tab moves focus out of the editor' : 'Tab indents SQL') :
-                'Editor setting could not be saved';
-            })
+          // Transaction controls stay in place and disable themselves; hiding them made the
+          // row reflow every time a tab without a live session was activated or created.
           Row({ space: 5 }) {
-            Toggle({ type: ToggleType.Switch, isOn: this.readOnly })
-              .accessibilityText('Read-only SQL editor')
-              .accessibilityDescription(this.readOnly ? 'Editing disabled' : 'Editing enabled')
-              .onChange((readOnly: boolean): void => {
-                this.editorStatus = this.setEditorReadOnly(readOnly) ?
-                  (readOnly ? 'Editor is read-only' : 'Editor is editable') :
-                  'Editor setting could not be saved';
-              })
-            Text('Read only')
+            Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
+              .accessibilityText('Autocommit')
+              .accessibilityDescription(this.autocommit ? 'Autocommit enabled' : 'Manual transactions')
+              .enabled(this.sessionConnected && this.supportsTransactions &&
+                !this.running && !this.sessionCommandPending && !this.profileOperationActive)
+              .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
+            Text('Autocommit')
               .fontSize(AppFonts.xs)
               .fontColor(AppColors.text)
               .accessibilityLevel('no')
           }
           .height(44)
-          if (this.sessionConnected && this.supportsTransactions) {
-            Row({ space: 5 }) {
-              Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
-                .accessibilityText('Autocommit')
-                .accessibilityDescription(this.autocommit ? 'Autocommit enabled' : 'Manual transactions')
-                .enabled(!this.running && !this.sessionCommandPending && !this.profileOperationActive)
-                .onChange((enabled: boolean): void => this.requestAutocommit(enabled))
-              Text('Autocommit')
-                .fontSize(AppFonts.xs)
-                .fontColor(AppColors.text)
-                .accessibilityLevel('no')
-            }
+          Button('Commit')
+            .width(72)
             .height(44)
-            Button('Commit')
-              .width(72)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .enabled(this.transactionActionsEnabled())
-              .fontColor(AppColors.text)
-              .backgroundColor(AppColors.panel)
-              .border({ width: 1, color: AppColors.border })
-              .accessibilityText('Commit active transaction')
-              .onClick((): void => this.runTransactionCommand(true))
-            Button('Rollback')
-              .width(80)
-              .height(44)
-              .fontSize(AppFonts.xs)
-              .enabled(this.transactionActionsEnabled())
-              .fontColor(AppColors.text)
-              .backgroundColor(AppColors.panel)
-              .border({ width: 1, color: AppColors.border })
-              .accessibilityText('Roll back active transaction')
-              .onClick((): void => this.runTransactionCommand(false))
-          }
+            .fontSize(AppFonts.xs)
+            .enabled(this.transactionActionsEnabled())
+            .fontColor(AppColors.text)
+            .backgroundColor(AppColors.panel)
+            .border({ width: 1, color: AppColors.border })
+            .accessibilityText('Commit active transaction')
+            .onClick((): void => this.runTransactionCommand(true))
+          Button('Rollback')
+            .width(80)
+            .height(44)
+            .fontSize(AppFonts.xs)
+            .enabled(this.transactionActionsEnabled())
+            .fontColor(AppColors.text)
+            .backgroundColor(AppColors.panel)
+            .border({ width: 1, color: AppColors.border })
+            .accessibilityText('Roll back active transaction')
+            .onClick((): void => this.runTransactionCommand(false))
         }
         .height(52)
         .padding({ left: 12, right: 12 })
@@ -3299,7 +3263,6 @@ export struct SqlWorkspace {
         supportsDelimiterCommand: this.dialectProfile().supportsDelimiterCommand,
         keywordCase: this.keywordCase,
         editorTheme: this.editorTheme,
-        readOnly: this.readOnly,
         tabKeyBehavior: this.tabKeyBehavior,
         diagnosticsJson: this.activeServerDiagnosticsJson(),
         diagnosticsRevision: this.resultRevision,

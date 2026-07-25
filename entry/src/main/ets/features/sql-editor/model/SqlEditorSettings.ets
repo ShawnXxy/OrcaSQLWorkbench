@@ -32,6 +32,11 @@ export class SqlEditorSettings {
   narrowPrimaryPane: string = 'editor';
   editorTheme: string = 'light';
   tabKeyBehavior: string = 'indent';
+  /**
+   * Retired: the read-only editor toggle was removed. The field is kept because the v7
+   * decoder requires it, so dropping it would reject every stored payload and reset all
+   * other editor settings. It is always persisted as false and never applied.
+   */
   readOnly: boolean = false;
   paneOrientation: string = 'beside';
   besidePaneWidth: number = 420;

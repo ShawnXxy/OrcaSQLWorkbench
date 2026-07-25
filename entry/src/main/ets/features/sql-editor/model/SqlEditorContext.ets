@@ -18,6 +18,8 @@ export class SqlEditorContext {
   schemaEnabled: boolean = false;
   keywordLabels: string[] = [];
   keywordIndex: number = 0;
+  tabKeyLabels: string[] = [];
+  tabKeyIndex: number = 0;
   /**
    * Profile owning the active tab's READY editor session, or '' when it is not live.
    * Publishing this makes the shell's server-identity band reactive: the workspace model

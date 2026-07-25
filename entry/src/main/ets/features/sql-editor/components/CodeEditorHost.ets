@@ -4,7 +4,7 @@ import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { activateTabCommand, closeTabCommand, dialectContextCommand, insertTextCommand,
-  diagnosticsCommand, keymapCommand, readOnlyCommand, requestExecutionCommand, snapshotCommand,
+  diagnosticsCommand, keymapCommand, requestExecutionCommand, snapshotCommand,
   revealRangeCommand, themeCommand, EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
@@ -68,7 +68,6 @@ export struct CodeEditorHost {
   @Prop @Watch('onKeywordCaseChanged') keywordCase: string;
   @Prop @Watch('onMetadataRefreshChanged') metadataRefreshToken: string;
   @Prop @Watch('onThemeChanged') editorTheme: string;
-  @Prop @Watch('onReadOnlyChanged') readOnly: boolean;
   @Prop @Watch('onKeymapChanged') tabKeyBehavior: string;
   @Prop diagnosticsJson: string;
   @Prop @Watch('onDiagnosticsChanged') diagnosticsRevision: number;
@@ -298,10 +297,6 @@ export struct CodeEditorHost {
     if (this.pageReady) this.sendThemePreference();
   }
 
-  private onReadOnlyChanged(): void {
-    if (this.pageReady) this.sendReadOnlyPreference();
-  }
-
   private onKeymapChanged(): void {
     if (this.pageReady) this.sendKeymapPreference();
   }
@@ -409,7 +404,6 @@ export struct CodeEditorHost {
 
   private sendEditorPreferences(): void {
     this.sendThemePreference();
-    this.sendReadOnlyPreference();
     this.sendKeymapPreference();
   }
 
@@ -417,12 +411,6 @@ export struct CodeEditorHost {
     this.contextSequence++;
     this.sendCommand(themeCommand('preference-theme-' + this.contextSequence, this.tabId,
       this.documentVersion, this.editorTheme));
-  }
-
-  private sendReadOnlyPreference(): void {
-    this.contextSequence++;
-    this.sendCommand(readOnlyCommand('preference-readonly-' + this.contextSequence, this.tabId,
-      this.documentVersion, this.readOnly));
   }
 
   private sendKeymapPreference(): void {
