@@ -23,6 +23,7 @@ import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancel
 import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
+import { SqlEditorContext } from '../../features/sql-editor/model/SqlEditorContext';
 import { qualifiedObjectName, selectFirstRowsSql } from
   '../../features/sql-editor/services/ObjectBrowserSql';
 import { requireSqlDialectProfile } from '../../features/sql-editor/services/SqlDialectRegistry';
@@ -68,6 +69,10 @@ struct Index {
   @State private objectActionText: string = '';
   @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
+  @State private sqlEditorContext: SqlEditorContext = new SqlEditorContext();
+  private selectEditorConnection: (index: number) => void = (): void => {};
+  private selectEditorSchema: (index: number) => void = (): void => {};
+  private selectEditorKeywordCase: (index: number) => void = (): void => {};
   @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
   @State private profileContextProfileId: string = '';
   @State private profileContextProfileName: string = '';
@@ -1193,6 +1198,15 @@ struct Index {
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
       SqlWorkspace({
+        onEditorContextChanged: (context: SqlEditorContext,
+          selectConnection: (index: number) => void,
+          selectSchema: (index: number) => void,
+          selectKeywordCase: (index: number) => void): void => {
+          this.sqlEditorContext = context;
+          this.selectEditorConnection = selectConnection;
+          this.selectEditorSchema = selectSchema;
+          this.selectEditorKeywordCase = selectKeywordCase;
+        },
         workspaceModel: this.workspaceModel,
         executionRegistry: this.executionRegistry,
         workspaceRuntimeRevision: this.workspaceRuntimeRevision,
@@ -1311,7 +1325,18 @@ struct Index {
         onRefresh: (): void => { this.refreshSelected(); },
         showNavigatorToggle: this.navigatorDrawer(),
         navigatorShown: this.sideBarShown,
-        onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; }
+        onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; },
+        sqlEditorVisible: this.sqlEditorContext.visible,
+        connectionLabels: this.sqlEditorContext.connectionLabels,
+        connectionIndex: this.sqlEditorContext.connectionIndex,
+        schemaLabels: this.sqlEditorContext.schemaLabels,
+        schemaIndex: this.sqlEditorContext.schemaIndex,
+        schemaDisplay: this.sqlEditorContext.schemaDisplay,
+        keywordLabels: this.sqlEditorContext.keywordLabels,
+        keywordIndex: this.sqlEditorContext.keywordIndex,
+        onConnectionSelected: (index: number): void => this.selectEditorConnection(index),
+        onSchemaSelected: (index: number): void => this.selectEditorSchema(index),
+        onKeywordSelected: (index: number): void => this.selectEditorKeywordCase(index)
       })
 
       SideBarContainer(this.navigatorDrawer() ? SideBarContainerType.Overlay : SideBarContainerType.Embed) {

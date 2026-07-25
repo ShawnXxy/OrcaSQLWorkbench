@@ -19,6 +19,7 @@ import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, Ed
 import { EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
 import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
+import { SqlEditorContext, sqlEditorContextLabel } from '../model/SqlEditorContext';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
   besidePaneLayout, narrowPrimaryLayout, narrowResultsVisible, resizedBesidePaneWidth,
@@ -66,6 +67,14 @@ class PendingDocumentSave {
 
 @Component
 export struct SqlWorkspace {
+  /**
+   * Publishes connection/schema/keyword display state to the shell toolbar. The handlers
+   * resolve their index against this component's current option values, so the toolbar
+   * cannot rebind a stale profile or schema.
+   */
+  onEditorContextChanged: (context: SqlEditorContext, selectConnection: (index: number) => void,
+    selectSchema: (index: number) => void, selectKeywordCase: (index: number) => void) => void =
+    (): void => {};
   @Prop @Watch('onRequestedProfileChanged') profileId: string;
   @Prop profileName: string;
   @Prop driverId: string;
@@ -253,8 +262,8 @@ export struct SqlWorkspace {
     ScriptErrorPolicy.ContinueAfterError
   ];
   private keywordCaseOptions: SelectOption[] = [
-    { value: 'Keywords: UPPER' },
-    { value: 'Keywords: lower' }
+    { value: 'Aa · UPPER' },
+    { value: 'Aa · lower' }
   ];
   private keywordCaseValues: string[] = ['upper', 'lower'];
   private editorThemeOptions: SelectOption[] = [
@@ -317,6 +326,45 @@ export struct SqlWorkspace {
     }
     this.connectionValues = values;
     this.connectionOptions = options;
+    this.publishEditorContext();
+  }
+
+  /** Mirrors the active connection/schema/keyword selection to the shell toolbar. */
+  private publishEditorContext(): void {
+    const context = new SqlEditorContext();
+    context.visible = true;
+    const connectionLabels: string[] = [];
+    for (const option of this.connectionOptions) connectionLabels.push(option.value as string);
+    context.connectionLabels = connectionLabels;
+    context.connectionIndex = this.connectionSelectionIndex();
+    const schemaLabels: string[] = [];
+    for (const option of this.schemaOptions) schemaLabels.push(option.value as string);
+    context.schemaLabels = schemaLabels;
+    context.schemaIndex = this.schemaSelectionIndex();
+    context.schemaDisplay = this.schemasLoading ? 'Loading schemas...' :
+      sqlEditorContextLabel(schemaLabels, this.schemaSelectionIndex(), 'No default schema');
+    const keywordLabels: string[] = [];
+    for (const option of this.keywordCaseOptions) keywordLabels.push(option.value as string);
+    context.keywordLabels = keywordLabels;
+    context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
+    this.onEditorContextChanged(context,
+      (index: number): void => {
+        if (index >= 0 && index < this.connectionValues.length) {
+          this.requestConnectionChange(this.connectionValues[index]);
+        }
+      },
+      (index: number): void => {
+        if (index >= 0 && index < this.schemaValues.length) {
+          this.requestSchemaChange(this.schemaValues[index]);
+        }
+      },
+      (index: number): void => {
+        if (index < 0 || index >= this.keywordCaseValues.length) return;
+        const keywordCase = this.keywordCaseValues[index];
+        this.editorStatus = this.setKeywordCase(keywordCase) ?
+          'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
+        this.publishEditorContext();
+      });
   }
 
   private connectionSelectionIndex(): number {
@@ -596,6 +644,7 @@ export struct SqlWorkspace {
     }
     this.schemaValues = values;
     this.schemaOptions = options;
+    this.publishEditorContext();
   }
 
   private schemaSelectionIndex(): number {
@@ -700,6 +749,7 @@ export struct SqlWorkspace {
     const profileId = this.currentProfileId();
     const tabId = this.tabId();
     this.schemasLoading = true;
+    this.publishEditorContext();
     this.loadSchemas(profileId).then(
       (schemas: string[]): void => {
         if (!this.workspaceVisible || epoch !== this.schemaLoadEpoch || tabId !== this.tabId() ||
@@ -722,12 +772,14 @@ export struct SqlWorkspace {
         this.schemaValues = values;
         this.schemaOptions = options;
         this.schemasLoading = false;
+        this.publishEditorContext();
       },
       (error: Object): void => {
         if (!this.workspaceVisible || epoch !== this.schemaLoadEpoch || tabId !== this.tabId() ||
           profileId !== this.currentProfileId()) return;
         this.schemasLoading = false;
         this.editorStatus = 'Schema list unavailable';
+        this.publishEditorContext();
       }
     );
   }
@@ -1182,16 +1234,6 @@ export struct SqlWorkspace {
 
   private compactToolbar(): boolean {
     return this.toolbarLayout() !== SqlToolbarLayout.Full;
-  }
-
-  private connectionToolbarWidth(): number {
-    if (this.toolbarLayout() === SqlToolbarLayout.Full) return 170;
-    return this.toolbarLayout() === SqlToolbarLayout.Narrow ? 122 : 150;
-  }
-
-  private schemaToolbarWidth(): number {
-    if (this.toolbarLayout() === SqlToolbarLayout.Full) return 150;
-    return this.toolbarLayout() === SqlToolbarLayout.Narrow ? 112 : 130;
   }
 
   private documentCommandText(label: string, symbol: string): string {
@@ -2596,6 +2638,8 @@ export struct SqlWorkspace {
   aboutToDisappear(): void {
     this.lifecycleVersion++;
     this.workspaceVisible = false;
+    const hiddenContext = new SqlEditorContext();
+    this.onEditorContextChanged(hiddenContext, (): void => {}, (): void => {}, (): void => {});
     this.schemaLoadEpoch++;
     this.clearSaveSnapshotTimer();
     this.clearRevealPendingTimer();
@@ -2624,57 +2668,6 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.lg)
             .fontWeight(FontWeight.Bold)
             .fontColor(AppColors.ocean)
-        }
-        if (this.connectionOptions.length > 0) {
-          Select(this.connectionOptions)
-            .selected(this.connectionSelectionIndex())
-            .value(this.connectionOptions[this.connectionSelectionIndex()].value)
-            .font({ size: AppFonts.xs })
-            .width(this.connectionToolbarWidth())
-            .height(44)
-            .accessibilityText('Active database connection')
-            .accessibilityDescription('Changes the connection used by the active query tab')
-            .enabled(this.connectionOptions.length > 1 && !this.running &&
-              !this.sessionCommandPending && !this.closePending &&
-              !this.profileOperationActive &&
-              !this.showConnectionResolution && !this.showSchemaResolution &&
-              !this.showAutocommitResolution)
-            .onSelect((index: number, value: string): void => {
-              if (index >= 0 && index < this.connectionValues.length) {
-                this.requestConnectionChange(this.connectionValues[index]);
-              }
-            })
-        }
-        Select(this.schemaOptions)
-          .selected(this.schemaSelectionIndex())
-          .value(this.schemasLoading ? 'Loading schemas...' :
-            this.schemaOptions[this.schemaSelectionIndex()].value)
-          .font({ size: AppFonts.xs })
-          .width(this.schemaToolbarWidth())
-          .height(44)
-          .accessibilityText('Active database schema')
-          .accessibilityDescription('Changes the default schema used by the active query tab')
-          .enabled(!this.running && !this.sessionCommandPending && !this.schemasLoading &&
-            !this.profileOperationActive && !this.showConnectionResolution && !this.showSchemaResolution &&
-            !this.showAutocommitResolution)
-          .onSelect((index: number, value: string): void => {
-            if (index >= 0 && index < this.schemaValues.length) {
-              this.requestSchemaChange(this.schemaValues[index]);
-            }
-          })
-        if (this.toolbarLayout() === SqlToolbarLayout.Full) {
-          Select(this.keywordCaseOptions)
-            .selected(keywordCaseOptionIndex(this.keywordCase))
-            .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
-            .font({ size: AppFonts.xs })
-            .width(120)
-            .height(44)
-            .accessibilityText('SQL keyword case')
-            .onSelect((index: number, value: string): void => {
-              const keywordCase = this.keywordCaseValues[index];
-              this.editorStatus = this.setKeywordCase(keywordCase) ?
-                'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
-            })
         }
         Text(this.editorStatus)
           .layoutWeight(1)
@@ -2971,20 +2964,6 @@ export struct SqlWorkspace {
             .onSelect((index: number, value: string): void => {
               this.scriptErrorPolicyIndex = index;
             })
-          if (this.compactToolbar()) {
-            Select(this.keywordCaseOptions)
-              .selected(keywordCaseOptionIndex(this.keywordCase))
-              .value(this.keywordCaseOptions[keywordCaseOptionIndex(this.keywordCase)].value)
-              .font({ size: AppFonts.xs })
-              .width(120)
-              .height(44)
-              .accessibilityText('SQL keyword case')
-              .onSelect((index: number, value: string): void => {
-                const keywordCase = this.keywordCaseValues[index];
-                this.editorStatus = this.setKeywordCase(keywordCase) ?
-                  'Keyword case set to ' + keywordCase : 'Editor setting could not be saved';
-              })
-          }
           Select(this.editorThemeOptions)
             .selected(this.editorTheme === 'dark' ? 1 : 0)
             .value(this.editorThemeOptions[this.editorTheme === 'dark' ? 1 : 0].value)

@@ -257,8 +257,8 @@
 
   /* ================= SQL WORKSPACE ================= */
   #browser { position: relative; }
-  .toolbar.sql-tools { gap: 6px; overflow-x: auto; }
-  .toolbar.sql-tools::-webkit-scrollbar { display: none; }
+  .toolbar.sql-tools, .toolbar.ctx-tools { gap: 6px; overflow-x: auto; }
+  .toolbar.sql-tools::-webkit-scrollbar, .toolbar.ctx-tools::-webkit-scrollbar { display: none; }
   .workspace-main { position: relative; overflow: hidden; }
   .recovery-banner { display: none; min-height: 34px; flex: none; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #b9d6e2; background: #eff8fb; color: #245d75; font-size: 11px; }
   .recovery-banner.show { display: flex; }
@@ -535,14 +535,21 @@
 
     <!-- ============ SCREEN: SQL WORKSPACE + OBJECT BROWSER ============ -->
     <section id="browser" class="screen">
-      <div class="toolbar sql-tools">
+      <div class="toolbar ctx-tools">
         <button class="tbtn icon-only nav-toggle" onclick="toggleNavigator()" title="Open object navigator" aria-label="Open object navigator">☰</button>
+        <button class="tbtn primary" onclick="show('pickengine')">＋ New Connection</button>
+        <button class="tbtn ghost">↻ Refresh</button>
+        <span class="tool-sep"></span>
+        <button class="context-select" title="Active connection"><span class="conn-dot"></span><span class="ctx-label">OrcaSQL Prod</span><span>⌄</span></button>
+        <button class="context-select schema" title="Default schema"><span>🗄</span><span class="ctx-label">sales</span><span>⌄</span></button>
+        <button class="context-select" title="Keyword case"><span aria-hidden="true">Aa</span><span class="ctx-label">UPPER</span><span>⌄</span></button>
+        <div class="spacer"></div>
+        <span class="chip">🔎 Search connections…</span>
+      </div>
+      <div class="toolbar sql-tools">
         <button class="tbtn" title="New query tab">＋ Query</button>
         <button class="tbtn optional" title="Open SQL file"><span aria-hidden="true">⌘</span><span class="btn-label">Open</span></button>
         <button class="tbtn optional" title="Save SQL file"><span aria-hidden="true">▣</span><span class="btn-label">Save</span></button>
-        <span class="tool-sep"></span>
-        <button class="context-select" title="Active connection"><span class="conn-dot"></span><span class="ctx-label">OrcaSQL Prod</span><span>⌄</span></button>
-        <button class="context-select schema" title="Active schema"><span>🗄</span><span class="ctx-label">sales</span><span>⌄</span></button>
         <span class="tool-sep"></span>
         <button class="tbtn run" id="runBtn" onclick="runQuery()" title="Execute selection or current statement (Ctrl+Enter)">▶ Run</button>
         <button class="tbtn optional" id="scriptBtn" onclick="runScript()" title="Execute selected or full script (Alt+X)"><span aria-hidden="true">▷</span><span class="btn-label">Script</span></button>
