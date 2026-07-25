@@ -321,6 +321,17 @@ export struct SqlWorkspace {
     this.publishEditorContext();
   }
 
+  /** Copies the active tab's live server identity into the published shell context. */
+  private publishSessionIdentity(context: SqlEditorContext): void {
+    const tab = this.workspaceModel.tabById(this.activeTabId);
+    if (tab === null) return;
+    const runtime = this.workspaceModel.runtime(tab.id);
+    if (runtime.sessionState !== WorkspaceSessionState.Ready) return;
+    context.sessionProfileId = tab.profileId;
+    context.serverProduct = runtime.serverProduct;
+    context.serverVersion = runtime.serverVersion;
+  }
+
   /** Mirrors the active connection/schema/keyword selection to the shell toolbar. */
   private publishEditorContext(): void {
     const context = new SqlEditorContext();
@@ -344,6 +355,7 @@ export struct SqlWorkspace {
     for (const option of this.keywordCaseOptions) keywordLabels.push(option.value as string);
     context.keywordLabels = keywordLabels;
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
+    this.publishSessionIdentity(context);
     this.onEditorContextChanged(context,
       (index: number): void => {
         if (index >= 0 && index < this.connectionValues.length) {
@@ -597,6 +609,8 @@ export struct SqlWorkspace {
       context.sessionOpening !== null;
     this.showForceDisconnectConfirm = context.forceDisconnectAvailable;
     this.editorStatus = context.status;
+    // Session state drives the shell's server-identity band, so republish it here.
+    if (this.workspaceVisible) this.publishEditorContext();
   }
 
   private applyActiveTab(tab: EditorTab): void {
@@ -667,6 +681,9 @@ export struct SqlWorkspace {
     this.applyActiveTab(tab);
     this.refreshVisibleTabs();
     this.resultRevision++;
+    // Disconnect/delete/Worker failure land here; republish so the shell's server-identity
+    // band cannot keep showing a session that just ended.
+    this.publishEditorContext();
   }
 
   private onObjectBrowserActionRequest(): void {
@@ -1284,7 +1301,8 @@ export struct SqlWorkspace {
       const runtime = this.workspaceModel.runtime(context.tabId);
       this.workspaceModel.setSessionState(context.tabId, state, this.sessionId(context.tabId),
         runtime.supportsTransactions, runtime.autocommit, runtime.inTransaction,
-        runtime.supportsGracefulCancel, runtime.tlsActive);
+        runtime.supportsGracefulCancel, runtime.tlsActive,
+        runtime.serverProduct, runtime.serverVersion);
     }
   }
 
@@ -1323,7 +1341,8 @@ export struct SqlWorkspace {
   private applySessionOpen(context: WorkspaceExecutionContext, result: TestResult): void {
     this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Ready,
       this.sessionId(context.tabId), result.supportsTransactions, result.autocommit,
-      result.inTransaction, result.supportsGracefulCancel, result.tlsActive);
+      result.inTransaction, result.supportsGracefulCancel, result.tlsActive,
+      result.serverProduct, result.serverVersion);
     if (this.isActiveContext(context)) {
       this.sessionReady = true;
       this.sessionConnected = true;
@@ -1354,7 +1373,8 @@ export struct SqlWorkspace {
     const transactionChanged = runtime.inTransaction !== inTransaction;
     this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Ready,
       this.sessionId(context.tabId), runtime.supportsTransactions, autocommit,
-      inTransaction, runtime.supportsGracefulCancel, runtime.tlsActive);
+      inTransaction, runtime.supportsGracefulCancel, runtime.tlsActive,
+      runtime.serverProduct, runtime.serverVersion);
     if (this.isActiveContext(context)) {
       this.sessionReady = true;
       this.sessionConnected = true;

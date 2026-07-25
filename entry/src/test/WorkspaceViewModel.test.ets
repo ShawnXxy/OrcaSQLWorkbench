@@ -227,6 +227,72 @@ export default function workspaceViewModelTest() {
       expect(model.tabs().length).assertEqual(2);
       expect(model.tabById('first')!.dirty).assertTrue();
     });
+
+    it('recordsLiveServerIdentityOnlyWhileTheSessionIsReady', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('query', false));
+      model.setSessionState('query', WorkspaceSessionState.Ready, 'session-query', true, true,
+        false, true, true, 'MariaDB', '11.4.2');
+
+      expect(model.runtime('query').serverProduct).assertEqual('MariaDB');
+      expect(model.runtime('query').serverVersion).assertEqual('11.4.2');
+
+      model.setSessionState('query', WorkspaceSessionState.Disconnected, '', false, true, false);
+      expect(model.runtime('query').serverProduct).assertEqual('');
+      expect(model.runtime('query').serverVersion).assertEqual('');
+    });
+
+    it('keepsServerIdentityAcrossOrdinarySessionStatusUpdates', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('query', false));
+      model.setSessionState('query', WorkspaceSessionState.Ready, 'session-query', true, true,
+        false, true, true, 'MySQL', '8.0.44');
+      const runtime = model.runtime('query');
+
+      // Mirrors applyContextSessionStatus: a transaction toggle must not erase identity.
+      model.setSessionState('query', WorkspaceSessionState.Ready, 'session-query',
+        runtime.supportsTransactions, false, true, runtime.supportsGracefulCancel,
+        runtime.tlsActive, runtime.serverProduct, runtime.serverVersion);
+
+      expect(model.runtime('query').inTransaction).assertTrue();
+      expect(model.runtime('query').serverProduct).assertEqual('MySQL');
+      expect(model.runtime('query').serverVersion).assertEqual('8.0.44');
+    });
+
+    it('clearsServerIdentityPerProfileAndAfterEngineFailure', 0, () => {
+      const model = new WorkspaceViewModel();
+      const mine = tab('mine', false);
+      mine.profileId = 'profile-a';
+      const other = tab('other', false);
+      other.profileId = 'profile-b';
+      model.openTab(mine);
+      model.openTab(other);
+      model.setSessionState('mine', WorkspaceSessionState.Ready, 'session-mine', true, true,
+        false, true, true, 'MySQL', '8.0.44');
+      model.setSessionState('other', WorkspaceSessionState.Ready, 'session-other', true, true,
+        false, true, true, 'PostgreSQL', '17.2');
+
+      model.markProfileDisconnected('profile-a');
+      expect(model.runtime('mine').serverProduct).assertEqual('');
+      expect(model.runtime('mine').serverVersion).assertEqual('');
+      expect(model.runtime('other').serverProduct).assertEqual('PostgreSQL');
+      expect(model.runtime('other').serverVersion).assertEqual('17.2');
+
+      model.markAllDisconnected();
+      expect(model.runtime('other').serverProduct).assertEqual('');
+      expect(model.runtime('other').serverVersion).assertEqual('');
+    });
+
+    it('neverPersistsLiveServerIdentity', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('query', false));
+      model.setSessionState('query', WorkspaceSessionState.Ready, 'session-query', true, true,
+        false, true, true, 'MariaDB', '11.4.2');
+
+      const encoded = encodeEditorWorkspace(model.snapshot());
+      expect(encoded.includes('serverProduct')).assertFalse();
+      expect(encoded.includes('11.4.2')).assertFalse();
+    });
   });
 }
 

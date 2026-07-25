@@ -262,6 +262,12 @@
   .toolbar.sql-tools, .toolbar.ctx-tools { gap: 6px; overflow-x: auto; }
   .toolbar.sql-tools::-webkit-scrollbar, .toolbar.ctx-tools::-webkit-scrollbar { display: none; }
   .workspace-main { position: relative; overflow: hidden; }
+  /* Workspace connection band: name on line 1, live server identity on the metadata line. */
+  .conn-band { display: flex; align-items: center; gap: 12px; flex: none; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .conn-band .cb-glyph { width: 36px; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 20px; background: linear-gradient(135deg, var(--accent), var(--ocean)); }
+  .conn-band .cb-info { flex: 1; min-width: 0; }
+  .conn-band .cb-name { font-size: 15px; font-weight: 700; color: var(--text); }
+  .conn-band .cb-meta { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .recovery-banner { display: none; min-height: 34px; flex: none; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid #b9d6e2; background: #eff8fb; color: #245d75; font-size: 11px; }
   .recovery-banner.show { display: flex; }
   .recovery-banner button { margin-left: auto; }
@@ -478,6 +484,15 @@
         <option value="recovered">Recovered drafts</option>
       </select>
     </label>
+    <label class="preview-control">Server identity
+      <select id="serverIdentitySelect" onchange="setServerIdentity(this.value)">
+        <option value="browser">Browser connected · MySQL</option>
+        <option value="compatible">Editor connected · MariaDB via MySQL driver</option>
+        <option value="future">Editor connected · PostgreSQL (future engine)</option>
+        <option value="no-version">Live · version unavailable</option>
+        <option value="offline">Not connected</option>
+      </select>
+    </label>
   </div>
 
   <div class="app-window">
@@ -515,7 +530,7 @@
             </div>
             <div class="meta">
               <div class="row"><span>User</span><span>dba_admin</span></div>
-              <div class="row"><span>Server</span><span>MySQL 8.0.36</span></div>
+              <div class="row"><span>Engine</span><span>MySQL</span></div>
               <div class="row"><span>Security</span><span class="tag ssl">🔒 TLS Required</span></div>
             </div>
           </div>
@@ -528,7 +543,7 @@
             </div>
             <div class="meta">
               <div class="row"><span>User</span><span>readonly</span></div>
-              <div class="row"><span>Server</span><span>MySQL 5.7.44</span></div>
+              <div class="row"><span>Engine</span><span>MySQL</span></div>
               <div class="row"><span>Security</span><span class="tag plain">Preferred</span></div>
             </div>
           </div>
@@ -671,6 +686,15 @@
 
         <!-- SQL workspace: one Web editor with retained state per tab + native lower panes -->
         <main class="browser-main workspace-main" id="workspaceMain">
+          <!-- Live server identity only: product + version come from the open session, never from storage. -->
+          <div class="conn-band">
+            <div class="cb-glyph">🐬</div>
+            <div class="cb-info">
+              <div class="cb-name">OrcaSQL Prod</div>
+              <div class="cb-meta" id="connBandMeta">Browser connected · MySQL 8.0.36 · 10.0.0.12:3306</div>
+            </div>
+            <button class="tbtn">Disconnect</button>
+          </div>
           <div class="recovery-banner" id="recoveryBanner" role="status"><span>↺</span><span><strong>2 drafts recovered</strong> from the previous session. Database sessions and transactions were not restored.</span><button class="tbtn ghost" onclick="hideRecovery()">Dismiss</button></div>
           <div class="mobile-pane-switch" aria-label="Workspace pane">
             <button class="active" data-mobile-pane="editor" onclick="setMobilePane('editor')">Editor</button>
@@ -842,7 +866,7 @@
           </div>
         </div>
         <div class="detail-table">
-          <div class="drow"><span>Server</span><span>MySQL 8.0.36</span></div>
+          <div class="drow"><span>Server</span><span>MySQL</span></div>
           <div class="drow"><span>Username</span><span>dba_admin</span></div>
           <div class="drow"><span>Database type</span><span>MySQL</span></div>
           <div class="drow"><span>Security</span><span class="tag ssl">🔒 TLS Required</span></div>
@@ -1253,6 +1277,25 @@
       document.querySelectorAll('.workspace-overlay').forEach(overlay => overlay.classList.remove('show'));
       pendingAutocommitEnable = false;
       activateWorkspacePane('resultsPane');
+    }
+
+    // Driver-neutral connection band. Product and version always come from the live
+    // session; offline falls back to the configured engine and never shows a version.
+    const SERVER_IDENTITY_PREVIEWS = {
+      'browser': 'Browser connected · MySQL 8.0.36 · 10.0.0.12:3306',
+      'compatible': 'Editor connected · MariaDB 11.4 · MySQL driver · 10.0.0.12:3306',
+      // Illustrates the shared placeholder only; no PostgreSQL driver is implemented yet.
+      'future': 'Editor connected · PostgreSQL 17.2 · pg.internal:5432',
+      'no-version': 'Browser connected · MySQL · version unavailable · 10.0.0.12:3306',
+      'offline': 'Editor context · MySQL · not connected · 10.0.0.12:3306'
+    };
+
+    function setServerIdentity(state) {
+      show('browser');
+      const meta = document.getElementById('connBandMeta');
+      const text = SERVER_IDENTITY_PREVIEWS[state] || SERVER_IDENTITY_PREVIEWS['browser'];
+      meta.textContent = text;
+      meta.title = text;
     }
 
     function setWorkspaceState(state) {

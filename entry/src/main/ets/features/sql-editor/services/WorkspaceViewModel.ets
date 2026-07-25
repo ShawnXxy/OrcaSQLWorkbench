@@ -36,6 +36,9 @@ export class WorkspaceTabRuntime {
   autocommit: boolean = true;
   inTransaction: boolean = false;
   commandPending: boolean = false;
+  /** Live server identity; only ever populated while the session is Ready, never persisted. */
+  serverProduct: string = '';
+  serverVersion: string = '';
 }
 
 export class WorkspaceViewModel {
@@ -174,8 +177,10 @@ export class WorkspaceViewModel {
 
   setSessionState(tabId: string, sessionState: WorkspaceSessionState, sessionId: string,
     supportsTransactions: boolean, autocommit: boolean, inTransaction: boolean,
-    supportsGracefulCancel: boolean = false, tlsActive: boolean = false): void {
+    supportsGracefulCancel: boolean = false, tlsActive: boolean = false,
+    serverProduct: string = '', serverVersion: string = ''): void {
     const runtime = this.requireRuntime(tabId);
+    const live = sessionState === WorkspaceSessionState.Ready;
     runtime.sessionState = sessionState;
     runtime.sessionId = sessionState === WorkspaceSessionState.Offline ||
       sessionState === WorkspaceSessionState.Disconnected ? '' : sessionId;
@@ -184,6 +189,9 @@ export class WorkspaceViewModel {
     runtime.tlsActive = tlsActive;
     runtime.autocommit = autocommit;
     runtime.inTransaction = inTransaction;
+    // A version is shown only while its own session is live, so it can never go stale.
+    runtime.serverProduct = live ? serverProduct : '';
+    runtime.serverVersion = live ? serverVersion : '';
     this.revision++;
   }
 
@@ -305,6 +313,8 @@ export class WorkspaceViewModel {
     runtime.autocommit = true;
     runtime.inTransaction = false;
     runtime.commandPending = false;
+    runtime.serverProduct = '';
+    runtime.serverVersion = '';
   }
 }
 
@@ -326,6 +336,8 @@ function copyRuntime(source: WorkspaceTabRuntime): WorkspaceTabRuntime {
   runtime.autocommit = source.autocommit;
   runtime.inTransaction = source.inTransaction;
   runtime.commandPending = source.commandPending;
+  runtime.serverProduct = source.serverProduct;
+  runtime.serverVersion = source.serverVersion;
   return runtime;
 }
 

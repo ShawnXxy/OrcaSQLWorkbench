@@ -2,6 +2,7 @@
   "scripts": {
     "check:architecture": "node tools/check-architecture.mjs",
     "test:architecture": "node --test tools/check-architecture.test.mjs",
+    "test:ohos": "node tools/run-ohos-tests.mjs",
     "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check"
   },
   "engines": {

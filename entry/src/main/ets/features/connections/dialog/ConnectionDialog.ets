@@ -129,7 +129,7 @@ export struct ConnectionDialog {
       .then((r: TestResult): void => {
         if (r.ok) {
           this.testState = 2;
-          this.testMessage = 'Connected — ' + r.serverFamily + ' ' + r.serverVersion + (r.tlsActive ? ' · TLS' : '');
+          this.testMessage = 'Connected — ' + r.serverProduct + ' ' + r.serverVersion + (r.tlsActive ? ' · TLS' : '');
         } else {
           this.testState = 3;
           this.testMessage = r.errorMessage.length > 0 ? r.errorMessage : 'Connection failed';

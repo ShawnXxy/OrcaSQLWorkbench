@@ -1,7 +1,9 @@
 import activeStatementRegistryTest from './ActiveStatementRegistry.test';
 import cancellationPolicyTest from './CancellationPolicy.test';
 import connectionProfileMapperTest from './ConnectionProfileMapper.test';
+import connectionProfileCodecTest from './ConnectionProfileCodec.test';
 import editorTabTest from './EditorTab.test';
+import engineRpcMappingTest from './EngineRpcMapping.test';
 import localUnitTest from './LocalUnit.test';
 import metadataCatalogTest from './MetadataCatalog.test';
 import metadataRpcCodecTest from './MetadataRpcCodec.test';
@@ -23,6 +25,7 @@ import resultCodecTest from './ResultCodec.test';
 import retentionPressurePolicyTest from './RetentionPressurePolicy.test';
 import sessionRegistryTest from './SessionRegistry.test';
 import serverDiagnosticsTest from './ServerDiagnostics.test';
+import serverIdentityTest from './ServerIdentity.test';
 import sessionControlPolicyTest from './SessionControlPolicy.test';
 import sqlEditorSettingsTest from './SqlEditorSettings.test';
 import sqlExecutionCoordinatorTest from './SqlExecutionCoordinator.test';
@@ -41,7 +44,9 @@ export default function testsuite() {
   activeStatementRegistryTest();
   cancellationPolicyTest();
   connectionProfileMapperTest();
+  connectionProfileCodecTest();
   editorTabTest();
+  engineRpcMappingTest();
   localUnitTest();
   metadataCatalogTest();
   metadataRpcCodecTest();
@@ -63,6 +68,7 @@ export default function testsuite() {
   retentionPressurePolicyTest();
   sessionRegistryTest();
   serverDiagnosticsTest();
+  serverIdentityTest();
   sessionControlPolicyTest();
   sqlEditorSettingsTest();
   sqlExecutionCoordinatorTest();

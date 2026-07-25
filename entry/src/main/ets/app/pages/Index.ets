@@ -8,7 +8,9 @@ import { ConnectionCard } from '../../features/connections/components/Connection
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
-import { ConnectionProfile, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
+import { ConnectionProfile, endpointIdentityChanged, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
+import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
+  ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
 import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
 import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/metadata/MetadataCatalog';
@@ -95,6 +97,8 @@ struct Index {
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
   private profileContextEpoch: number = 0;
+  /** Live browser-session identity per profile id; never persisted, cleared on teardown. */
+  private browserIdentity: Map<string, LiveServerVersion> = new Map<string, LiveServerVersion>();
 
   private engineClientInstance(): EngineRpcClient {
     if (this.engineClient === null) {
@@ -109,6 +113,7 @@ struct Index {
     this.engineClient = null;
     this.metadataCatalog = null;
     this.metadataRefreshToken = '';
+    this.browserIdentity.clear();
     this.workspaceModel.markAllDisconnected();
     this.workspaceRuntimeRevision++;
     this.clearProfileContextResolution();
@@ -261,8 +266,32 @@ struct Index {
   private workspaceContextSummary(): string {
     const profile = this.activeProfile();
     if (profile === null) return 'Saved connection removed · choose another connection in the editor';
-    return (this.activeConnState === 'connected' ? 'Browser connected · ' : 'Editor context · ') +
-      profile.serverVersion + ' · ' + profile.host;
+    return formatServerIdentity(this.serverIdentityFor(profile));
+  }
+
+  /**
+   * Live identity for one profile: the active tab's ready editor session wins, then the
+   * connected browser session, otherwise the configured driver as an offline placeholder.
+   */
+  private serverIdentityFor(profile: ConnectionProfile): ServerIdentity {
+    const identity = new ServerIdentity();
+    identity.configuredDriver = driverById(profile.driverId).name;
+    identity.host = profile.host;
+    identity.port = profile.port;
+    // sqlEditorContext is @State, so a session opening or closing re-renders this band.
+    if (this.sqlEditorContext.sessionProfileId === profile.id) {
+      identity.source = ServerIdentitySource.Editor;
+      identity.detectedProduct = this.sqlEditorContext.serverProduct;
+      identity.version = this.sqlEditorContext.serverVersion;
+      return identity;
+    }
+    const browser = this.browserIdentity.get(profile.id);
+    if (browser !== undefined && this.connStateOf(profile.id) === 'connected') {
+      identity.source = ServerIdentitySource.Browser;
+      identity.detectedProduct = browser.product;
+      identity.version = browser.version;
+    }
+    return identity;
   }
 
   // The connection reflected in the status bar: the live workspace one, else the selection.
@@ -290,7 +319,7 @@ struct Index {
 
   private statusServer(): string {
     const p = this.statusActive();
-    return p !== null ? p.serverVersion : '';
+    return p !== null ? formatServerProductVersion(this.serverIdentityFor(p)) : '';
   }
 
   private statusSsl(): string {
@@ -476,11 +505,16 @@ struct Index {
         if (res.ok) {
           this.markEngineAvailable();
           this.metadataCatalogInstance().invalidateProfile(node.connId);
+          const identity = new LiveServerVersion();
+          identity.product = res.serverProduct;
+          identity.version = res.serverVersion;
+          this.browserIdentity.set(node.connId, identity);
           node.connState = 'connected';
           this.activeConnId = node.connId;
           this.refreshRows();
           this.loadDatabases(node);
         } else {
+          this.browserIdentity.delete(node.connId);
           node.connState = 'error';
           node.error = res.errorMessage.length > 0 ? res.errorMessage : 'Connection failed';
           this.refreshRows();
@@ -488,6 +522,7 @@ struct Index {
       })
       .catch((e: Object): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
+        this.browserIdentity.delete(node.connId);
         node.loading = false;
         node.connState = 'error';
         node.error = (e as Error).message;
@@ -597,7 +632,8 @@ struct Index {
         const runtime = this.workspaceModel.runtime(tabId);
         this.workspaceModel.setSessionState(tabId, runtime.sessionState, runtime.sessionId,
           runtime.supportsTransactions, status.autocommit, status.inTransaction,
-          runtime.supportsGracefulCancel, runtime.tlsActive);
+          runtime.supportsGracefulCancel, runtime.tlsActive,
+          runtime.serverProduct, runtime.serverVersion);
         this.workspaceRuntimeRevision++;
       }).then(
       (): void => {
@@ -654,6 +690,7 @@ struct Index {
   private performDisconnectProfile(p: ConnectionProfile): void {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
+    this.browserIdentity.delete(p.id);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
         ' error=' + Logger.errorToken(e));
@@ -813,7 +850,6 @@ struct Index {
       host: cfg.host,
       port: cfg.port,
       user: cfg.user,
-      serverVersion: drv.name,
       kind: drv.kind,
       ssl: cfg.ssl.mode,
       lastUsed: 'Just now',
@@ -831,10 +867,11 @@ struct Index {
     const profile = this.deriveProfile(cfg);
     const next: ConnectionProfile[] = [];
     let replaced = false;
+    let repointed = false;
     for (const c of this.connections) {
       if (c.id === profile.id) {
-        profile.serverVersion = c.serverVersion; // keep discovered info when editing
         profile.lastUsed = c.lastUsed;
+        repointed = endpointIdentityChanged(c, profile);
         next.push(profile);
         replaced = true;
       } else {
@@ -844,6 +881,8 @@ struct Index {
     if (!replaced) {
       next.push(profile);
     }
+    // An edited endpoint must never be shown beside the previous server's version.
+    if (repointed) this.performDisconnectProfile(profile);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
@@ -894,6 +933,7 @@ struct Index {
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
+    this.browserIdentity.delete(p.id);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
       Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
         ' error=' + Logger.errorToken(e));
@@ -1067,7 +1107,7 @@ struct Index {
         .margin({ bottom: 22 })
 
         Column() {
-          this.detailRow('Server', p.serverVersion)
+          this.detailRow('Server', formatServerProductVersion(this.serverIdentityFor(p)))
           Divider().color(AppColors.border)
           this.detailRow('Username', p.user)
           Divider().color(AppColors.border)
@@ -1179,6 +1219,10 @@ struct Index {
             .fontSize(AppFonts.lg).fontColor(AppColors.text).fontWeight(FontWeight.Bold)
           Text(this.workspaceContextSummary())
             .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+            .width('100%')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .accessibilityText(this.workspaceContextSummary())
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)

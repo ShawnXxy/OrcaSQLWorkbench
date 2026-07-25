@@ -10,6 +10,7 @@ import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMe
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
 export class TestResult {
   ok: boolean = false;
+  serverProduct: string = '';
   serverVersion: string = '';
   serverFamily: string = '';
   tlsActive: boolean = false;
@@ -408,9 +409,10 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 }
 
-function toTestResult(r: RpcResponse): TestResult {
+export function toTestResult(r: RpcResponse): TestResult {
   const out = new TestResult();
   out.ok = r.ok;
+  out.serverProduct = r.serverProduct;
   out.serverVersion = r.serverVersion;
   out.serverFamily = r.serverFamily;
   out.tlsActive = r.tlsActive;

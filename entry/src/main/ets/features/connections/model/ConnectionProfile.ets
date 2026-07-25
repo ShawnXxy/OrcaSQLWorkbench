@@ -38,9 +38,12 @@ export function sslModeLabel(mode: SslMode): string {
 /**
  * UI display view-model for a saved connection. One shape for every engine —
  * glyph/kind come from the driver registry. P4 derives this from a ConnectionConfig
- * + DbDriver + ServerInfo (see docs/connector/plan.md P4). It also carries the
- * persistable settings (driverId, schema) needed to rebuild a ConnectionConfig
- * when reconnecting; the password is never stored here (it lives in the keystore).
+ * + DbDriver (see docs/connector/plan.md P4). It also carries the persistable
+ * settings (driverId, schema) needed to rebuild a ConnectionConfig when reconnecting;
+ * the password is never stored here (it lives in the keystore).
+ *
+ * Deliberately carries NO server version: a live product/version belongs to a live
+ * session (see ServerIdentity) and would otherwise be shown as current after it went stale.
  */
 export interface ConnectionProfile {
   id: string;
@@ -48,7 +51,6 @@ export interface ConnectionProfile {
   host: string;
   port: number;
   user: string;
-  serverVersion: string;
   kind: DbKind;
   ssl: SslMode;
   lastUsed: string;
@@ -56,4 +58,53 @@ export interface ConnectionProfile {
   driverId: string;
   schema: string;
   autocommit?: boolean;
+}
+
+/**
+ * True when an edit repoints a profile at a different server or login, so any live
+ * session and its observed version must be discarded rather than shown against the
+ * new endpoint. Display-only, schema, and autocommit edits keep the session.
+ */
+export function endpointIdentityChanged(before: ConnectionProfile,
+  after: ConnectionProfile): boolean {
+  return before.driverId !== after.driverId || before.host !== after.host ||
+    before.port !== after.port || before.user !== after.user || before.ssl !== after.ssl;
+}
+
+/**
+ * Decodes the persisted profile list. Legacy payloads carrying the retired
+ * `serverVersion` field stay readable; the field is dropped here and therefore
+ * disappears from storage on the next save. Unreadable payloads yield an empty list.
+ */
+export function decodeConnectionProfiles(json: string): ConnectionProfile[] {
+  const profiles: ConnectionProfile[] = [];
+  if (json.length === 0) return profiles;
+  let raw: ConnectionProfile[];
+  try {
+    raw = JSON.parse(json) as ConnectionProfile[];
+  } catch (e) {
+    return profiles;
+  }
+  if (!Array.isArray(raw)) return profiles;
+  for (const entry of raw) {
+    if (entry === null || entry === undefined) continue;
+    const id: string = entry.id !== undefined && entry.id !== null ? String(entry.id) : '';
+    if (id.length === 0) continue;
+    const profile: ConnectionProfile = {
+      id: id,
+      name: entry.name !== undefined ? entry.name : '',
+      host: entry.host !== undefined ? entry.host : '',
+      port: entry.port !== undefined ? entry.port : 0,
+      user: entry.user !== undefined ? entry.user : '',
+      kind: entry.kind !== undefined ? entry.kind : DbKind.MySQL,
+      ssl: entry.ssl !== undefined ? entry.ssl : SslMode.DISABLED,
+      lastUsed: entry.lastUsed !== undefined ? entry.lastUsed : '',
+      glyph: entry.glyph !== undefined ? entry.glyph : '?',
+      driverId: entry.driverId !== undefined ? entry.driverId : 'mysql',
+      schema: entry.schema !== undefined ? entry.schema : '',
+      autocommit: entry.autocommit !== undefined ? entry.autocommit : true
+    };
+    profiles.push(profile);
+  }
+  return profiles;
 }

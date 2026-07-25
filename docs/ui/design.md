@@ -59,6 +59,30 @@ This is the **v1 milestone surface** the current milestone delivers — rendered
 
 The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
+### 2.1 Server identity (driver-neutral)
+
+The workspace connection band shows the connection name on the first line and the server
+identity on the metadata line, e.g. `Browser connected · MySQL 8.0.44 · 127.0.0.1:3306`.
+The same value is reused, compacted, by the status bar and the connection detail row so the
+surfaces cannot disagree.
+
+- **Live only.** A product and version are rendered only while the session that reported them
+  is open. Nothing is persisted, so a version can never be presented as current after it goes
+  stale. `ConnectionProfile` deliberately carries no server version.
+- **Offline placeholder.** With no live session the configured engine is shown instead:
+  `Editor context · PostgreSQL · not connected · host:5432`. A live session that reports no
+  version shows `· version unavailable` rather than a blank or a guess.
+- **Compatible products.** When the detected product differs from the configured driver, both
+  are disclosed: `Editor connected · MariaDB 11.4 · MySQL driver · host:3306`.
+- **Selection order.** The active tab's ready editor session wins, then the connected browser
+  session, then the offline placeholder.
+- **Test Connection does not register identity.** Its session closes immediately, so it may
+  report the product/version in the dialog but never populates the workspace band.
+- **Adding an engine** means populating `ServerInfo.productName` and `ServerInfo.version` in the
+  new driver. The UI has no engine-specific branch and never parses `driverId` or version strings.
+- An endpoint edit (driver, host, port, user, or SSL) closes the live session and clears its
+  identity, so a new endpoint is never shown beside the previous server's version.
+
 ## 3. SQL workspace (authoring + initial streamed execution built; retained result UI next)
 
 The authoritative behavior, state, security, performance budgets, and module decomposition live in [SQL Editor — Design & Product Specification](../sql-editor/design.md). The shell-level decisions are:

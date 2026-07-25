@@ -309,6 +309,9 @@ function fillCapabilities(resp: RpcResponse, capabilities: DriverCapabilities): 
 
 function fillConnectionDetails(resp: RpcResponse, connection: DbConnection,
   capabilities: DriverCapabilities): void {
+  // Neutral identity: every driver reports its own product, so no engine-specific
+  // branch belongs here. An empty product lets the UI fall back to the configured driver.
+  resp.serverProduct = connection.serverInfo.productName;
   resp.serverVersion = connection.serverInfo.version;
   resp.serverFamily = String(connection.serverInfo.family);
   resp.tlsActive = connection.serverInfo.tlsActive;

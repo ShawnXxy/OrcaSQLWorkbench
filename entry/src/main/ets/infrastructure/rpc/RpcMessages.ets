@@ -83,6 +83,7 @@ export class RpcResponse {
   supportsExplain: boolean = false;
 
   // connect / test
+  serverProduct: string = '';        // product reported by the server, e.g. 'MariaDB'
   serverVersion: string = '';
   serverFamily: string = '';
   tlsActive: boolean = false;
