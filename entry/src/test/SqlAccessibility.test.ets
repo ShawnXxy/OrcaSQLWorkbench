@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { SqlAnnouncementKind, sqlAccessibilityMessage } from
+import { createSqlAccessibilityEventPayload, SqlAnnouncementKind, sqlAccessibilityMessage } from
   '../main/ets/features/sql-editor/services/SqlAccessibility';
 
 export default function sqlAccessibilityTest() {
@@ -28,6 +28,17 @@ export default function sqlAccessibilityTest() {
         .assertEqual('Transaction opened');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.TransactionClosed))
         .assertEqual('Transaction closed');
+    });
+
+    it('createsCompleteAnnouncementPayload', 0, () => {
+      const payload = createSqlAccessibilityEventPayload('dev.orcas.orcasql', 'Query started');
+      expect(payload.type).assertEqual('announceForAccessibility');
+      expect(payload.bundleName).assertEqual('dev.orcas.orcasql');
+      expect(payload.triggerAction).assertEqual('common');
+      expect(payload.componentType).assertEqual('text');
+      expect(payload.text).assertEqual('Query started');
+      expect(payload.description).assertEqual('Query started');
+      expect(payload.contents[0]).assertEqual('Query started');
     });
   });
 }

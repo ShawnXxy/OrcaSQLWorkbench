@@ -1,5 +1,6 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import { common } from '@kit.AbilityKit';
+import { Logger, LogTag } from '@arkdb/mysql';
 
 export enum SqlAnnouncementKind {
   Started = 'started',
@@ -13,6 +14,16 @@ export enum SqlAnnouncementKind {
   ByteLimitTruncated = 'byteLimitTruncated',
   TransactionOpened = 'transactionOpened',
   TransactionClosed = 'transactionClosed'
+}
+
+export interface SqlAccessibilityEventPayload {
+  type: accessibility.EventType;
+  bundleName: string;
+  triggerAction: accessibility.Action;
+  componentType: string;
+  text: string;
+  description: string;
+  contents: string[];
 }
 
 export function sqlAccessibilityMessage(kind: SqlAnnouncementKind, count: number = 0): string {
@@ -38,15 +49,34 @@ export function sqlAccessibilityMessage(kind: SqlAnnouncementKind, count: number
   return 'Query failed';
 }
 
+export function createSqlAccessibilityEventPayload(bundleName: string,
+  message: string): SqlAccessibilityEventPayload {
+  return {
+    type: 'announceForAccessibility',
+    bundleName: bundleName,
+    triggerAction: 'common',
+    componentType: 'text',
+    text: message,
+    description: message,
+    contents: [message]
+  };
+}
+
+export function createSqlAccessibilityEvent(bundleName: string,
+  message: string): accessibility.EventInfo {
+  return new accessibility.EventInfo(createSqlAccessibilityEventPayload(bundleName, message));
+}
+
 export function announceSqlAccessibility(context: common.Context,
   kind: SqlAnnouncementKind, count: number = 0): void {
   try {
     const message = sqlAccessibilityMessage(kind, count);
-    const event = new accessibility.EventInfo('announceForAccessibility',
-      context.applicationInfo.name, 'common');
-    event.description = message;
-    event.contents = [message];
-    accessibility.sendAccessibilityEvent(event).catch((error: Object): void => {});
+    const event = createSqlAccessibilityEvent(context.applicationInfo.name, message);
+    accessibility.sendAccessibilityEvent(event).catch((error: Object): void => {
+      Logger.w(LogTag.App, 'accessibility announcement failed error=' + Logger.errorToken(error));
+    });
   } catch (error) {
+    Logger.w(LogTag.App, 'accessibility announcement setup failed error=' +
+      Logger.errorToken(error as Object));
   }
 }

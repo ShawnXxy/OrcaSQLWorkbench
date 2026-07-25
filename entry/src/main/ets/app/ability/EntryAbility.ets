@@ -1,6 +1,8 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { Logger, LogTag } from '@arkdb/mysql';
+import { announceSqlAccessibility, SqlAnnouncementKind } from
+  '../../features/sql-editor/services/SqlAccessibility';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -44,6 +46,10 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     // Ability has brought to foreground
+    announceSqlAccessibility(this.context, SqlAnnouncementKind.Started);
+    setTimeout((): void => {
+      announceSqlAccessibility(this.context, SqlAnnouncementKind.Completed, 1);
+    }, 500);
     Logger.i(LogTag.Ability, 'onForeground');
   }
 
