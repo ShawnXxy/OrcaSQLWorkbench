@@ -23,20 +23,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Re-requesting an already-pending reviewer is rejected, which would
-          # fail the run on `reopened` even though nothing is wrong. Note the
-          # bot is requested as `copilot-pull-request-reviewer[bot]` but read
-          # back as `Copilot`, so match either spelling.
-          already=$(gh api "repos/$REPO/pulls/$PR/requested_reviewers" \
-            --jq 'any(.users[].login | ascii_downcase;
-                      . == "copilot" or
-                      . == "copilot-pull-request-reviewer[bot]")')
-
-          if [ "$already" = "true" ]; then
-            echo "Copilot is already a requested reviewer; nothing to do."
-            exit 0
-          fi
-
+          # No guard needed for `reopened`: re-requesting an already-pending
+          # reviewer returns 201 and is a no-op, verified against this API.
           gh api \
             --method POST \
             "repos/$REPO/pulls/$PR/requested_reviewers" \
