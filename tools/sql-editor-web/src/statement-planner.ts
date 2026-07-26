@@ -46,15 +46,30 @@ export class MySqlStatementPlanner implements StatementPlanner {
   statementAt(sql: string, cursor: number): PlannedStatement | null {
     validateOffset(sql, cursor, 'cursor');
     const scanned = scanRange(sql, 0, sql.length, ';').statements;
-    for (const candidate of scanned) {
-      if (cursor === candidate.statement.range.from) return candidate.statement;
-    }
+    if (scanned.length === 0) return null;
+
+    // The caret sits inside the statement text itself.
     for (const candidate of scanned) {
       const range = candidate.statement.range;
       if (cursor >= range.from && cursor <= range.to) return candidate.statement;
     }
+
+    // The caret trails the delimiter that ended a statement on the same line, so it belongs to
+    // the statement that just closed. DBeaver, MySQL Workbench and Navicat all resolve it that
+    // way. Without this the caret falls into the FOLLOWING statement's segment below, which
+    // silently runs the wrong SQL.
+    const preceding = precedingStatement(scanned, cursor);
+    if (preceding !== null && trailsOnSameLine(sql, preceding, cursor)) return preceding.statement;
+
+    // The caret sits in the whitespace that leads into a statement.
     for (const candidate of scanned) {
       if (cursor >= candidate.segmentFrom && cursor < candidate.segmentTo) return candidate.statement;
+    }
+
+    // Only whitespace follows the final statement, so the caret still belongs to it.
+    const last = scanned[scanned.length - 1];
+    if (cursor >= last.segmentTo && isBlankRange(sql, last.segmentTo, sql.length)) {
+      return last.statement;
     }
     return null;
   }
@@ -227,6 +242,24 @@ function isPhysicalLineStart(sql: string, offset: number): boolean {
 
 function isWhitespace(character: string): boolean {
   return /\s/.test(character);
+}
+
+function isBlankRange(sql: string, from: number, to: number): boolean {
+  return sql.slice(from, to).trim().length === 0;
+}
+
+function precedingStatement(scanned: ScannedStatement[], cursor: number): ScannedStatement | null {
+  for (let index = scanned.length - 1; index >= 0; index--) {
+    if (scanned[index].statement.range.to <= cursor) return scanned[index];
+  }
+  return null;
+}
+
+function trailsOnSameLine(sql: string, candidate: ScannedStatement, cursor: number): boolean {
+  if (sql.slice(candidate.statement.range.to, cursor).indexOf('\n') >= 0) return false;
+  // Everything from the statement text to its delimiter is whitespace plus the delimiter by
+  // construction, so only text beyond the delimiter has to be checked.
+  return cursor <= candidate.segmentTo || isBlankRange(sql, candidate.segmentTo, cursor);
 }
 
 function validateOffset(sql: string, offset: number, name: string): void {

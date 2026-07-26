@@ -46280,15 +46280,19 @@ ${JSON.stringify(results, void 0, 2)}`);
     statementAt(sql3, cursor) {
       validateOffset(sql3, cursor, "cursor");
       const scanned = scanRange(sql3, 0, sql3.length, ";").statements;
-      for (const candidate of scanned) {
-        if (cursor === candidate.statement.range.from) return candidate.statement;
-      }
+      if (scanned.length === 0) return null;
       for (const candidate of scanned) {
         const range = candidate.statement.range;
         if (cursor >= range.from && cursor <= range.to) return candidate.statement;
       }
+      const preceding = precedingStatement(scanned, cursor);
+      if (preceding !== null && trailsOnSameLine(sql3, preceding, cursor)) return preceding.statement;
       for (const candidate of scanned) {
         if (cursor >= candidate.segmentFrom && cursor < candidate.segmentTo) return candidate.statement;
+      }
+      const last2 = scanned[scanned.length - 1];
+      if (cursor >= last2.segmentTo && isBlankRange(sql3, last2.segmentTo, sql3.length)) {
+        return last2.statement;
       }
       return null;
     }
@@ -46452,6 +46456,19 @@ ${JSON.stringify(results, void 0, 2)}`);
   }
   function isWhitespace(character) {
     return /\s/.test(character);
+  }
+  function isBlankRange(sql3, from, to) {
+    return sql3.slice(from, to).trim().length === 0;
+  }
+  function precedingStatement(scanned, cursor) {
+    for (let index = scanned.length - 1; index >= 0; index--) {
+      if (scanned[index].statement.range.to <= cursor) return scanned[index];
+    }
+    return null;
+  }
+  function trailsOnSameLine(sql3, candidate, cursor) {
+    if (sql3.slice(candidate.statement.range.to, cursor).indexOf("\n") >= 0) return false;
+    return cursor <= candidate.segmentTo || isBlankRange(sql3, candidate.segmentTo, cursor);
   }
   function validateOffset(sql3, offset, name2) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > sql3.length) {

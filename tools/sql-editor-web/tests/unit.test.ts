@@ -210,14 +210,41 @@ test('validates bounded server diagnostics against active document context', () 
   assert.throws(() => serverDiagnosticsPayload({ ...command, payload: { diagnosticsJson: '[{"from":0,"to":21,"severity":"error","source":"MySQL","message":"x"}]' } }, 'tab', 3, 20), /range/);
 });
 
-test('plans the statement at cursor and treats its delimiter as the previous boundary', () => {
+test('attributes a trailing delimiter to the statement it closed', () => {
   const sql = 'SELECT 1;\n  SELECT 2;';
-  const first = planner.statementAt(sql, sql.indexOf(';'));
-  const second = planner.statementAt(sql, sql.indexOf('\n'));
-  assert.equal(first?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt(sql, 0)?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt(sql, sql.indexOf(';'))?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt(sql, sql.indexOf('\n'))?.sql, 'SELECT 1');
+  const second = planner.statementAt(sql, sql.indexOf('SELECT 2'));
   assert.equal(second?.sql, 'SELECT 2');
   assert.equal(second?.range.startLine, 2);
-  assert.equal(planner.statementAt(sql, sql.length), null);
+  assert.equal(planner.statementAt(sql, sql.length)?.sql, 'SELECT 2');
+});
+
+test('resolves cursor boundaries without ever selecting the following statement', () => {
+  const pair = 'SELECT 1;\nDELETE FROM t;';
+  assert.equal(planner.statementAt(pair, 9)?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt(pair, 10)?.sql, 'DELETE FROM t');
+
+  assert.equal(planner.statementAt('SELECT 1;', 9)?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt('SELECT 1;   ', 12)?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt('SELECT 1;\n\n\n', 12)?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt('SELECT 1', 8)?.sql, 'SELECT 1');
+
+  const spaced = 'SELECT 1;\n\nSELECT 2;';
+  assert.equal(planner.statementAt(spaced, 10)?.sql, 'SELECT 2');
+
+  const inline = 'SELECT 1; SELECT 2;';
+  assert.equal(planner.statementAt(inline, 9)?.sql, 'SELECT 1');
+  assert.equal(planner.statementAt(inline, 10)?.sql, 'SELECT 2');
+  assert.equal(planner.statementAt(inline, inline.length)?.sql, 'SELECT 2');
+
+  const program = 'DELIMITER $$\nSELECT 1$$\n';
+  assert.equal(planner.statementAt(program, program.lastIndexOf('$$') + 2)?.sql, 'SELECT 1');
+
+  assert.equal(planner.statementAt('', 0), null);
+  assert.equal(planner.statementAt('   \n\n', 5), null);
+  assert.equal(planner.statementAt('-- just a comment\n', 18), null);
 });
 
 test('does not split delimiters inside strings identifiers or comments', () => {
