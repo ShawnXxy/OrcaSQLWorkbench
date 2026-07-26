@@ -5,9 +5,48 @@ import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 export struct Toolbar {
   onNewConnection: () => void = () => {};
   onRefresh: () => void = () => {};
+  /** True while the navigator is an overlay drawer (portrait/narrow shells). */
+  @Prop showNavigatorToggle: boolean = false;
+  @Prop navigatorShown: boolean = false;
+  onToggleNavigator: () => void = () => {};
+  @Prop sqlEditorVisible: boolean = false;
+  @Prop connectionLabels: string[] = [];
+  @Prop connectionIndex: number = 0;
+  @Prop connectionEnabled: boolean = false;
+  @Prop schemaLabels: string[] = [];
+  @Prop schemaIndex: number = 0;
+  @Prop schemaDisplay: string = '';
+  @Prop schemaEnabled: boolean = false;
+  onConnectionSelected: (index: number) => void = (): void => {};
+  onSchemaSelected: (index: number) => void = (): void => {};
+
+  private options(labels: string[]): SelectOption[] {
+    const options: SelectOption[] = [];
+    for (const label of labels) options.push({ value: label });
+    return options;
+  }
+
+  private selectedIndex(labels: string[], index: number): number {
+    return index >= 0 && index < labels.length ? index : 0;
+  }
 
   build() {
-    Row({ space: 8 }) {
+    Scroll() {
+      Row({ space: 8 }) {
+      if (this.showNavigatorToggle) {
+        Button({ type: ButtonType.Normal }) {
+          Text('☰').fontSize(18).fontColor(AppColors.text)
+        }
+        .width(40)
+        .height(40)
+        .borderRadius(AppDimens.radiusSm)
+        .backgroundColor(AppColors.panel)
+        .border({ width: 1, color: AppColors.border })
+        .accessibilityText(this.navigatorShown ? 'Hide connections navigator' :
+          'Show connections navigator')
+        .onClick((): void => this.onToggleNavigator())
+      }
+
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
           Text('＋').fontSize(16).fontColor(Color.White)
@@ -33,6 +72,20 @@ export struct Toolbar {
       .border({ width: 1, color: AppColors.border })
       .onClick((): void => this.onRefresh())
 
+      if (this.sqlEditorVisible && this.connectionLabels.length > 0) {
+        Divider().vertical(true).height(28).color(AppColors.border)
+        Select(this.options(this.connectionLabels))
+          .selected(this.selectedIndex(this.connectionLabels, this.connectionIndex))
+          .value(this.connectionLabels[this.selectedIndex(this.connectionLabels,
+            this.connectionIndex)])
+          .width(170)
+          .height(40)
+          .font({ size: AppFonts.xs })
+          .enabled(this.connectionEnabled)
+          .accessibilityText('Active database connection')
+          .onSelect((index: number, value: string): void => this.onConnectionSelected(index))
+      }
+
       Blank()
 
       Search({ placeholder: 'Search connections…' })
@@ -41,10 +94,15 @@ export struct Toolbar {
         .backgroundColor(AppColors.panel)
         .borderRadius(AppDimens.radiusSm)
         .border({ width: 1, color: AppColors.border })
+      }
+      .width('100%')
+      .height(AppDimens.toolbarH)
+      .padding({ left: 12, right: 12 })
     }
     .width('100%')
     .height(AppDimens.toolbarH)
-    .padding({ left: 12, right: 12 })
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
     .backgroundColor(AppColors.panel2)
     .border({ width: { bottom: 1 }, color: AppColors.border })
   }

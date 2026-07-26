@@ -1,3 +1,8 @@
 {
-  "allowToBackupRestore": true
+  "allowToBackupRestore": true,
+  "excludes": [
+    {
+      "path": "file://<files>/sql-editor-private"
+    }
+  ]
 }

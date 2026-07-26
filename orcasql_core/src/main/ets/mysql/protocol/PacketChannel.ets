@@ -2,6 +2,8 @@ import { TcpTransport } from '../../core/transport/TcpTransport';
 import { PacketReader } from './PacketReader';
 import { Logger } from '../../core/diagnostics/Logger';
 import { LogTag } from '../../core/diagnostics/LogSink';
+import { OrcaSqlError } from '../../core/model/OrcaSqlError';
+import { monotonicNowMs } from '../../core/time/MonotonicClock';
 
 /** One logical protocol packet: 1-byte sequence id + payload. */
 export class MysqlPacket {
@@ -18,12 +20,16 @@ export class MysqlPacket {
   }
 }
 
+export interface MysqlPacketSource {
+  readPacket(timeoutMs?: number): Promise<MysqlPacket>;
+}
+
 /**
  * MySQL packet framing over a byte-stream transport.
  * Frame = [3-byte LE length][1-byte sequence][payload]. Reassembles 0xFFFFFF-chunked
  * large packets and tracks the running sequence id (reset per command/handshake).
  */
-export class PacketChannel {
+export class PacketChannel implements MysqlPacketSource {
   private transport: TcpTransport;
   private seq: number = 0;
 
@@ -43,11 +49,12 @@ export class PacketChannel {
     return this.seq;
   }
 
-  async readPacket(): Promise<MysqlPacket> {
-    const header = await this.transport.read(4);
+  async readPacket(timeoutMs: number = 0): Promise<MysqlPacket> {
+    const startedAtMs = monotonicNowMs();
+    const header = await this.readBytes(4, timeoutMs, startedAtMs);
     let len = header[0] | (header[1] << 8) | (header[2] << 16);
     const firstSeq = header[3];
-    let payload = await this.transport.read(len);
+    let payload = await this.readBytes(len, timeoutMs, startedAtMs);
     this.seq = (firstSeq + 1) & 0xff;
 
     // A payload of exactly 0xFFFFFF means more chunks follow; reassemble them.
@@ -55,10 +62,10 @@ export class PacketChannel {
       Logger.d(LogTag.Proto, 'reassembling multi-packet payload seq=' + firstSeq);
     }
     while (len === 0xffffff) {
-      const moreHeader = await this.transport.read(4);
+      const moreHeader = await this.readBytes(4, timeoutMs, startedAtMs);
       const moreLen = moreHeader[0] | (moreHeader[1] << 8) | (moreHeader[2] << 16);
       const moreSeq = moreHeader[3];
-      const chunk = await this.transport.read(moreLen);
+      const chunk = await this.readBytes(moreLen, timeoutMs, startedAtMs);
       payload = concat(payload, chunk);
       len = moreLen;
       this.seq = (moreSeq + 1) & 0xff;
@@ -66,9 +73,20 @@ export class PacketChannel {
     return new MysqlPacket(firstSeq, payload);
   }
 
-  async writePacket(payload: Uint8Array): Promise<void> {
+  private readBytes(length: number, timeoutMs: number, startedAtMs: number): Promise<Uint8Array> {
+    if (timeoutMs <= 0) return this.transport.read(length);
+    const remaining = timeoutMs - (monotonicNowMs() - startedAtMs);
+    if (remaining <= 0) {
+      return Promise.reject(OrcaSqlError.protocol(
+        'Truncated result exceeded synchronization drain time budget'));
+    }
+    return this.transport.read(length, remaining);
+  }
+
+  async writePacket(payload: Uint8Array, timeoutMs: number = 0): Promise<void> {
+    const startedAtMs = monotonicNowMs();
     if (payload.length < 0xffffff) {
-      await this.transport.write(this.frame(payload, 0, payload.length));
+      await this.writeFrame(this.frame(payload, 0, payload.length), timeoutMs, startedAtMs);
       this.seq = (this.seq + 1) & 0xff;
       return;
     }
@@ -76,14 +94,24 @@ export class PacketChannel {
     let offset = 0;
     while (offset < payload.length) {
       const chunkLen = Math.min(0xffffff, payload.length - offset);
-      await this.transport.write(this.frame(payload, offset, chunkLen));
+      await this.writeFrame(this.frame(payload, offset, chunkLen), timeoutMs, startedAtMs);
       this.seq = (this.seq + 1) & 0xff;
       offset += chunkLen;
     }
     if (payload.length % 0xffffff === 0) {
-      await this.transport.write(this.frame(payload, 0, 0)); // trailing empty packet
+      await this.writeFrame(this.frame(payload, 0, 0), timeoutMs, startedAtMs); // trailing empty packet
       this.seq = (this.seq + 1) & 0xff;
     }
+  }
+
+  private writeFrame(frame: Uint8Array, timeoutMs: number, startedAtMs: number): Promise<void> {
+    if (timeoutMs <= 0) return this.transport.write(frame);
+    const remaining = remainingPacketWriteTimeMs(timeoutMs, startedAtMs, monotonicNowMs());
+    if (remaining <= 0) {
+      return Promise.reject(OrcaSqlError.protocol(
+        'Truncated result exceeded synchronization drain time budget'));
+    }
+    return this.transport.write(frame, remaining);
   }
 
   private frame(payload: Uint8Array, offset: number, len: number): Uint8Array {
@@ -95,6 +123,11 @@ export class PacketChannel {
     out.set(payload.subarray(offset, offset + len), 4);
     return out;
   }
+}
+
+export function remainingPacketWriteTimeMs(timeoutMs: number,
+  startedAtMs: number, nowMs: number): number {
+  return timeoutMs - (nowMs - startedAtMs);
 }
 
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {

@@ -1,21 +1,52 @@
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
+import { navigatorShownAfterResize, navigatorUsesDrawer } from '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
 import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
-import { ConnectionProfile, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
-import { EngineRpcClient, TestResult, ObjectRow } from '../../infrastructure/rpc/EngineRpcClient';
+import { ConnectionProfile, endpointIdentityChanged, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
+import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
+  ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
+import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
+import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
+import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/metadata/MetadataCatalog';
+import { MetadataObject } from '../../infrastructure/metadata/MetadataModels';
+import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
-import { TreeNode, TreeRow, TreeKind, flatten, findNode, connectionNode, buildDatabaseChildren, objectGroupNodes, leafNodes, configFromProfile } from '../../features/object-browser/model/ObjectTree';
+import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancelConnectionLoad,
+  cancelStaleLoads, flatten, findNode, connectionNode, buildDatabaseChildren,
+  isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale, markSchemaStale,
+  objectGroupNodes, leafNodes } from
+  '../../features/object-browser/model/ObjectTree';
+import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
-import { ConnectionConfig, Logger, LogTag } from '@arkdb/mysql';
+import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
+import { SqlEditorContext, SqlEditorContextHandlers } from '../../features/sql-editor/model/SqlEditorContext';
+import { PreferencesDialog } from '../../features/sql-editor/dialog/PreferencesDialog';
+import { qualifiedObjectName, selectFirstRowsSql } from
+  '../../features/sql-editor/services/ObjectBrowserSql';
+import { requireSqlDialectProfile } from '../../features/sql-editor/services/SqlDialectRegistry';
+import { WorkspaceCloseDecision, WorkspaceViewModel } from
+  '../../features/sql-editor/services/WorkspaceViewModel';
+import { WorkspaceExecutionRegistry } from
+  '../../features/sql-editor/services/WorkspaceExecutionRegistry';
+import { resolveProfileTransactions } from
+  '../../features/sql-editor/services/ProfileTransactionResolver';
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
+import { ClipboardService } from '../../infrastructure/clipboard/ClipboardService';
+
+enum ProfileContextAction {
+  None = 'none',
+  Disconnect = 'disconnect',
+  Delete = 'delete'
+}
 
 /**
  * The OrcaSQL app shell (Phase 0 foundation).
@@ -32,26 +63,132 @@ struct Index {
   @State private activeConnId: string = '';
   @State private activeConnState: string = 'disconnected';
   @State private visibleRows: TreeRow[] = [];
+  @State private metadataRefreshToken: string = '';
+  @State private navigatorActionStatus: string = '';
+  @State private objectActionRevision: number = 0;
+  @State private objectActionKind: string = '';
+  @State private objectActionProfileId: string = '';
+  @State private objectActionSchema: string = '';
+  @State private objectActionText: string = '';
+  @State private engineFailureVisible: boolean = false;
+  @State private workspaceRuntimeRevision: number = 0;
+  @State private sqlEditorContext: SqlEditorContext = new SqlEditorContext();
+  private sqlEditorHandlers: SqlEditorContextHandlers = new SqlEditorContextHandlers();
+  @State private profileContextAction: ProfileContextAction = ProfileContextAction.None;
+  @State private profileContextProfileId: string = '';
+  @State private profileContextProfileName: string = '';
+  @State private profileContextPending: boolean = false;
+  @State private profileContextError: string = '';
   private forest: TreeNode[] = [];
   @State private sideBarShown: boolean = true;
+  @State private shellWidth: number = 0;
+  @State private shellHeight: number = 0;
   @State private dialogDriverId: string = 'mysql';
   @State private dialogStartAtForm: boolean = false;
   @State private dialogEditTarget: ConnectionProfile | null = null;
   @State private dialogInitialPassword: string = '';
   private engineClient: EngineRpcClient | null = null;
+  private metadataCatalog: MetadataCatalog | null = null;
+  private workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
+  private executionRegistry: WorkspaceExecutionRegistry = new WorkspaceExecutionRegistry(
+    (): string => util.generateRandomUUID(true), (): number => Date.now());
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
+  private profileContextEpoch: number = 0;
+  /** Live browser-session identity per profile id; never persisted, cleared on teardown. */
+  private browserIdentity: Map<string, LiveServerVersion> = new Map<string, LiveServerVersion>();
 
   private engineClientInstance(): EngineRpcClient {
     if (this.engineClient === null) {
-      this.engineClient = new EngineRpcClient(this.logDir, Logger.level);
+      this.engineClient = new EngineRpcClient(this.logDir, Logger.level,
+        (message: string): void => { this.handleEngineFailure(message); });
     }
     return this.engineClient;
   }
 
+  private handleEngineFailure(message: string): void {
+    Logger.e(LogTag.App, 'engine worker disconnected: ' + message);
+    this.engineClient = null;
+    this.metadataCatalog = null;
+    this.metadataRefreshToken = '';
+    this.browserIdentity.clear();
+    this.workspaceModel.markAllDisconnected();
+    this.workspaceRuntimeRevision++;
+    this.clearProfileContextResolution();
+    this.engineFailureVisible = true;
+    for (const node of this.forest) {
+      cancelConnectionLoad(node);
+      node.loadVersion++;
+      node.connState = 'error';
+      node.loaded = false;
+      node.stale = false;
+      node.loading = false;
+      node.metadataLoading = false;
+      node.expanded = false;
+      node.error = 'Engine Worker disconnected; reconnect to continue.';
+      node.children = [];
+    }
+    this.refreshRows();
+  }
+
+  private metadataCatalogInstance(): MetadataCatalog {
+    if (this.metadataCatalog === null) {
+      this.metadataCatalog = new MetadataCatalog(this.engineClientInstance());
+      this.metadataCatalog.setInvalidationListener((profileId: string, generation: number,
+        schema: string): void => {
+        const changed = schema.length > 0 ? markSchemaStale(this.forest, profileId, schema) :
+          markProfileStale(this.forest, profileId);
+        const cancelled = cancelStaleLoads(this.forest, profileId, schema);
+        if (changed || cancelled) this.refreshRows();
+        this.metadataRefreshToken = metadataRefreshToken(profileId, generation);
+      });
+    }
+    return this.metadataCatalog;
+  }
+
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
-    return this.engineClientInstance().testConnection(cfg, password);
+    return this.engineClientInstance().testConnection(cfg, password).then((result: TestResult): TestResult => {
+      if (result.ok) this.markEngineAvailable();
+      return result;
+    });
+  }
+
+  private openSqlEditorSession(profile: ConnectionProfile,
+    sessionId: string, tabId: string, schema: string): Promise<TestResult> {
+    return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
+      return this.engineClientInstance().openEditorSession(
+        profile.id, sessionId, tabId, configFromProfile(profile, schema), password);
+    }).then((result: TestResult): TestResult => {
+      if (result.ok) this.markEngineAvailable();
+      return result;
+    });
+  }
+
+  private markEngineAvailable(): void {
+    this.engineFailureVisible = false;
+  }
+
+  private navigatorDrawer(): boolean {
+    return navigatorUsesDrawer(this.shellWidth, this.shellHeight);
+  }
+
+  private updateShellArea(area: Area): void {
+    const width = typeof area.width === 'number' ? area.width : Number(area.width);
+    const height = typeof area.height === 'number' ? area.height : Number(area.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+    const wasDrawer = this.navigatorDrawer();
+    const usesDrawer = navigatorUsesDrawer(width, height);
+    this.sideBarShown = navigatorShownAfterResize(this.sideBarShown, wasDrawer, usesDrawer);
+    this.shellWidth = width;
+    this.shellHeight = height;
+  }
+
+  private openSqlEditorSessionById(profileId: string, sessionId: string,
+    tabId: string, schema: string): Promise<TestResult> {
+    const profile = this.profileById(profileId);
+    if (profile === null) return Promise.reject(new Error('The selected connection no longer exists.'));
+    return this.openSqlEditorSession(profile, sessionId, tabId, schema);
   }
 
   // Load any persisted connections; fall back to the mock seed on first run.
@@ -105,6 +242,57 @@ struct Index {
     return this.profileById(this.activeConnId);
   }
 
+  private workspaceProfileName(): string {
+    const profile = this.activeProfile();
+    return profile !== null ? profile.name : 'Unavailable connection';
+  }
+
+  private workspaceDriverId(): string {
+    const profile = this.activeProfile();
+    return profile !== null ? profile.driverId : 'mysql';
+  }
+
+  private workspaceSchema(): string {
+    const profile = this.activeProfile();
+    return profile !== null ? profile.schema : '';
+  }
+
+  private workspaceGlyph(): string {
+    const profile = this.activeProfile();
+    return profile !== null ? profile.glyph : '?';
+  }
+
+  private workspaceContextSummary(): string {
+    const profile = this.activeProfile();
+    if (profile === null) return 'Saved connection removed · choose another connection in the editor';
+    return formatServerIdentity(this.serverIdentityFor(profile));
+  }
+
+  /**
+   * Live identity for one profile: the active tab's ready editor session wins, then the
+   * connected browser session, otherwise the configured driver as an offline placeholder.
+   */
+  private serverIdentityFor(profile: ConnectionProfile): ServerIdentity {
+    const identity = new ServerIdentity();
+    identity.configuredDriver = driverById(profile.driverId).name;
+    identity.host = profile.host;
+    identity.port = profile.port;
+    // sqlEditorContext is @State, so a session opening or closing re-renders this band.
+    if (this.sqlEditorContext.sessionProfileId === profile.id) {
+      identity.source = ServerIdentitySource.Editor;
+      identity.detectedProduct = this.sqlEditorContext.serverProduct;
+      identity.version = this.sqlEditorContext.serverVersion;
+      return identity;
+    }
+    const browser = this.browserIdentity.get(profile.id);
+    if (browser !== undefined && this.connStateOf(profile.id) === 'connected') {
+      identity.source = ServerIdentitySource.Browser;
+      identity.detectedProduct = browser.product;
+      identity.version = browser.version;
+    }
+    return identity;
+  }
+
   // The connection reflected in the status bar: the live workspace one, else the selection.
   private statusActive(): ConnectionProfile | null {
     if (this.activeConnState === 'connected') {
@@ -130,7 +318,7 @@ struct Index {
 
   private statusServer(): string {
     const p = this.statusActive();
-    return p !== null ? p.serverVersion : '';
+    return p !== null ? formatServerProductVersion(this.serverIdentityFor(p)) : '';
   }
 
   private statusSsl(): string {
@@ -238,7 +426,7 @@ struct Index {
       return;
     }
     node.expanded = !node.expanded;
-    if (node.expanded && !node.loaded && !node.loading) {
+    if (node.expanded && (!node.loaded || node.stale) && !node.loading) {
       this.loadChildren(node);
     } else {
       this.refreshRows();
@@ -251,11 +439,13 @@ struct Index {
     } else if (node.kind === TreeKind.Database) {
       node.children = objectGroupNodes(node.connId, node.schema);
       node.loaded = true;
+      node.stale = false;
       this.refreshRows();
     } else if (node.kind === TreeKind.ObjectGroup) {
       this.loadLeaves(node);
     } else {
       node.loaded = true;
+      node.stale = false;
       this.refreshRows();
     }
   }
@@ -277,7 +467,7 @@ struct Index {
     }
     if (node.connState === 'connected') {
       this.activeConnId = node.connId;
-      if (!node.loaded) {
+      if (!node.loaded || node.stale) {
         this.loadDatabases(node);
       } else {
         this.refreshRows();
@@ -288,34 +478,50 @@ struct Index {
       return;
     }
     const client = this.engineClientInstance();
-    node.connState = 'connecting';
-    node.loading = true;
+    const connectionVersion = beginConnectionLoad(node);
     node.error = '';
     this.selectedId = node.connId;
     this.refreshRows();
     const pwdPromise: Promise<string> = SecretStore.getPassword(profile.id)
       .then((pwd: string): string => pwd)
       .catch((e: Object): string => {
-        Logger.w(LogTag.App, 'password fetch failed conn=' + profile.id + ': ' + (e as Error).message);
+        Logger.w(LogTag.App, 'password fetch failed conn=' + profile.id +
+          ' error=' + Logger.errorToken(e));
         return '';
       });
     pwdPromise
-      .then((pwd: string): Promise<TestResult> => client.openSession(profile.id, configFromProfile(profile), pwd))
+      .then((pwd: string): Promise<TestResult> => {
+        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
+          throw new Error('Connection request superseded.');
+        }
+        return client.openSession(profile.id, configFromProfile(profile), pwd);
+      })
       .then((res: TestResult): void => {
-        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId + ' server=' + res.serverVersion + (res.ok ? '' : ' err=' + res.errorMessage));
+        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
+        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId +
+          ' server=' + res.serverVersion);
         node.loading = false;
         if (res.ok) {
+          this.markEngineAvailable();
+          this.metadataCatalogInstance().invalidateProfile(node.connId);
+          const identity = new LiveServerVersion();
+          identity.product = res.serverProduct;
+          identity.version = res.serverVersion;
+          this.browserIdentity.set(node.connId, identity);
           node.connState = 'connected';
           this.activeConnId = node.connId;
           this.refreshRows();
           this.loadDatabases(node);
         } else {
+          this.browserIdentity.delete(node.connId);
           node.connState = 'error';
           node.error = res.errorMessage.length > 0 ? res.errorMessage : 'Connection failed';
           this.refreshRows();
         }
       })
       .catch((e: Object): void => {
+        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
+        this.browserIdentity.delete(node.connId);
         node.loading = false;
         node.connState = 'error';
         node.error = (e as Error).message;
@@ -324,63 +530,211 @@ struct Index {
   }
 
   private loadDatabases(node: TreeNode): void {
-    const client = this.engineClientInstance();
-    node.loading = true;
+    const catalog = this.metadataCatalogInstance();
+    const loadVersion = beginNodeLoad(node);
     node.error = '';
     this.refreshRows();
     Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
-    client.listDatabases(node.connId)
+    catalog.listSchemas(node.connId)
       .then((names: string[]): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         Logger.d(LogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
         node.loading = false;
+        node.metadataLoading = false;
         node.loaded = true;
         node.children = buildDatabaseChildren(node.connId, names);
         node.expanded = true;
         this.refreshRows();
       })
       .catch((e: Object): void => {
-        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId + ': ' + (e as Error).message);
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
+        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId +
+          ' error=' + Logger.errorToken(e));
         node.loading = false;
+        node.metadataLoading = false;
         node.error = (e as Error).message;
         this.refreshRows();
       });
   }
 
   private loadLeaves(node: TreeNode): void {
-    const client = this.engineClientInstance();
-    node.loading = true;
+    const catalog = this.metadataCatalogInstance();
+    const loadVersion = beginNodeLoad(node);
     node.error = '';
     this.refreshRows();
-    client.listObjects(node.connId, node.schema, node.group)
-      .then((rows: ObjectRow[]): void => {
+    catalog.listObjects(node.connId, node.schema, node.group)
+      .then((rows: MetadataObject[]): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         node.loading = false;
+        node.metadataLoading = false;
         node.loaded = true;
         node.children = leafNodes(node.connId, node.schema, node.group, rows);
         this.refreshRows();
       })
       .catch((e: Object): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
         node.loading = false;
+        node.metadataLoading = false;
         node.error = (e as Error).message;
         this.refreshRows();
       });
   }
 
   private disconnectProfile(p: ConnectionProfile): void {
-    const node = findNode(this.forest, p.id);
-    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id + ': ' + (e as Error).message);
-    });
-    if (this.activeConnId === p.id) {
-      this.activeConnId = '';
+    this.requestProfileContextAction(p, ProfileContextAction.Disconnect);
+  }
+
+  private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): void {
+    if (this.profileContextAction !== ProfileContextAction.None) return;
+    const decision = this.workspaceModel.profileDisconnectDecision(p.id);
+    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
+      this.profileContextEpoch++;
+      this.profileContextAction = action;
+      this.profileContextProfileId = p.id;
+      this.profileContextProfileName = p.name;
+      this.profileContextPending = false;
+      this.profileContextError = '';
+      return;
     }
+    if (decision !== WorkspaceCloseDecision.Close) {
+      this.showWorkspaceChangeBlocked(action === ProfileContextAction.Delete ?
+        'deleting this connection' : 'disconnecting this profile', decision);
+      return;
+    }
+    if (action === ProfileContextAction.Disconnect) {
+      this.performDisconnectProfile(p);
+    } else if (action === ProfileContextAction.Delete) {
+      this.performDeleteConn(p);
+    }
+  }
+
+  private resolvePendingProfileContext(commit: boolean): void {
+    if (this.profileContextAction === ProfileContextAction.None || this.profileContextPending ||
+      this.profileContextProfileId.length === 0) return;
+    const profileId = this.profileContextProfileId;
+    const tabIds = this.workspaceModel.transactionTabIdsForProfile(profileId);
+    if (tabIds.length === 0) {
+      this.continuePendingProfileContext();
+      return;
+    }
+    const epoch = this.profileContextEpoch;
+    this.profileContextPending = true;
+    this.profileContextError = '';
+    resolveProfileTransactions(tabIds,
+      (tabId: string): Promise<DatabaseSessionStatus> => {
+        const sessionId = this.editorSessionId(profileId, tabId);
+        return commit ? this.engineClientInstance().commit(profileId, sessionId) :
+          this.engineClientInstance().rollback(profileId, sessionId);
+      },
+      (tabId: string, status: DatabaseSessionStatus): void => {
+        if (epoch !== this.profileContextEpoch) return;
+        const runtime = this.workspaceModel.runtime(tabId);
+        this.workspaceModel.setSessionState(tabId, runtime.sessionState, runtime.sessionId,
+          runtime.supportsTransactions, status.autocommit, status.inTransaction,
+          runtime.supportsGracefulCancel, runtime.tlsActive,
+          runtime.serverProduct, runtime.serverVersion);
+        this.workspaceRuntimeRevision++;
+      }).then(
+      (): void => {
+        if (epoch !== this.profileContextEpoch) return;
+        this.profileContextPending = false;
+        this.continuePendingProfileContext();
+      },
+      (error: Object): void => {
+        if (epoch !== this.profileContextEpoch) return;
+        this.profileContextPending = false;
+        this.profileContextError = (error as Error).message;
+      }
+    );
+  }
+
+  private continuePendingProfileContext(): void {
+    const profile = this.profileById(this.profileContextProfileId);
+    if (profile === null) {
+      this.profileContextError = 'The selected connection no longer exists.';
+      return;
+    }
+    const decision = this.workspaceModel.profileDisconnectDecision(profile.id);
+    if (decision !== WorkspaceCloseDecision.Close) {
+      this.profileContextError = this.workspaceChangeBlockedMessage('continuing', decision);
+      return;
+    }
+    const action = this.profileContextAction;
+    this.clearProfileContextResolution();
+    if (action === ProfileContextAction.Disconnect) {
+      this.performDisconnectProfile(profile);
+    } else if (action === ProfileContextAction.Delete) {
+      this.performDeleteConn(profile);
+    }
+  }
+
+  private cancelProfileContextResolution(): void {
+    if (this.profileContextPending) return;
+    this.clearProfileContextResolution();
+  }
+
+  private clearProfileContextResolution(): void {
+    this.profileContextEpoch++;
+    this.profileContextAction = ProfileContextAction.None;
+    this.profileContextProfileId = '';
+    this.profileContextProfileName = '';
+    this.profileContextPending = false;
+    this.profileContextError = '';
+  }
+
+  private editorSessionId(profileId: string, tabId: string): string {
+    return 'editor:' + profileId + ':' + tabId;
+  }
+
+  private performDisconnectProfile(p: ConnectionProfile): void {
+    const node = findNode(this.forest, p.id);
+    if (node !== null) cancelConnectionLoad(node);
+    this.browserIdentity.delete(p.id);
+    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
+      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
+        ' error=' + Logger.errorToken(e));
+    });
+    this.workspaceModel.markProfileDisconnected(p.id);
+    this.workspaceRuntimeRevision++;
+    this.metadataCatalogInstance().invalidateProfile(p.id);
     if (node !== null) {
       node.connState = 'disconnected';
       node.loaded = false;
+      node.stale = false;
+      node.loading = false;
+      node.metadataLoading = false;
       node.expanded = false;
       node.error = '';
       node.children = [];
     }
     this.refreshRows();
+  }
+
+  private showWorkspaceChangeBlocked(action: string, decision: WorkspaceCloseDecision): void {
+    const message = this.workspaceChangeBlockedMessage(action, decision);
+    AlertDialog.show({
+      title: 'Cannot continue yet',
+      message: message,
+      autoCancel: true,
+      alignment: DialogAlignment.Center,
+      primaryButton: {
+        value: 'OK',
+        action: (): void => {}
+      }
+    });
+  }
+
+  private workspaceChangeBlockedMessage(action: string, decision: WorkspaceCloseDecision): string {
+    if (decision === WorkspaceCloseDecision.StopExecution) {
+      return 'Stop the running statement before ' + action + '.';
+    }
+    if (decision === WorkspaceCloseDecision.WaitForCommand) {
+      return 'Wait for the pending session command before ' + action + '.';
+    }
+    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
+      return 'Commit or roll back the open transaction before ' + action + '.';
+    }
+    return 'Wait for the active editor operation to finish before ' + action + '.';
   }
 
   private refreshSelected(): void {
@@ -391,19 +745,95 @@ struct Index {
     if (node === null) {
       return;
     }
-    if (node.kind === TreeKind.ObjectGroup && node.connState !== 'connecting') {
+    this.refreshObjectNode(node);
+  }
+
+  private refreshObjectNode(node: TreeNode): void {
+    if (node.kind === TreeKind.ObjectGroup) {
+      this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.loaded = false;
       node.children = [];
       this.loadLeaves(node);
     } else if (node.kind === TreeKind.Connection && node.connState === 'connected') {
+      this.metadataCatalogInstance().invalidateProfile(node.connId);
       node.loaded = false;
       node.children = [];
       this.loadDatabases(node);
     } else if (node.kind === TreeKind.Database) {
+      this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
       node.children = objectGroupNodes(node.connId, node.schema);
       node.loaded = true;
+      node.stale = false;
       this.refreshRows();
+    } else if (node.kind === TreeKind.Table || node.kind === TreeKind.View ||
+      node.kind === TreeKind.Routine || node.kind === TreeKind.Trigger || node.kind === TreeKind.Event) {
+      const group = findNode(this.forest, node.connId + '::' + node.schema + '::' + node.group);
+      if (group !== null) this.refreshObjectNode(group);
     }
+  }
+
+  private onObjectBrowserAction(row: TreeRow, action: ObjectBrowserAction): void {
+    this.selectedKey = row.key;
+    const node = findNode(this.forest, row.key);
+    if (action === ObjectBrowserAction.Refresh) {
+      if (node === null) {
+        this.navigatorActionStatus = 'Navigator item is no longer available';
+        return;
+      }
+      if (node.kind === TreeKind.Connection && node.connState !== 'connected') {
+        this.navigatorActionStatus = 'Connect before refreshing metadata';
+        return;
+      }
+      this.refreshObjectNode(node);
+      this.navigatorActionStatus = 'Refresh requested for ' + row.label;
+      return;
+    }
+    const profile = this.profileById(row.connId);
+    if (profile === null) {
+      this.navigatorActionStatus = 'Saved connection is no longer available';
+      return;
+    }
+    try {
+      const dialect = requireSqlDialectProfile(profile.driverId);
+      if (action === ObjectBrowserAction.CopyQualifiedName) {
+        const qualified = qualifiedObjectName(row, dialect);
+        ClipboardService.copyText(qualified).then(
+          (): void => { this.navigatorActionStatus = 'Qualified name copied'; },
+          (error: Object): void => { this.navigatorActionStatus = 'Copy qualified name failed'; }
+        );
+        return;
+      }
+      if (action === ObjectBrowserAction.InsertQualifiedName && this.activeConnId !== row.connId) {
+        this.navigatorActionStatus = 'Activate a query tab for this connection before inserting';
+        return;
+      }
+      let text = '';
+      if (action === ObjectBrowserAction.SelectFirstRows) {
+        text = selectFirstRowsSql(row, dialect, 100);
+      } else if (action === ObjectBrowserAction.InsertQualifiedName) {
+        text = qualifiedObjectName(row, dialect);
+      }
+      this.objectActionKind = action;
+      this.objectActionProfileId = row.connId;
+      this.objectActionSchema = row.schema.length > 0 ? row.schema : row.label;
+      this.objectActionText = text;
+      this.objectActionRevision++;
+      if (action !== ObjectBrowserAction.InsertQualifiedName) {
+        this.selectedId = row.connId;
+      }
+      this.navigatorActionStatus = 'Preparing ' + row.label;
+    } catch (error) {
+      this.navigatorActionStatus = (error as Error).message;
+    }
+  }
+
+  private objectActionHandled(revision: number, status: string): void {
+    if (revision !== this.objectActionRevision) return;
+    this.objectActionKind = '';
+    this.objectActionProfileId = '';
+    this.objectActionSchema = '';
+    this.objectActionText = '';
+    this.navigatorActionStatus = status;
   }
 
   // Build a display + reconnect profile from a dialog ConnectionConfig.
@@ -419,13 +849,13 @@ struct Index {
       host: cfg.host,
       port: cfg.port,
       user: cfg.user,
-      serverVersion: drv.name,
       kind: drv.kind,
       ssl: cfg.ssl.mode,
       lastUsed: 'Just now',
       glyph: drv.glyph,
       driverId: cfg.driverId,
-      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : ''
+      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : '',
+      autocommit: cfg.autocommit
     };
     return profile;
   }
@@ -436,10 +866,11 @@ struct Index {
     const profile = this.deriveProfile(cfg);
     const next: ConnectionProfile[] = [];
     let replaced = false;
+    let repointed = false;
     for (const c of this.connections) {
       if (c.id === profile.id) {
-        profile.serverVersion = c.serverVersion; // keep discovered info when editing
         profile.lastUsed = c.lastUsed;
+        repointed = endpointIdentityChanged(c, profile);
         next.push(profile);
         replaced = true;
       } else {
@@ -449,6 +880,8 @@ struct Index {
     if (!replaced) {
       next.push(profile);
     }
+    // An edited endpoint must never be shown beside the previous server's version.
+    if (repointed) this.performDisconnectProfile(profile);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
@@ -459,7 +892,8 @@ struct Index {
         }
       })
       .catch((e: Object): void => {
-        Logger.e(LogTag.Store, 'savePassword failed conn=' + profile.id + ': ' + (e as Error).message);
+        Logger.e(LogTag.Store, 'savePassword failed conn=' + profile.id +
+          ' error=' + Logger.errorToken(e));
         if (connect) {
           this.connectProfile(profile);
         }
@@ -490,16 +924,28 @@ struct Index {
   }
 
   private deleteConn(p: ConnectionProfile): void {
+    this.requestProfileContextAction(p, ProfileContextAction.Delete);
+  }
+
+  private performDeleteConn(p: ConnectionProfile): void {
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
+    const node = findNode(this.forest, p.id);
+    if (node !== null) cancelConnectionLoad(node);
+    this.browserIdentity.delete(p.id);
     this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id + ': ' + (e as Error).message);
+      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
+        ' error=' + Logger.errorToken(e));
     });
+    this.workspaceModel.markProfileDisconnected(p.id);
+    this.workspaceRuntimeRevision++;
+    this.metadataCatalogInstance().invalidateProfile(p.id);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
     SecretStore.deletePassword(p.id).catch((e: Object): void => {
-      Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id + ': ' + (e as Error).message);
+      Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id +
+        ' error=' + Logger.errorToken(e));
     });
     if (this.selectedId === p.id) {
       this.selectedId = '';
@@ -516,6 +962,21 @@ struct Index {
       onSaved: (cfg: ConnectionConfig, password: string, connect: boolean): void => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
+    }),
+    customStyle: true,
+    autoCancel: true,
+    alignment: DialogAlignment.Center
+  });
+
+  private preferencesController: CustomDialogController = new CustomDialogController({
+    builder: PreferencesDialog({
+      context: this.sqlEditorContext,
+      onKeywordSelected: (index: number): void => this.sqlEditorHandlers.selectKeywordCase(index),
+      onTabKeySelected: (index: number): void => this.sqlEditorHandlers.selectTabKey(index),
+      onTimeoutSelected: (index: number): void => this.sqlEditorHandlers.selectTimeout(index),
+      onErrorPolicySelected: (index: number): void => this.sqlEditorHandlers.selectErrorPolicy(index),
+      onRowLimitSelected: (index: number): void => this.sqlEditorHandlers.selectRowLimit(index),
+      onAutocommitChanged: (enabled: boolean): void => this.sqlEditorHandlers.setAutocommit(enabled)
     }),
     customStyle: true,
     autoCancel: true,
@@ -660,7 +1121,7 @@ struct Index {
         .margin({ bottom: 22 })
 
         Column() {
-          this.detailRow('Server', p.serverVersion)
+          this.detailRow('Server', formatServerProductVersion(this.serverIdentityFor(p)))
           Divider().color(AppColors.border)
           this.detailRow('Username', p.user)
           Divider().color(AppColors.border)
@@ -687,42 +1148,287 @@ struct Index {
   }
 
   @Builder
-  workspacePane(p: ConnectionProfile) {
+  engineFailureBand() {
+    Row({ space: 10 }) {
+      Text('Database engine stopped. Drafts and decoded results are preserved.')
+        .fontSize(AppFonts.sm)
+        .fontColor(AppColors.err)
+        .layoutWeight(1)
+        .maxLines(2)
+      Button('Reconnect')
+        .height(32)
+        .fontSize(AppFonts.xs)
+        .enabled(this.activeProfile() !== null || this.currentProfile() !== null)
+        .backgroundColor(AppColors.err)
+        .fontColor(AppColors.panel)
+        .onClick((): void => {
+          const profile = this.activeProfile() !== null ? this.activeProfile() : this.currentProfile();
+          if (profile !== null) this.connectProfile(profile);
+        })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor(AppColors.errBg)
+    .border({ width: { bottom: 1 }, color: AppColors.err })
+  }
+
+  @Builder
+  profileContextResolutionBand() {
+    Column({ space: 4 }) {
+      Row({ space: 8 }) {
+        Text((this.profileContextAction === ProfileContextAction.Delete ?
+          'Delete ' : 'Disconnect ') + this.profileContextProfileName +
+          '? Resolve ' + this.workspaceModel.transactionTabIdsForProfile(
+            this.profileContextProfileId).length + ' open transaction(s) first.')
+          .fontSize(AppFonts.sm)
+          .fontColor(AppColors.warn)
+          .layoutWeight(1)
+          .maxLines(2)
+        Button('Cancel')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.profileContextPending)
+          .backgroundColor(AppColors.panel)
+          .fontColor(AppColors.text)
+          .onClick((): void => this.cancelProfileContextResolution())
+        Button('Roll back all')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.profileContextPending)
+          .backgroundColor(AppColors.panel)
+          .fontColor(AppColors.text)
+          .onClick((): void => this.resolvePendingProfileContext(false))
+        Button('Commit all')
+          .height(30)
+          .fontSize(AppFonts.xs)
+          .enabled(!this.profileContextPending)
+          .backgroundColor(AppColors.accent)
+          .fontColor(AppColors.panel)
+          .onClick((): void => this.resolvePendingProfileContext(true))
+      }
+      .width('100%')
+      if (this.profileContextPending || this.profileContextError.length > 0) {
+        Text(this.profileContextPending ? 'Resolving transactions…' : this.profileContextError)
+          .fontSize(AppFonts.xs)
+          .fontColor(this.profileContextPending ? AppColors.muted : AppColors.err)
+          .width('100%')
+          .maxLines(2)
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor(AppColors.warnBg)
+    .border({ width: { bottom: 1 }, color: AppColors.warn })
+  }
+
+  /**
+   * Document and execution icons for the mounted SQL workspace. They live in the connection
+   * band so the workspace keeps its rows for tabs and the editor itself. Run and Stop occupy
+   * the same slot: Run disables while a statement is active and Stop takes its place.
+   */
+  @Builder
+  workspaceActionIcons() {
+    Row({ space: 6 }) {
+      if (this.sqlEditorContext.canStop || this.sqlEditorContext.cancelling) {
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.stop_circle_fill'))
+            .fontSize(20)
+            .fontColor([AppColors.panel])
+        }
+        .width(44)
+        .height(44)
+        .padding(0)
+        .borderRadius(6)
+        .backgroundColor(this.sqlEditorContext.cancelling ? AppColors.muted : AppColors.err)
+        .enabled(!this.sqlEditorContext.cancelling)
+        .accessibilityText(this.sqlEditorContext.cancelling ?
+          'Query cancellation in progress' : 'Stop query')
+        .bindTips(this.sqlEditorContext.cancelling ? 'Cancelling…' : 'Stop query')
+        .onClick((): void => this.sqlEditorHandlers.stopRun())
+      } else {
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.play_fill'))
+            .fontSize(20)
+            .fontColor([AppColors.panel])
+        }
+        .width(44)
+        .height(44)
+        .padding(0)
+        .borderRadius(6)
+        .backgroundColor(AppColors.accent)
+        .enabled(this.sqlEditorContext.canRun)
+        .accessibilityText('Run current statement or selection')
+        .bindTips('Run current statement or selection')
+        .onClick((): void => this.sqlEditorHandlers.runStatement())
+      }
+      this.workspaceActionIcon('sys.symbol.folder', 'Open SQL document',
+        this.sqlEditorContext.documentActionsEnabled,
+        (): void => this.sqlEditorHandlers.openDocument())
+      this.workspaceActionIcon('sys.symbol.save', 'Save SQL document',
+        this.sqlEditorContext.documentActionsEnabled,
+        (): void => this.sqlEditorHandlers.saveDocument())
+      this.workspaceActionIcon('sys.symbol.arrow_down_to_line', 'Save SQL document as',
+        this.sqlEditorContext.documentActionsEnabled,
+        (): void => this.sqlEditorHandlers.saveDocumentAs())
+      this.workspaceActionIcon(this.sqlEditorContext.editorThemeDark ?
+        'sys.symbol.moon' : 'sys.symbol.sun_max',
+        this.sqlEditorContext.editorThemeDark ?
+          'Switch editor to light theme' : 'Switch editor to dark theme',
+        true, (): void => this.sqlEditorHandlers.toggleTheme())
+      this.workspaceActionIcon(this.sqlEditorContext.resultsBeside ?
+        'sys.symbol.rectangle_grid_2x1' : 'sys.symbol.rectangle_grid_1x2',
+        this.sqlEditorContext.resultsBeside ?
+          'Place results below editor' : 'Place results beside editor',
+        true, (): void => this.sqlEditorHandlers.togglePaneOrientation())
+    }
+  }
+
+  @Builder
+  workspaceActionIcon(symbol: string, label: string, enabled: boolean, action: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      SymbolGlyph($r(symbol))
+        .fontSize(20)
+        .fontColor([AppColors.text])
+    }
+    .width(44)
+    .height(44)
+    .padding(0)
+    .borderRadius(6)
+    .backgroundColor(AppColors.panel)
+    .border({ width: 1, color: AppColors.border })
+    .enabled(enabled)
+    .accessibilityText(label)
+    .bindTips(label)
+    .onClick(action)
+  }
+
+  @Builder
+  workspacePane() {
     Column() {
       Row({ space: 12 }) {
-        Text(p.glyph)
+        Text(this.workspaceGlyph())
           .width(36).height(36).borderRadius(9).textAlign(TextAlign.Center).fontSize(20)
           .linearGradient({ angle: 135, colors: [[AppColors.accent, 0.0], [AppColors.ocean, 1.0]] })
         Column() {
-          Text(p.name).fontSize(AppFonts.lg).fontColor(AppColors.text).fontWeight(FontWeight.Bold)
-          Text('Connected · ' + p.serverVersion + ' · ' + p.host)
+          Text(this.workspaceProfileName())
+            .fontSize(AppFonts.lg).fontColor(AppColors.text).fontWeight(FontWeight.Bold)
+          Text(this.workspaceContextSummary())
             .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+            .width('100%')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .accessibilityText(this.workspaceContextSummary())
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        Button('Disconnect')
-          .height(34).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
+        if (this.sqlEditorContext.visible) {
+          this.workspaceActionIcons()
+          Divider().vertical(true).height(28).color(AppColors.border)
+        }
+        Button({ type: ButtonType.Normal }) {
+          SymbolGlyph($r('sys.symbol.powercord_up'))
+            .fontSize(20)
+            .fontColor([AppColors.text])
+        }
+          .width(44)
+          .height(44)
+          .padding(0)
+          .borderRadius(8)
+          .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
-          .onClick((): void => { this.disconnectProfile(p); })
+          .enabled(this.activeProfile() !== null &&
+            this.profileContextAction === ProfileContextAction.None)
+          .accessibilityText('Disconnect this connection')
+          .bindTips('Disconnect')
+          .onClick((): void => {
+            const profile = this.activeProfile();
+            if (profile !== null) this.disconnectProfile(profile);
+          })
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 14, bottom: 14 })
       .backgroundColor(AppColors.panel)
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
-      Column({ space: 10 }) {
-        Text('🧮').fontSize(46)
-        Text('SQL Editor').fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
-        Text('The query editor and result grid arrive in the next module.')
-          .fontSize(AppFonts.md).fontColor(AppColors.muted).textAlign(TextAlign.Center)
-        Text('Expand this connection in the navigator to browse its databases and tables.')
-          .fontSize(AppFonts.sm).fontColor(AppColors.muted).textAlign(TextAlign.Center)
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .padding(24)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
+      SqlWorkspace({
+        onEditorContextChanged: (context: SqlEditorContext,
+          handlers: SqlEditorContextHandlers): void => {
+          this.sqlEditorContext = context;
+          this.sqlEditorHandlers = handlers;
+        },
+        workspaceModel: this.workspaceModel,
+        executionRegistry: this.executionRegistry,
+        workspaceRuntimeRevision: this.workspaceRuntimeRevision,
+        profileOperationActive: this.profileContextAction !== ProfileContextAction.None,
+        objectActionRevision: this.objectActionRevision,
+        objectActionKind: this.objectActionKind,
+        objectActionProfileId: this.objectActionProfileId,
+        objectActionSchema: this.objectActionSchema,
+        objectActionText: this.objectActionText,
+        connections: this.connections,
+        profileId: this.activeConnId,
+        profileName: this.workspaceProfileName(),
+        driverId: this.workspaceDriverId(),
+        schema: this.workspaceSchema(),
+        metadataRefreshToken: this.metadataRefreshToken,
+        openEditorSession: (profileId: string, sessionId: string, tabId: string,
+          schema: string): Promise<TestResult> => {
+          return this.openSqlEditorSessionById(profileId, sessionId, tabId, schema);
+        },
+        executeStatement: (profileId: string, sessionId: string, runId: string,
+          statementId: string, sql: string, options: QueryOptions,
+          onEvent: (event: RpcEvent) => void): StatementExecutionHandle => {
+          return this.engineClientInstance().executeStatement(
+            profileId, sessionId, runId, statementId, sql, options, onEvent);
+        },
+        closeEditorSession: (profileId: string, sessionId: string): Promise<void> => {
+          return this.engineClientInstance().closeEditorSession(profileId, sessionId);
+        },
+        forceDisconnectEditorSession: (profileId: string, sessionId: string,
+          statementId: string): Promise<void> => {
+          return this.engineClientInstance().forceDisconnectEditorSession(
+            profileId, sessionId, statementId);
+        },
+        cancelStatement: (profileId: string, sessionId: string,
+          statementId: string): Promise<void> => {
+          return this.engineClientInstance().cancelStatement(profileId, sessionId, statementId);
+        },
+        setSessionAutocommit: (profileId: string, sessionId: string,
+          enabled: boolean): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().setAutocommit(profileId, sessionId, enabled);
+        },
+        commitSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().commit(profileId, sessionId);
+        },
+        rollbackSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().rollback(profileId, sessionId);
+        },
+        changeSessionSchema: (profileId: string, sessionId: string,
+          schema: string): Promise<DatabaseSessionStatus> => {
+          return this.engineClientInstance().changeSchema(profileId, sessionId, schema);
+        },
+        loadSchemas: (profileId: string): Promise<string[]> => {
+          return this.metadataCatalogInstance().listSchemas(profileId);
+        },
+        loadCompletionMetadata: (profileId: string, schema: string,
+          objectName: string): Promise<string> => {
+          return this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName);
+        },
+        invalidateMetadata: (profileId: string): void => {
+          this.metadataCatalogInstance().invalidateProfile(profileId);
+        },
+        onActiveProfileChanged: (profileId: string): void => {
+          this.activeConnId = profileId;
+          this.selectedId = profileId;
+          this.selectedKey = profileId;
+          this.refreshRows();
+        },
+        onObjectActionHandled: (revision: number, status: string): void => {
+          this.objectActionHandled(revision, status);
+        }
+      })
+        .layoutWeight(1)
+        .width('100%')
     }
     .width('100%')
     .height('100%')
@@ -732,13 +1438,23 @@ struct Index {
   @Builder
   contentArea() {
     Column() {
-      if (this.activeConnState === 'connected' && this.activeProfile() != null) {
-        this.workspacePane(this.activeProfile()!)
-      } else if (this.currentProfile() != null) {
-        this.detailPane(this.currentProfile()!)
-      } else {
-        this.homePane()
+      if (this.engineFailureVisible) {
+        this.engineFailureBand()
       }
+      if (this.profileContextAction !== ProfileContextAction.None) {
+        this.profileContextResolutionBand()
+      }
+      Column() {
+        if (this.activeConnId.length > 0) {
+          this.workspacePane()
+        } else if (this.currentProfile() != null) {
+          this.detailPane(this.currentProfile()!)
+        } else {
+          this.homePane()
+        }
+      }
+      .layoutWeight(1)
+      .width('100%')
     }
     .width('100%')
     .height('100%')
@@ -751,23 +1467,43 @@ struct Index {
       MenuBar({
         onNewConnection: (): void => { this.openNewDialog(); },
         onToggleSidebar: (): void => { this.sideBarShown = !this.sideBarShown; },
-        onRefresh: (): void => { this.refreshSelected(); }
+        onRefresh: (): void => { this.refreshSelected(); },
+        onPreferences: (): void => { this.preferencesController.open(); }
       })
       Toolbar({
         onNewConnection: (): void => { this.openNewDialog(); },
-        onRefresh: (): void => { this.refreshSelected(); }
+        onRefresh: (): void => { this.refreshSelected(); },
+        showNavigatorToggle: this.navigatorDrawer(),
+        navigatorShown: this.sideBarShown,
+        onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; },
+        sqlEditorVisible: this.sqlEditorContext.visible,
+        connectionLabels: this.sqlEditorContext.connectionLabels,
+        connectionIndex: this.sqlEditorContext.connectionIndex,
+        connectionEnabled: this.sqlEditorContext.connectionEnabled,
+        schemaLabels: this.sqlEditorContext.schemaLabels,
+        schemaIndex: this.sqlEditorContext.schemaIndex,
+        schemaDisplay: this.sqlEditorContext.schemaDisplay,
+        schemaEnabled: this.sqlEditorContext.schemaEnabled,
+        onConnectionSelected: (index: number): void => this.sqlEditorHandlers.selectConnection(index),
+        onSchemaSelected: (index: number): void => this.sqlEditorHandlers.selectSchema(index)
       })
 
-      SideBarContainer(SideBarContainerType.Embed) {
+      SideBarContainer(this.navigatorDrawer() ? SideBarContainerType.Overlay : SideBarContainerType.Embed) {
         SideNav({
           rows: this.visibleRows,
           selectedKey: this.selectedKey,
+          activeProfileId: this.activeConnId,
+          actionStatus: this.navigatorActionStatus,
           onTap: (key: string): void => { this.onRowTap(key); },
-          onAdd: (): void => { this.openNewDialog(); }
+          onAdd: (): void => { this.openNewDialog(); },
+          onAction: (row: TreeRow, action: ObjectBrowserAction): void => {
+            this.onObjectBrowserAction(row, action);
+          }
         })
         this.contentArea()
       }
       .showSideBar(this.sideBarShown)
+      .onChange((shown: boolean): void => { this.sideBarShown = shown; })
       .sideBarWidth(AppDimens.sideBarW)
       .minSideBarWidth(200)
       .maxSideBarWidth(330)
@@ -786,5 +1522,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(AppColors.bg)
+    .onAreaChange((oldValue: Area, newValue: Area): void => { this.updateShellArea(newValue); })
   }
 }

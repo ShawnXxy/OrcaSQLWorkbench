@@ -1,0 +1,49 @@
+import { describe, expect, it } from '@ohos/hypium';
+import { toTestResult } from '../main/ets/infrastructure/rpc/EngineRpcClient';
+import { RpcResponse } from '../main/ets/infrastructure/rpc/RpcMessages';
+
+export default function engineRpcMappingTest() {
+  describe('EngineRpcMapping', () => {
+    it('roundTripsProductAndVersionIndependently', 0, () => {
+      const response = new RpcResponse();
+      response.ok = true;
+      response.serverProduct = 'MariaDB';
+      response.serverVersion = '11.4.2';
+      response.serverFamily = 'mariadb';
+      const result = toTestResult(response);
+      expect(result.ok).assertTrue();
+      expect(result.serverProduct).assertEqual('MariaDB');
+      expect(result.serverVersion).assertEqual('11.4.2');
+      expect(result.serverFamily).assertEqual('mariadb');
+    });
+
+    it('carriesProductWhenVersionIsUnavailable', 0, () => {
+      const response = new RpcResponse();
+      response.ok = true;
+      response.serverProduct = 'PostgreSQL';
+      const result = toTestResult(response);
+      expect(result.serverProduct).assertEqual('PostgreSQL');
+      expect(result.serverVersion).assertEqual('');
+    });
+
+    it('carriesVersionWhenProductIsUnavailable', 0, () => {
+      const response = new RpcResponse();
+      response.ok = true;
+      response.serverVersion = '8.0.44';
+      const result = toTestResult(response);
+      expect(result.serverProduct).assertEqual('');
+      expect(result.serverVersion).assertEqual('8.0.44');
+    });
+
+    it('defaultsBothToEmptyOnFailedConnect', 0, () => {
+      const response = new RpcResponse();
+      response.ok = false;
+      response.errorMessage = 'connection refused';
+      const result = toTestResult(response);
+      expect(result.ok).assertFalse();
+      expect(result.serverProduct).assertEqual('');
+      expect(result.serverVersion).assertEqual('');
+      expect(result.errorMessage).assertEqual('connection refused');
+    });
+  });
+}

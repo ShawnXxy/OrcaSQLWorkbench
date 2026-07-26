@@ -4,8 +4,7 @@
  * ArkUI imports here — pure view-model, independently checkable.
  */
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
-import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
-import { ObjectRow } from '../../../infrastructure/rpc/EngineRpcClient';
+import { MetadataObject } from '../../../infrastructure/metadata/MetadataModels';
 
 export enum TreeKind {
   Connection,
@@ -38,6 +37,10 @@ export class TreeNode {
   expanded: boolean = false;
   loaded: boolean = false;
   loading: boolean = false;
+  stale: boolean = false;
+  loadVersion: number = 0;
+  metadataLoading: boolean = false;
+  connectionVersion: number = 0;
   error: string = '';
   connState: string = 'disconnected';   // meaningful for Connection nodes
   children: TreeNode[] = [];
@@ -51,10 +54,14 @@ export class TreeRow {
   glyph: string = '';
   kind: TreeKind = TreeKind.Connection;
   connId: string = '';
+  schema: string = '';
+  group: string = '';
+  sub: string = '';
   connState: string = '';
   expandable: boolean = false;
   expanded: boolean = false;
   loading: boolean = false;
+  stale: boolean = false;
   isPlaceholder: boolean = false;
   isError: boolean = false;
   message: string = '';
@@ -221,7 +228,7 @@ export function objectGroupNodes(connId: string, schema: string): TreeNode[] {
 }
 
 /** Leaf nodes for one object group's fetched names. */
-export function leafNodes(connId: string, schema: string, group: string, rows: ObjectRow[]): TreeNode[] {
+export function leafNodes(connId: string, schema: string, group: string, rows: MetadataObject[]): TreeNode[] {
   const kind = leafKindForGroup(group);
   const out: TreeNode[] = [];
   for (const r of rows) {
@@ -248,6 +255,99 @@ export function findNode(forest: TreeNode[], key: string): TreeNode | null {
     }
   }
   return null;
+}
+
+export function markProfileStale(forest: TreeNode[], profileId: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (markStale(node, profileId, '')) changed = true;
+  }
+  return changed;
+}
+
+export function markSchemaStale(forest: TreeNode[], profileId: string, schema: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (markStale(node, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
+export function beginNodeLoad(node: TreeNode): number {
+  node.loadVersion++;
+  node.loading = true;
+  node.metadataLoading = true;
+  node.stale = false;
+  return node.loadVersion;
+}
+
+export function beginConnectionLoad(node: TreeNode): number {
+  node.connectionVersion++;
+  node.connState = 'connecting';
+  node.loading = true;
+  return node.connectionVersion;
+}
+
+export function cancelConnectionLoad(node: TreeNode): void {
+  node.connectionVersion++;
+  node.connState = 'disconnected';
+  if (!node.metadataLoading) node.loading = false;
+}
+
+export function cancelStaleLoads(forest: TreeNode[], profileId: string, schema: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (cancelStaleLoad(node, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
+export function isCurrentNodeLoad(forest: TreeNode[], node: TreeNode, loadVersion: number): boolean {
+  return node.loading && node.metadataLoading && node.loadVersion === loadVersion &&
+    isAttachedNode(forest, node);
+}
+
+export function isCurrentConnectionLoad(forest: TreeNode[], node: TreeNode,
+  connectionVersion: number): boolean {
+  return node.loading && !node.metadataLoading && node.connState === 'connecting' &&
+    node.connectionVersion === connectionVersion && isAttachedNode(forest, node);
+}
+
+export function isAttachedNode(forest: TreeNode[], node: TreeNode): boolean {
+  return findNode(forest, node.key) === node;
+}
+
+function cancelStaleLoad(node: TreeNode, profileId: string, schema: string): boolean {
+  let changed = false;
+  const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema);
+  if (matches && ownsRefresh(node) && node.metadataLoading && node.stale) {
+    node.loadVersion++;
+    node.loading = false;
+    node.metadataLoading = false;
+    changed = true;
+  }
+  for (const child of node.children) {
+    if (cancelStaleLoad(child, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
+function markStale(node: TreeNode, profileId: string, schema: string): boolean {
+  let changed = false;
+  const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema);
+  if (matches && ownsRefresh(node) && (node.loaded || node.metadataLoading) && !node.stale) {
+    node.stale = true;
+    changed = true;
+  }
+  for (const child of node.children) {
+    if (markStale(child, profileId, schema)) changed = true;
+  }
+  return changed;
+}
+
+function ownsRefresh(node: TreeNode): boolean {
+  return node.kind === TreeKind.Connection || node.kind === TreeKind.Database ||
+    node.kind === TreeKind.ObjectGroup;
 }
 
 function findIn(node: TreeNode, key: string): TreeNode | null {
@@ -280,10 +380,14 @@ function appendNode(node: TreeNode, depth: number, out: TreeRow[]): void {
   row.glyph = node.glyph;
   row.kind = node.kind;
   row.connId = node.connId;
+  row.schema = node.schema;
+  row.group = node.group;
+  row.sub = node.sub;
   row.connState = node.connState;
   row.expandable = node.expandable;
   row.expanded = node.expanded;
   row.loading = node.loading;
+  row.stale = node.stale;
   out.push(row);
 
   if (!node.expanded) {
@@ -311,22 +415,4 @@ function pushPlaceholder(out: TreeRow[], key: string, depth: number, message: st
   row.isError = isError;
   row.message = message;
   out.push(row);
-}
-
-/** Inverse of Index.deriveProfile — rebuild a ConnectionConfig for reconnect. */
-export function configFromProfile(profile: ConnectionProfile): ConnectionConfig {
-  const cfg = new ConnectionConfig();
-  cfg.id = profile.id;
-  cfg.name = profile.name;
-  cfg.driverId = profile.driverId;
-  cfg.host = profile.host;
-  cfg.port = profile.port;
-  cfg.user = profile.user;
-  if (profile.schema.length > 0) {
-    cfg.defaultSchema = profile.schema;
-  }
-  const ssl = new SslConfig();
-  ssl.mode = profile.ssl;
-  cfg.ssl = ssl;
-  return cfg;
 }

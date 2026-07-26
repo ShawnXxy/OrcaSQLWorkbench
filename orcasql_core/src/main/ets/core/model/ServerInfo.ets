@@ -20,6 +20,11 @@ export enum ServerFamily {
 /** What we learned about the server during the handshake. */
 export class ServerInfo {
   driverId: string = '';
+  /**
+   * Display name of the product actually reached, e.g. 'MySQL', 'MariaDB', 'PostgreSQL'.
+   * Every driver must populate this (and `version`); the UI renders both verbatim and
+   * falls back to the configured driver name when this is empty.
+   */
   productName: string = '';
   connectionHandle: string = '';
   nativeCapabilities: string = '';

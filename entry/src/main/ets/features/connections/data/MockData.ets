@@ -9,13 +9,13 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     host: '10.0.0.12',
     port: 3306,
     user: 'dba_admin',
-    serverVersion: 'MySQL 8.0.36',
     kind: DbKind.MySQL,
     ssl: SslMode.REQUIRED,
     lastUsed: '2 hours ago',
     glyph: '🐬',
     driverId: 'mysql',
-    schema: ''
+    schema: '',
+    autocommit: true
   },
   {
     id: 'staging',
@@ -23,12 +23,12 @@ export const MOCK_CONNECTIONS: ConnectionProfile[] = [
     host: 'staging.db.internal',
     port: 3306,
     user: 'readonly',
-    serverVersion: 'MySQL 5.7.44',
     kind: DbKind.MySQL,
     ssl: SslMode.PREFERRED,
     lastUsed: 'yesterday',
     glyph: '🐬',
     driverId: 'mysql',
-    schema: ''
+    schema: '',
+    autocommit: true
   }
 ];

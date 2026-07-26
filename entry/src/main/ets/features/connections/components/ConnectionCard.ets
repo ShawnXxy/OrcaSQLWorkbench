@@ -1,5 +1,6 @@
 import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
+import { driverById } from '../data/DbDrivers';
 import { SslMode } from '@arkdb/mysql';
 
 /** A saved-connection card for the home launcher grid. */
@@ -71,7 +72,7 @@ export struct ConnectionCard {
 
       Column({ space: 6 }) {
         this.metaRow('User', this.profile.user)
-        this.metaRow('Server', this.profile.serverVersion)
+        this.metaRow('Engine', driverById(this.profile.driverId).name)
         Row() {
           Text('Security').fontSize(AppFonts.sm).fontColor(AppColors.muted)
           Blank()

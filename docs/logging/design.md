@@ -5,11 +5,11 @@
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code (when built)** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + sinks, exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#10-error-handling) (typed error model) |
-| **Last updated** | 2026-06-30 |
+| **Last updated** | 2026-07-21 |
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Today the logging is **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logs **nothing**. This module replaces that with a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating, PII-free file** in the app sandbox (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#10-error-handling) rather than inventing a new transport.
 
-> **Status (2026-06-30): ✅ implemented.** The “current state / today” descriptions below are the **pre-implementation baseline** that motivated this design — all of it is now remediated (unified `Logger` + `hilog`/rotating file sinks across both threads, typed errors preserved over the bridge, silent `catch` blocks closed). See [plan.md](./plan.md) for the build status.
+> **Status (2026-07-21): ✅ implemented.** The “current state / today” descriptions below are the **pre-implementation baseline** that motivated this design — all of it is now remediated (unified `Logger` + `hilog`/rotating file sinks across both threads, typed errors preserved over the bridge, silent `catch` blocks closed, and architecture guards rejecting raw exception/RPC error logging). See [plan.md](./plan.md) for the build status.
 
 > **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): a `design.md` (this file) plus a standalone [plan.md](./plan.md) numbered from **P1**.
 
@@ -80,9 +80,9 @@ flowchart TB
   end
 
   LU --> HSU["HilogSink"]
-    LU --> FSU["FileSink → orcas-main.log"]
+    LU --> FSU["FileSink → main.log"]
   LW --> HSW["HilogSink"]
-LW --> FSW["FileSink → orcas-engine.log"]
+LW --> FSW["FileSink → engine.log"]
 
   HSU --> HILOG[["hilog stream (DevEco / hdc) — both threads merge"]]
   HSW --> HILOG
@@ -105,7 +105,7 @@ LW --> FSW["FileSink → orcas-engine.log"]
 
 ## 4. The `Logger` facade
 
-A small static facade. Each call composes a **single, already-safe message string** (no `printf` varargs — that keeps the file and `hilog` content byte-identical and sidesteps ArkTS format-typing friction). Sensitive values are wrapped with `mask()` at the call site (§7).
+A small static facade. Each call composes a **single, already-safe message string** (no `printf` varargs — that keeps the file and `hilog` content byte-identical and sidesteps ArkTS format-typing friction). Sensitive values use `mask()` and exception text uses `errorToken()` at the call site (§7).
 
 ```typescript
 export enum LogLevel { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4, OFF = 5 }
@@ -122,6 +122,7 @@ export class Logger {
 
   /** Mask a sensitive value into a stable, non-reversible correlation token (§7). */
   static mask(value: string): string { /* '#' + short FNV hash */ return '#0000'; }
+  static errorToken(error: Object): string { /* masks exception text */ return '#0000'; }
 
   static setLevel(l: LogLevel): void { Logger.level = l; }
   static addSink(s: LogSink): void { /* register */ }
@@ -186,7 +187,7 @@ Logger.enableFileSink(dirPath: string, baseName: string, level: LogLevel): void;
 ```
 
 - **Location:** `<context.filesDir>/logs/` — the app's private sandbox ("installer path"), readable via DevEco Device File Browser or `hdc file recv`.
-- **Files:** one active file per thread — `orcas-main.log` (UI) and `orcas-engine.log` (Worker) — plus rolled siblings `orcas-<base>.1.log … .N.log`.
+- **Files:** one active file per thread — `main.log` (UI) and `engine.log` (Worker) — plus rolled siblings `<base>.1.log … .N.log`.
 - **Rotation (size-based):** when the active file reaches **`maxBytes` (default 1 MiB)**, roll — prune `.N.log`, shift `.i → .(i+1)`, rename active → `.1.log`, reopen fresh. Keep **`maxFiles` (default 5)** ⇒ ~5 MiB/thread, ~10 MiB total. Both knobs are configurable.
 - **APIs:** `@kit.CoreFileKit` `fileIo` — `mkdirSync` (ensure dir), `openSync(CREATE|READ_WRITE|APPEND)`, `statSync().size` (rotation check), `renameSync`/`unlinkSync` (roll/prune), async `write` + `close`.
 - **Ordering & non-blocking:** a per-sink **serialized async write queue** (a `Promise` chain) appends lines in order and checks rotation before each write, keeping file I/O off the hot path. A failed write **degrades silently to `hilog`-only** — logging must never crash the app.
@@ -200,7 +201,7 @@ Logger.enableFileSink(dirPath: string, baseName: string, level: LogLevel): void;
 The file sink must be **PII-free by construction**, and `hilog` should not leak secrets in release. The rules:
 
 1. **Secrets are never passed to the Logger.** Passwords (`RpcRequest.password`, `SecretStore` values), auth scrambles, RSA ciphertext, and the handshake salt **must not appear in any message** — enforced by review and by the call sites in P4/P5. This is absolute.
-2. **Sensitive identifiers are masked.** Host/IP, user, schema/table/object names, and **SQL text** are wrapped with `Logger.mask()`, which returns a **stable, non-reversible token** (`'#' + short FNV-1a hash`). Stability is a feature: two lines about the same host share `#a3f9` so you can *correlate without disclosing*.
+2. **Sensitive identifiers and errors are masked.** Host/IP, user, schema/table/object names, and **SQL text** use `Logger.mask()`; exception and RPC error text never enters a Logger call and uses `Logger.errorToken()` when correlation is useful. Both return a **stable, non-reversible token** (`'#' + short FNV-1a hash`). Stability is a feature: repeated failures share a token so you can *correlate without disclosing*.
 3. **Non-sensitive identifiers stay public.** Our generated `connId` (a UUID, not user data), op names, RPC `id`, counts, durations, booleans, `OrcaSqlErrorKind`, MySQL error `code`/`sqlState`, and `ConnectionState` are logged in the clear — they carry the troubleshooting signal.
 4. **Server version** is treated as public (useful, low-risk); switch to `mask()` if a deployment considers it sensitive.
 
@@ -208,6 +209,7 @@ The file sink must be **PII-free by construction**, and `hilog` should not leak 
 |---|---|---|
 | Password, scramble, RSA, salt | **never** | excluded at source |
 | Host / IP, user, schema, table, object, SQL | masked token | `Logger.mask()` |
+| Exception / RPC error message | masked token or excluded | `Logger.errorToken()` / typed metadata |
 | connId, op, rpc id, counts, durations, error kind/code/sqlState, state | clear | public token |
 | Server version | clear (configurable) | public token |
 

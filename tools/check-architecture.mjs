@@ -1,0 +1,251 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join, relative, resolve, sep } from 'node:path';
+
+const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
+const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
+const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/CodeEditorHost.ets';
+const SQL_WORKSPACE = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
+const SQL_EDITOR_CONTEXT = 'entry/src/main/ets/features/sql-editor/model/SqlEditorContext.ets';
+const ENGINE_WORKER = 'entry/src/main/ets/workers/engine.worker.ets';
+const RETIRED_SOURCE_DIRS = [
+  'entry/src/main/ets/pages',
+  'entry/src/main/ets/dialog',
+  'entry/src/main/ets/viewmodel'
+];
+const MYSQL_SQL = /\b(?:KILL\s+QUERY|SHOW\s+(?:DATABASES|FULL\s+TABLES|CREATE|INDEXES?|TRIGGERS?|EVENTS?|PROCEDURE|FUNCTION)|(?:FROM|JOIN)\s+(?:information_schema(?:\.|\b)|mysql\.|performance_schema(?:\.|\b)))/i;
+
+export function backupConfigurationViolations(configSource, moduleSource, workspaceSource) {
+  const violations = [];
+  let config;
+  try {
+    config = JSON.parse(configSource);
+  } catch {
+    return ['entry/src/main/resources/base/profile/backup_config.json: invalid JSON'];
+  }
+  const excludes = Array.isArray(config?.excludes) ? config.excludes : [];
+  if (!excludes.some(entry => entry?.path === 'file://<files>/sql-editor-private')) {
+    violations.push('backup_config.json must exclude sql-editor-private');
+  }
+  if (!/"resource"\s*:\s*"\$profile:backup_config"/.test(moduleSource)) {
+    violations.push('entry module must reference $profile:backup_config');
+  }
+  const ownsPrivateRoot = /privateDir\s*=\s*ctx\.filesDir\s*\+\s*['"]\/sql-editor-private['"]/.test(
+    workspaceSource);
+  const workspaceUsesRoot = /new\s+EditorWorkspaceStore\(privateDir\)/.test(workspaceSource);
+  const historyUsesRoot = /new\s+QueryHistoryStore\(privateDir\s*[,)]/.test(workspaceSource);
+  if (!ownsPrivateRoot || !workspaceUsesRoot || !historyUsesRoot) {
+    violations.push('workspace and history stores must use the same private directory');
+  }
+  return violations;
+}
+
+export function fileArchitectureViolations(relativePath, source) {
+  const path = normalize(relativePath);
+  const violations = [];
+  if (RETIRED_SOURCE_DIRS.some(directory => path.startsWith(directory + '/'))) {
+    violations.push(path + ': retired source path must remain empty');
+  }
+  if (path !== DRIVER_REGISTRY) {
+    const imports = source.match(/import[\s\S]*?from\s+['"][^'"]+['"]\s*;/g) ?? [];
+    for (const statement of imports) {
+      const factories = statement.match(/\b[A-Z][A-Za-z0-9]*DriverFactory\b/g) ?? [];
+      const concrete = factories.find(name => name !== 'DbDriverFactory');
+      if (concrete !== undefined) {
+        violations.push(location(path, source, source.indexOf(statement)) +
+          ': concrete driver factory imports belong in DriverRegistry');
+        break;
+      }
+    }
+  }
+  if (path.startsWith('entry/src/main/ets/workers/') ||
+    path.startsWith('entry/src/main/ets/features/')) {
+    const match = MYSQL_SQL.exec(source);
+    if (match !== null) {
+      violations.push(location(path, source, match.index) +
+        ': MySQL-specific SQL belongs in the concrete driver');
+    }
+  }
+  if (path === RESULT_PANE) {
+    const observedStore = /@(Prop|State|Link|ObjectLink)\b[^\n]*\bstore\s*:\s*WorkspaceResultStore\b/.exec(source);
+    if (observedStore !== null) {
+      violations.push(location(path, source, observedStore.index) +
+        ': WorkspaceResultStore must stay outside ArkUI observation because rows contain typed arrays');
+    }
+    const resolver = /(^|\n)\s*resolveStore\s*:/.exec(source);
+    const keyedResolver = /resolveStore\(this\.activeTabId,\s*this\.revision\)/.test(source);
+    if (resolver !== null && !keyedResolver) {
+      violations.push(location(path, source, resolver.index) +
+        ': result store resolver must be reactive so tab changes refresh the lower pane');
+    }
+    if (!source.includes('onDiscardIncoming:') || !source.includes('onCancelRetention:') ||
+      !source.includes("Button('Release older')") ||
+      !source.includes("Button('Discard incoming')") ||
+      !source.includes("Button('Cancel query')")) {
+      violations.push(path + ': retention pressure must offer Release, Discard, and Cancel decisions');
+    }
+    if (source.includes('onCancelRetention:') &&
+      (!source.includes('this.resultTabs().length > 0 && !this.retentionBlocked') ||
+        !source.includes('!this.retentionBlocked && this.selectedResult() !== null') ||
+        !source.includes('!this.retentionBlocked && this.showExportOptions'))) {
+      violations.push(path + ': retention pressure actions must remain visible above secondary result controls');
+    }
+    if (source.includes('onCancelRetention:') &&
+      (!source.includes('resultPaneContentMode(this.retentionBlocked, this.selectedPane)') ||
+        !source.includes('this.contentMode() === ResultPaneContentMode.Pressure'))) {
+      violations.push(path + ': retention pressure must take precedence over Results, Messages, and History');
+    }
+    if (source.includes("Button('Cancel query')")) {
+      const pressureStart = source.indexOf('retentionPressureContent() {');
+      const pressureEnd = pressureStart >= 0 ? source.indexOf('\n  @Builder', pressureStart) : -1;
+      const pressureSource = pressureStart >= 0 ? source.slice(pressureStart,
+        pressureEnd > pressureStart ? pressureEnd : source.length) : source;
+      if (!pressureSource.includes('Scroll()') ||
+        !pressureSource.includes('.scrollable(ScrollDirection.Horizontal)')) {
+        violations.push(path + ': retention pressure actions must remain horizontally scrollable');
+      }
+      const pressureButtons = ["Button('Release older')", "Button('Discard incoming')",
+        "Button('Cancel query')"];
+      for (const button of pressureButtons) {
+        const buttonStart = pressureSource.indexOf(button);
+        const nextButton = pressureSource.indexOf('Button(', buttonStart + button.length);
+        const buttonSource = buttonStart >= 0 ? pressureSource.slice(buttonStart,
+          nextButton > buttonStart ? nextButton : pressureSource.length) : '';
+        if (!buttonSource.includes('.height(44)')) {
+          violations.push(path + ': retention pressure actions must retain 44-vp targets');
+          break;
+        }
+      }
+    }
+  }
+  if (path === CODE_EDITOR_HOST) {
+    const activation = source.indexOf("@Prop @Watch('onActivationChanged') activationRevision");
+    const seedEnd = source.indexOf('@Prop initialScrollTop');
+    if (activation >= 0 && seedEnd >= 0 && activation < seedEnd) {
+      violations.push(location(path, source, activation) +
+        ': editor activation seed must update before its watched revision trigger');
+    }
+  }
+  if (path === ENGINE_WORKER &&
+    (!source.includes('async onTruncation(truncation: QueryTruncation): Promise<boolean>') ||
+      !source.includes('requestStatementTruncation(this.request.statementId)') ||
+      !source.includes('activeStatements.requestTruncation(statementId)') ||
+      (source.match(/active\.cancellation\.request\(/g) ?? []).length < 3 ||
+      /await\s+sessions\.cancel\(/.test(source))) {
+    violations.push(path + ': result truncation cancellation must use the single-flight graceful control session');
+  }
+  // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog
+  // share one list; the documented choices must still exist, alongside the backing values.
+  if (path === SQL_EDITOR_CONTEXT &&
+    (!source.includes("'Rows: 10,000'") || !source.includes("'Rows: 50,000'"))) {
+    violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
+  }
+  if (path === SQL_WORKSPACE && !source.includes('[100, 500, 1000, 5000, 10000, 50000]')) {
+    violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
+  }
+  if (path === SQL_WORKSPACE &&
+    (!source.includes('onDiscardIncoming: (): void => { this.discardIncomingResult(); },') ||
+      !source.includes('onCancelRetention: (): void => { this.cancelRetentionBlockedStatement(); },'))) {
+    violations.push(path + ': retention pressure actions must remain wired to workspace ownership');
+  }
+  if (path === SQL_WORKSPACE && source.includes('onCancelRetention:') &&
+    (!source.includes("context.retentionStopRequested && event.event === 'rowChunk'") ||
+      !source.includes('execution.acknowledge(event.sequence)'))) {
+    violations.push(path + ': post-decision result rows must be acknowledged and dropped');
+  }
+  if (path === SQL_WORKSPACE &&
+    (!source.includes(".height(this.editorTrackHidden() ? 0 : '100%')") ||
+      !source.includes(".height(this.resultTrackHidden() ? 0 : '100%')"))) {
+    violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
+  }
+  const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
+  for (const match of loggerCalls) {
+    if (/\.(?:message|errorMessage)\b/.test(match[0])) {
+      violations.push(location(path, source, match.index ?? 0) +
+        ': raw exception message in Logger call; use Logger.errorToken');
+    }
+  }
+  return violations;
+}
+
+export function templateStringViolations(stringSource) {
+  const violations = [];
+  let parsed;
+  try {
+    parsed = JSON.parse(stringSource);
+  } catch {
+    return ['entry/src/main/resources/base/element/string.json: invalid JSON'];
+  }
+  const placeholders = new Set(['label', 'description', 'module description']);
+  for (const entry of Array.isArray(parsed?.string) ? parsed.string : []) {
+    if (placeholders.has(entry?.value)) {
+      violations.push(`string.json: ${entry.name} still uses the DevEco template value "${entry.value}"`);
+    }
+  }
+  return violations;
+}
+
+export function accessibilityAnnouncementViolations(accessibilitySource) {
+  // The screen reader reads announcements from EventInfo.textAnnouncedForAccessibility.
+  // description/contents/text do not carry announcement text and produce silent events.
+  if (!/textAnnouncedForAccessibility\s*:/.test(accessibilitySource)) {
+    return ['SqlAccessibility must send textAnnouncedForAccessibility for announcements'];
+  }
+  return [];
+}
+
+export async function findArchitectureViolations(rootInput) {
+  const root = rootInput instanceof URL ? fileURLToPath(rootInput) : resolve(rootInput);
+  const violations = [];
+  const sourceRoots = [join(root, 'entry', 'src', 'main', 'ets'),
+    join(root, 'orcasql_core', 'src', 'main', 'ets')];
+  for (const sourceRoot of sourceRoots) {
+    for (const file of await sourceFiles(sourceRoot)) {
+      const path = normalize(relative(root, file));
+      violations.push(...fileArchitectureViolations(path, await readFile(file, 'utf8')));
+    }
+  }
+  const backupConfig = await readFile(join(root, 'entry', 'src', 'main', 'resources', 'base',
+    'profile', 'backup_config.json'), 'utf8');
+  const moduleProfile = await readFile(join(root, 'entry', 'src', 'main', 'module.json5'), 'utf8');
+  const workspace = await readFile(join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
+  violations.push(...backupConfigurationViolations(backupConfig, moduleProfile, workspace));
+  const appStrings = await readFile(join(root, 'entry', 'src', 'main', 'resources', 'base',
+    'element', 'string.json'), 'utf8');
+  violations.push(...templateStringViolations(appStrings));
+  const accessibility = await readFile(join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'services', 'SqlAccessibility.ets'), 'utf8');
+  violations.push(...accessibilityAnnouncementViolations(accessibility));
+  return violations.sort();
+}
+
+async function sourceFiles(directory) {
+  const files = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) files.push(...await sourceFiles(path));
+    else if (entry.isFile() && entry.name.endsWith('.ets')) files.push(path);
+  }
+  return files;
+}
+
+function normalize(path) {
+  return path.split(sep).join('/');
+}
+
+function location(path, source, index) {
+  const line = source.slice(0, Math.max(0, index)).split(/\r?\n/).length;
+  return path + ':' + line;
+}
+
+if (process.argv[1] !== undefined &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const violations = await findArchitectureViolations(new URL('..', import.meta.url));
+  if (violations.length > 0) {
+    console.error(violations.join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.log('Architecture guards passed.');
+  }
+}

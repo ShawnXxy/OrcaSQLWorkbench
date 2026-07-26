@@ -20,11 +20,15 @@ src/main/
 │  │  └─ object-browser/
 │  │     ├─ components/         SideNav
 │  │     └─ model/              ObjectTree nodes/builders/flattening
+│  │  └─ sql-editor/
+│  │     ├─ components/         CodeEditorHost + initial SqlWorkspace
+│  │     └─ model/              Versioned editor bridge messages
 │  ├─ infrastructure/
 │  │  ├─ driver/                DriverRegistry composition root
 │  │  └─ rpc/                   EngineRpcClient and RpcMessages
 │  ├─ shared/theme/             AppColors, AppDimens, AppFonts
-│  └─ workers/                  engine.worker.ets
+│  └─ workers/                  engine.worker.ets + queued SessionRegistry
+├─ resources/rawfile/editor/    Generated local CodeMirror HTML/JS/CSS bundle
 ├─ resources/                   HarmonyOS resources and page/backup profiles
 └─ module.json5                 Ability, device, and permission declarations
 ```
@@ -50,8 +54,11 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 2. `Index` loads saved connection profiles and renders app shell/features.
 3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
-5. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
-6. Responses are correlated by request id and mapped back to feature models.
+5. Browser, editor, and capability-gated control sessions run through independent promise queues in `SessionRegistry`.
+6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
+7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
+	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
+8. The active tab now combines exact retained results with authoritative transactions, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Live graceful-cancel/timeout/reuse verification, close/context prompts, virtualization/detail/export, and persistence remain.
 
 ## Placement guide
 
@@ -73,3 +80,5 @@ Avoid returning feature coordination to `Index.ets`; new features should own the
 - [`src/main/module.json5`](src/main/module.json5) registers abilities and `ohos.permission.INTERNET`.
 - [`src/main/resources/base/profile/main_pages.json`](src/main/resources/base/profile/main_pages.json) registers `app/pages/Index`.
 - [`oh-package.json5`](oh-package.json5) maps `@arkdb/mysql` to the local `orcasql_core` HAR.
+- [`../tools/sql-editor-web/`](../tools/sql-editor-web/README.md) owns the pinned Web source and
+	deterministic generator. Files under `src/main/resources/rawfile/editor/` are generated.

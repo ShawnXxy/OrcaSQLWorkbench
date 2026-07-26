@@ -3,7 +3,9 @@ import { ConnectionConfig } from '../../core/model/ConnectionConfig';
 import { DbDriverFactory } from '../../core/driver/DbDriverFactory';
 import { DriverCapabilities } from '../../core/driver/DriverCapabilities';
 import { MetadataProvider } from '../../core/metadata/MetadataProvider';
+import { DbExecutionController } from '../../core/execution/DbExecutionController';
 import { MySqlConnection } from '../MySqlConnection';
+import { MySqlExecutionController } from '../execution/MySqlExecutionController';
 import { MySqlMetadataProvider } from '../metadata/MySqlMetadataProvider';
 
 export class MySqlDriverFactory implements DbDriverFactory {
@@ -17,6 +19,10 @@ export class MySqlDriverFactory implements DbDriverFactory {
   createMetadataProvider(connection: DbConnection): MetadataProvider {
     return new MySqlMetadataProvider(connection);
   }
+
+  createExecutionController(controlConnection: DbConnection): DbExecutionController {
+    return new MySqlExecutionController(controlConnection);
+  }
 }
 
 function mysqlCapabilities(): DriverCapabilities {
@@ -25,9 +31,9 @@ function mysqlCapabilities(): DriverCapabilities {
   capabilities.supportsCatalogs = true;
   capabilities.supportsSchemas = true;
   capabilities.supportsTransactions = true;
-  capabilities.supportsMultipleResults = false;
-  capabilities.supportsStreamingResults = false;
-  capabilities.supportsGracefulCancel = false;
+  capabilities.supportsMultipleResults = true;
+  capabilities.supportsStreamingResults = true;
+  capabilities.supportsGracefulCancel = true;
   capabilities.supportsExplain = true;
   capabilities.supportsPreparedStatements = false;
   return capabilities;

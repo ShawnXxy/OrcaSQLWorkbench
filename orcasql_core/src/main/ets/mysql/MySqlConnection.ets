@@ -2,6 +2,7 @@ import { ConnectionConfig } from '../core/model/ConnectionConfig';
 import { DatabaseContext } from '../core/model/DatabaseContext';
 import { ConnectionState, ServerInfo } from '../core/model/ServerInfo';
 import { QueryResult } from '../core/model/QueryResult';
+import { DatabaseSessionStatus, QueryExecutionSummary, QueryOptions, QueryResultSink } from '../core/model/QueryStream';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../core/model/OrcaSqlError';
 import { DbConnection } from '../core/connection/DbConnection';
 import { TcpTransport } from '../core/transport/TcpTransport';
@@ -13,10 +14,11 @@ import { nativeScramble } from './auth/NativePassword';
 import { cachingSha2Scramble, obfuscatePassword } from './auth/CachingSha2';
 import { rsaOaepEncrypt } from './auth/Crypto';
 import { buildHandshakeResponse, computeClientCapabilities, HandshakeResponseParams } from './auth/HandshakeResponse';
-import { parseErr } from './command/ResultPackets';
-import { buildComQuery, parseResultSet } from './command/Query';
+import { parseErr, parseOk } from './command/ResultPackets';
+import { buildComQuery, parseQueryStream, parseResultSet, validateQueryOptions } from './command/Query';
 import { Logger } from '../core/diagnostics/Logger';
 import { LogTag } from '../core/diagnostics/LogSink';
+import { monotonicNowMs } from '../core/time/MonotonicClock';
 
 /**
  * A single MySQL/MariaDB connection over plain TCP (TLS lands in P3).
@@ -33,6 +35,7 @@ export class MySqlConnection implements DbConnection {
   private tlsActive: boolean = false;
   private connState: ConnectionState = ConnectionState.Idle;
   private info: ServerInfo = new ServerInfo();
+  private status: DatabaseSessionStatus = new DatabaseSessionStatus();
 
   constructor(config: ConnectionConfig, password: string) {
     this.config = config;
@@ -45,6 +48,10 @@ export class MySqlConnection implements DbConnection {
 
   get serverInfo(): ServerInfo {
     return this.info;
+  }
+
+  get sessionStatus(): DatabaseSessionStatus {
+    return this.status.clone();
   }
 
   /** Connect, read the handshake, and authenticate. */
@@ -85,13 +92,18 @@ export class MySqlConnection implements DbConnection {
       }
       await channel.writePacket(buildHandshakeResponse(params));
 
-      await this.readAuthResult(channel);
+      const authStatusFlags = await this.readAuthResult(channel);
+      this.applyStatusFlags(authStatusFlags);
       this.connState = ConnectionState.Ready;
+      if (this.status.autocommit !== this.config.autocommit) {
+        await this.setAutocommit(this.config.autocommit);
+      }
       Logger.i(LogTag.Conn, 'ready host=' + Logger.mask(this.config.host) + ' user=' + Logger.mask(this.config.user));
     } catch (e) {
       this.connState = ConnectionState.Error;
       const oe = toOrcaError(e);
-      Logger.e(LogTag.Conn, 'connect failed host=' + Logger.mask(this.config.host) + ' kind=' + String(oe.kind) + ': ' + oe.message);
+      Logger.e(LogTag.Conn, 'connect failed host=' + Logger.mask(this.config.host) +
+        ' kind=' + String(oe.kind) + ' error=' + Logger.errorToken(oe));
       await this.safeClose();
       throw oe;
     }
@@ -107,14 +119,50 @@ export class MySqlConnection implements DbConnection {
       await channel.writePacket(buildComQuery(sql));
       const result = await parseResultSet(channel, this.clientCaps);
       result.executionTimeMs = Date.now() - started;
+      this.status.autocommit = result.autocommit;
+      this.status.inTransaction = result.inTransaction;
       this.connState = ConnectionState.Ready;
       Logger.d(LogTag.Query, 'query ok rows=' + result.rows.length + ' cols=' + result.columns.length + ' dur=' + result.executionTimeMs + 'ms');
       return result;
     } catch (e) {
-      this.connState = ConnectionState.Error;
-      const oe = toOrcaError(e);
-      Logger.e(LogTag.Query, 'query failed kind=' + String(oe.kind) + (oe.code !== undefined ? ' code=' + oe.code : '') + ': ' + oe.message);
+      const oe = await this.classifyQueryFailure(e);
+      Logger.e(LogTag.Query, 'query failed kind=' + String(oe.kind) +
+        (oe.code !== undefined ? ' code=' + oe.code : '') + ' error=' + Logger.errorToken(oe));
       throw oe;
+    }
+  }
+
+  /** Run a text SQL statement and emit bounded result chunks through an awaited sink. */
+  async queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary> {
+    const channel = this.requireReady();
+    const executionOptions = options.clone();
+    validateQueryOptions(executionOptions);
+    this.connState = ConnectionState.Querying;
+    try {
+      channel.resetSequence();
+      await channel.writePacket(buildComQuery(sql));
+      const summary = await parseQueryStream(channel, this.clientCaps,
+        executionOptions, sink, this.status);
+      if (!summary.statusKnown) {
+        try {
+          await this.refreshSessionStatus(channel, summary.synchronizationDeadlineMs);
+        } catch (error) {
+          throw synchronizationRefreshFailure(error as Object);
+        }
+        summary.status = this.status.clone();
+        summary.statusKnown = true;
+      }
+      this.status = summary.status.clone();
+      this.connState = ConnectionState.Ready;
+      Logger.d(LogTag.Query, 'query stream ok results=' + summary.resultSetCount + ' rows=' +
+        summary.loadedRowCount + '/' + summary.rowCount + ' dur=' + summary.executionTimeMs + 'ms');
+      return summary;
+    } catch (e) {
+      const error = await this.classifyQueryFailure(e);
+      Logger.e(LogTag.Query, 'query stream failed kind=' + String(error.kind) +
+        (error.code !== undefined ? ' code=' + error.code : '') +
+        ' error=' + Logger.errorToken(error));
+      throw error;
     }
   }
 
@@ -148,6 +196,21 @@ export class MySqlConnection implements DbConnection {
     await this.useDatabase(database);
   }
 
+  async setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus> {
+    await this.query(enabled ? 'SET autocommit = 1' : 'SET autocommit = 0');
+    return this.sessionStatus;
+  }
+
+  async commit(): Promise<DatabaseSessionStatus> {
+    await this.query('COMMIT');
+    return this.sessionStatus;
+  }
+
+  async rollback(): Promise<DatabaseSessionStatus> {
+    await this.query('ROLLBACK');
+    return this.sessionStatus;
+  }
+
   /** Politely COM_QUIT (best effort) then close the socket. */
   async close(): Promise<void> {
     if (this.channel !== null && this.connState === ConnectionState.Ready) {
@@ -178,11 +241,11 @@ export class MySqlConnection implements DbConnection {
     throw new OrcaSqlError(OrcaSqlErrorKind.Auth, 'Unsupported authentication plugin: ' + plugin);
   }
 
-  private async readAuthResult(channel: PacketChannel): Promise<void> {
+  private async readAuthResult(channel: PacketChannel): Promise<number> {
     const pkt = await channel.readPacket();
     const fb = firstByte(pkt.payload);
     if (fb === PacketType.OK) {
-      return;
+      return parseOk(pkt.payload, this.clientCaps).statusFlags;
     }
     if (fb === PacketType.ERR) {
       const err = parseErr(pkt.payload, this.clientCaps);
@@ -201,8 +264,7 @@ export class MySqlConnection implements DbConnection {
       Logger.d(LogTag.Auth, 'auth-switch -> ' + newPlugin);
       const response = await this.computeAuth(newPlugin, newSalt);
       await channel.writePacket(response);
-      await this.readAuthResult(channel);
-      return;
+      return await this.readAuthResult(channel);
     }
     if (fb === 0x01) {
       // AuthMoreData — caching_sha2_password flow.
@@ -212,15 +274,13 @@ export class MySqlConnection implements DbConnection {
       if (indicator === 0x03) {
         // fast-auth success — the OK packet follows.
         Logger.d(LogTag.Auth, 'caching_sha2 fast-auth ok');
-        await this.readAuthResult(channel);
-        return;
+        return await this.readAuthResult(channel);
       }
       if (indicator === 0x04) {
         // full authentication required.
         Logger.d(LogTag.Auth, 'caching_sha2 full-auth required');
         await this.cachingSha2FullAuth(channel);
-        await this.readAuthResult(channel);
-        return;
+        return await this.readAuthResult(channel);
       }
       throw OrcaSqlError.protocol('Unexpected AuthMoreData indicator 0x' + (indicator & 0xff).toString(16));
     }
@@ -270,6 +330,29 @@ export class MySqlConnection implements DbConnection {
     if (fb !== PacketType.OK) {
       throw OrcaSqlError.protocol('Expected an OK packet, got 0x' + fb.toString(16));
     }
+    this.applyStatusFlags(parseOk(pkt.payload, this.clientCaps).statusFlags);
+  }
+
+  private async refreshSessionStatus(channel: PacketChannel,
+    synchronizationDeadlineMs: number): Promise<void> {
+    if (remainingSynchronizationTimeMs(synchronizationDeadlineMs, monotonicNowMs()) <= 0) {
+      throw OrcaSqlError.protocol('Truncated result exceeded synchronization drain time budget');
+    }
+    channel.resetSequence();
+    const writer = new PacketWriter();
+    writer.writeUInt8(Command.PING);
+    let remaining = remainingSynchronizationTimeMs(
+      synchronizationDeadlineMs, monotonicNowMs());
+    if (remaining <= 0) {
+      throw OrcaSqlError.protocol('Truncated result exceeded synchronization drain time budget');
+    }
+    await channel.writePacket(writer.toUint8Array(), remaining);
+    remaining = remainingSynchronizationTimeMs(
+      synchronizationDeadlineMs, monotonicNowMs());
+    if (remaining <= 0) {
+      throw OrcaSqlError.protocol('Truncated result exceeded synchronization drain time budget');
+    }
+    this.expectOk(await channel.readPacket(remaining));
   }
 
   private applyServerInfo(hp: HandshakePacket): void {
@@ -288,6 +371,19 @@ export class MySqlConnection implements DbConnection {
     si.authPlugin = hp.authPluginName;
     si.tlsActive = false;
     this.info = si;
+    this.applyStatusFlags(hp.statusFlags);
+  }
+
+  private applyStatusFlags(statusFlags: number): void {
+    this.status.autocommit = (statusFlags & 0x0002) !== 0;
+    this.status.inTransaction = (statusFlags & 0x0001) !== 0;
+  }
+
+  private async classifyQueryFailure(error: Object): Promise<OrcaSqlError> {
+    const typed = toOrcaError(error);
+    this.connState = connectionStateAfterQueryFailure(typed.kind);
+    if (this.connState === ConnectionState.Error) await this.safeClose();
+    return typed;
   }
 
   private async safeClose(): Promise<void> {
@@ -298,6 +394,19 @@ export class MySqlConnection implements DbConnection {
     }
     this.channel = null;
   }
+}
+
+export function connectionStateAfterQueryFailure(kind: OrcaSqlErrorKind): ConnectionState {
+  return kind === OrcaSqlErrorKind.Server ? ConnectionState.Ready : ConnectionState.Error;
+}
+
+export function remainingSynchronizationTimeMs(deadlineMs: number, nowMs: number): number {
+  if (!Number.isFinite(deadlineMs) || !Number.isFinite(nowMs) || deadlineMs < 0) return 0;
+  return Math.max(0, deadlineMs - nowMs);
+}
+
+export function synchronizationRefreshFailure(error: Object): OrcaSqlError {
+  return OrcaSqlError.protocol('Could not verify session status after result truncation');
 }
 
 /** Convenience factory mirroring the documented public API. */

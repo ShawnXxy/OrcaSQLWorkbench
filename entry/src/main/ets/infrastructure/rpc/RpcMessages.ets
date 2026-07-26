@@ -6,11 +6,35 @@
  * `dataJson` (a built-in `string[]` is not a valid @Sendable field).
  */
 
+export const RPC_PROTOCOL_VERSION: number = 1;
+
 @Sendable
 export class RpcRequest {
+  version: number = RPC_PROTOCOL_VERSION;
+  messageType: string = 'request';
   id: number = 0;
-  op: string = 'test';               // 'init' | 'test' | 'connect' | 'listDatabases' | 'listObjects' | 'disconnect'
+  op: string = 'test';
   connId: string = '';               // session key ('' for a transient test)
+  profileId: string = '';
+  sessionId: string = '';
+  sessionKind: string = '';          // browser | editor | control
+  tabId: string = '';
+  runId: string = '';
+  statementId: string = '';
+  resultSetId: string = '';
+  sequence: number = 0;
+  targetRequestId: number = 0;
+
+  // execute
+  sql: string = '';
+  statementTimeoutMs: number = 0;
+  maxRows: number = 1000;
+  maxChunkRows: number = 200;
+  maxChunkBytes: number = 256 * 1024;
+  maxResultBytes: number = 32 * 1024 * 1024;
+  maxResultSets: number = 64;
+  maxDrainBytes: number = 32 * 1024 * 1024;
+  maxDrainTimeMs: number = 5000;
 
   // connect / test config
   host: string = '';
@@ -21,11 +45,13 @@ export class RpcRequest {
   sslMode: string = 'preferred';
   connectTimeoutMs: number = 10000;
   charset: string = 'utf8mb4';
+  autocommit: boolean = true;
   driverId: string = 'mysql';
 
   // listObjects
   schema: string = '';               // target database
   objectType: string = '';           // tables | views | routines | triggers | events
+  objectName: string = '';           // listColumns target
 
   // init (logging bootstrap pushed to the worker thread)
   logDir: string = '';               // app sandbox logs dir ('' = hilog only)
@@ -34,11 +60,30 @@ export class RpcRequest {
 
 @Sendable
 export class RpcResponse {
+  version: number = RPC_PROTOCOL_VERSION;
+  messageType: string = 'response';
   id: number = 0;
   op: string = '';
   ok: boolean = false;
+  profileId: string = '';
+  sessionId: string = '';
+  sessionKind: string = '';
+  runId: string = '';
+  statementId: string = '';
+
+  // normalized session status
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+
+  // non-sensitive runtime capability snapshot
+  supportsTransactions: boolean = false;
+  supportsStreamingResults: boolean = false;
+  supportsMultipleResults: boolean = false;
+  supportsGracefulCancel: boolean = false;
+  supportsExplain: boolean = false;
 
   // connect / test
+  serverProduct: string = '';        // product reported by the server, e.g. 'MariaDB'
   serverVersion: string = '';
   serverFamily: string = '';
   tlsActive: boolean = false;
@@ -51,4 +96,24 @@ export class RpcResponse {
   errorCode: number = 0;
   errorSqlState: string = '';
   errorMessage: string = '';
+}
+
+@Sendable
+export class RpcEvent {
+  version: number = RPC_PROTOCOL_VERSION;
+  messageType: string = 'event';
+  requestId: number = 0;
+  op: string = '';
+  event: string = '';                // resultStart | rowChunk | resultEnd | progress
+  profileId: string = '';
+  sessionId: string = '';
+  sessionKind: string = '';
+  runId: string = '';
+  statementId: string = '';
+  resultSetId: string = '';
+  sequence: number = 0;
+  resultIndex: number = 0;
+  rowOffset: number = 0;
+  encodedBytes: number = 0;
+  dataJson: string = '';
 }

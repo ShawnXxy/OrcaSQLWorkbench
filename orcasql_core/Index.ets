@@ -11,10 +11,16 @@ export { DatabaseContext } from './src/main/ets/core/model/DatabaseContext';
 export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/core/model/ServerInfo';
 export { DbValueKind, ColumnDef, QueryResult } from './src/main/ets/core/model/QueryResult';
 export type { SqlValue } from './src/main/ets/core/model/QueryResult';
+export { DatabaseSessionStatus, MAX_QUERY_DRAIN_TIME_MS, MAX_STATEMENT_TIMEOUT_MS,
+	QueryOptions, QueryResultMeta, QueryRowChunk,
+	QueryTruncation, QueryResultSummary, QueryExecutionSummary, estimateSqlValueBytes, estimateSqlRowBytes,
+	estimateSqlRowsBytes } from './src/main/ets/core/model/QueryStream';
+export type { QueryResultSink } from './src/main/ets/core/model/QueryStream';
 export { DriverCapabilities } from './src/main/ets/core/driver/DriverCapabilities';
 export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo } from './src/main/ets/core/metadata/Metadata';
 export type { DbConnection } from './src/main/ets/core/connection/DbConnection';
 export type { DbDriverFactory } from './src/main/ets/core/driver/DbDriverFactory';
+export type { DbExecutionController } from './src/main/ets/core/execution/DbExecutionController';
 export type { MetadataProvider } from './src/main/ets/core/metadata/MetadataProvider';
 
 // Connection API

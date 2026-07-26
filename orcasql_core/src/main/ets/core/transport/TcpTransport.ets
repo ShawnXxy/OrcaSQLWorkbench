@@ -6,8 +6,13 @@ import { LogTag } from '../diagnostics/LogSink';
 
 interface PendingRead {
   need: number;
+  timeoutId: number;
   resolve: (value: Uint8Array | PromiseLike<Uint8Array>) => void;
   reject: (reason?: Object) => void;
+}
+
+export interface TcpByteSender {
+  send(data: Uint8Array): Promise<void>;
 }
 
 /**
@@ -21,6 +26,11 @@ export class TcpTransport {
   private rxLength: number = 0;
   private pending: PendingRead | null = null;
   private fatal: Object | null = null;
+  private sender: TcpByteSender | null;
+
+  constructor(sender: TcpByteSender | null = null) {
+    this.sender = sender;
+  }
 
   async connect(host: string, port: number, timeoutMs: number): Promise<void> {
     const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
@@ -46,31 +56,81 @@ export class TcpTransport {
   }
 
   /** Resolve exactly n bytes (waiting for inbound data as needed). */
-  read(n: number): Promise<Uint8Array> {
+  read(n: number, timeoutMs: number = 0): Promise<Uint8Array> {
     return new Promise<Uint8Array>(
       (resolve: (value: Uint8Array | PromiseLike<Uint8Array>) => void, reject: (reason?: Object) => void): void => {
         if (this.fatal !== null) {
           reject(this.fatal);
           return;
         }
-        this.pending = { need: n, resolve: resolve, reject: reject };
+        if (this.pending !== null) {
+          reject(OrcaSqlError.protocol('Concurrent transport reads are not supported'));
+          return;
+        }
+        const pending: PendingRead = { need: n, timeoutId: 0, resolve: resolve, reject: reject };
+        this.pending = pending;
+        if (timeoutMs > 0) {
+          pending.timeoutId = setTimeout((): void => {
+            if (this.pending !== pending) return;
+            this.pending = null;
+            pending.reject(OrcaSqlError.protocol(
+              'Truncated result exceeded synchronization drain time budget'));
+          }, timeoutMs);
+        }
         this.tryResolve();
       });
   }
 
-  async write(data: Uint8Array): Promise<void> {
-    const tcp = this.tcp;
-    if (tcp === null) {
-      throw OrcaSqlError.network('Cannot write: socket is not connected');
-    }
+  async write(data: Uint8Array, timeoutMs: number = 0): Promise<void> {
+    if (this.fatal !== null) throw this.fatal as Error;
     const ab = new ArrayBuffer(data.length);
     new Uint8Array(ab).set(data);
-    const options: socket.TCPSendOptions = { data: ab };
+    let operation: Promise<void>;
+    if (this.sender !== null) {
+      operation = this.sender.send(new Uint8Array(ab));
+    } else {
+      const tcp = this.tcp;
+      if (tcp === null) throw OrcaSqlError.network('Cannot write: socket is not connected');
+      const options: socket.TCPSendOptions = { data: ab };
+      operation = tcp.send(options);
+    }
     try {
-      await tcp.send(options);
+      await this.awaitWrite(operation, timeoutMs);
     } catch (e) {
+      if (e instanceof OrcaSqlError) throw e;
       throw OrcaSqlError.network('TCP send failed: ' + asMessage(e));
     }
+  }
+
+  private awaitWrite(operation: Promise<void>, timeoutMs: number): Promise<void> {
+    if (timeoutMs <= 0) return operation;
+    return new Promise<void>((resolve: () => void,
+      reject: (reason?: Object) => void): void => {
+      let settled = false;
+      const timeoutId = setTimeout((): void => {
+        if (settled) return;
+        settled = true;
+        const error = OrcaSqlError.protocol(
+          'Truncated result exceeded synchronization drain time budget');
+        this.fatal = error;
+        this.failPending();
+        reject(error);
+      }, timeoutMs);
+      operation.then(
+        (): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          resolve();
+        },
+        (error: Object): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeoutId);
+          reject(error);
+        }
+      );
+    });
   }
 
   async close(): Promise<void> {
@@ -79,6 +139,7 @@ export class TcpTransport {
     if (this.fatal === null) {
       this.fatal = OrcaSqlError.network('Connection closed');
     }
+    this.failPending();
     if (tcp !== null) {
       try {
         await tcp.close();
@@ -115,6 +176,7 @@ export class TcpTransport {
     const p = this.pending;
     if (p !== null && this.fatal !== null) {
       this.pending = null;
+      this.clearPendingTimer(p);
       p.reject(this.fatal);
     }
   }
@@ -126,6 +188,7 @@ export class TcpTransport {
     }
     if (this.fatal !== null) {
       this.pending = null;
+      this.clearPendingTimer(p);
       p.reject(this.fatal);
       return;
     }
@@ -134,7 +197,15 @@ export class TcpTransport {
     }
     const out = this.take(p.need);
     this.pending = null;
+    this.clearPendingTimer(p);
     p.resolve(out);
+  }
+
+  private clearPendingTimer(pending: PendingRead): void {
+    if (pending.timeoutId !== 0) {
+      clearTimeout(pending.timeoutId);
+      pending.timeoutId = 0;
+    }
   }
 
   private take(n: number): Uint8Array {

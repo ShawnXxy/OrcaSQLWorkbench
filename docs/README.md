@@ -152,11 +152,11 @@ The documentation **mirrors the code**, with three kinds of document:
 |---|---|---|---|
 | **Connector** — MySQL engine + connection GUI | [design](./connector/design.md) · [plan](./connector/plan.md) | `orcasql_core/` (HAR) · [README](../orcasql_core/README.md) | In progress — P1–P2 done (engine unit tests pending), P3 partial (auth done, **TLS paused**), P4 GUI mostly done · **runtime-verified vs MySQL 8.0.44 over plain TCP** |
 | **Object browser** — navigator tree | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | `entry/` (HAP) | ✅ Implemented — P1–P4, runtime-verified (browse over plain TCP) |
-| **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + engine/RPC extensions | Design complete · implementation not started on this branch |
+| **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + neutral engine/RPC extensions | Streamed execution, mixed-profile sessions/selectors, transaction continuation, graceful Stop/timeout, adaptive accessible controls and navigator, guarded object-browser query/insert/copy/refresh actions, terminal/recovery states, safe close, virtual results/export/Messages, documents, intelligence, and private history implemented · broader device gates remain |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | `orcasql_core/.../core/diagnostics/` · wired across `entry/` | ✅ Implemented — P1–P6 (hilog + rotating PII-free file sink) |
 | **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Shell + connection + browser built · *no separate plan* |
 
-The next planned module is **server metrics**; see [roadmap.md](./roadmap.md).
+The current implementation target is the **SQL editor + result workspace**; **server metrics** follows it. See [roadmap.md](./roadmap.md).
 
 ## Doc ↔ code map
 
@@ -173,8 +173,8 @@ The next planned module is **server metrics**; see [roadmap.md](./roadmap.md).
 
 **Milestone 1 — Successful MySQL Connection:** the `orcasql_core` engine + a GUI to **configure → Test → Save → Connect** are built and **runtime-verified against MySQL 8.0.44 over plain TCP**. Outstanding to fully close: **TLS/SSL** (paused — see [connector/plan.md](./connector/plan.md) P3), engine **unit tests**, and connection-form input validation.
 
-**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented (navigator tree, lazy-loaded over a live session). The **SQL editor + result grid** is the next build — today you can browse schema but cannot yet run ad-hoc SQL from the GUI.
+**Milestone 2 — Browse & Query:** the **object browser** is ✅ implemented. The SQL editor executes bounded scripts through acknowledged Worker streams, switches global mixed-profile tabs through one retained CodeMirror host while independent tabs continue querying, retains profile-bound sessions/results/ACK state, safely changes context and resolves profile transactions, opens/saves documents, virtualizes/exports results, merges version-scoped server diagnostics with parser hints, persists selection/scroll plus keyword/theme/Tab/read-only and adaptive lower-pane preferences, adapts the navigator into a portrait/narrow drawer, recovers private drafts, and provides bounded cross-profile history. Graceful cancellation, timeout, and same-session reuse are live-verified; broader target-device validation remains.
 
 See the [roadmap](./roadmap.md) for full milestone context.
 
-> **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections**, **Choose Engine**, and **New Connection**. It is a static visual reference, not a functional app.
+> **Preview the UI:** open [ui/mockup.html](./ui/mockup.html) in any browser. Use the top switcher to view **Connections**, the interactive **SQL Workspace**, **Connection Detail**, **Choose Engine**, and **New Connection**. The preview-only state selector demonstrates running/cancellation, truncation, error/disconnect, memory pressure, transactions, and recovery; controls do not contact a database.

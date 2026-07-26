@@ -1,0 +1,109 @@
+import { StatementCancellationFlight } from './StatementCancellationFlight';
+
+export enum StatementInterruptKind {
+  None = 'none',
+  User = 'user',
+  Timeout = 'timeout',
+  Truncation = 'truncation',
+  Force = 'force'
+}
+
+export class ActiveStatementRecord {
+  requestId: number;
+  profileId: string;
+  sessionId: string;
+  runId: string;
+  statementId: string;
+  interruptKind: StatementInterruptKind = StatementInterruptKind.None;
+  cancellation: StatementCancellationFlight = new StatementCancellationFlight();
+
+  constructor(requestId: number, profileId: string, sessionId: string, runId: string, statementId: string) {
+    this.requestId = requestId;
+    this.profileId = profileId;
+    this.sessionId = sessionId;
+    this.runId = runId;
+    this.statementId = statementId;
+  }
+}
+
+export class ActiveStatementRegistry {
+  private records: Map<string, ActiveStatementRecord> = new Map();
+
+  get size(): number {
+    return this.records.size;
+  }
+
+  register(requestId: number, profileId: string, sessionId: string, runId: string,
+    statementId: string): ActiveStatementRecord {
+    if (!Number.isSafeInteger(requestId) || requestId < 1 || profileId.length === 0 ||
+      sessionId.length === 0 || runId.length === 0 || statementId.length === 0 || this.records.has(statementId)) {
+      throw new Error('A unique active statement identity is required.');
+    }
+    const record = new ActiveStatementRecord(requestId, profileId, sessionId, runId, statementId);
+    this.records.set(statementId, record);
+    return record;
+  }
+
+  get(statementId: string): ActiveStatementRecord | null {
+    const record = this.records.get(statementId);
+    return record !== undefined ? record : null;
+  }
+
+  requestUser(statementId: string, profileId: string,
+    sessionId: string): ActiveStatementRecord | null {
+    return this.request(statementId, profileId, sessionId, StatementInterruptKind.User);
+  }
+
+  requestTimeout(statementId: string): ActiveStatementRecord | null {
+    const record = this.get(statementId);
+    if (record === null || (record.interruptKind !== StatementInterruptKind.None &&
+      record.interruptKind !== StatementInterruptKind.Truncation)) return null;
+    record.interruptKind = StatementInterruptKind.Timeout;
+    return record;
+  }
+
+  requestTruncation(statementId: string): ActiveStatementRecord | null {
+    const record = this.get(statementId);
+    if (record === null || record.interruptKind !== StatementInterruptKind.None) return null;
+    record.interruptKind = StatementInterruptKind.Truncation;
+    return record;
+  }
+
+  forceAndRemove(profileId: string, sessionId: string, statementId: string = ''): ActiveStatementRecord[] {
+    const marked: ActiveStatementRecord[] = [];
+    this.records.forEach((record: ActiveStatementRecord): void => {
+      if (record.profileId === profileId && record.sessionId === sessionId &&
+        (statementId.length === 0 || record.statementId === statementId)) {
+        record.interruptKind = StatementInterruptKind.Force;
+        marked.push(record);
+        this.records.delete(record.statementId);
+      }
+    });
+    return marked;
+  }
+
+  clearInterrupt(statementId: string, expected: StatementInterruptKind): boolean {
+    const record = this.get(statementId);
+    if (record === null || record.interruptKind !== expected) return false;
+    record.interruptKind = StatementInterruptKind.None;
+    return true;
+  }
+
+  complete(statementId: string): ActiveStatementRecord | null {
+    const record = this.get(statementId);
+    if (record !== null) this.records.delete(statementId);
+    return record;
+  }
+
+  private request(statementId: string, profileId: string, sessionId: string,
+    kind: StatementInterruptKind): ActiveStatementRecord | null {
+    const record = this.get(statementId);
+    if (record === null || record.profileId !== profileId || record.sessionId !== sessionId ||
+      (record.interruptKind !== StatementInterruptKind.None &&
+        record.interruptKind !== StatementInterruptKind.Truncation)) {
+      return null;
+    }
+    record.interruptKind = kind;
+    return record;
+  }
+}

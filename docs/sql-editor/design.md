@@ -5,8 +5,8 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
 | **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
-| **Last updated** | 2026-07-16 |
-| **Status** | Specification complete; implementation not started |
+| **Last updated** | 2026-07-23 |
+| **Status** | P1–P6 implemented; API-24/Azure MySQL execution, exact values, bounded volume, stored programs/multi-results, graceful cancellation/timeout, and same-session reuse verified; broader P7 device gates remain |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -14,6 +14,8 @@ The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA cre
 This document is the authoritative product and technical specification for the module. The phased implementation checklist is in [plan.md](./plan.md).
 
 > **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
+
+> **Implemented baseline (2026-07-23).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt and shutdown handling, terminal Worker-failure disconnection/recreation, guarded profile teardown, private recovery/history with explicit cross-profile rerun and retention settings, persisted keyword/theme/Tab/read-only and Below/Beside preferences, narrow Editor/Results switching, a portrait/narrow navigator drawer, system Open/Save/Save As, run-qualified closable result tabs, a virtualized all-column grid, full-value cell detail/copy, loaded-row CSV/JSON export, statement/run Messages with source reveal, and one retained CodeMirror host behind a global mixed-profile tab strip. Tabs keep destination, dirty, and transaction identity visible while compact non-color markers distinguish opening, running, cancelling, success, failure, cancellation, timeout, and unknown outcome from authoritative runtime/latest-run state. The latest eligible failed server statement is projected into CodeMirror alongside non-authoritative parser hints and clears when its document version becomes stale. Version-2 workspace/bridge snapshots retain bounded per-tab selection and horizontal/vertical viewport offsets; version-1 workspaces migrate with zero offsets. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable profile-bound coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Independent tabs can continue concurrently across profiles while users edit or execute another tab. Active-tab connection/schema changes and profile-level Disconnect/Delete require explicit transaction continuation; multi-tab profile resolution runs sequentially, applies every authoritative status immediately, and preserves prior outcomes when a later tab fails. API-24/Azure MySQL validation now covers exact values, bounded 10k+ responses, stored programs/multi-results, graceful cancellation/timeout, and same-session reuse; target-device mixed-profile/remount/accessibility validation remains planned.
 
 ---
 
@@ -51,7 +53,7 @@ This document is the authoritative product and technical specification for the m
 | Shared connections | One browser/metadata session and one control session per saved profile |
 | First release | Balanced MVP: tabs, files/recovery, intelligence, execution, results, output/history, export, transactions, and Stop |
 | Query history | Enabled by default in private local storage, capped and clearable |
-| Stop behavior | Graceful `KILL QUERY` through the profile control session; explicit force-disconnect fallback |
+| Stop behavior | Graceful cancellation through a neutral driver control contract; MySQL implements it with `KILL QUERY`; explicit force-disconnect fallback |
 | Default row limit | 1,000 rows; no unbounded **All** choice |
 | Results | Read-only and memory-bounded |
 
@@ -132,7 +134,7 @@ The title/menu shell and navigator remain the existing app frame. The SQL worksp
 | Tablet portrait | Navigator becomes a drawer; editor and lower pane stack vertically |
 | Split-screen/narrow window | One primary pane at a time with explicit Editor/Results toggle; tabs remain scrollable |
 
-Pane orientation, divider position, navigator visibility, and result density are persisted per orientation. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
+The implemented primary-pane fallback activates at measured body width ≤720 vp or height <340 vp. It persists the user's Editor/Results choice, but Results is effective only when lower-pane content exists; otherwise the editor remains visible. Settings v7 persists Below/Beside plus independent 240-vp below height and 420-vp beside width. New installs prefer Beside in wide workspaces; v1–v6 migrations preserve Below. Beside is effective only at width ≥900 vp, height ≥340 vp, normal pane mode, and with content; narrower/collapsed/maximized states fall back visually without overwriting the preference. One dynamic-axis `Flex` keeps stable editor/divider/result child order and flex-basis wrappers retain Web/ResultPane state at zero main-axis size. The existing native `SideBarContainer` switches from embedded to overlay at shell widths ≤970 vp or in portrait, closes on entry, reopens on return to wide layout, and keeps the same workspace component tree. Navigator visibility and result density remain to be persisted. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
 
 ### 3.3 Editor tabs
 
@@ -161,13 +163,17 @@ A single `Web`/CodeMirror view owns one `EditorState` per tab and swaps states. 
 
 Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visible control can remain compact while its hit target stays accessible.
 
+The implemented toolbar uses measured, deterministic modes: **Full** above 1100 vp, **Compact** from 721–1100 vp (and before the first measurement), and **Narrow** at 720 vp or below. Connection/schema selectors remain visible in every mode. Document labels collapse to 44-vp symbol controls with native API-24 tips and semantic names; status text ellipsizes in the remaining context width. Session, transaction, lower-pane, filter/export, and history settings use horizontally scrollable fixed-height tracks instead of wrapping or overlapping, with Stop placed before secondary options. SQL workspace and result-pane actions use at least 44-vp targets; abbreviated query states expand to full screen-reader descriptions. Breakpoint changes never recreate the retained `CodeEditorHost`.
+
+Visible **Run** and **Script** controls send a versioned `requestExecution` command that validates the active tab/document and enters the same CodeMirror planner used by `Ctrl+Enter` and `Alt+X`; no duplicate native planner exists. Delivery is bounded by a 3-second acknowledgement timeout and is never replayed after Web failure. The row-limit selector offers 100/500/1,000/5,000 rows (default 1,000). Row limit, timeout, and stop/continue-on-error policy freeze into the tab's execution context when execution is requested, before lazy session opening, so later tab switches or setting changes cannot alter a background script.
+
 ### 3.5 Lower pane
 
 - **Results** — result-set tabs, read-only grid, copy/export/filter/sort, value details.
 - **Messages** — one entry per statement plus run summary, warnings, typed errors, cancellation, and timing.
 - **History** — searchable local execution history with rerun/open-in-new-tab actions.
 
-The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results.
+The lower pane can be hidden, restored, maximized, or moved beside the editor. A failed run automatically reveals Messages; successful runs with rows reveal Results. The retained-host layout persists normal, 52-vp collapsed-header, and maximized modes plus independent vertical height and beside width. Vertical and horizontal pan gestures preview from a captured start, save once on end, and roll back on cancel/save failure. Below clamps to 160–600 vp while reserving 160 vp editor height; Beside clamps to 280–800 vp while reserving 320 vp editor width plus a 20-vp divider. Maximized and narrow one-pane modes keep the inactive Web/ResultPane mounted at zero main-axis size.
 
 ---
 
@@ -180,8 +186,10 @@ The lower pane can be hidden, restored, maximized, or moved beside the editor. A
 3. **Save** writes the existing document URI; **Save As** obtains a new URI.
 4. Untitled/dirty documents are atomically autosaved to app-private recovery storage after a debounce and on background/tab switch.
 5. Closing a dirty document prompts **Save · Discard · Cancel**.
-6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection, and editor text. Do not recover result values or transaction state.
+6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection/scroll, and editor text. Do not recover result values or transaction state.
 7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
+
+The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Save · Discard · Cancel** for dirty drafts. Save requests a fresh tab-addressed Web snapshot before writing. A bound URI is written directly; unavailable or expired access falls back to the system Save As picker. Picker cancellation keeps the dirty tab and close prompt intact. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed.
 
 ### 4.2 Execute current statement or selection
 
@@ -206,28 +214,35 @@ A selection can contain multiple complete statements. They execute sequentially 
 - A script run has one `runId`; every statement has its own `statementId`, source range, result group, and history entry.
 - Progress reports `statement n / total`; Stop targets the currently executing statement and prevents subsequent statements from starting.
 
+The implemented toolbar exposes **Stop on error** (default) and **Continue on error**. Only ordinary server statement errors are continuable; cancellation, timeout, protocol, network, validation, and unknown-outcome failures always terminate the run. Run-level result state retains any earlier failure even when a later statement succeeds.
+
 ### 4.4 Stop and timeout
 
-1. The active execution session exposes its MySQL server thread id from the handshake.
-2. A separate control session for the same profile sends `KILL QUERY <numericThreadId>`.
-3. Stop enters `cancelRequested`; the button becomes a non-clickable cancelling state.
-4. MySQL interruption error `1317` maps to `Cancelled` only when cancellation was requested. Timer-driven cancellation maps to `Timeout`.
-5. The execution session normally returns to Ready, and an open transaction remains open.
-6. If the statement completes before KILL arrives, treat the late cancellation as a no-op.
-7. If graceful cancellation fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
+1. The active execution session exposes an opaque `ServerInfo.connectionHandle` learned during connect.
+2. A separate control connection for the same profile is wrapped by the driver's neutral `DbExecutionController`.
+3. The Worker asks that controller to cancel the execution handle; the MySQL implementation alone validates its numeric thread id and sends `KILL QUERY <threadId>`.
+4. Stop enters `cancelRequested`; the button becomes a non-clickable cancelling state.
+5. MySQL interruption error `1317` maps to `Cancelled` only when cancellation was requested. Timer-driven cancellation maps to `Timeout`.
+6. The execution session normally returns to Ready, and an open transaction remains open.
+7. If the statement completes before cancellation arrives, treat the late cancellation as a no-op.
+8. If graceful cancellation is unsupported or fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
 
 ### 4.5 Transactions
 
-- Autocommit defaults from the connection profile when the tab session opens.
-- Transaction state comes from server status flags, not from recognizing `BEGIN` text.
+- `ConnectionConfig.autocommit` is the desired initial preference. Persist it in `ConnectionProfile` (migration default `true`) and apply it when an editor session opens.
+- Normalized server status returned after connect and every command is authoritative for `autocommit` and `inTransaction`; the UI never infers transaction state from SQL text.
+- Manual mode does **not** imply an open transaction. Commit/Rollback are enabled only while the server reports `inTransaction = true`.
+- Switching from manual mode to autocommit while a transaction is open prompts **Commit · Rollback · Cancel**, because enabling MySQL autocommit may commit the transaction.
 - Commit/Rollback apply only to the active tab's execution session.
 - Closing a tab, disconnecting a profile, or changing its connection while `IN_TRANS` prompts **Commit · Rollback · Cancel**.
 - Switching tabs never commits or rolls back.
 - A network loss during a write can leave the result unknown. Report **Outcome unknown** and never automatically replay the SQL.
 
+The current implementation permits ordinary tab/profile activation without touching another tab's transaction. Changing the active tab's own connection or schema provides inline **Commit · Rollback · Cancel**, then closes/replaces the old idle session before changing the durable binding; failures preserve the old binding, and deleted-profile documents remain saveable and rebindable. Profile Disconnect/Delete remains blocked while any matching tab is planning/running/cancelling or executing a session command. Open transactions instead show **Commit all · Roll back all · Cancel**; tabs resolve sequentially in workspace order, each returned status is applied immediately, and a later failure leaves the operation open so retry addresses only transactions still reported open. Dirty documents, retained results, and durable tabs are never removed by profile teardown. Tab close provides its own transaction resolution before continuing to dirty-draft confirmation.
+
 ### 4.6 Object-browser integration
 
-Context actions added after the execution path is stable:
+The implemented navigator exposes these actions through an explicit 44-vp `⋮` menu without replacing normal row selection/expansion:
 
 - database: **New query in schema**;
 - table/view: **Select first N rows**;
@@ -235,6 +250,8 @@ Context actions added after the execution path is stable:
 - schema/group/object: **Refresh metadata**.
 
 Generated identifiers use the dialect profile's quoting rules. User-authored SQL is sent exactly as selected/planned.
+
+**New query** opens an empty dirty tab bound to the selected profile/schema. **Select first 100 rows** opens a bound tab with one generated, bounded, dialect-quoted statement and executes it once through the existing exact native execution path. **Insert qualified name** replaces the active CodeMirror selection only when that tab belongs to the object's profile; cross-profile insertion is omitted/rejected to prevent wrong-server editing. The versioned `insertText` command is capped at 64 KiB, requires exact active tab/document version, and relies on the normal dirty/version/debounced-snapshot flow. It is never replayed after Web failure. Copy uses the system pasteboard; Refresh reloads the owning profile/schema/group scope through the shared metadata catalog.
 
 ---
 
@@ -321,7 +338,7 @@ Use CodeMirror `Compartment`s to change without rebuilding the editor:
 - keymap/preferences;
 - parser diagnostics.
 
-Keyword completion uses uppercase labels by default. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
+Keyword completion uses uppercase labels by default. Persisted settings v6 adds **Light/Dark**, **Tab indents/Tab moves focus**, and **Read only** alongside **UPPER/lower**. Versions 1–5 migrate losslessly to Light, Tab-indent, editable defaults. Theme, keymap, read-only, dialect/completion, and diagnostics each use a retained CodeMirror compartment; current global preferences are resent on every tab activation/reload because each retained `EditorState` owns its compartment state. Read-only blocks typing, formatting, and generated insertion while preserving selection, copy, search, Save, and execution. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
 
 ### 6.3 Formatting
 
@@ -333,6 +350,8 @@ Keyword completion uses uppercase labels by default. Schema completion receives 
 ### 6.4 Bridge contract
 
 The bridge is structured and versioned. It never builds executable JavaScript strings containing SQL.
+
+**Selected P1 transport.** Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.postMessage(serializedEvent)`. ArkTS-to-Web commands use `WebviewController.runJavaScript()` only to invoke `receiveBase64('<base64-json>')`; SQL and document JSON never appear directly in executable script text. A browser-only custom event fallback supports the deterministic test harness. Message ports remain a future optimization if device profiling proves proxy calls insufficient.
 
 **Web → ArkTS events**
 
@@ -359,7 +378,11 @@ The bridge is structured and versioned. It never builds executable JavaScript st
 | `formatRange` | Format and replace one source range |
 | `setDiagnostics` | Apply server/parser diagnostics |
 | `revealRange` | Navigate to an error/history source range |
+| `insertText` | Replace the active selection with bounded, tab/version-addressed generated text |
+| `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
 | `setTheme` | Reconfigure editor theme |
+| `setReadOnly` | Reconfigure editing without replacing the document |
+| `setKeymap` | Switch Tab between indentation and focus traversal |
 | `focusEditor` | Restore keyboard focus |
 
 Every request/reply carries a request id and document version. Stale replies are discarded.
@@ -367,7 +390,7 @@ Every request/reply carries a request id and document version. Stale replies are
 ### 6.5 Web security
 
 - Load only app-bundled local assets.
-- Restrictive CSP: no remote scripts, styles, fonts, images, frames, or network (`connect-src 'none'`).
+- Restrictive CSP: local scripts only; inline styles are allowed solely because CodeMirror installs generated style modules at runtime; fonts, images, frames, workers, and network remain blocked (`connect-src 'none'`).
 - Do not expose host, user, password, certificates, or connection config to JavaScript.
 - Allowlist the smallest bridge method set.
 - Block external navigation and new windows.
@@ -389,14 +412,13 @@ export class SqlDialectProfile {
   identifierClose: string = '`';
   defaultDelimiter: string = ';';
   supportsDelimiterCommand: boolean = true;
-  supportsTransactions: boolean = true;
-  supportsGracefulCancel: boolean = true;
-  supportsExplain: boolean = true;
   keywordCase: string = 'upper';
 }
 ```
 
-Only the MySQL profile is executable in v1. Future PostgreSQL support can select `PostgreSQL`, use double-quoted identifiers and PostgreSQL metadata/cancellation behavior, while the workspace, tab, history, and grid components remain unchanged.
+`SqlDialectProfile` belongs to `entry/features/sql-editor/` and describes editor-only syntax behavior. Runtime enablement comes from the registered factory's `DriverCapabilities` (`supportsTransactions`, `supportsStreamingResults`, `supportsMultipleResults`, `supportsGracefulCancel`, `supportsExplain`, and related flags), returned to the UI when a session opens. The two sources must not duplicate capability state.
+
+Only the MySQL profile is executable in v1. Future PostgreSQL support can select its CodeMirror dialect, formatter, quoting, and statement-planning rules while its driver supplies PostgreSQL metadata, streaming, and cancellation implementations. The workspace, tabs, history, and grid remain unchanged.
 
 Do not prematurely extract `@arkdb/core`. The repository's existing rule still applies: extract shared driver infrastructure when a second wire driver creates real common code.
 
@@ -417,16 +439,17 @@ flowchart LR
     ST[Workspace + History stores]
   end
 
-  subgraph RPC["Worker RPC bridge"]
+  subgraph RPC["entry · Worker RPC and ownership"]
     CC[EngineRpcClient]
     SR[SessionRegistry + per-session queues]
+    DR[DriverRegistry]
   end
 
-  subgraph CORE["@arkdb/mysql · Worker thread"]
-    ES[Editor session]
-    MS[Metadata session]
-    CS[Control session]
-    QS[Streaming query parser]
+  subgraph CORE["@arkdb/mysql · neutral contracts + MySQL adapters"]
+    DC[DbConnection]
+    MP[MetadataProvider]
+    EC[DbExecutionController]
+    QS[MySQL streaming parser]
   end
 
   DB[(MySQL)]
@@ -438,13 +461,14 @@ flowchart LR
   MC <--> CC
   WS <--> ST
   CC <--> SR
-  SR --> ES
-  SR --> MS
-  SR --> CS
-  ES --> QS
+  SR --> DR
+  DR --> DC
+  DR --> MP
+  DR --> EC
+  DC --> QS
   QS <--> DB
-  MS <--> DB
-  CS <--> DB
+  MP <--> DB
+  EC <--> DB
 ```
 
 ### 8.2 Session identities
@@ -455,7 +479,7 @@ A saved connection profile is not a live session.
 |---|---|---|
 | `profileId` | Persisted | Saved connection/credential identity |
 | `tabId` | Persisted with draft | SQL document identity |
-| `sessionId` | Runtime | One live MySQL connection; editor session ids are derived/generated per tab |
+| `sessionId` | Runtime | One live `DbConnection`; editor session ids are derived/generated per tab |
 | `runId` | One script/current run | Groups statement outcomes |
 | `statementId` | One statement | Correlates streaming events, cancellation, errors, and history |
 | `resultSetId` | One returned set | Identifies a grid tab within a statement |
@@ -464,15 +488,15 @@ A saved connection profile is not a live session.
 
 | Kind | Count | Purpose |
 |---|---|---|
-| Browser/metadata | One per connected profile | Object tree and completion metadata; read-only app-generated SQL |
+| Browser/metadata | One per connected profile | Object tree and completion metadata through the driver's `MetadataProvider` |
 | Editor execution | One per open/used tab | User SQL, schema, autocommit, transaction, result stream |
-| Control | One per profile with active editor sessions | `KILL QUERY` for those editor sessions; never runs user SQL |
+| Control | One per profile with cancelable editor sessions | A driver `DbExecutionController`; MySQL uses a dedicated connection for `KILL QUERY`; never accepts user SQL |
 
-Editor and control sessions are opened lazily. Control sessions are reference-counted and close after the last editor session/profile workspace no longer needs them.
+Editor sessions open lazily on first execution. Before the first cancelable editor execution for a profile, `SessionRegistry` ensures a control connection/controller exists. Each editor session holds one control reference; the reference is released when that editor session closes. The control session closes only after the last reference and in-flight control action finish. Profile disconnect resolves running-query and transaction decisions, then closes browser, editor, and control sessions. If a control session is lost, graceful Stop is unavailable until it is re-established; the UI may offer explicit force disconnect but must never route user SQL through the control connection.
 
 ### 8.4 Strict per-session serialization
 
-The current Worker dispatches asynchronous handlers without awaiting one another. Two operations for the same `MySqlConnection` could therefore overlap and corrupt packet sequence/state.
+The current Worker dispatches asynchronous handlers without awaiting one another. Two operations for the same `DbConnection` could therefore overlap and corrupt driver state or wire sequencing.
 
 `SessionRegistry` owns a promise queue per session. Only one command can touch a connection at a time. Different editor sessions and the control session can progress concurrently.
 
@@ -481,11 +505,11 @@ export class SessionRecord {
   sessionId: string = '';
   profileId: string = '';
   kind: string = '';           // browser | editor | control
-  serverThreadId: number = 0;
+  connectionHandle: string = '';
   state: string = 'opening';
   inTransaction: boolean = false;
   autocommit: boolean = true;
-  // concrete MySqlConnection and queue remain Worker-private
+  // DbConnection/MetadataProvider/DbExecutionController and queue remain Worker-private
 }
 ```
 
@@ -495,8 +519,8 @@ export class SessionRecord {
 sequenceDiagram
   participant UI as Workspace UI
   participant W as Worker / SessionRegistry
-  participant E as Editor MySQL session
-  participant C as Control MySQL session
+  participant E as Editor DbConnection
+  participant C as DbExecutionController
   participant DB as MySQL
 
   UI->>W: execute(statementId, editorSessionId, sql, limit)
@@ -507,11 +531,11 @@ sequenceDiagram
   W-->>UI: stream event
   UI-->>W: chunkAck
   UI->>W: cancel(statementId)
-  W->>C: queued KILL QUERY <editor thread id>
-  C->>DB: COM_QUERY KILL QUERY
+  W->>C: cancel(connectionHandle)
+  C->>DB: MySQL adapter sends KILL QUERY with validated numeric thread id
   DB-->>E: ERR 1317
   E-->>W: statementComplete(Cancelled, status)
-  W-->>UI: final response; editor session remains usable
+  W-->>UI: final response and editor session remains usable
 ```
 
 ---
@@ -526,7 +550,7 @@ sequenceDiagram
 |---|---|
 | Server ERR packet | Return to `Ready` |
 | Requested cancellation / query timeout | Return to `Ready` when protocol remains synchronized |
-| Client validation | Remain `Ready` |
+| Client validation | Reject before entering `Querying` or writing `COM_QUERY`; remain `Ready` |
 | Network/socket failure | Close and enter `Error`/`Closed` |
 | Framing/protocol desynchronization | Close and enter `Error` |
 | Unknown failure while response may remain unread | Close defensively |
@@ -545,36 +569,73 @@ Parse and retain status/warning fields from both classic EOF and `CLIENT_DEPRECA
 
 ### 9.3 Streaming API
 
-Keep the public buffered method for compatibility:
+Extend the neutral `DbConnection` contract and keep its buffered method for compatibility:
 
 ```typescript
 query(sql: string): Promise<QueryResult>;
-```
+queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
+setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus>;
+commit(): Promise<DatabaseSessionStatus>;
+rollback(): Promise<DatabaseSessionStatus>;
 
-Add a streaming form whose sink applies backpressure:
-
-```typescript
 export interface QueryResultSink {
   onResultStart(meta: QueryResultMeta): Promise<void>;
   onRows(chunk: QueryRowChunk): Promise<void>;
+  onTruncation?(truncation: QueryTruncation): Promise<boolean>;
   onResultEnd(summary: QueryResultSummary): Promise<void>;
 }
 
-queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
+export class DatabaseSessionStatus {
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+}
+
+export interface DbExecutionController {
+  cancel(connectionHandle: string): Promise<void>;
+}
 ```
 
-The buffered `query()` becomes a collector over `queryStream()`. The object browser keeps using it unchanged for small metadata results.
+The buffered `query()` becomes a collector over `queryStream()`. The object browser keeps using it unchanged for small metadata results. Stream/result models and normalized session status live in the neutral `core/` boundary; MySQL status bits, packets, and interruption codes stay under `mysql/`.
+
+`DbDriverFactory.createExecutionController(controlConnection)` creates the neutral controller when `supportsGracefulCancel` is true. `MySqlExecutionController` validates the opaque handle as an unsigned numeric thread id and issues the fixed `KILL QUERY` command. The Worker never constructs database-specific control SQL.
 
 ### 9.4 Limits and truncation
 
-The parser reads at most the selected interactive row limit plus one row. If an extra row exists:
+Limits are enforced in this order:
 
-1. mark `truncatedByLimit = true`;
-2. request graceful cancellation through the control session so the server stops producing the remaining result;
-3. consume the interruption response and preserve the editor session when possible;
-4. if the memory safety path cannot regain protocol synchronization, close that editor session and explain the fallback.
+1. **Transport chunk:** emit at most 200 rows or approximately 256 KiB encoded and wait for ACK before producing another chunk.
+2. **Per-result cap:** stop forwarding when either the selected row limit or decoded-byte budget is reached; record the first limit hit as the truncation reason.
+3. **Workspace retention:** before acknowledging a chunk that would exceed the workspace budget, ask the user to close/unpin retained results, discard the incoming result, or cancel. Never silently evict pinned data.
+
+For row-limit detection, the parser reads at most the selected limit plus one row. If an extra row exists, or a byte cap is reached:
+
+1. mark `truncated = true` and record `truncationReason`;
+2. stop forwarding additional values to the UI;
+3. request cancellation through `DbExecutionController` so the server stops producing the remaining result;
+4. drain/discard only within a 32-MiB/5-second synchronization budget; the one monotonic deadline includes the final row-chunk ACK, control request, packet reads, and authoritative status refresh;
+5. preserve the editor session when synchronization is proven, otherwise close it and explain the fallback.
+
+The truncation callback is additive: sinks that do not implement it retain bounded drain-only behavior. A cancellation-aware sink returns `true` only after its control request succeeds. Truncation intent is execution-wide across all result sets. User Stop or timeout may promote it through one per-statement single-flight cancellation; promotion joins a successful KILL and retries exactly once only if the original control request fails.
+
+When expected MySQL error 1317 proves synchronization, observed row packets are not presented as a complete total (`rowCountKnown = false`). Result status remains provisional (`statusKnown = false`) until a bounded `COM_PING` refreshes authoritative transaction state. If synchronization, row delivery, control cancellation, or status refresh exceeds the byte/time budget, the editor connection is closed.
 
 This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitrary user SQL to append `LIMIT`, because doing so safely across dialect syntax, CTEs, existing limits, compound statements, and procedures is not reliable.
+
+Truncation is a successful bounded result, not a query failure. If statement completion wins a cancellation race, the late cancel is ignored and the completed result state wins.
+
+API-24 live validation against local MySQL 8.0.44 covers both first-hit paths: a delayed stream stopped at 100 rows and a large-value stream stopped at 83 rows under the 32-MiB result budget. Both reported truncation, refreshed authoritative Autocommit state, retained the same connection id, and completed a subsequent scalar query. The Azure profile remains blocked by its `require_secure_transport` policy while connector TLS is deferred; validation did not weaken that policy.
+
+| Event | Result state | Stream/session action |
+|---|---|---|
+| Chunk stays within all budgets | `streaming` | ACK and request the next chunk |
+| Row or per-result byte cap is first | `truncated(rowLimit|resultBytes)` | Stop forwarding, request driver cancellation, bounded-drain to synchronization |
+| Workspace budget would be exceeded | `retentionBlocked` | Withhold ACK and ask close/unpin, discard incoming, or cancel |
+| User frees retention budget | `streaming` | Commit the pending chunk, ACK, and continue |
+| User discards incoming result | `discarded` | Release its retained rows and cancel/drain the statement; this is not `workspaceBytes` truncation |
+| User cancels because of workspace pressure | `cancelled` | Use normal cancel semantics; preserve synchronized session when possible |
+| Synchronization cannot be proven within drain budget | `truncated` or `cancelled`, session `closed` | Close the editor session and surface the reason |
+
+`workspaceBytes` is recorded only when the UI intentionally keeps the bounded incoming result after freeing/allocating enough space but the workspace cap itself is the reported stop reason. Discard and Cancel remain distinct terminal outcomes.
 
 ### 9.5 Timing
 
@@ -586,6 +647,8 @@ Expose honest timings:
 - total client-observed duration.
 
 Do not label total elapsed time as pure server execution time; the text protocol does not provide that distinction.
+
+The Worker measures these phases with API-24 monotonic startup uptime, not wall-clock time. Queue duration runs from Worker request receipt to release from the per-session queue. First-response duration runs from dequeue to the first result metadata; a pre-result error uses time-to-error. Fetch duration runs from first response through parsing and acknowledged UI transfer, so it intentionally includes result backpressure. Total duration runs from Worker receipt through terminal completion and always equals the three phases. Timing progress is auxiliary and failure-isolated; the engine's existing execution duration remains separately available and is not relabeled as server-only time.
 
 ---
 
@@ -614,14 +677,17 @@ export class RpcEvent {
 
 `EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
 
+Session-open responses also carry a versioned, non-sensitive capability snapshot derived from the selected factory's `DriverCapabilities`. The UI uses that snapshot to enable streaming, multiple-result, transaction, graceful-cancel, and explain controls; it never infers runtime support from `driverId` or `SqlDialectProfile`.
+
 ### 10.2 Event lifecycle
 
 1. `resultStart` — columns and result ordinal.
 2. `rowChunk` — encoded rows, sequence number, row offset.
 3. UI decodes/appends and sends `chunkAck`.
-4. `resultEnd` — row count, affected rows, warnings, last insert id, status, truncation.
+4. `resultEnd` — row count, affected rows, warnings, last insert id, normalized session status, truncation reason.
 5. Repeat 1–4 for additional result sets.
-6. `statementComplete`/final response — success, error, cancel, timeout, and aggregate timings.
+6. `progress: complete` — final monotonic queue/first-response/fetch/total timing snapshot.
+7. One final response — success, error, cancel, timeout, and engine execution summary where available.
 
 Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `EngineRpcClient.terminate()`. Late events are ignored safely.
 
@@ -664,6 +730,8 @@ Rules:
 
 Pinned results count toward the workspace budget. When preserving a new result would exceed it, ask the user to close/unpin older results or discard the incoming result; never evict silently.
 
+The row selector and decoded-byte cap are independent. The first cap reached determines `truncationReason` (`rowLimit`, `resultBytes`, or `workspaceBytes`); summaries expose both loaded rows and decoded bytes.
+
 ---
 
 ## 11. Result grid specification
@@ -671,6 +739,8 @@ Pinned results count toward the workspace budget. When preserving a new result w
 ### 11.1 Rendering
 
 The v1 grid is read-only and uses vertical virtualization with a stable header/body layout.
+
+The current native implementation uses one persistent API-24 `IDataSource` with `LazyForEach`, so filtering, sorting, streaming, and result switches reload stable result/source row keys while only visible rows are instantiated. Header and body are children of one horizontal `Scroll`, eliminating separate-offset synchronization. All columns render; widths default to 150 vp, clamp to 80–480 vp, and are retained per result for its lifetime. Row ordinals toggle row selection; selecting a cell switches exclusively to rectangular selection and clears prior row selections. Shift-click extends the rectangle for hardware input, and touch Range mode accepts anchor/focus taps. Compact/comfortable density changes row/header height without shifting columns. A focusable grid surface handles arrows, Shift+arrows, Ctrl+C, and the dedicated Copy key, revealing virtual rows and horizontally scrolling to selected columns. Target-device performance and interaction evidence remain open.
 
 - Sticky header with type/nullable indicator.
 - Synchronized horizontal scrolling between header and body.
@@ -714,7 +784,7 @@ Run
    └─ Update summary
 ```
 
-The tab label is derived from statement ordinal/table where safely available, otherwise `Result 1.1`. Unpinned results are replaced by the next normal run in that editor tab. Pinned results stay until explicitly closed, the document closes, or memory pressure requires user action.
+The tab label includes its retained run plus statement/result ordinal, for example `Run 2 · Result 1.1`, so pinned results from different runs remain distinguishable. Unpinned results are replaced by the next normal run in that editor tab. Pinned results stay until explicitly closed, the document closes, or memory pressure requires user action. Individual close is enabled only after the owning statement reaches its final response; closing releases that result's exact statement, run, and workspace byte ownership without renumbering sibling results.
 
 ### 11.5 Copy and export
 
@@ -724,6 +794,8 @@ The tab label is derived from statement ordinal/table where safely available, ot
 - CSV quoting follows standard doubled-quote rules.
 - JSON exports an array of objects; duplicate column names require a disambiguation strategy (`name`, `name_2`) recorded in the export summary.
 - A truncated result displays a warning in the export dialog: only N loaded rows will be exported.
+
+The implemented exporter snapshots all loaded rows and writes bounded UTF-8 through the system document picker. CSV controls cover headers, comma/tab/semicolon delimiters, double/single quote characters, CRLF/LF endings, and `NULL`/empty representations. Text cells with spreadsheet-formula prefixes are neutralized. JSON preserves SQL `NULL`, finite numbers, exact BIGINT/DECIMAL text, and binary as lowercase `0x` hex; duplicate and empty column names are made deterministic. Output is capped at 64 MiB, and truncated results require explicit confirmation.
 
 Full streaming export, Excel, XML, and SQL INSERT formats are deferred.
 
@@ -747,6 +819,8 @@ Each statement entry includes:
 
 Selecting an entry reveals its source range in the editor. Raw SQL is not copied into application diagnostic logs.
 
+The implemented Messages view is a pure projection over retained run/statement state, so closing row data does not erase diagnostics. Each run contributes one entry per statement plus an aggregate run summary. The first failed, cancelled, timed-out, or unknown-outcome statement in a run restores the lower pane and selects Messages; that acknowledgement is retained per editor tab so later failures in the same run or tab revisits do not repeatedly steal attention. Executed document version and UTF-16 offsets are retained with the statement. Reveal is serialized, times out safely if delivery fails, and is refused when the document has changed; command-scoped Web errors clear the pending request, while CodeMirror revalidates the active tab/version/bounds before selecting, center-scrolling, and focusing the range. Entries and run summaries report monotonic queue, first-response, fetch/transfer, and total client-observed durations.
+
 ### 12.2 Query history
 
 `QueryHistoryStore` keeps executed SQL locally with:
@@ -766,6 +840,8 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
+The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Mixed-profile history activation remains.
+
 ### 12.3 Logging privacy
 
 The existing `Logger` remains for operational diagnostics, but SQL text is sensitive and must not be logged. Log only:
@@ -782,7 +858,7 @@ The existing `Logger` remains for operational diagnostics, but SQL text is sensi
 
 ### 13.1 Shared catalog
 
-The editor must not scrape or depend on `ObjectTree`. Add `MetadataCatalog` as the shared model consumed by both the navigator and SQL completion.
+The editor must not scrape or depend on `ObjectTree`. Add `MetadataCatalog` under `entry/src/main/ets/infrastructure/metadata/` as the shared service consumed by both the navigator and SQL completion. This avoids either feature depending on the other.
 
 ```typescript
 export class CatalogColumn {
@@ -805,17 +881,19 @@ export class CatalogObject {
 
 ### 13.2 Loading and invalidation
 
-- Databases and object names reuse existing object-browser metadata operations.
-- Fetch columns lazily/batched from `information_schema.COLUMNS` when completion context or object details need them.
+- Route schemas, objects, and columns through the already-defined neutral `MetadataProvider` methods. The MySQL provider remains solely responsible for `SHOW`/`information_schema` SQL.
+- Expose `MetadataProvider.listColumns()` through `SessionRegistry`/RPC and fetch columns lazily when completion context or object details need them.
 - Cache by profile/schema/object with generation and TTL.
-- Explicit navigator refresh invalidates the corresponding catalog scope.
-- Successful DDL that may alter metadata invalidates affected/current schema conservatively; it does not block execution while refreshing.
+- Explicit navigator refresh invalidates the corresponding catalog scope and notifies the mounted editor for that profile. The active tab requests a fresh completion snapshot immediately; retained inactive tabs load current metadata when activated. Completion responses started before invalidation are ignored by a native request epoch.
+- Loaded navigator connection/database/object-group nodes retain their children and expansion when invalidated but render a stale indicator. Explicit refresh reloads immediately; otherwise the next collapse/re-expand reloads lazily. Invalidation during an in-flight reload keeps the eventual row stale instead of presenting a pre-invalidation response as current.
+- Navigator metadata loads use per-node versions and exact attached-node identity. Invalidation logically cancels matching schema/object loads and stops their spinners immediately; the underlying Worker operation may finish, but obsolete success/error callbacks are ignored. New generations can start without waiting for superseded source operations.
+- Server-successful statements whose leading executable verb is `CREATE`, `ALTER`, `DROP`, `RENAME`, or `TRUNCATE` invalidate the full profile catalog. Profile-wide invalidation is intentionally conservative for qualified cross-schema DDL. Non-OK failed, cancelled, timed-out, and protocol-failed responses do not invalidate. If Stop intent races with an already successful DDL response, metadata still invalidates because the database change occurred even though the overall run stops. Refresh remains auxiliary and cannot change that execution outcome.
 - Connection/session recreation does not discard useful cached names immediately, but marks them stale until refreshed.
 
 ### 13.3 Completion behavior
 
 - `Ctrl+Space` always requests completion.
-- Optional activate-on-typing uses a short delay and cached metadata only; network metadata requests are cancellable and versioned.
+- Optional activate-on-typing uses a short delay and cached metadata only; requests are generation/version guarded. The current flat RPC has no metadata abort operation, so cancellation is consumer-side result suppression rather than transport interruption.
 - Suggest keywords/functions, schemas, tables/views, aliases where the parser can infer them, and columns for known tables.
 - Completion items show kind and qualified owner.
 - Insert identifiers with dialect-appropriate quoting only when required.
@@ -836,6 +914,8 @@ export class CatalogObject {
 - cursor/selection/scroll information;
 - active tab and layout preferences.
 
+The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection/scroll, lower-pane mode, narrow choice, Below/Beside orientation, and independent divider sizes. Workspace schema v2 migrates v1 manifests with zero scroll offsets; bridge v2 captures the active DOM viewport on debounced snapshots and tab switches, then restores the retained viewport after state activation. It restores the globally active mixed-profile tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Target-device retained-host validation across profile changes remains a release gate.
+
 Do not persist:
 
 - result rows or full cell values;
@@ -847,12 +927,9 @@ Do not persist:
 
 SQL drafts and history can contain credentials, customer data, or production statements. They are private local working data, not roaming configuration.
 
-The existing `entry/src/main/resources/base/profile/backup_config.json` currently enables backup globally. Before persistent drafts/history ship, the implementation must prove one of:
+Drafts and bounded query history are stored under `filesDir/sql-editor-private`. The backup profile keeps backup enabled for unrelated application data and explicitly excludes `file://<files>/sql-editor-private`.
 
-- storage under a HarmonyOS no-backup directory; or
-- an explicit backup rule excluding workspace/history paths.
-
-A backup/restore acceptance test must demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
+The Harmony resource/package validator accepts the exclusion. A target-device backup/restore acceptance test must still demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
 
 ### 14.3 Clearing data
 
@@ -893,6 +970,10 @@ export class EditorTab {
 
 Large editor text and result rows should not be copied through ArkUI `@State` on every keystroke/chunk. CodeMirror owns active document state; stores receive debounced snapshots. A result data source owns rows and emits lightweight revision/count state for rendering.
 
+`WorkspaceViewModel` now separates durable global tab order/document metadata from runtime-only session, execution, command-pending, autocommit, and transaction state. `Index` owns the shared instance across shell context changes. Recovery resets all runtime state, and persistence cannot serialize it. The ArkUI surface renders one global mixed-profile tab strip with connection and schema selectors; a removed saved profile remains visible as an unavailable binding so its SQL can be saved, closed, or rebound.
+
+`WorkspaceExecutionRegistry`, also owned by `Index`, binds each tab id immutably to its current profile and retains its `SqlExecutionCoordinator`, `WorkspaceResultStore`, session-opening Promise, active `StatementExecutionHandle`, pending row-chunk/ACK state, counters, cancellation/timeout fallback, force-disconnect action, and status. Every RPC and stream callback carries that originating profile explicitly and updates ArkUI only when its tab is active. Safe connection rebinding closes the old idle session and removes its immutable context before constructing one for the new profile. This permits cross-profile background execution and concurrent work on independent editor sessions. Target-device retained-Web/remount behavior and live concurrent-profile execution remain validation gates.
+
 ### 15.2 Execution states
 
 ```text
@@ -920,7 +1001,8 @@ export class ResultSetState {
   encodedBytes: number = 0;
   loading: boolean = false;
   complete: boolean = false;
-  truncatedByLimit: boolean = false;
+  truncated: boolean = false;
+  truncationReason: string = ''; // rowLimit | resultBytes | workspaceBytes
   pinned: boolean = false;
   sortColumn: number = -1;
   sortDirection: string = 'none';
@@ -944,10 +1026,14 @@ export class ResultSetState {
 | History/recovery write failure | Keep in-memory document, show storage warning, retry on next flush |
 | Result memory limit | Stop accepting rows, cancel/close safely, retain bounded rows and explain limit |
 | Cancel race | Successful completed statement wins if completion arrived first; no error on late KILL |
+
+After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses are conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is never replayed, and the user must explicitly run a later command to open a fresh session. API-24 validation committed one marker inside a stored procedure, killed the connection during its delayed response, showed Outcome unknown, and confirmed the marker remained exactly once after explicit recovery.
 | Graceful cancel denied/fails | Offer force disconnect and explain transaction/session consequence |
 | App backgrounds | Flush drafts; do not promise continued background execution; reconcile/ping on foreground |
 
-On Worker recreation, do not assume previous sessions or transactions survived. Documents remain open offline and reconnect explicitly.
+The implemented Worker surface leaves an already-mounted workspace visible, resets every runtime, preserves durable documents and decoded results, and shows a persistent generic reconnect band until a fresh Worker operation succeeds. Failure elsewhere in the shell does not navigate into a hidden workspace. The implemented Web surface covers local resource-load, render-exit, bridge, and renderer-hang failures without implying database failure; it flushes the latest scheduled native snapshot, keeps the Web host mounted, and offers explicit API-24 `refresh(true)` recovery. Page epochs suppress stale command failures, and the overlay clears only after a uniquely addressed `activateTab` acknowledgement from the reloaded bridge (or renderer responsiveness returns without an explicit reload).
+
+On Worker recreation, do not assume previous sessions or transactions survived. Documents remain open offline and reconnect explicitly. Repeated Worker/Web crash-recovery cycles remain a target-device P7 gate.
 
 ---
 
@@ -961,7 +1047,11 @@ On Worker recreation, do not assume previous sessions or transactions survived. 
 - Result grid exposes row/column semantics and selected-cell coordinates as ArkUI accessibility permits.
 - Touch targets are at least 44 vp; resize handles have an expanded invisible hit region.
 - IME composition must not trigger execution/completion state corruption.
+
+The implemented announcer uses API-24 `announceForAccessibility` only for semantic transitions: run start, terminal completion/failure/cancel/timeout, the first row/byte truncation result, and transaction open/close. Streaming progress remains silent, announcements contain no SQL/server error text, and delivery failure cannot affect query state. Target-device ordering and interruption behavior remain a P7 gate.
 - Text remains readable under system font scaling without overlapping fixed toolbars or grid headers.
+
+Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live announcements remain release gates.
 
 ### 17.1 Default shortcuts
 
@@ -987,11 +1077,11 @@ CodeMirror's default `Ctrl+Enter` inserts a blank line, so OrcaSQL's execution b
 ## 18. Security model
 
 - User-authored SQL is intentionally arbitrary and executes with the selected database user's privileges.
-- App-generated metadata/control SQL uses fixed templates, numeric thread ids, and strict identifier/literal escaping.
+- App-generated metadata and execution-control operations go through neutral provider/controller contracts. Concrete drivers own fixed templates, handle validation, and dialect-specific escaping.
 - `LOCAL INFILE` remains rejected by the engine.
 - `CLIENT_MULTI_STATEMENTS` remains off.
 - Passwords remain in Asset Store and never enter editor history, Web JavaScript, or logs.
-- The control session is never selectable as an editor target and only accepts a fixed `KILL QUERY <uint>` operation.
+- The control session is never selectable as an editor target and is reachable only through `DbExecutionController`. For MySQL, that adapter accepts an opaque connection handle, validates it as an unsigned numeric thread id, and emits only fixed `KILL QUERY` SQL.
 - Result and SQL export use explicit user-selected destinations.
 - History/recovery are local-only, capped, clearable, and excluded from backup/sync.
 - Plain TCP is prominently labeled until TLS is implemented and runtime-verified.
@@ -1042,8 +1132,10 @@ No raw SQL or result data is logged.
 | `mysql/command/ResultPackets.ets` | Complete OK/EOF status and warning parsing |
 | `core/model/QueryResult.ets` | Database-neutral buffered compatibility model |
 | `core/model/QueryStream.ets` *(new)* | Neutral stream metadata/chunks/summaries/sink contracts |
-| `core/connection/DbConnection.ets` | Connection contract consumed by Worker/session orchestration |
-| `core/driver/DbDriverFactory.ets` | Concrete driver creation contract |
+| `core/connection/DbConnection.ets` | Buffered/stream execution, context, transaction, and lifecycle contract |
+| `core/execution/DbExecutionController.ets` *(new)* | Neutral graceful-cancellation contract over opaque connection handles |
+| `core/driver/DbDriverFactory.ets` | Connection, metadata-provider, and execution-controller creation contract |
+| `mysql/execution/MySqlExecutionController.ets` *(new)* | Numeric-handle validation and fixed MySQL `KILL QUERY` implementation |
 | `Index.ets` | Export stable public query stream contracts only |
 
 ### 20.2 Worker/RPC (`entry`)
@@ -1064,10 +1156,12 @@ No raw SQL or result data is logged.
 | `features/sql-editor/services/WorkspaceViewModel.ets` *(new)* | Tabs, active document, layout, session/transaction state |
 | `features/sql-editor/services/SqlExecutionCoordinator.ets` *(new)* | Planning, sequential runs, events, results/messages/history |
 | `features/sql-editor/services/StatementPlanner.ets` *(new)* | MySQL current/selection/script ranges and `DELIMITER` |
-| `features/sql-editor/services/MetadataCatalog.ets` *(new)* | Shared lazy metadata cache over neutral metadata contracts |
+| `infrastructure/metadata/MetadataCatalog.ets` *(new)* | Cross-feature lazy metadata cache over neutral provider/RPC contracts |
+| `features/connections/model/ConnectionProfileMapper.ets` *(new)* | Shared profile/config mapping, including autocommit migration/defaults |
 | `features/sql-editor/model/EditorTab.ets` *(new)* | Lightweight tab/session state |
 | `features/sql-editor/model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
 | `features/sql-editor/data/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
+| `features/sql-editor/data/PrivateFileSystem.ets` *(new)* | Injectable durable-write adapter shared by private workspace/history stores |
 | `features/sql-editor/data/QueryHistoryStore.ets` *(new)* | Capped private history |
 | `features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)* | Limits, formatting, history, layout preferences |
 
@@ -1110,10 +1204,11 @@ No raw SQL or result data is logged.
 - Invalid SQL followed by `SELECT 1` succeeds on the same tab session.
 - Multiple result sets from one statement are fully consumed and displayed separately.
 - Commit/Rollback/close prompts affect only the owning tab.
+- Manual mode alone does not enable Commit/Rollback; normalized server `inTransaction` state does.
 
 ### 21.3 Cancellation and failure
 
-- `SELECT SLEEP(...)` can be stopped through the control session; the same editor session then runs `SELECT 1`.
+- A query using `SLEEP(...)` as a delayed predicate can be stopped through the control session, reports Cancelled from MySQL error 1317, and then runs `SELECT 1` on the same editor session. Standalone `SELECT SLEEP(...)` preserves MySQL's documented success-on-interrupt value `1` while stopping the run.
 - Timeout reports Timeout, user Stop reports Cancelled, and a completion/KILL race does not corrupt the next command.
 - Force disconnect is explicit and warns about transaction loss.
 - Network failure never triggers automatic replay and surfaces unknown write outcome when applicable.
@@ -1123,6 +1218,7 @@ No raw SQL or result data is logged.
 - `NULL`, utf8mb4, DECIMAL, signed/unsigned BIGINT, dates, duplicate column names, JSON, and BLOB values survive engine → Worker → UI exactly.
 - Empty, wide, 10k+, multi-result, truncated, cancelled, and error results render without UI blocking.
 - Chunks are acknowledged and stay within row/byte/memory budgets.
+- Row, per-result byte, and workspace retention limits report deterministic truncation reasons and never silently evict pinned results.
 - Loaded-row sort/filter/copy and CSV/JSON export are correct and clearly scoped.
 
 ### 21.5 Privacy and lifecycle
@@ -1132,6 +1228,7 @@ No raw SQL or result data is logged.
 - Drafts/history recover locally but are absent after backup/restore on another device/environment.
 - Results and transaction state are not persisted.
 - Worker/Web failure preserves document text and allows explicit recovery/reconnect.
+- `entry` contains no concrete-driver imports outside `DriverRegistry`, and no MySQL control/metadata SQL outside the MySQL adapter/provider.
 
 ---
 
@@ -1141,9 +1238,10 @@ These are feasibility questions, not unresolved product decisions:
 
 1. Which HarmonyOS Web bridge shape (`javaScriptProxy`, message port, or controller calls) gives reliable structured request/reply, IME, and hardware-key handling on API 24?
 2. Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure on target 2-in-1/tablet hardware?
-3. Which sandbox directory or backup-rule syntax verifiably excludes drafts/history?
-4. How does document-picker URI permission persist across restart on the target API, and what fallback is needed when permission expires?
-5. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
-6. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
+3. Does direct access to a previously picked document URI survive restart on each target device? The implemented fallback requests Save As without discarding the recovered private draft when direct access is unavailable or expired.
+4. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
+5. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
+
+The draft/history backup-rule spike is resolved: `filesDir/sql-editor-private` is excluded by the validated backup profile. The document workflow and expired-access fallback compile against the installed SDK; restart behavior still requires target-device validation.
 
 These spikes are the first phase of [plan.md](./plan.md); they must be resolved before the dependent UI/persistence promises ship.

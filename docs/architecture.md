@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — MySQL connectivity + object browser implemented (plain TCP); TLS paused |
-| **Last updated** | 2026-06-30 |
+| **Status** | v1 in progress — authoring, streaming, virtual results, transactions, graceful cancellation/timeout, and recovery are API-24/Azure MySQL verified; broader device gates remain; TLS paused |
+| **Last updated** | 2026-07-23 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
@@ -19,7 +19,7 @@ OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **M
 
 - **Audience:** DBAs and developers who manage/maintain MySQL servers.
 - **v1 engine:** MySQL (8.x/9.x, 5.7). MariaDB and PostgreSQL are later drivers that reuse the same architecture (the engine already speaks the MariaDB-compatible wire protocol, but MariaDB is not offered as a selectable engine yet).
-- **v1 immediate milestone:** a working GUI that can **configure, test, save, and establish a successful MySQL connection**. Browsing, the SQL editor, and metrics build on top of that foundation.
+- **Current next milestone:** implement the [SQL editor + bounded result workspace](./sql-editor/design.md) on the working connection/object-browser foundation. Server metrics follow it.
 
 ### 1.1 What we learned from existing clients
 
@@ -29,7 +29,7 @@ The three reference clients (Workbench / DBeaver / Navicat) converge on the same
 2. **Three-pane workspace** — a left object-navigator tree, a center tabbed work area (SQL editor + result grid), and a bottom output/log pane.
 3. **Object browser** — hierarchical tree: *Connection → Databases → Tables / Views / Routines / Triggers / Events*.
 4. **SQL editor** — syntax highlighting, autocomplete, multi-statement execution, formatting, and run / run-selection / stop.
-5. **Result grid** — paginated, sortable, filterable, exportable tabular results with execution statistics.
+5. **Result grid** — bounded, virtualized, sortable, filterable, exportable loaded results with honest execution statistics.
 6. **Server admin/metrics** — status variables, system variables, process list, users & privileges.
 7. **Transaction control** — auto/manual commit and commit/rollback.
 
@@ -42,7 +42,7 @@ The three reference clients (Workbench / DBeaver / Navicat) converge on the same
 - Connect to MySQL over TCP, with **SSL/TLS** support and configurable connection variables.
 - **Test**, **make**, and **save** connections securely.
 - Browse databases, tables, and other objects like a normal DB client.
-- A SQL editor with syntax highlighting and syntax checking, run queries, and view results.
+- A SQL editor with MySQL highlighting, parser hints, metadata completion, safe statement/script execution, and bounded result inspection.
 - Adaptive UI that targets PC/2in1 first and degrades gracefully to tablet.
 
 ### 2.2 Non-goals (deferred)
@@ -174,13 +174,15 @@ OrcaSQL/
 │     │  ├─ app/                # abilities, Index composition, shell chrome
 │     │  ├─ features/
 │     │  │  ├─ connections/     # connection UI, models, persistence, driver descriptors
-│     │  │  └─ object-browser/  # SideNav + tree model
+│     │  │  ├─ object-browser/  # SideNav + tree model
+│     │  │  └─ sql-editor/*      # documents, workspace, result/history UI, private stores
 │     │  ├─ infrastructure/
 │     │  │  ├─ driver/          # concrete factory composition root
-│     │  │  └─ rpc/             # EngineRpcClient + @Sendable messages
+│     │  │  ├─ rpc/             # EngineRpcClient + @Sendable messages
+│     │  │  └─ metadata/*        # shared cross-feature metadata catalog (planned)
 │     │  ├─ shared/             # cross-feature theme/primitives
-│     │  └─ workers/            # engine.worker.ets (neutral driver host)
-│     ├─ resources/rawfile/editor/   # CodeMirror bundle  *(SQL-editor phase)
+│     │  └─ workers/            # engine.worker.ets + SessionRegistry* (planned)
+│     ├─ resources/rawfile/editor/   # generated local CodeMirror bundle
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
    └─ src/main/ets/
@@ -205,7 +207,9 @@ OrcaSQL/
 
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
-- The UI talks to the Worker through a thin **Promise-based RPC** layer: UI posts `{ id, op, args }`; the Worker replies `{ id, result | error }`. Each request resolves/rejects a pending Promise keyed by `id`.
+- **Implemented now:** the UI talks to the Worker through a Promise-based request/response layer. `EngineRpcClient` posts flat `@Sendable` DTOs; `SessionRegistry` owns queued browser connections and matching `MetadataProvider` instances selected through `DriverRegistry`.
+- **SQL-authoring foundation:** the workspace mounts one generated local CodeMirror bundle through `CodeEditorHost`; native activation revisions swap retained per-tab `EditorState`s without recreating `Web`, and tab-addressed snapshots prevent delayed-timer cross-talk. `Index` owns `WorkspaceViewModel` for global mixed-profile tab metadata and `WorkspaceExecutionRegistry` for immutable profile-bound per-tab coordinators, results, RPC handles, ACKs, and status. Every RPC and stream callback captures its originating profile/context, allowing independent cross-profile concurrency while active-tab connection/schema changes safely close and replace only that tab's idle session. Each tab's schema is threaded into editor-session creation, completion context, and history. Catalog invalidation emits a scoped profile-generation signal that refreshes mounted completion metadata, invalidates older native completion promises, and marks loaded navigator nodes stale without collapsing them; per-node metadata and connection versions suppress obsolete/detached browser results without conflating authentication with cache invalidation, and accepted DDL conservatively invalidates the full profile cache. System Open/Save/Save As uses bounded UTF-8 URI I/O; Save writes only a fresh addressed Web snapshot and falls back to Save As when prior URI access expires. History Run submits one exact recorded statement through native execution without Web replanning; Preferences persist capture, retention, keyword case, pane mode/height, and narrow primary choice while SQL remains in the backup-excluded private history file. Maximized and narrow one-pane results retain the Web host at zero size rather than recreating it; normal-mode pan resizing clamps against measured body height. Tab close resolves execution/command/transaction/dirty state before session, registry, manifest, and Web cleanup; target-device mixed-profile/remount validation remains.
+- **Engine foundation:** neutral `DbConnection` exposes streaming and transaction methods, and MySQL streams bounded acknowledged chunks, consumes multiple results, and normalizes transaction status. UI stream events, ACK backpressure, transaction commands, timeout intent, and guarded force disconnect are wired through the Worker RPC layer.
 
 ```mermaid
 sequenceDiagram
@@ -216,11 +220,22 @@ sequenceDiagram
   W->>DB: TCP connect + handshake + auth
   DB-->>W: OK
   W-->>UI: {id, result:"connected"}
-  UI->>W: postMessage {id2, op:"query", sql}
-  W->>DB: COM_QUERY
+  UI->>W: postMessage {id2, op:"listObjects", session, context}
+  W->>DB: provider-owned metadata query
   DB-->>W: result set
-  W-->>UI: {id2, result:{columns, rows, stats}}
+  W-->>UI: {id2, dataJson, typed error fields}
 ```
+
+#### SQL-editor runtime extension (planned)
+
+The SQL editor extends rather than bypasses this boundary:
+
+1. Neutral `DbConnection` gains bounded `queryStream`, transaction operations, and normalized session status. Buffered `query()` remains as a collector for metadata callers.
+2. `SessionRegistry` owns browser/editor/control sessions and a strict promise queue per session. Different sessions may progress concurrently; one connection never processes overlapping commands.
+3. Versioned RPC events carry result start/chunks/end/progress. Chunk ACKs propagate backpressure into the parser.
+4. A neutral `DbExecutionController` accepts an opaque `ServerInfo.connectionHandle`. `MySqlExecutionController` alone validates the numeric handle and emits fixed `KILL QUERY`; Worker/features contain no MySQL control SQL.
+5. A capability snapshot from `DriverCapabilities` enables transaction, streaming, multiple-result, graceful-cancel, and explain controls. UI code never infers runtime support from `driverId`.
+6. `infrastructure/metadata/MetadataCatalog` exposes the existing neutral provider operations, including columns, to object browser and editor completion without a feature-to-feature dependency.
 
 ### 4.4 Reusability & distribution (portability contract)
 
@@ -260,6 +275,7 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and 
 - **TLS verification:** honor `SslMode` strictly — `VERIFY_CA` validates the server certificate chain against the supplied CA; `VERIFY_IDENTITY` additionally checks the hostname. `DISABLED`/`PREFERRED`/`REQUIRED` follow MySQL semantics.
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
 - **SQL injection scope:** the SQL editor runs user-authored SQL by design. For *app-generated* statements (object browser, metrics), use parameter/identifier escaping (sqlstring-style), and prepared statements once the binary protocol lands.
+- **Local SQL privacy:** recoverable drafts and capped per-statement history live only under `filesDir/sql-editor-private`, which is explicitly excluded from backup/restore. Their schemas cannot represent credentials, result rows/parameter values, runtime sessions, or resumable transaction state; SQL text is never logged.
 - **Secrets in logs:** passwords, salts, and key material must never be logged. Protocol tracing (debug) redacts the auth phase.
 
 ---
@@ -271,9 +287,11 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and 
 | `@kit.NetworkKit` (`@ohos.net.socket`) | TCP/TLS transport | system |
 | `@kit.CryptoArchitectureKit` (`cryptoFramework`) | SHA-1/256, RSA for auth | system |
 | `@kit.ArkTS` (`buffer`, `worker`, taskpool) | buffers + threading | system |
+| `@kit.CoreFileKit` (`fileIo`) | atomic private draft recovery and rotating logs | system |
 | Asset Store Kit (`@ohos.security.asset`) | secure credential storage | system |
 | `@ohos.data.preferences` | connection metadata persistence | system |
 | CodeMirror 6 (+ `@codemirror/lang-sql`) | SQL editor (bundled assets) | MIT, vendored into `rawfile` |
+| `sql-formatter` | MySQL-aware editor formatting (bundled with CodeMirror assets) | MIT; stored programs/custom delimiters are explicitly unsupported |
 | Ported `mysql2`/`mysqljs` protocol logic | basis of the ArkTS connector | MIT — adapted, not run as-is |
 
 No third-party **runtime** ArkTS packages are required for the connector itself.
@@ -300,8 +318,8 @@ Each module's plan carries its own detailed test checklist (e.g. [connector/plan
 |---|---|---|
 | 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | Connector P3 spike against `constructTLSSocketInstance(tcpSocket)`; if it can't upgrade mid-stream, evaluate connecting `TLSSocket` directly where the server supports TLS-from-start, or a native fallback. *(Status: **deferred — TLS paused**; all connections run over plain TCP until the device spike.)* |
 | 2 | `caching_sha2_password` full-auth RSA path correctness. | Validate against MySQL 8 on a plaintext channel; verify OAEP parameters in `cryptoFramework`. *(Status: implemented but **runtime-unverified** — fast-auth sufficed against MySQL 8.0.44.)* |
-| 3 | `Web`-component ↔ ArkTS bridge latency for the editor. | Keep heavy work in ArkTS; the Web layer only edits/highlights text. |
-| 4 | Large result sets in a `LazyForEach` grid. | Page/stream rows; cap in-memory rows; virtualize. |
+| 3 | `Web`-component ↔ ArkTS bridge correctness/latency for the editor, especially IME, focus, and retained tab states. | SQL-editor P1 target-device spike; structured versioned messages; debounce full snapshots; one Web view with per-tab `EditorState`. |
+| 4 | A virtualized grid still exhausts memory if the engine/Worker buffers every row. | Stream acknowledged bounded chunks end-to-end; default 1,000 rows; explicit row/byte/workspace budgets; no unbounded All option. |
 | 5 | Character-set decoding beyond utf8mb4 (latin1, gbk…). | utf8mb4 first; add a decoding table as needed. |
 
 ---

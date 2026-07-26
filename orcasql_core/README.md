@@ -33,12 +33,13 @@ from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub release with no c
 
 ```typescript
 import {
-  DbConnection, DbDriverFactory, DriverCapabilities,
+  DbConnection, DbDriverFactory, DbExecutionController, DriverCapabilities,
   MetadataProvider, DatabaseContext, DbObjectKind,
   createMySqlConnection, MySqlConnection,
   ConnectionConfig, SslConfig, SslMode,
   ServerInfo, ServerFamily, ConnectionState,
-  QueryResult, ColumnDef, SqlValue,
+  QueryResult, ColumnDef, SqlValue, QueryOptions,
+  QueryResultSink, QueryExecutionSummary, DatabaseSessionStatus,
   OrcaSqlError, OrcaSqlErrorKind,
 } from '@arkdb/mysql';
 ```
@@ -59,8 +60,12 @@ class MySqlConnection {
   connect(): Promise<void>;             // TCP connect → handshake → authenticate
   ping(): Promise<void>;                // COM_PING
   query(sql: string): Promise<QueryResult>;   // COM_QUERY → text result set
+  queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
   useDatabase(name: string): Promise<void>;   // COM_INIT_DB
   changeContext(context: DatabaseContext): Promise<void>;
+  setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus>;
+  commit(): Promise<DatabaseSessionStatus>;
+  rollback(): Promise<DatabaseSessionStatus>;
   close(): Promise<void>;               // COM_QUIT + socket close
   readonly state: ConnectionState;      // Idle | Connecting | Authenticating | Ready | Querying | Closed | Error
   readonly serverInfo: ServerInfo;      // version, family (MySQL|MariaDB), capabilities, charset
@@ -70,11 +75,17 @@ class MySqlConnection {
 The **password is never part of `ConnectionConfig`** — it is passed separately to the factory.
 The host app stores it in the Asset Store Kit, keyed by `ConnectionConfig.id`.
 
+`query()` is the buffered compatibility API used by metadata callers. It now collects the bounded
+`queryStream()` events, preserves additional protocol result sets under `additionalResults`, and
+returns normalized autocommit/transaction status. Streaming sinks are awaited to provide engine-level
+backpressure; row, decoded-byte, result-count, and synchronization-drain budgets are configurable.
+
 ### Driver factory and metadata
 
 `MySqlDriverFactory` implements the neutral `DbDriverFactory` contract. It creates connections,
-publishes capability flags, and creates `MySqlMetadataProvider`. The metadata provider owns
-`SHOW DATABASES` and `information_schema` queries, so the application Worker contains no MySQL SQL.
+publishes capability flags, and creates metadata/execution-control adapters. The metadata provider owns
+metadata SQL; `MySqlExecutionController` alone owns fixed `KILL QUERY` construction, so the application
+Worker contains no MySQL SQL. Graceful-cancel capability remains false until live cancel/reuse/race tests pass.
 
 ### Configuration model
 
@@ -100,6 +111,7 @@ depends on MySQL**. The package barrel composes both surfaces.
 core/                              database-neutral, extractable contracts
 ├─ connection/ DbConnection
 ├─ driver/     DbDriverFactory · DriverCapabilities
+├─ execution/  DbExecutionController
 ├─ metadata/   MetadataProvider · catalog/schema/object/column models
 ├─ model/      ConnectionConfig · DatabaseContext · ServerInfo · QueryResult · errors
 ├─ diagnostics/ Logger + sinks
@@ -109,6 +121,7 @@ mysql/                             MySQL/MariaDB-only implementation
 ├─ MySqlConnection.ets
 ├─ driver/      MySqlDriverFactory
 ├─ metadata/    MySqlMetadataProvider
+├─ execution/   MySqlExecutionController
 ├─ auth/        handshake + native/caching_sha2 authentication
 ├─ command/     COM_QUERY + result packets
 ├─ protocol/    MySQL framing, packet codecs, constants, charsets
@@ -149,13 +162,17 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
 
 - ✅ **Plain-TCP connect**, `mysql_native_password`, `caching_sha2_password` (fast + RSA full),
   `COM_QUERY` text result sets, `PING`/`INIT_DB`/`QUIT`, utf8mb4 typed values.
+- ✅ **Editor-safe query foundation:** bounded awaited chunks, classic/deprecated EOF status,
+  multiple protocol result sets, normalized transaction status, row/byte/result/drain safety caps,
+  and recoverable ordinary server errors. Packet fixtures run in the HAR test target.
 - ⏸️ **TLS is paused.** `TlsTransport`, in-handshake SSL negotiation, and the cleartext-over-TLS
   caching_sha2 path are deferred to a device spike. Until then connections run over plain TCP and
   the host app greys out its SSL settings.
 - ✅ **Runtime-verified** against MySQL 8.0.44 (Azure) over plain TCP through the object browser
   (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
 - ⚠️ Still unverified: TLS, caching-SHA2 RSA full auth, MySQL 5.7/native-password, and large edge results.
-- ☐ Unit tests (codec round-trips, framing splits, native-auth vectors) are still to be written.
+- 🟡 Query-stream packet fixtures are built; codec round-trips, framing splits, auth vectors, and
+  the broader live-server matrix remain.
 
 See [../docs/connector/plan.md](../docs/connector/plan.md) for the full phase breakdown (P1–P4).
 
