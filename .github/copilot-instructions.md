@@ -8,6 +8,9 @@ Repository context: [`AGENTS.md`](../AGENTS.md). Read it first.
 - Cite `file:line`. Be specific enough that the author can act without re-reading the diff.
 - **Suggest; do not mandate.** Give the reasoning and leave the decision to the author.
 - If you are not sure, say so plainly rather than guessing.
+- **Do not assert external behavior as fact.** How GitHub, HarmonyOS, ArkTS, or any
+  third-party API behaves cannot be verified from this repository. Flag such claims as
+  unverified and state what would confirm them, so the author checks before acting.
 - **Do not issue verdicts.** No approvals, no change requests, no "LGTM", no merge
   recommendations, no blocking language. Review, summarize, suggest — the author decides.
 
