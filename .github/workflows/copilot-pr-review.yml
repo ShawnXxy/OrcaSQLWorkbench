@@ -19,8 +19,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.COPILOT_REVIEW_TOKEN || secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+
+          # Re-requesting an already-pending reviewer is rejected, which would
+          # fail the run on `reopened` even though nothing is wrong. Note the
+          # bot is requested as `copilot-pull-request-reviewer[bot]` but read
+          # back as `Copilot`, so match either spelling.
+          already=$(gh api "repos/$REPO/pulls/$PR/requested_reviewers" \
+            --jq 'any(.users[].login | ascii_downcase;
+                      . == "copilot" or
+                      . == "copilot-pull-request-reviewer[bot]")')
+
+          if [ "$already" = "true" ]; then
+            echo "Copilot is already a requested reviewer; nothing to do."
+            exit 0
+          fi
+
           gh api \
             --method POST \
-            "repos/${{ github.repository }}/pulls/$PR/requested_reviewers" \
+            "repos/$REPO/pulls/$PR/requested_reviewers" \
             -f 'reviewers[]=copilot-pull-request-reviewer[bot]'
