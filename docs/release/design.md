@@ -4,14 +4,14 @@
 |---|---|
 | **Module** | `release` — cross-cutting automation: continuous build of both modules, plus a tag-driven release path for the app and the `@arkdb/mysql` HAR |
 | **Code (when built)** | `.github/actions/setup-harmonyos/` · `.github/workflows/build.yml` · `.github/workflows/release.yml` · `tools/run-hvigor.mjs` · `tools/set-app-version.mjs` · `tools/agc-publish.mjs` |
-| **Companion docs** | `./plan.md` *(build phases — pending)* · [../architecture.md](../architecture.md#5-security) (security posture) · [../README.md](../README.md#build) (local build commands) |
+| **Companion docs** | [./plan.md](./plan.md) *(build phases, P1–P4)* · [../architecture.md](../architecture.md#5-security) (security posture) · [../README.md](../README.md#build) (local build commands) |
 | **Last updated** | 2026-07-26 |
 
 Nothing in CI compiles ArkTS today. [`sql-editor-checks.yml`](../../.github/workflows/sql-editor-checks.yml) runs Node-based checks on `ubuntu-latest`; [`copilot-pr-review.yml`](../../.github/workflows/copilot-pr-review.yml) requests a reviewer. Neither invokes hvigor, so a pull request can break the app build while CI stays green — the compiler only runs on a developer's Windows machine, through DevEco Studio, by hand. There is also no release path at all: no tags, no published artifacts, and no way for anyone outside this repository to obtain either the app or the driver.
 
 This design closes both gaps with one toolchain: a **composite action** that turns a bare Linux runner into a machine that can build this project, a **`build.yml`** that exercises it on every pull request, and a **`release.yml`** that turns a `v*` tag into a signed app package in AppGallery Connect and a GitHub Release carrying the HAR.
 
-> **Why this is its own doc.** Release automation is *cross-cutting* — it is not a user-visible product milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md#how-these-docs-are-organized)): a `design.md` (this file) plus a standalone `plan.md` numbered from **P1**.
+> **Why this is its own doc.** Release automation is *cross-cutting* — it is not a user-visible product milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md#how-these-docs-are-organized)): a `design.md` (this file) plus a standalone [`plan.md`](./plan.md) numbered from **P1**.
 
 > **⚠️ Verification status.** Everything in this document about **HarmonyOS Command Line Tools**, **HarmonyOS distribution rules**, and the **AppGallery Connect Publishing API** is drawn from web sources and community precedent, **not** from Huawei primary documentation or a live AppGallery account. Claims that depend on it are marked **UNVERIFIED**. [§9](#9-the-spike) defines the spike that settles them, and it is the first thing to build.
 
