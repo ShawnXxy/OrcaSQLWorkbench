@@ -154,6 +154,7 @@ The documentation **mirrors the code**, with three kinds of document:
 | **Object browser** — navigator tree | [design](./object-browser/design.md) · [plan](./object-browser/plan.md) | `entry/` (HAP) | ✅ Implemented — P1–P4, runtime-verified (browse over plain TCP) |
 | **SQL editor + result grid** | [design](./sql-editor/design.md) · [plan](./sql-editor/plan.md) | `entry/.../features/sql-editor/` + neutral engine/RPC extensions | Streamed execution, mixed-profile sessions/selectors, transaction continuation, graceful Stop/timeout, adaptive accessible controls and navigator, guarded object-browser query/insert/copy/refresh actions, terminal/recovery states, safe close, virtual results/export/Messages, documents, intelligence, and private history implemented · broader device gates remain |
 | **Logging & diagnostics** *(cross-cutting)* | [design](./logging/design.md) · [plan](./logging/plan.md) | `orcasql_core/.../core/diagnostics/` · wired across `entry/` | ✅ Implemented — P1–P6 (hilog + rotating PII-free file sink) |
+| **Build & release** — CI + distribution *(cross-cutting)* | [design](./release/design.md) · [plan](./release/plan.md) | `.github/actions/setup-harmonyos/` · `.github/workflows/build.yml` · `.github/workflows/release.yml` · `tools/run-hvigor.mjs` | Design + plan approved · nothing built — no CI job compiles ArkTS today · P1 starts with a toolchain spike |
 | **UI** — app shell + connection screens *(grows per module)* | [design](./ui/design.md) · [mockup](./ui/mockup.html) | `entry/` (HAP) | Shell + connection + browser built · *no separate plan* |
 
 The current implementation target is the **SQL editor + result workspace**; **server metrics** follows it. See [roadmap.md](./roadmap.md).
@@ -167,6 +168,7 @@ The current implementation target is the **SQL editor + result workspace**; **se
 | `docs/logging/` | `orcasql_core/.../core/diagnostics/` (Logger + sinks, exported) |
 | `docs/object-browser/` | `entry/.../features/object-browser/` |
 | `docs/sql-editor/` | `entry/.../features/sql-editor/` + `resources/rawfile/editor/` |
+| `docs/release/` | `.github/workflows/` + `.github/actions/` + `tools/` (build & release automation) |
 | `docs/server-metrics/` *(future)* | `entry/.../features/server-metrics/` |
 
 ## Current status
