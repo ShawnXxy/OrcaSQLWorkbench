@@ -4,14 +4,14 @@
 |---|---|
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code (when built)** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + sinks, exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
-| **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#10-error-handling) (typed error model) |
-| **Last updated** | 2026-07-21 |
+| **Companion docs** | [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#11-error-handling) (typed error model) · [../roadmap.md](../roadmap.md#43-logging) (remaining work) |
+| **Last updated** | 2026-07-27 |
 
-OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Today the logging is **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logs **nothing**. This module replaces that with a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating, PII-free file** in the app sandbox (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#10-error-handling) rather than inventing a new transport.
+OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating, PII-free file** in the app sandbox (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
 
-> **Status (2026-07-21): ✅ implemented.** The “current state / today” descriptions below are the **pre-implementation baseline** that motivated this design — all of it is now remediated (unified `Logger` + `hilog`/rotating file sinks across both threads, typed errors preserved over the bridge, silent `catch` blocks closed, and architecture guards rejecting raw exception/RPC error logging). See [plan.md](./plan.md) for the build status.
+> **Status: implemented.** The “baseline / today” descriptions in §2 are the **pre-implementation state** that motivated this design — all of it is now remediated (unified `Logger` + `hilog`/rotating file sinks across both threads, typed errors preserved over the bridge, silent `catch` blocks closed, and architecture guards rejecting raw exception/RPC error logging). Remaining gaps are listed in [../roadmap.md §4.3](../roadmap.md#43-logging).
 
-> **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): a `design.md` (this file) plus a standalone [plan.md](./plan.md) numbered from **P1**.
+> **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): one `design.md` per module describing the shipped system.
 
 ---
 
@@ -36,7 +36,7 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 
 ---
 
-## 2. Baseline we replaced *(historical — pre-implementation state; now remediated, see [plan.md](./plan.md))*
+## 2. Baseline we replaced *(historical — pre-implementation state, now remediated)*
 
 Two disjoint mechanisms, split by layer, plus silent swallowing. No abstraction exists.
 
@@ -57,7 +57,7 @@ Two disjoint mechanisms, split by layer, plus silent swallowing. No abstraction 
 
 ## 3. Architecture overview
 
-A thin `Logger` **facade** fans every call out to a registry of **sinks**. The facade and sinks live in `orcasql_core/core/diagnostics/` and are exported from the package barrel, so both modules — and both threads — use the *same* code. Because the UI thread and Worker are separate JS contexts, each loads its own Logger instance; they converge in the shared `hilog` stream and app-sandbox log directory.
+A thin `Logger` **facade** fans every call out to a registry of **sinks**. The facade and sinks live in `orcasql_core/src/main/ets/core/diagnostics/` and are exported from the package barrel, so both modules — and both threads — use the *same* code. Because the UI thread and Worker are separate JS contexts, each loads its own Logger instance; they converge in the shared `hilog` stream and app-sandbox log directory.
 
 ```mermaid
 flowchart TB
@@ -111,8 +111,11 @@ A small static facade. Each call composes a **single, already-safe message strin
 export enum LogLevel { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4, OFF = 5 }
 
 export class Logger {
-  /** Gate — messages below this are dropped before any sink. Set per thread. */
-  static level: LogLevel = LogLevel.DEBUG;
+  /**
+   * Gate — messages below this are dropped before any sink. Set per thread.
+   * Initialised build-aware at module load; `setLevel()` overrides it at runtime (§9).
+   */
+  static level: LogLevel = BuildProfile.DEBUG ? LogLevel.DEBUG : LogLevel.INFO;
 
   static d(tag: string, message: string): void { Logger.emit(LogLevel.DEBUG, tag, message); }
   static i(tag: string, message: string): void { Logger.emit(LogLevel.INFO,  tag, message); }
@@ -150,11 +153,19 @@ Logger.e('Orcas.App', `loadDatabases failed conn=${connId} host=${Logger.mask(ho
 
 ## 5. Tag taxonomy & domain
 
-A single app-wide **domain** replaces the template `0x0000`; **tags** distinguish subsystems and all share an `Orcas.` prefix so one filter (`tag:Orcas.*`) shows everything while `tag:Orcas.Auth` narrows to auth.
+A single app-wide **domain** replaces the template `0x0000`; **tags** distinguish subsystems and all share an `Orcas.` prefix so one filter (`tag:Orcas.*`) shows everything while `tag:Orcas.Auth` narrows to auth. Tags are static members of a `LogTag` class rather than free constants — ArkTS has no ambient const namespace, and a class keeps the barrel export to a single symbol.
 
 ```typescript
 export const LOG_DOMAIN = 0xF0C5;   // app-wide hilog service domain (was 0x0000 'testTag')
+
+export class LogTag {
+  static readonly Ability: string = 'Orcas.Ability';
+  static readonly App: string = 'Orcas.App';
+  // … one static per row of the table below
+}
 ```
+
+Call sites use `Logger.i(LogTag.App, …)`.
 
 | Tag | Owner | Typical events |
 |---|---|---|
@@ -188,9 +199,10 @@ Logger.enableFileSink(dirPath: string, baseName: string, level: LogLevel): void;
 
 - **Location:** `<context.filesDir>/logs/` — the app's private sandbox ("installer path"), readable via DevEco Device File Browser or `hdc file recv`.
 - **Files:** one active file per thread — `main.log` (UI) and `engine.log` (Worker) — plus rolled siblings `<base>.1.log … .N.log`.
-- **Rotation (size-based):** when the active file reaches **`maxBytes` (default 1 MiB)**, roll — prune `.N.log`, shift `.i → .(i+1)`, rename active → `.1.log`, reopen fresh. Keep **`maxFiles` (default 5)** ⇒ ~5 MiB/thread, ~10 MiB total. Both knobs are configurable.
+- **Rotation (size-based):** when the active file reaches **`maxBytes` (default 1 MiB)**, roll — prune `.N.log`, shift `.i → .(i+1)`, rename active → `.1.log`, reopen fresh. Keep **`maxFiles` (default 5)** rolled siblings, so an active file plus five rolled files is ≈ **6 MiB/thread, ~12 MiB total**. Both knobs are public statics and may be changed before `enableFileSink` is called.
 - **APIs:** `@kit.CoreFileKit` `fileIo` — `mkdirSync` (ensure dir), `openSync(CREATE|READ_WRITE|APPEND)`, `statSync().size` (rotation check), `renameSync`/`unlinkSync` (roll/prune), async `write` + `close`.
-- **Ordering & non-blocking:** a per-sink **serialized async write queue** (a `Promise` chain) appends lines in order and checks rotation before each write, keeping file I/O off the hot path. A failed write **degrades silently to `hilog`-only** — logging must never crash the app.
+- **Ordering & non-blocking:** the sink appends to an in-memory queue and a single `async drain()` loop, guarded by a `writing` flag, empties it in order — checking rotation before each write so file I/O stays off the hot path. A failed write **degrades silently to `hilog`-only** — logging must never crash the app.
+- **Rotation is synchronous.** `rotateIfNeeded()` uses `statSync`, up to five `renameSync` calls and one `unlinkSync`, all on the calling thread. At 1 MiB boundaries this briefly blocks the UI or Worker; acceptable at the current volume, noted as a limitation in [../roadmap.md](../roadmap.md#l23).
 
 > **Why per-thread files, not one shared file.** The UI and Worker are separate contexts; a single file would mean cross-thread write interleaving or a lock. Two append-only files, each owned by one thread and correlated by ISO timestamp + the RPC `id`, are simpler and race-free (§11).
 
@@ -213,13 +225,15 @@ The file sink must be **PII-free by construction**, and `hilog` should not leak 
 | connId, op, rpc id, counts, durations, error kind/code/sqlState, state | clear | public token |
 | Server version | clear (configurable) | public token |
 
+> **Known deviation.** `TcpTransport.ets` currently passes the raw OS error text into two `Logger.w` calls instead of routing it through `errorToken()`, so a socket failure can put a hostname or IP into the log. Tracked in [../roadmap.md](../roadmap.md#l25).
+
 > The model is **redact-at-source**: because the same safe string feeds both sinks, "no PII on disk" and "no secrets in release `hilog`" are guaranteed by the *message*, not by a sink's formatting flags.
 
 ---
 
 ## 8. Cross-thread & cross-module strategy
 
-- **Home:** `orcasql_core/src/main/ets/core/diagnostics/` (`Logger.ets`, `LogSink.ets`, `HilogSink`, `FileSink.ets`), re-exported from [orcasql_core/Index.ets](../../orcasql_core/Index.ets). `entry` imports the API through `@arkdb/mysql`.
+- **Home:** `orcasql_core/src/main/ets/core/diagnostics/` (`Logger.ets`, `LogSink.ets`, `HilogSink.ets`, `FileSink.ets`), re-exported from [orcasql_core/Index.ets](../../orcasql_core/Index.ets). `entry` imports the API through `@arkdb/mysql`.
 - **Portability preserved:** the engine calls `Logger.d/i/w/e` but **never** calls `enableFileSink`. With no file sink configured it is `hilog`-only — a CLI/ohpm consumer gets clean default behavior and zero app coupling. The HAR's "UI-free / independently shippable" contract ([../architecture.md](../architecture.md#44-reusability--distribution-portability-contract)) is intact: `hilog` is a diagnostic kit, not UI.
 - **Per-thread instances:** each context configures its own `Logger.level` and `FileSink`. The UI initializes in `EntryAbility.onCreate` and passes log directory + level to the Worker in a flat `@Sendable` `init` message ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)).
 - **Convergence without plumbing:** `hilog` already merges both threads; the two files share a directory and are correlated by timestamp + RPC `id`. No log-forwarding channel is introduced.
@@ -229,7 +243,7 @@ sequenceDiagram
   participant Ab as EntryAbility (UI)
   participant CC as EngineRpcClient (UI)
   participant W as engine.worker (Worker)
-  Ab->>Ab: Logger.setLevel(build) + enableFileSink(filesDir/logs,'main')
+  Ab->>Ab: enableFileSink(filesDir/logs,'main')  %% level already build-aware at load
   CC->>W: postMessage {op:'init', logDir, level}
   W->>W: Logger.setLevel(level) + enableFileSink(logDir,'engine')
   Note over Ab,W: thereafter every layer just calls Logger.*; hilog merges, files are per-thread
@@ -260,15 +274,18 @@ Logging exposes failures, but two structural gaps make them hard to trace; this 
 One line per record, fixed leading columns then the free message — greppable and stable:
 
 ```
-2026-06-27T14:32:05.123Z  I  Orcas.Rpc    #42  <- connect ok=true dur=85ms server=8.0.44
-2026-06-27T14:32:05.140Z  E  Orcas.Query  #43  ERR 1142 (42000) host=#a3f9 schema=#7f3a
+2026-06-27T14:32:05.123Z  I  Orcas.Rpc       <- connect id=42 ok=true dur=85ms server=8.0.44
+2026-06-27T14:32:05.140Z  E  Orcas.Query     ERR 1142 (42000) id=43 host=#a3f9 schema=#7f3a
 ```
 
 - **Timestamp** — ISO-8601 UTC, millisecond precision (sortable, locale-free).
 - **Level** — single char `D/I/W/E/F`.
-- **Tag** — `Orcas.*`, left-padded to align.
-- **Correlation** — the RPC `#id` (and/or `connId`) to stitch a UI line to its Worker/engine lines across the two files.
+- **Tag** — `Orcas.*`, right-padded to 14 characters so messages align.
 - **Message** — the PII-free string; masked tokens (`#a3f9`) for sensitive identifiers.
+
+Correlation is carried **inside the message** (`id=42` for the RPC id, `connId=…` for a
+connection) rather than as a dedicated column. That keeps the format to four columns while
+still allowing a UI line and its Worker/engine lines to be stitched across the two files.
 
 ---
 
@@ -276,12 +293,12 @@ One line per record, fixed leading columns then the free message — greppable a
 
 | Phase | Where | Action |
 |---|---|---|
-| **Startup (UI)** | `EntryAbility.onCreate` | set build-aware `Logger.level`; `enableFileSink(filesDir+'/logs','main',level)` (earliest point with `Context`). |
-| **Worker spawn** | `EngineRpcClient` ctor → `init` msg → `engine.worker` | Worker sets its level and `enableFileSink(logDir,'engine',level)`. |
+| **Startup (UI)** | `EntryAbility.onCreate` | `enableFileSink(filesDir+'/logs','main',level)` (earliest point with `Context`). The level itself is already set by the build-aware static initialiser in `Logger.ets`, so no `setLevel` call is needed here. |
+| **Worker spawn** | `EngineRpcClient` ctor → `init` msg → `engine.worker` | Worker sets its level from the message and calls `enableFileSink(logDir,'engine',level)`. |
 | **Steady state** | every layer | call `Logger.d/i/w/e/f(tag, message)` only. |
 | **Runtime tune** | anywhere | `Logger.setLevel(...)` (future diagnostics toggle). |
 
-Public surface added to the barrel: `Logger`, `LogLevel`, `LogSink`, `LOG_DOMAIN` (and the `Orcas.*` tag constants).
+Public surface added to the barrel: `Logger`, `LogLevel`, `LogSink`, `LogTag`, `LOG_DOMAIN`.
 
 ---
 
@@ -317,5 +334,5 @@ Public surface added to the barrel: `Logger`, `LogLevel`, `LogSink`, `LOG_DOMAIN
 
 - HarmonyOS `@kit.PerformanceAnalysisKit` `hilog` — levels, domain/tag, `%{public}`/`%{private}` privacy formatting.
 - HarmonyOS `@kit.CoreFileKit` `fileIo` — sandbox file open/write/stat/rename/unlink; `Context.filesDir`.
-- [../connector/design.md](../connector/design.md#10-error-handling) — the `OrcaSqlError` model preserved across the bridge.
+- [../connector/design.md](../connector/design.md#11-error-handling) — the `OrcaSqlError` model preserved across the bridge.
 - [../architecture.md](../architecture.md#43-threading-model) — Worker threading; [§5](../architecture.md#5-security) security; [§4.4](../architecture.md#44-reusability--distribution-portability-contract) portability contract.

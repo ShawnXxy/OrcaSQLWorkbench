@@ -3,44 +3,111 @@
 | | |
 |---|---|
 | **Module** | `connector` — neutral database contracts + the headless MySQL/MariaDB driver |
-| **Code (when built)** | `orcasql_core/` (HAR, UI-free) |
-| **Companion docs** | [plan.md](./plan.md) (build phases) · [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) |
-| **Last updated** | 2026-07-17 |
+| **Code** | `orcasql_core/` (HAR, UI-free), published as `@arkdb/mysql` |
+| **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
+| **Status** | Implemented over **plain TCP**. Handshake, both auth plugins, text-protocol result sets, streaming, transactions, and `KILL QUERY` cancellation all work. **TLS is not implemented** — see the callout below. |
+| **Last updated** | 2026-07-27 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable (future CLI/REPL, ohpm release).
+
+> **⚠ TLS is designed here but not built.** `core/transport/` contains only `TcpTransport.ets`.
+> `MySqlConnection.ets:80` passes `withSsl = false` unconditionally, so `CLIENT_SSL` is never
+> asserted and `MySqlDriverFactory.ets:30` advertises `supportsSsl = false`. **No `SslMode`
+> value is enforced** — selecting `REQUIRED` still connects in plaintext without an error.
+> Sections marked *(designed, not built)* below describe the target, not today's behaviour.
+> Tracked as [roadmap C4](../roadmap.md#c4) and [L1](../roadmap.md#l1)–[L2](../roadmap.md#l2).
 
 ---
 
 ## 1. Layered design
 
 ```
-core/ contracts                     mysql/ implementation
-DbConnection       <──────────────  MySqlConnection
-DbDriverFactory    <──────────────  MySqlDriverFactory
-MetadataProvider   <──────────────  MySqlMetadataProvider
-models/capabilities                auth · command · protocol · value
-shared diagnostics/transport       MySQL packet/auth/query behavior
+core/ contracts                          mysql/ implementation
+DbConnection          <───────────────   MySqlConnection
+DbDriverFactory       <───────────────   MySqlDriverFactory
+MetadataProvider      <───────────────   MySqlMetadataProvider
+DbExecutionController <───────────────   MySqlExecutionController
+model/ · metadata/ · execution/          auth · command · protocol · value · execution
+transport/ · diagnostics/                MySQL packet/auth/query behaviour
 ```
+
+`core/` is engine-neutral: contracts, the connection/query/error model, the streaming
+protocol, the metadata shapes, the execution-controller interface, the TCP transport, and the
+logger. `mysql/` is the only place that knows MySQL exists. A second engine would add a
+sibling `postgres/` tree and its own factory — nothing under `core/` would change.
 
 ## 2. Transport layer
 
-- Wrap `socket.constructTCPSocketInstance()`; `connect({ address, port })`; `on('message')` accumulates `ArrayBuffer` chunks into a rolling receive buffer.
-- TCP delivers a **byte stream**, not packets — the protocol layer is responsible for reassembling MySQL packets from arbitrary chunk boundaries.
-- **TLS upgrade (load-bearing):** MySQL SSL behaves like STARTTLS — connect plain, read the server handshake, then upgrade the *same* connection to TLS before sending credentials. HarmonyOS supports this via `socket.constructTLSSocketInstance(tcpSocket)` (API 11+), which wraps an existing connected `TCPSocket`. **⚠ This must be validated by a focused spike in connector P3** (see [risks in architecture.md](../architecture.md#8-risks--open-questions)); if the binding overload behaves differently than documented, the SSL feature depends on it.
+- `TcpTransport` wraps `socket.constructTCPSocketInstance()` and `connect({ address, port })`.
+  Its `on('message')` handler wraps each delivery into a `Uint8Array` and appends it to
+  `rxChunks: Uint8Array[]`; the framing layer drains that queue. Chunks are kept as a list
+  rather than a rolling buffer so no copy happens until a packet boundary is actually reached.
+- TCP delivers a **byte stream**, not packets — reassembling MySQL packets from arbitrary
+  chunk boundaries is the framing layer's job (§3), not the transport's.
+- `TcpByteSender` is the write side; it is the single seam the framing layer writes through.
+- **TLS upgrade *(designed, not built)*.** MySQL SSL behaves like STARTTLS — connect plain,
+  read the server handshake, then upgrade the *same* connection to TLS before sending
+  credentials. HarmonyOS exposes `socket.constructTLSSocketInstance(tcpSocket)` (API 11+),
+  which wraps an already-connected `TCPSocket`. That overload has **not** been validated on a
+  device; the spike is the first task of [roadmap C4](../roadmap.md#c4) and is listed in
+  [risks in architecture.md](../architecture.md#8-risks--open-questions).
 
 ## 3. Packet framing
 
-Every MySQL packet = `[3-byte little-endian payload length][1-byte sequence id][payload]`. The codec provides:
+Every MySQL packet = `[3-byte little-endian payload length][1-byte sequence id][payload]`.
+
+**`mysql/protocol/PacketChannel.ets` owns framing.** It drains the transport's chunk queue,
+parses the 4-byte header, tracks the sequence id, and — critically — reassembles **split
+packets**: a payload of exactly `0xFFFFFF` bytes means "more follows", so the channel keeps
+reading and concatenating until a short packet terminates the logical message. It exposes
+`MysqlPacket` and the `MysqlPacketSource` interface that command parsers read from. Because
+`MysqlPacketSource` is an interface, tests can feed pre-assembled fixtures without a socket.
+
+`PacketReader` / `PacketWriter` are **pure payload codecs** — they never see the header:
 
 - `readLenEncInt()` / `writeLenEncInt()` — length-encoded integers (1/3/4/9-byte forms).
-- `readLenEncStr()` / `writeLenEncStr()` — length-encoded strings.
-- Fixed-width LE integer read/write, null-terminated strings, and `0xfb` = NULL sentinel.
+- `readLenEncString()` / `writeLenEncString()` — length-encoded strings.
+- Fixed-width little-endian 8/16/24/32/64-bit integers, length-encoded byte arrays,
+  NUL-terminated and EOF-terminated strings, and the `0xfb` NULL sentinel.
+
+`Charsets.ets` supplies `utf8Encode()` / `utf8Decode()` over `@kit.ArkTS`
+`util.TextEncoder` / `TextDecoder`; `Constants.ets` holds `Capabilities`, `Command`,
+`PacketType`, `StatusFlags`, `ColumnType`, `FieldFlag`, and `Collation`.
 
 ## 4. Handshake & capability negotiation
 
-1. Read **Initial Handshake Packet (protocol v10):** server version, connection id, **auth-plugin-data (salt, ~20 bytes)**, server capability flags, default charset, status flags, **auth plugin name**.
-2. Compute the **client capability flags** we assert: `CLIENT_PROTOCOL_41`, `CLIENT_SECURE_CONNECTION`, `CLIENT_PLUGIN_AUTH`, `CLIENT_DEPRECATE_EOF`, `CLIENT_CONNECT_WITH_DB` (when a default schema is set), `CLIENT_SSL` (when TLS is negotiated), and `CLIENT_LONG_PASSWORD`.
-3. **MariaDB note:** version string is prefixed `5.5.5-` (e.g. `5.5.5-10.11.x-MariaDB`); strip the prefix when detecting server family/version.
+1. Read the **Initial Handshake Packet (protocol v10)** — server version, connection id,
+   **auth-plugin-data (salt, ~20 bytes)**, server capability flags, default charset, status
+   flags, **auth plugin name**. `Handshake.ets` parses it into a `HandshakePacket`.
+2. Compute the **client capability flags** with `computeClientCapabilities(serverCaps, withDb, withSsl)`
+   (`HandshakeResponse.ets:16-34`). Seven flags are **always** asserted:
+
+   | Flag | Why |
+   |---|---|
+   | `CLIENT_PROTOCOL_41` | 4.1+ packet layout |
+   | `CLIENT_SECURE_CONNECTION` | 1-byte-length auth-response encoding |
+   | `CLIENT_PLUGIN_AUTH` | pluggable authentication |
+   | `CLIENT_LONG_PASSWORD` | legacy compatibility bit |
+   | `CLIENT_LONG_FLAG` | full column-definition flags |
+   | `CLIENT_TRANSACTIONS` | status flags carry `SERVER_STATUS_IN_TRANS` |
+   | `CLIENT_MULTI_RESULTS` | stored procedures may return several result sets |
+
+   Three more are **conditional**: `CLIENT_DEPRECATE_EOF` when the server offers it,
+   `CLIENT_CONNECT_WITH_DB` when a default schema is configured, and `CLIENT_SSL` when
+   `withSsl` is true — which today it never is (see the callout at the top).
+
+   > **`CLIENT_MULTI_STATEMENTS` is deliberately *not* asserted.** The constant exists
+   > (`Constants.ets:26`) but is omitted, so a single `COM_QUERY` containing `SELECT 1; SELECT 2`
+   > is rejected by the server. Multi-**result** handling still works because
+   > `CLIENT_MULTI_RESULTS` *is* asserted. Client-side statement splitting in the SQL editor is
+   > what makes multi-statement scripts run. See [roadmap L5](../roadmap.md#l5).
+
+3. `buildHandshakeResponse()` writes the HandshakeResponse41 payload.
+   `buildSslRequest()` also exists but has **no call site** — it is the pre-built half of the
+   future TLS upgrade.
+4. **MariaDB detection:** the version string is prefixed `5.5.5-` (e.g. `5.5.5-10.11.x-MariaDB`).
+   `Handshake.ets:71` strips that prefix and falls back to a `MariaDB` substring match when
+   deriving the server family.
 
 ## 5. Authentication
 
@@ -76,35 +143,65 @@ sequenceDiagram
   end
 ```
 
-- **`mysql_native_password`** (5.7, MariaDB, legacy): `SHA1(pwd) XOR SHA1(salt · SHA1(SHA1(pwd)))`.
-- **`caching_sha2_password`** (MySQL 8.x/9.x default):
-  - *fast path:* `SHA256(pwd) XOR SHA256(SHA256(SHA256(pwd)) · salt)`; server may answer fast-auth-success.
-  - *full path:* over TLS, send the cleartext password; over a plaintext channel, request the server RSA public key and send `RSA-OAEP(pwd XOR salt)` via `cryptoFramework`.
-- **`auth-switch-request`:** recompute the auth response with the new plugin + salt.
-- **MariaDB `ed25519`:** out of scope for v1 (deferred).
+- **`mysql_native_password`** (5.7, MariaDB, legacy) — `NativePassword.ets`:
+  `SHA1(pwd) XOR SHA1(salt ‖ SHA1(SHA1(pwd)))`.
+- **`caching_sha2_password`** (MySQL 8.x/9.x default) — `CachingSha2.ets`:
+  - *fast path:* `SHA256(pwd) XOR SHA256(SHA256(SHA256(pwd)) ‖ salt)`; the server may answer
+    fast-auth-success and the exchange ends.
+  - *full path over TLS:* send the cleartext password. **This branch is currently unreachable** —
+    it is guarded on `this.tlsActive` (`MySqlConnection.ets:292-298`), which is set false at
+    `:372` and never changes. See [roadmap L2](../roadmap.md#l2).
+  - *full path over a plaintext channel:* request the server RSA public key, then send
+    `rsaOaepEncrypt(obfuscatePassword(pwd, nonce))`. `obfuscatePassword()`
+    (`CachingSha2.ets:24-36`) appends a NUL terminator and XORs the result with the nonce
+    **cyclically** (`(password ‖ 0x00) XOR nonce_repeated`) — it is *not* a single-pass
+    `pwd XOR salt`. `rsaOaepEncrypt()` (`Crypto.ets:47-54`) uses 2048-bit RSA with
+    PKCS1_OAEP, SHA-1, MGF1_SHA1 via `cryptoFramework`.
+- **`auth-switch-request`** — a `0xfe` response is handled inline at
+  `MySqlConnection.ets:254-268`, which recursively re-enters `computeAuth()` with the new
+  plugin name and salt.
+- **MariaDB `ed25519`** is out of scope for v1. A server requiring it fails with
+  "Unsupported authentication plugin" (`MySqlConnection.ets:241`).
+
+`Crypto.ets` is the shared primitive layer: `sha1()`, `sha256()`, `rsaOaepEncrypt()`,
+`xorBytes()`, `concatBytes()`.
 
 ## 6. Command & result-set parsing
 
-- **`COM_QUERY`** sends text SQL. The first response packet is one of:
+- **`COM_QUERY`** sends text SQL (`command/Query.ets` → `buildComQuery()`). The first response
+  packet is one of:
   - `0x00` **OK packet** → `{ affectedRows, lastInsertId, statusFlags, warnings }`.
   - `0xFF` **ERR packet** → `{ code, sqlState, message }` (surfaced as a typed error).
-  - `0xFB` **LOCAL INFILE** → rejected in v1 (security; not supported).
+  - `0xFB` **LOCAL INFILE** → **rejected**. The client never reads a local file on the server's
+    request; this is a deliberate security stance, not an unimplemented feature.
   - otherwise a **column count** (length-encoded int), followed by:
-    - N **column-definition packets** (name, table, type, charset, length, flags, decimals),
+    - N **column-definition packets** (`parseColumnDef()` — name, table, type, charset, length,
+      flags, decimals),
     - row packets (**text protocol** — each field is a length-encoded string, `0xfb` = NULL),
-    - terminated by an **OK/EOF** packet (status flags signal more result sets, etc.).
-- Also implemented: `COM_QUIT`, `COM_PING`, `COM_INIT_DB` (USE).
+    - terminated by an **OK/EOF** packet whose status flags signal further result sets.
+- `command/ResultPackets.ets` parses `OkPacket` / `ErrPacket` / `EofPacket` and handles both the
+  classic EOF layout and the `CLIENT_DEPRECATE_EOF` layout.
+- `parseQueryStream()` is the streaming entry point (§8.1); `parseResultSet()` is the buffered
+  one. `validateQueryOptions()` guards the caller-supplied limits.
+- **`COM_QUIT`, `COM_PING`, and `COM_INIT_DB` (USE) are written inline** in
+  `MySqlConnection.ets` (`:170`, `:180`, `:215`) rather than as separate command modules —
+  each is a single opcode byte with no result parsing worth a file. `command/` holds only
+  `Query.ets`, `ColumnDefinition.ets`, and `ResultPackets.ets`.
 
 ## 7. Type mapping (text protocol → ArkTS)
+
+`mysql/value/TypeMapper.ets` — `mapTextValue()` and `mapDecodedTextValue()`. Text protocol only;
+there is no binary-protocol mapper because there are no prepared statements
+([roadmap L4](../roadmap.md#l4)).
 
 | MySQL type | ArkTS value | Notes |
 |---|---|---|
 | TINYINT, SMALLINT, MEDIUMINT, INT, YEAR | `number` | |
-| BIGINT | `bigint` | string if unsigned > 2^63−1 |
+| BIGINT | `bigint` | **always** — including unsigned values above 2^63−1. There is no "BIGINT as string" option ([roadmap L8](../roadmap.md#l8)). |
 | DECIMAL / NEWDECIMAL | `string` | preserve precision |
 | FLOAT, DOUBLE | `number` | |
 | BIT | `Uint8Array` | |
-| DATE, DATETIME, TIMESTAMP, TIME | `string` | ISO text; Date conversion is opt-in (TZ-safe default) |
+| DATE, DATETIME, TIMESTAMP, TIME | `string` | ISO text; no implicit `Date` conversion, which keeps the value time-zone-safe |
 | CHAR, VARCHAR, TEXT, ENUM, SET, JSON | `string` | decoded per column charset (utf8mb4 default) |
 | BINARY, VARBINARY, BLOB, GEOMETRY | `Uint8Array` | |
 | NULL | `null` | |
@@ -116,10 +213,15 @@ export interface DbConnection {
   connect(): Promise<void>;
   ping(): Promise<void>;
   query(sql: string): Promise<QueryResult>;
+  queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary>;
   changeContext(context: DatabaseContext): Promise<void>;
+  setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus>;
+  commit(): Promise<DatabaseSessionStatus>;
+  rollback(): Promise<DatabaseSessionStatus>;
   close(): Promise<void>;
   readonly state: ConnectionState;
   readonly serverInfo: ServerInfo;
+  readonly sessionStatus: DatabaseSessionStatus;
 }
 
 export interface DbDriverFactory {
@@ -127,12 +229,109 @@ export interface DbDriverFactory {
   readonly capabilities: DriverCapabilities;
   createConnection(config: ConnectionConfig, password: string): DbConnection;
   createMetadataProvider(connection: DbConnection): MetadataProvider;
+  createExecutionController(controlConnection: DbConnection): DbExecutionController;
+}
+
+export interface DbExecutionController {
+  cancel(connectionHandle: string): Promise<void>;
+  isInterruptionError(error: OrcaSqlError): boolean;
 }
 ```
 
-`MySqlConnection`, `MySqlDriverFactory`, and `MySqlMetadataProvider` are the concrete implementations. Application/Worker code uses the neutral interfaces; only `DriverRegistry` selects concrete factories. Metadata SQL and escaping live in the concrete provider, not in the Worker.
+`MySqlConnection` and `MySqlDriverFactory` are the exported concrete implementations
+(`Index.ets:27-28`). `MySqlMetadataProvider` and `MySqlExecutionController` are **internal** —
+they are reached only through `createMetadataProvider()` / `createExecutionController()`, which
+keeps the barrel small and prevents consumers from binding to MySQL types.
 
-This public barrel **is the package's entire contract** — consumers (the app today, any other HarmonyOS project later) import only from the package name (`@arkdb/mysql`), never internal paths, so the driver swaps from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub package with **no change to connection code**. See the portability contract in [../architecture.md](../architecture.md#44-reusability--distribution-portability-contract).
+Application/Worker code uses the neutral interfaces; only `DriverRegistry` selects a concrete
+factory. Metadata SQL and identifier escaping live in the concrete provider, not in the Worker.
+
+This public barrel (`orcasql_core/Index.ets`) **is the package's entire contract** — consumers
+(the app today, any other HarmonyOS project later) import only from the package name
+(`@arkdb/mysql`), never internal paths, so the driver swaps from in-repo source
+(`file:../orcasql_core`) to an ohpm/GitHub package with **no change to connection code**. See the
+portability contract in
+[../architecture.md](../architecture.md#44-reusability--distribution-portability-contract).
+
+### 8.1 Streaming results
+
+`query()` buffers the whole result. `queryStream()` is what the SQL editor actually uses: it
+pushes the result set through a **sink** so rows can be rendered and released incrementally
+instead of materializing a 50,000-row grid in one allocation.
+
+```typescript
+export interface QueryResultSink {
+  onResultStart(meta: QueryResultMeta): Promise<void>;
+  onRows(chunk: QueryRowChunk): Promise<void>;
+  onTruncation?(truncation: QueryTruncation): Promise<boolean>;
+  onResultEnd(summary: QueryResultSummary): Promise<void>;
+}
+```
+
+Every sink method returns a `Promise`, and `parseQueryStream()` **awaits it** before reading the
+next chunk. That await *is* the backpressure mechanism — a slow consumer throttles the socket
+reader rather than growing an unbounded queue. The RPC layer builds on this with chunk-ACK
+backpressure across the Worker boundary (see
+[../sql-editor/design.md](../sql-editor/design.md)).
+
+`QueryOptions` (`core/model/QueryStream.ets:18-40`) carries the caller's budget. Defaults:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `statementTimeoutMs` | `0` (off) | per-statement timeout; hard ceiling `MAX_STATEMENT_TIMEOUT_MS` = 24 h |
+| `maxRows` | `0` (unlimited) | row cap; the UI sets this from the row-limit selector |
+| `maxChunkRows` | `200` | rows per `onRows` delivery |
+| `maxChunkBytes` | `256 KiB` | estimated bytes per `onRows` delivery |
+| `maxResultBytes` | `32 MiB` | per-result retention budget |
+| `maxResultSets` | `64` | guard against runaway multi-result procedures |
+| `maxDrainBytes` | `32 MiB` | how much of an abandoned result to discard before giving up |
+| `maxDrainTimeMs` | `5 s` | time budget for that drain; ceiling `MAX_QUERY_DRAIN_TIME_MS` = 60 s |
+
+Draining matters because a MySQL connection cannot be reused until the current result set is
+fully consumed. When the caller stops early (row cap hit, user cancelled), the connector reads
+and discards the remainder within the drain budget; if the budget is exceeded it reports
+`truncationInterrupted` and the session is treated as unusable rather than silently desynchronized.
+
+The other payload types are plain classes so they cross the Worker boundary predictably:
+`QueryResultMeta` (`resultIndex`, `columns`, `hasRows`), `QueryRowChunk` (`resultIndex`,
+`rowOffset`, `encodedBytes`, `rows`), `QueryTruncation` (`resultIndex`, `loadedRowCount`,
+`loadedBytes`, `reason`), `QueryResultSummary` (per-result totals + `affectedRows`,
+`lastInsertId`, `warningCount`, `truncated`, `status`), and `QueryExecutionSummary`
+(whole-statement totals + `executionTimeMs`, `truncationInterrupted`,
+`synchronizationDeadlineMs`, `status`). `estimateSqlValueBytes()` / `estimateSqlRowBytes()` /
+`estimateSqlRowsBytes()` supply the byte accounting the budgets are measured against.
+
+### 8.2 Transactions and session status
+
+`setAutocommit()`, `commit()`, and `rollback()` each return a `DatabaseSessionStatus`
+(`autocommit`, `inTransaction`). The connector does not guess this state: it reads
+`SERVER_STATUS_AUTOCOMMIT` and `SERVER_STATUS_IN_TRANS` from the status flags of **every** OK
+packet, so `connection.sessionStatus` also tracks transactions started by SQL the user typed
+(`BEGIN`, `START TRANSACTION`) — not just those started through the API. `QueryResultSummary`
+and `QueryExecutionSummary` carry `statusKnown` so a consumer can tell "not in a transaction"
+apart from "the server did not tell us".
+
+### 8.3 Execution control and cancellation
+
+MySQL has no in-band cancel. `MySqlExecutionController` therefore opens a **second, separate
+connection** (the *control connection*) and issues `KILL QUERY <connectionId>` against the
+session id of the connection being cancelled — the same mechanism MySQL Workbench uses.
+
+- `cancel(connectionHandle)` resolves the handle to a connection id and sends the KILL.
+- `isInterruptionError(error)` classifies **MySQL error 1317** (`ER_QUERY_INTERRUPTED`) so the
+  caller can present a cancelled/timed-out statement as such instead of as a server failure.
+- `MySqlDriverFactory.ets:36` advertises `supportsGracefulCancel = true`. The path is
+  implemented and exercised by the SQL editor, but the live cancel/reuse race tests are still
+  outstanding — tracked as [roadmap C9](../roadmap.md#c9).
+
+### 8.4 Diagnostics
+
+`core/diagnostics/` is part of the HAR, not the app: `Logger`, `LogLevel`, `LogSink`,
+`HilogSink`, `FileSink`, `LOG_DOMAIN`, and `LogTag` are exported from `Index.ets:31-33`. The
+connector logs through this façade so a consumer that embeds `@arkdb/mysql` gets protocol
+tracing without pulling in any app code, and so the app can route Worker-thread logs to their
+own file. Redaction rules (passwords, salts, key material and SQL text are never logged) live in
+[../logging/design.md](../logging/design.md).
 
 ---
 
@@ -191,25 +390,56 @@ export class ConnectionConfig {
   filePath?: string;                           // file engines (e.g. SQLite, usesFile)
   driverOptionsJson: string = '{}';            // versioned driver-owned options
 
-  /** Universal invariants (name/host/port/user); capability-gated fields
-   *  (e.g. filePath for file engines) are checked against the driver flags. */
-  validate(): OrcaSqlError[] { /* … */ return []; }
-  clone(): ConnectionConfig { /* … */ return this; }
+  /** Universal invariants; capability-gated fields
+   *  (e.g. filePath for file engines) are layered by the caller using the driver flags. */
+  validate(): OrcaSqlError[];    // 4 checks: name, host, port 1–65535 integer, user
+  clone(): ConnectionConfig;
 }
 ```
+
+`validate()` (`ConnectionConfig.ets:70-85`) returns one `OrcaSqlError` of kind `Validation` per
+failed invariant, so a caller can map them onto individual form fields. The connection dialog
+currently only surfaces them on submit — per-field inline feedback is
+[roadmap C6](../roadmap.md#c6).
+
+> **`SslMode` is accepted but not enforced.** Every value above is persisted and shown in the UI,
+> but because there is no TLS transport the connection is always plaintext — including for
+> `REQUIRED`, `VERIFY_CA`, and `VERIFY_IDENTITY`, which should fail rather than downgrade. The
+> SSL pane in the connection dialog is disabled for this reason. See
+> [roadmap L1](../roadmap.md#l1).
 
 Connection metadata (everything except the password) is persisted with `@ohos.data.preferences`. The **password/key material is stored separately in the Asset Store Kit**, referenced by `ConnectionConfig.id`. See [../architecture.md](../architecture.md#5-security).
 
 The UI's **`ConnectionProfile`** is the matching single display projection for all engines — derived from a `ConnectionConfig` plus its `DbDriver` (glyph / engine name) and runtime `ServerInfo` (server version), not stored per engine. See [../ui/design.md](../ui/design.md#2-connection-manager--dialog).
 
-## 10. Error handling
+## 10. Connection lifecycle
 
-- All protocol/transport failures map to a typed `OrcaSqlError { kind, code?, sqlState?, message }` where `kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`.
-- Server `ERR` packets carry the MySQL error code + 5-char SQLSTATE + message, surfaced verbatim to the user.
-- Connection state transitions to `Error` on fatal faults; the UI offers reconnect.
+`MySqlConnection` (`mysql/MySqlConnection.ets`, created via `createMySqlConnection()`) moves
+through `Idle → Connecting → Authenticating → Ready → Querying → Closed | Error`.
 
-## 11. References
+The important rule is how failures are classified. A **`Server`-kind error** (an `ERR` packet —
+bad SQL, missing table, permission denied) leaves the connection in **`Ready`**: the protocol is
+still synchronized, so the session stays usable and the editor can just run the next statement.
+Only faults that desynchronize or drop the stream (`Network`, `Protocol`, `Auth`) transition to
+`Error`. Getting this wrong in either direction is expensive — treating a syntax error as fatal
+would tear down the user's transaction; treating a framing error as recoverable would corrupt
+every later result.
+
+## 11. Error handling
+
+- All protocol/transport failures map to a typed
+  `OrcaSqlError { kind, code?, sqlState?, message }` (`core/model/OrcaSqlError.ets`) where
+  `kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`.
+- Server `ERR` packets carry the MySQL error code + 5-char SQLSTATE + message, surfaced verbatim
+  to the user.
+- Error **1317** is special-cased by `DbExecutionController.isInterruptionError()` so a killed
+  statement is reported as cancelled or timed out rather than as a server fault (§8.3).
+- Connection state transitions to `Error` only on fatal faults, per §10; the UI offers reconnect.
+
+## 12. References
 
 - MySQL Client/Server Protocol (handshake, auth plugins, COM_QUERY, result sets).
-- `mysql2` / `mysqljs` (MIT) — protocol reference implementations to port.
-- HarmonyOS `@ohos.net.socket` (TCP/TLS) and Crypto Architecture Kit (`cryptoFramework`: SHA-1/256, RSA).
+- `mysql2` / `mysqljs` (MIT) — the protocol reference implementations this module ports.
+- HarmonyOS `@ohos.net.socket` (TCP/TLS) and Crypto Architecture Kit (`cryptoFramework`:
+  SHA-1/256, RSA).
+- [../roadmap.md](../roadmap.md#41-connector) — remaining connector work and known limitations.

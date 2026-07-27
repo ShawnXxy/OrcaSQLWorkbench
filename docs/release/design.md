@@ -4,14 +4,18 @@
 |---|---|
 | **Module** | `release` — cross-cutting automation: continuous build of both modules, plus a tag-driven release path for the app and the `@arkdb/mysql` HAR |
 | **Code (when built)** | `.github/actions/setup-harmonyos/` · `.github/workflows/build.yml` · `.github/workflows/release.yml` · `tools/run-hvigor.mjs` · `tools/set-app-version.mjs` · `tools/agc-publish.mjs` |
-| **Companion docs** | [./plan.md](./plan.md) *(build phases, P1–P4)* · [../architecture.md](../architecture.md#5-security) (security posture) · [../README.md](../README.md#build) (local build commands) |
+| **Companion docs** | [../roadmap.md](../roadmap.md#46-build--release) *(remaining work, phase order, current limits)* · [../architecture.md](../architecture.md#5-security) (security posture) · [../contributing.md](../contributing.md#3-build) (local build commands) |
 | **Last updated** | 2026-07-27 |
 
 Nothing in CI compiles ArkTS today. [`sql-editor-checks.yml`](../../.github/workflows/sql-editor-checks.yml) runs Node-based checks on `ubuntu-latest`; [`copilot-pr-review.yml`](../../.github/workflows/copilot-pr-review.yml) requests a reviewer. Neither invokes hvigor, so a pull request can break the app build while CI stays green — the compiler only runs on a developer's Windows machine, through DevEco Studio, by hand. There is also no release path at all: no tags, no published artifacts, and no way for anyone outside this repository to obtain either the app or the driver.
 
 This design closes both gaps with one toolchain: a **composite action** that turns a bare Linux runner into a machine that can build this project, a **`build.yml`** that exercises it on every pull request, and a **`release.yml`** that turns a `v*` tag into a signed app package in AppGallery Connect and a GitHub Release carrying the HAR.
 
-> **Why this is its own doc.** Release automation is *cross-cutting* — it is not a user-visible product milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md#how-these-docs-are-organized)): a `design.md` (this file) plus a standalone [`plan.md`](./plan.md) numbered from **P1**.
+> **Nothing in this document is built yet.** It describes the target design, not the current
+> repository. The only CI that exists is the two workflows named above. The remaining work —
+> phase order, dependencies, and what Huawei-side registration blocks what — is tracked in
+> [roadmap §4.6](../roadmap.md#46-build--release); the resulting gaps are listed under
+> [roadmap §5](../roadmap.md#5-current-limitations) as **L26**–**L29**.
 
 > **⚠️ Verification status.** Everything in this document about **HarmonyOS Command Line Tools**, **HarmonyOS distribution rules**, and the **AppGallery Connect Publishing API** is drawn from web sources and community precedent, **not** from Huawei primary documentation or a live AppGallery account. Claims that depend on it are marked **UNVERIFIED**. [§9](#9-the-spike) defines the spike that settles them, and it is the first thing to build.
 
@@ -68,7 +72,7 @@ This asymmetry drives the phase ordering in [§3.2](#32-four-phase-rollout). A H
 | `.github/workflows/build.yml` | `pull_request`, `push` | **none** | Compile both modules unsigned. Proves the toolchain works with zero secrets. |
 | `.github/workflows/release.yml` | `push` tag `v*`, `workflow_dispatch` | signing + AGC | Version → build → sign → GitHub Release → AGC draft |
 
-The composite action's interface is one input (`clt-version`) and one output (the resolved SDK path); its side effect is a working `hvigorw`. Steps, in order: restore cache → on miss, download the mirrored archive and unzip → `chmod +x` the binaries → export `DEVECO_SDK_HOME` and prepend the CLT's `bin` to `PATH` → `ohpm install`.
+The composite action's interface is two inputs — `clt-version` and a `token` used to fetch the mirrored archive — and two outputs: `sdk-home` (the resolved SDK path) and `hvigorw` (the resolved wrapper path). Its side effect is a working `hvigorw` on `PATH`. Steps, in order: restore cache → on miss, download the mirrored archive and unzip → `chmod +x` the binaries → append **ohpm's** directory to `$GITHUB_PATH` → `ohpm install`. `DEVECO_SDK_HOME` is deliberately *not* exported by the action; it is surfaced as the `sdk-home` output and wired by each caller through `env:`, so a workflow that needs a different SDK root is not fighting a global export.
 
 > The `chmod +x` step is not incidental. The `Okysu` precedent ([§11](#11-references)) does it, which indicates the archive does not preserve the executable bit.
 
@@ -131,7 +135,7 @@ The CLT ships its own Node. It stays scoped to the hvigor child process — prep
 - **`permissions: contents: read`** declared explicitly on `build.yml`; `contents: write` and nothing more on `release.yml`. `copilot-pr-review.yml` already sets permissions explicitly.
 - **`concurrency` with `cancel-in-progress: true` on `build.yml` only.** A superseded pull-request push should not burn minutes on a slow ArkTS compile; a release must never be cancelled mid-upload.
 - **`--no-daemon` unconditionally**, matching the existing test script.
-- **`build.yml` skips documentation-only changes** via `paths-ignore` (`docs/**`, `**.md`), matching `sql-editor-checks.yml`'s use of path filtering. An ArkTS compile is the most expensive job in this repository and a `README` edit should not trigger it. One caveat to confirm before making this job a required status check: on GitHub, a `pull_request` job skipped by a path filter is *reported as never having run* rather than as passing, which can block merges on filtered pull requests. `release.yml` is never path-filtered — a tag must always build.
+- **`build.yml` skips documentation-only changes** via `paths-ignore` (`docs/**`, `**.md`). Note this is the *inverse* of `sql-editor-checks.yml`, which uses an inclusion `paths:` allow-list — that workflow only cares about a narrow slice of the tree, whereas an ArkTS compile cares about everything *except* prose. An ArkTS compile is the most expensive job in this repository and a `README` edit should not trigger it. One caveat to confirm before making this job a required status check: on GitHub, a `pull_request` job skipped by a path filter is *reported as never having run* rather than as passing, which can block merges on filtered pull requests. `release.yml` is never path-filtered — a tag must always build.
 
 ---
 
@@ -229,7 +233,7 @@ java -jar hap-sign-tool.jar sign-app \
 
 This extends the repository's existing posture — [architecture.md §5](../architecture.md#5-security) already requires that "passwords, salts, and key material must never be logged." The same rule applies to CI.
 
-- **`.gitignore` gains `*.p12`, `*.p7b`, `*.cer`, `*.keystore`** — added *now*, before any material exists, so it can never be committed by accident.
+- **`.gitignore` must gain `*.p12`, `*.p7b`, `*.cer`, `*.csr`, `*.keystore`** — *before* any material exists, so it can never be committed by accident. **This is not yet done**: `.gitignore` currently contains none of these patterns ([roadmap R1](../roadmap.md#r1)).
 - **Decode into `$RUNNER_TEMP`, never the workspace**, so nothing is swept up by an artifact upload or a stray `git add`.
 - **Never echo a secret, and no `set -x` in the signing step.** GitHub masks registered secrets but **not values derived from them** — a password read out of a decoded file is unmasked.
 - **`release.yml` never triggers on `pull_request`** — tag push and `workflow_dispatch` only — so forks never see the secrets.
@@ -279,7 +283,7 @@ Explicit `[ -n … ]` lines rather than indirect expansion (`${!name:-}`) — th
 
 Downstream steps keep gating on `steps.signing.outputs.dir != ''`. A skipped step produces no outputs, so that condition already reads correctly with no special casing.
 
-**Testability ceiling.** A `.p12` keystore can be self-generated, but the `.p7b` provision profile must be **Huawei-issued** and cannot be self-signed. There is no rehearsal for the real `hap-sign-tool` invocation. Everything around it — decode, placement, permissions, the shredder, log scrubbing, skip behaviour — is testable now. The plan splits P3/P4 acceptance criteria along exactly that line so nobody is asked to verify something they cannot.
+**Testability ceiling.** A `.p12` keystore can be self-generated, but the `.p7b` provision profile must be **Huawei-issued** and cannot be self-signed. There is no rehearsal for the real `hap-sign-tool` invocation. Everything around it — decode, placement, permissions, the shredder, log scrubbing, skip behaviour — is testable now. Acceptance criteria for the signing and AppGallery phases must be split along exactly that line so nobody is asked to verify something they cannot.
 
 ---
 
@@ -385,4 +389,4 @@ Manual work only the repository owner can do. Item 8 blocks P1 and needs **only 
 | [`AngChow/harmony-agc-publish`](https://github.com/AngChow/harmony-agc-publish) | AGC publish automation precedent | **not yet inspected** |
 | [AGC Connect API introduction](https://developer.huawei.com/consumer/en/doc/app/agc-help-connect-api-introduction-0000002270974725) | Official publishing API reference | **not yet fetched** |
 | [architecture.md §5](../architecture.md#5-security) | Repository security posture that [§6.4](#64-secret-hygiene) extends | in-repo |
-| [docs/README.md § Build](../README.md#build) | The local build commands CI must reproduce | in-repo |
+| [docs/contributing.md § Build](../contributing.md#3-build) | The local build commands CI must reproduce | in-repo |

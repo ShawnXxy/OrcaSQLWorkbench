@@ -300,7 +300,7 @@ No third-party **runtime** ArkTS packages are required for the connector itself.
 
 ## 7. Testing strategy (system-level)
 
-Each module's plan carries its own detailed test checklist (e.g. [connector/plan.md](./connector/plan.md); future modules add theirs as built). System-level coverage:
+Detailed, per-module test checklists live with each module's design document; remaining coverage gaps are tracked in [roadmap.md](./roadmap.md#4-pending-backlog). System-level coverage:
 
 - **Unit (headless `orcasql_core`):**
   - length-encoded int/string codec round-trips;
@@ -314,13 +314,14 @@ Each module's plan carries its own detailed test checklist (e.g. [connector/plan
 
 ## 8. Risks & open questions
 
-| # | Risk / question | Mitigation |
-|---|---|---|
-| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | Connector P3 spike against `constructTLSSocketInstance(tcpSocket)`; if it can't upgrade mid-stream, evaluate connecting `TLSSocket` directly where the server supports TLS-from-start, or a native fallback. *(Status: **deferred — TLS paused**; all connections run over plain TCP until the device spike.)* |
-| 2 | `caching_sha2_password` full-auth RSA path correctness. | Validate against MySQL 8 on a plaintext channel; verify OAEP parameters in `cryptoFramework`. *(Status: implemented but **runtime-unverified** — fast-auth sufficed against MySQL 8.0.44.)* |
-| 3 | `Web`-component ↔ ArkTS bridge correctness/latency for the editor, especially IME, focus, and retained tab states. | SQL-editor P1 target-device spike; structured versioned messages; debounce full snapshots; one Web view with per-tab `EditorState`. |
-| 4 | A virtualized grid still exhausts memory if the engine/Worker buffers every row. | Stream acknowledged bounded chunks end-to-end; default 1,000 rows; explicit row/byte/workspace budgets; no unbounded All option. |
-| 5 | Character-set decoding beyond utf8mb4 (latin1, gbk…). | utf8mb4 first; add a decoding table as needed. |
+| # | Risk / question | Status | Where it stands |
+|---|---|---|---|
+| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | **Open** | Every connection runs over plain TCP. `MySqlDriverFactory` reports `supportsSsl = false`, and the connection form disables the SSL controls. The spike is [roadmap C4](./roadmap.md#c4); the user-visible consequence is [L1](./roadmap.md#l1). If `constructTLSSocketInstance(tcpSocket)` cannot upgrade mid-stream, the fallbacks are connecting a `TLSSocket` from the start where the server permits it, or a native transport. |
+| 2 | `caching_sha2_password` full-auth RSA path correctness. | **Implemented, runtime-unverified** | Fast-auth sufficed against MySQL 8.0.44, so the RSA branch has never executed against a real server. OAEP parameters are asserted only by unit tests. Verification is [roadmap C3](./roadmap.md#c3). |
+| 3 | `Web`-component ↔ ArkTS bridge correctness and latency for the editor. | **Resolved** | Bridge v2 ships: Web→ArkTS through `javaScriptProxy` (`orcasqlHost.postMessage`), ArkTS→Web through a single base64 `runJavaScript` entry point, so SQL never appears in executable script text. One `Web` instance holds a per-tab `EditorState`. See [sql-editor/design.md](./sql-editor/design.md). |
+| 4 | A virtualized grid still exhausts memory if the engine/Worker buffers every row. | **Resolved** | End-to-end chunk-ACK backpressure: the Worker emits at most 200 rows / 256 KiB per chunk and blocks until the UI acknowledges. There is no unbounded *All* option; the hard cap is 50,000 rows ([L11](./roadmap.md#l11)). |
+| 5 | Character-set decoding beyond utf8mb4 (latin1, gbk…). | **Open** | utf8mb4 only. A decoding table is added when a real server needs it. |
+| 6 | CI does not compile ArkTS or run the on-device tests. | **Open** | Only the Node-side checks run in CI; ArkTS compilation and Hypium tests are local-only, so a change can pass CI and still fail to build. Tracked as [roadmap R2](./roadmap.md#r2) / [L26](./roadmap.md#l26). |
 
 ---
 
