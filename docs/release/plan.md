@@ -5,7 +5,7 @@
 | **Module** | `release` — cross-cutting automation: continuous build of both modules, plus a tag-driven release path for the app and the `@arkdb/mysql` HAR |
 | **Design** | [design.md](./design.md) · [../architecture.md](../architecture.md#5-security) (security posture) · [../README.md](../README.md#build) (local build commands) |
 | **Roadmap context** | Cross-cutting — not a product milestone. Phases are numbered **within this module** (P1…P4) with no cross-module phase dependencies ([../roadmap.md](../roadmap.md)) |
-| **Last updated** | 2026-07-26 |
+| **Last updated** | 2026-07-27 |
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development
 > (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use
@@ -14,6 +14,12 @@
 **Goal:** every pull request compiles the ArkTS app on CI, and pushing a `v*` tag produces a
 versioned draft GitHub Release carrying the `@arkdb/mysql` HAR, plus a signed `.app` uploaded to a
 draft version in AppGallery Connect.
+
+**Buildable today.** P1 and P2 need nothing from Huawei beyond the free developer account that already
+exists. P3 and P4 need certificates and an API client that do not exist yet, so they merge **dormant**
+behind two repository variables and turn on later without a code change — see
+[design §6.5](./design.md#65-the-release-feature-switch) and
+[Task 13](#task-13-prove-the-pipeline-is-dormant).
 
 **Architecture:** three artifacts. A local composite action
 `.github/actions/setup-harmonyos/action.yml` turns a bare ubuntu runner into a machine that can run
@@ -55,10 +61,21 @@ Every task's requirements implicitly include this section.
   toolchain ([design §4.2](./design.md#42-caching-and-pinning)).
 - **Never echo a secret and never `set -x` in a step that touches signing material.** GitHub masks
   registered secrets but not values *derived* from them ([design §6.4](./design.md#64-secret-hygiene)).
-- **The `secrets` context is not available to `jobs.<id>.steps[*].if`.** A step that must skip itself
-  when a credential is absent takes the secret in `env:` and guards inside the `run:` body, exiting 0
-  without setting its output; downstream steps then gate on `steps.<id>.outputs.<name> != ''`, which
-  *is* a valid `if:` expression. Tasks 9 and 12 both depend on this shape.
+- **P3 and P4 merge dormant behind a feature switch.** Two repository variables —
+  `RELEASE_SIGNING_ENABLED` (P3) and `RELEASE_AGC_ENABLED` (P4) — are unset by default, so the signing
+  and AGC steps report **Skipped** and the job stays green. Set to `true` with the secrets absent, the
+  step **fails loudly** naming what is missing: "deliberately off" and "misconfigured" must never look
+  alike ([design §6.5](./design.md#65-the-release-feature-switch)).
+- **The `secrets` context is not available to `jobs.<id>.steps[*].if` — but `vars` is.** That is why the
+  switch is the `if:` condition (GitHub then greys the step out in the UI) while the secret-presence
+  check lives in the `run:` body. Downstream steps still gate on `steps.<id>.outputs.<name> != ''`; a
+  skipped step sets no outputs, so that condition keeps working unchanged. Tasks 9 and 12 depend on
+  this shape.
+- **P3/P4 acceptance criteria are two-tier.** Tasks 9–12 each separate what is *verifiable now* — unit
+  tests, skip behaviour, file permissions, log scrubbing — from what is *deferred until Phase 0 lands*:
+  the real `hap-sign-tool` invocation and any live AGC request. A `.p12` keystore can be self-generated
+  but the `.p7b` provision profile must be **Huawei-issued and cannot be self-signed**, so there is no
+  rehearsal for the signing call itself. Never mark a deferred criterion done.
 - **Version encoding:** `major×1_000_000 + minor×1_000 + patch`; minor and patch must be ≤ 999.
 - **Anything sourced from web search about Huawei, AppGallery Connect, or `hap-sign-tool` behaviour is
   UNVERIFIED** and must stay marked as such in code comments and docs until a real run confirms it.
@@ -483,8 +500,25 @@ git commit -m "refactor(tools): extract shared hvigor runner"
 
 ### Task 3: Mirror the Command Line Tools archive *(manual — human required)*
 
-**This task cannot be automated and blocks Tasks 5 and 6.** The official download sits behind a
-Huawei developer account login, so a human has to fetch it once and re-host it.
+**This task cannot be automated and blocks Tasks 5 and 6.** It needs only the **free Huawei developer
+account that already exists** (D2) — not the AppGallery registration, certificates, or Connect API
+client that P3 and P4 wait on. Roughly ten minutes of human time unblocks the whole of P1 and P2.
+
+> **UNVERIFIED:** the official download is *believed* to sit behind a developer-account login. That
+> claim is web-sourced, not confirmed against Huawei. Check it while signed out before doing the work —
+> if the archive turns out to be anonymously fetchable, the composite action can download it directly
+> and this task collapses to nothing.
+
+> **Size warning.** The pinned archive is **2,120,842,666 bytes** — roughly **26 MB** under GitHub's
+> 2 GiB per-asset limit. This version fits, barely. A future CLT version plausibly will not; the
+> fallbacks are splitting the archive across assets, a separate mirror repository, or object storage.
+
+> **Why not reuse a public mirror.** [`Okysu/harmony-auto-build`](https://github.com/Okysu/harmony-auto-build)
+> publishes this exact `6.1.0.816` build as a release asset, verified to download anonymously
+> (HTTP 200, no auth header). It is deliberately **not** used: taking a ~2 GB binary from a third-party
+> account — a repository containing only a README and a demo workflow, so a demonstration rather than a
+> maintained distribution — makes every build depend on an artifact nobody here controls or can audit.
+> Learn from its workflow; host our own copy.
 
 **Files:** none in the repo — this creates a GitHub Release on this repository.
 
@@ -525,6 +559,8 @@ Expected: the zip lands in `/tmp`.
 **Acceptance**
 - The release is marked pre-release so it never shows as "Latest" beside product releases (D7).
 - `gh release download` succeeds using only `GITHUB_TOKEN`-equivalent permissions.
+- The uploaded asset's byte size matches the local file exactly — near the 2 GiB ceiling a truncated
+  upload is plausible, and it would surface much later as an unzip failure inside the composite action.
 
 ---
 
@@ -1407,9 +1443,18 @@ dependency.
 
 **Objective:** `release.yml` additionally produces a signed `.app` ready for AppGallery.
 
-**Blocked by [Phase 0](#phase-0--manual-prerequisites-human-only) items 1–3 and 6.** Nothing in this
-phase can be verified until a real keystore, certificate and provision profile exist. Write the code,
-merge it behind the `if:` guard in Task 9 Step 6, and let it stay dormant until the secrets land.
+**Prerequisites pending: [Phase 0](#phase-0--manual-prerequisites-human-only) items 1–3 and 6.** This
+phase is written, reviewed and merged **now**, held inert by the repository variable
+`RELEASE_SIGNING_ENABLED` — unset, so every signing step reports **Skipped** and the release job stays
+green ([design §6.5](./design.md#65-the-release-feature-switch)). When the keystore, certificate and
+profile arrive, setting the variable to `true` turns the phase on with no code change.
+
+> **What you can and cannot verify today.** The plumbing — base64 decode, `$RUNNER_TEMP` placement,
+> file permissions, the `always()` shredder, the log scrub, and the skip behaviour itself — is fully
+> testable now. The `hap-sign-tool` invocation is not: a `.p12` keystore can be self-generated, but the
+> `.p7b` provision profile must be **Huawei-issued and cannot be self-signed**, so there is no
+> self-serve rehearsal. Each task below splits its acceptance criteria along that line. Do not look for
+> a workaround; there isn't one.
 
 > **Two mechanisms, one decision point.** [Design §6.3](./design.md#63-mechanism-design-for-b-fall-back-to-a)
 > chose **B — post-hoc `hap-sign-tool`** because it keeps secrets out of a tracked file. It rests on
@@ -1466,6 +1511,7 @@ Insert into `release.yml` immediately after the `setup-harmonyos` step:
       # artifact upload or a stray git add. No set -x — this step must never echo its inputs.
       - name: Materialise signing assets
         id: signing
+        if: vars.RELEASE_SIGNING_ENABLED == 'true'
         env:
           KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_P12 }}
           CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE_CER }}
@@ -1473,12 +1519,15 @@ Insert into `release.yml` immediately after the `setup-harmonyos` step:
         run: |
           set -euo pipefail
 
-          # The guard lives here rather than in `if:` because the `secrets` context is not
-          # available to `jobs.<id>.steps[*].if`. Leaving the `dir` output unset is what makes
-          # every downstream signing step skip itself.
-          if [ -z "${KEYSTORE:-}" ]; then
-            echo "No signing secrets configured — skipping the signed build."
-            exit 0
+          # Reaching this line means the switch is on, so every secret must be present.
+          # Name each missing one — a partial configuration is the failure worth diagnosing.
+          missing=""
+          [ -n "${KEYSTORE:-}" ]    || missing="$missing SIGNING_KEYSTORE_P12"
+          [ -n "${CERTIFICATE:-}" ] || missing="$missing SIGNING_CERTIFICATE_CER"
+          [ -n "${PROFILE:-}" ]     || missing="$missing SIGNING_PROFILE_P7B"
+          if [ -n "$missing" ]; then
+            echo "::error::RELEASE_SIGNING_ENABLED is true but these secrets are missing:$missing"
+            exit 1
           fi
 
           dir="$RUNNER_TEMP/signing"
@@ -1499,6 +1548,19 @@ Insert into `release.yml` immediately after the `setup-harmonyos` step:
 
           echo "dir=$dir" >> "$GITHUB_OUTPUT"
 ```
+
+Two guards doing two different jobs, per
+[design §6.5](./design.md#65-the-release-feature-switch):
+
+- **The `if:`** reads `vars`, which *is* available to a step-level `if:` — unlike `secrets`. With
+  `RELEASE_SIGNING_ENABLED` unset the step reports **Skipped**, `steps.signing.outputs.dir` stays
+  empty, and every downstream `if: steps.signing.outputs.dir != ''` skips with it. That is the whole
+  of the dormant state, and it costs one line.
+- **The body check** covers the opposite error: the switch was turned on before all three secrets
+  were added. Failing loudly there is deliberate — an on switch that silently produces an unsigned
+  release is exactly the outcome the switch exists to prevent. Write the three checks out explicitly
+  rather than looping over variable names with indirect expansion; the long form is greppable and
+  survives `set -u`.
 
 The size check catches the most common failure — a secret pasted with a line break or copied from a
 truncated terminal — without printing any content.
@@ -1582,17 +1644,39 @@ Replace the summary step's table body with:
 
 ```bash
             echo "| \`@arkdb/mysql\` | ${{ steps.har.outputs.version }} |"
-            echo "| Signed app | ${{ steps.sign.outputs.signed-app && 'built' || 'skipped — no signing secrets' }} |"
+            echo "| Signed app | ${{ vars.RELEASE_SIGNING_ENABLED != 'true' && 'disabled — RELEASE_SIGNING_ENABLED not set' || (steps.sign.outputs.signed-app && 'built' || 'skipped') }} |"
             echo "| GitHub Release | draft — publish it when you submit to AppGallery |"
 ```
 
-The `if:` guards mean a repository without signing secrets still gets a clean P2 release rather than
-a red job. That is what makes this task mergeable before Phase 0 completes.
+Three states, three messages. `disabled` is the honest word for today's state — it says a human chose
+not to run this, which is different from "it tried and skipped". Anyone reading a release run can tell
+at a glance whether they are looking at a deliberately unsigned build. That distinction is what makes
+this task safe to merge before Phase 0 completes.
 
-- [ ] **Step 7: Verify once the secrets exist**
+- [ ] **Step 7a: Verify the off state — do this now**
+
+With `RELEASE_SIGNING_ENABLED` unset (today's state), cut a throwaway tag and read the run:
 
 ```bash
 git tag v0.0.2 && git push origin v0.0.2
+gh run watch
+gh run view --json conclusion --jq '.conclusion'
+```
+
+Expected: conclusion `success`; the **Materialise signing assets**, **Build unsigned app** and **Sign**
+steps all show **Skipped** in the run's step list; the summary reads
+`Signed app | disabled — RELEASE_SIGNING_ENABLED not set`; the draft release carries the HAR and
+nothing else. Then `gh release delete v0.0.2 --yes --cleanup-tag`.
+
+This is the check that lets the task merge. [Task 13](#task-13-prove-the-pipeline-is-dormant) runs the
+same assertion across both switches as a standing regression test.
+
+- [ ] **Step 7b: Verify the on state — deferred until Phase 0**
+
+Once the three signing secrets exist and `RELEASE_SIGNING_ENABLED` is set to `true`:
+
+```bash
+git tag v0.0.3 && git push origin v0.0.3
 gh run watch
 ```
 
@@ -1603,7 +1687,11 @@ Expected: the sign step reports a non-empty output file, the summary reads `Sign
 gh run view --log | grep -ci 'keystorePwd\|keyPwd' || echo "clean"
 ```
 
-Then `gh release delete v0.0.2 --yes --cleanup-tag`.
+Then `gh release delete v0.0.3 --yes --cleanup-tag`.
+
+Also verify the misconfiguration path once: set the variable to `true` with one secret deliberately
+absent and confirm the job fails with `::error::RELEASE_SIGNING_ENABLED is true but these secrets are
+missing: …` naming that secret. A switch that fails quietly is worse than no switch.
 
 - [ ] **Step 8: Commit**
 
@@ -1616,11 +1704,24 @@ git commit -m "ci: sign the release app with hap-sign-tool"
 
 **Deliverable:** a signed `.app` in `$RUNNER_TEMP`, produced without secrets touching the workspace.
 
-**Acceptance**
-- Signing material lives only under `$RUNNER_TEMP/signing`, mode 600, shredded on `always()`.
-- No step enables `set -x` while a password is in scope.
-- A repository with no signing secrets still completes P2 successfully.
+**Acceptance — verifiable now (switch off)**
+- With `RELEASE_SIGNING_ENABLED` unset, the signing, unsigned-build and sign steps all report
+  **Skipped** and the release job concludes `success`.
+- The job summary reads `Signed app | disabled — RELEASE_SIGNING_ENABLED not set`.
+- The draft release contains the HAR and no `.app`.
+- No step enables `set -x` while a password is in scope — read the file and confirm.
+- The `always()` shredder is present and runs even on a skipped-signing run.
+
+**Acceptance — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 1–3 and 6**
+- Signing material lives only under `$RUNNER_TEMP/signing`, mode 600, and the directory is gone after
+  the shredder runs.
 - An empty decode or an empty signed file fails the job.
+- Setting the variable to `true` with a secret missing fails with an `::error::` naming that secret.
+- The raw run log contains no `keystorePwd` / `keyPwd`.
+
+> Do not tick a deferred criterion. There is no rehearsal for this half: a `.p12` can be
+> self-generated but the `.p7b` **must be Huawei-issued**, so `hap-sign-tool` cannot be exercised
+> before Phase 0 lands. Leaving these unticked is the accurate record.
 
 ---
 
@@ -1796,8 +1897,12 @@ git commit -m "ci: sign during the build (mechanism A fallback)"
 
 **Deliverable:** the same signed `.app` as Task 9, via hvigor.
 
-**Acceptance**
+**Acceptance — verifiable now (unit tests only)**
 - `patchSigningConfig` refuses to overwrite a populated array.
+- Its tests run offline against a fixture `build-profile.json5` and pass under
+  `npm run test:set-app-version`.
+
+**Acceptance — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 1–3 and 6**
 - `build-profile.json5` is restored before the job ends on the success path.
 - `git status` at the end of a successful run shows no modification to `build-profile.json5`.
 
@@ -1808,12 +1913,21 @@ git commit -m "ci: sign during the build (mechanism A fallback)"
 **Objective:** the signed `.app` reaches AGC and is attached to a draft version. A human writes the
 store copy and clicks submit.
 
-**Blocked by [Phase 0](#phase-0--manual-prerequisites-human-only) items 1, 4 and 5.**
+**Prerequisites pending: [Phase 0](#phase-0--manual-prerequisites-human-only) items 1, 4, 5 and 6.**
+As with P3, this phase merges **now** and stays inert behind the repository variable
+`RELEASE_AGC_ENABLED` ([design §6.5](./design.md#65-the-release-feature-switch)). It is a second,
+separate variable because the Connect API client and the signing certificates are issued independently
+— signing can go live while AGC is still pending.
+
+> **What you can and cannot verify today.** All of `agc-publish.mjs` is testable now: the module takes
+> `fetchImpl` and `readFileImpl` as injected dependencies precisely so its tests touch no network. What
+> cannot be verified is whether the real endpoints behave as coded — that needs Task 11 Step 1's live
+> probe against an actual account.
 
 > **Everything in this phase is UNVERIFIED.** Endpoint paths, request shapes and response field names
 > come from web sources, not Huawei documentation
 > ([design §7.2](./design.md#72-appgallery-connect-p4)). Task 11 Step 1 is a manual probe against a
-> real account; **run it before writing any of this code** and correct the constants from what you
+> real account; **run it before enabling the switch** and correct the constants from what you
 > observe. The plan's job is to give you the shape and the error handling, not to guess field names
 > correctly.
 
@@ -1840,7 +1954,13 @@ Code that trusts `response.ok` reports a successful upload that never happened �
 bug as hvigor's exit-0-on-failure ([design §8](./design.md#8-failure-handling)). `assertAgcOk` is the
 guard, and it is why this is a tested Node module rather than three `curl` calls in YAML.
 
-- [ ] **Step 1: Probe the real API before writing code**
+- [ ] **Step 1: Probe the real API — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 4 and 5**
+
+This step needs credentials that do not exist yet, so it cannot gate the rest of the task. Write
+Steps 2–7 now against the constants below, treating them as a **hypothesis**; run this probe the day
+the Connect API client is issued and correct the constants from what you observe. The module's tests
+inject `fetchImpl`, so none of them depend on the real API being reachable or the field names being
+right.
 
 With the Phase 0 credentials to hand, run this locally and **write the observed response shapes into
 the constants below**:
@@ -2165,11 +2285,20 @@ git commit -m "feat(tools): upload a signed app to AppGallery Connect"
 
 **Deliverable:** a tested uploader whose failure paths are exercised without a network.
 
-**Acceptance**
+**Acceptance — verifiable now (all of it)**
 - A non-zero `ret.code` in an HTTP 200 body raises.
 - A 504 raises with the status in the message.
 - No log line contains a pre-signed URL's query string.
 - The four calls fire in order, and a failure stops the sequence.
+- `npm run test:agc-publish` passes with no network access.
+
+**Acceptance — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 4 and 5**
+- The Step 1 probe confirms the endpoint paths and response field names, and any correction has been
+  written back into the constants and the tests.
+
+> This is the one blocked task whose *code* is fully testable today, because the injected `fetchImpl`
+> and `readFileImpl` remove the network entirely. What stays unverified is whether the constants match
+> reality — which is a data question, not a code question.
 
 ---
 
@@ -2192,7 +2321,7 @@ retried with `workflow_dispatch`.
 ```yaml
       - name: Upload to AppGallery Connect
         id: agc
-        if: ${{ steps.sign.outputs.signed-app != '' }}
+        if: ${{ vars.RELEASE_AGC_ENABLED == 'true' && steps.sign.outputs.signed-app != '' }}
         env:
           AGC_APP_ID: ${{ secrets.AGC_APP_ID }}
           AGC_CLIENT_ID: ${{ secrets.AGC_CLIENT_ID }}
@@ -2201,28 +2330,49 @@ retried with `workflow_dispatch`.
         run: |
           set -euo pipefail
 
-          # As in Task 9: the credential guard cannot live in `if:`, because the `secrets`
-          # context is not available there. A repo with no AGC client still finishes green.
-          if [ -z "${AGC_APP_ID:-}" ]; then
-            echo "No AppGallery credentials configured — skipping the upload."
-            exit 0
+          # Reaching this line means the switch is on, so every credential must be present.
+          missing=""
+          [ -n "${AGC_APP_ID:-}" ]        || missing="$missing AGC_APP_ID"
+          [ -n "${AGC_CLIENT_ID:-}" ]     || missing="$missing AGC_CLIENT_ID"
+          [ -n "${AGC_CLIENT_SECRET:-}" ] || missing="$missing AGC_CLIENT_SECRET"
+          if [ -n "$missing" ]; then
+            echo "::error::RELEASE_AGC_ENABLED is true but these secrets are missing:$missing"
+            exit 1
           fi
 
           node tools/agc-publish.mjs "$SIGNED_APP"
           echo "uploaded=true" >> "$GITHUB_OUTPUT"
 ```
 
+The `if:` carries **two** conditions, and the order matters for diagnosis. `RELEASE_AGC_ENABLED`
+being off means "a human has not turned this on"; `signed-app` being empty means "there is nothing to
+upload". Keeping both in the `if:` means the step is Skipped for either reason and never runs against
+a missing file. The in-body check then covers only the third case — switch on, credentials absent —
+exactly as in [Task 9 Step 2](#task-9-sign-the-app-with-hap-sign-tool-mechanism-b).
+
+Note the ordering constraint this creates: **turning on `RELEASE_AGC_ENABLED` without
+`RELEASE_SIGNING_ENABLED` does nothing at all**, silently, because `signed-app` will be empty. That is
+the correct behaviour — you cannot upload an app you did not sign — but it is worth knowing before
+you spend twenty minutes wondering why the upload never fired.
+
 - [ ] **Step 2: Extend the job summary**
 
 Add a row and a closing instruction, so a partially-successful run says so plainly:
 
 ```bash
-            echo "| AppGallery | ${{ steps.agc.outputs.uploaded && 'uploaded — draft version awaiting submission' || 'not uploaded' }} |"
+            echo "| AppGallery | ${{ vars.RELEASE_AGC_ENABLED != 'true' && 'disabled — RELEASE_AGC_ENABLED not set' || (steps.agc.outputs.uploaded && 'uploaded — draft version awaiting submission' || 'not uploaded') }} |"
             echo ""
             echo "**Next, by hand:** write the store copy in AGC, submit for review, then publish the draft GitHub Release."
 ```
 
-- [ ] **Step 3: Verify once the credentials exist**
+- [ ] **Step 3a: Verify the off state — do this now**
+
+With `RELEASE_AGC_ENABLED` unset, confirm on the same throwaway tag used in
+[Task 9 Step 7a](#task-9-sign-the-app-with-hap-sign-tool-mechanism-b) that the upload step reports
+**Skipped**, the job concludes `success`, and the summary reads
+`AppGallery | disabled — RELEASE_AGC_ENABLED not set`. This is what lets the task merge.
+
+- [ ] **Step 3b: Verify the on state — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 4 and 5**
 
 ```bash
 git tag v0.0.3 && git push origin v0.0.3
@@ -2236,7 +2386,7 @@ this for a real release.
 
 Then `gh release delete v0.0.3 --yes --cleanup-tag` and discard the AGC draft.
 
-- [ ] **Step 4: Record what a re-upload does**
+- [ ] **Step 4: Record what a re-upload does — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 4 and 5**
 
 Re-run `gh workflow run release.yml -f tag=v0.0.3` and observe whether AGC replaces the package or
 creates a second draft. Write the answer into
@@ -2254,17 +2404,125 @@ git commit -m "ci: attach the signed app to an AppGallery draft version"
 
 **Deliverable:** a tag push takes the app all the way to a draft version in AGC.
 
-**Acceptance**
+**Acceptance — verifiable now (switch off)**
+- With `RELEASE_AGC_ENABLED` unset, the upload step reports **Skipped** and the job concludes `success`.
+- The job summary reads `AppGallery | disabled — RELEASE_AGC_ENABLED not set`.
+- The workflow file parses — `gh workflow list` shows `release.yml` without a syntax error.
+
+**Acceptance — deferred until [Phase 0](#phase-0--manual-prerequisites-human-only) items 4 and 5**
 - The pipeline stops at "draft" — it never submits for review (D4).
 - An AGC failure does not retract the GitHub Release.
 - The job summary names every artifact and states what a human still has to do.
+- Setting the variable to `true` with a credential missing fails with an `::error::` naming it.
+
+---
+
+### Task 13: Prove the pipeline is dormant
+
+**Files:** none — this is a verification task, run against the repository as it stands.
+
+**Consumes:** everything Tasks 1–12 produced.
+**Produces:** evidence that merging P3 and P4 changed nothing about today's behaviour.
+
+**Why this task exists.** Tasks 9–12 add signing and store-upload machinery to a pipeline that must
+keep working exactly as it did before, because neither switch is on. That claim is easy to assert and
+easy to get wrong — a malformed `if:`, a step that runs its body before checking, a summary that reads
+`not uploaded` where it should read `disabled`. This task turns the claim into an observation. Run it
+**after Task 12 merges** and again any time either workflow file changes.
+
+It is also the task that makes the answer to "can we build this before Huawei is sorted?" a *yes* you
+can point at rather than a *yes* you hope for.
+
+- [ ] **Step 1: Confirm both switches are unset**
+
+```bash
+gh variable list
+```
+
+Expected: neither `RELEASE_SIGNING_ENABLED` nor `RELEASE_AGC_ENABLED` appears. If either does, this
+test is not measuring today's state — unset it first, or run the test on a fork.
+
+Also confirm no signing or AGC secrets exist:
+
+```bash
+gh secret list
+```
+
+- [ ] **Step 2: Cut a throwaway tag**
+
+Use a normally-shaped version so `deriveVersion` runs its real path rather than an edge case:
+
+```bash
+git tag v0.0.1
+git push origin v0.0.1
+gh run watch
+```
+
+- [ ] **Step 3: Assert the five observations**
+
+```bash
+run=$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+
+gh run view "$run" --json conclusion --jq '.conclusion'
+gh run view "$run" --json jobs \
+  --jq '.jobs[].steps[] | "\(.conclusion)\t\(.name)"'
+```
+
+| # | Observation | Expected |
+|---|---|---|
+| 1 | Run conclusion | `success` |
+| 2 | **Materialise signing assets** | `skipped` |
+| 3 | **Upload to AppGallery Connect** | `skipped` |
+| 4 | Draft release assets | exactly one — the HAR |
+| 5 | Job summary | `Signed app \| disabled …` and `AppGallery \| disabled …` |
+
+For observation 4:
+
+```bash
+gh release view v0.0.1 --json isDraft,assets --jq '{draft: .isDraft, assets: [.assets[].name]}'
+```
+
+Expected: `{"draft": true, "assets": ["arkdb-mysql-1.0.0.har"]}` — draft per D10, and **no `.app`**,
+because none was built and because D7 would not attach one anyway.
+
+A `failure` conclusion here means a guard is wrong, not that Huawei is missing. Read which step failed
+before assuming otherwise.
+
+- [ ] **Step 4: Clean up**
+
+```bash
+gh release delete v0.0.1 --yes --cleanup-tag
+git tag -d v0.0.1
+```
+
+`--cleanup-tag` removes the remote tag; the local `git tag -d` removes yours. Verify with
+`git ls-remote --tags origin` that nothing is left — a stray `v0.0.1` would be the first real release
+tag this repository ever had, which is not the story you want its history to tell.
+
+**Touches:** nothing in the repository. The tag and draft release are created and deleted.
+
+**Deliverable:** a recorded observation that a tag push on today's configuration produces a green run,
+a draft release with the HAR, and two skipped steps.
+
+**Acceptance — verifiable now (all of it)**
+- All five observations in Step 3 match.
+- `git ls-remote --tags origin` is empty afterwards.
+- The result is written into this task as a dated note, so the next person does not have to re-run it
+  to know what happened.
+
+> Re-run this whenever `release.yml` changes, and once more immediately **before** turning either
+> switch on — it is the baseline you are about to move away from.
 
 ---
 
 ## Phase 0 — manual prerequisites (human only)
 
 None of this can be automated; all of it is Huawei-side account work. Items 1–6 block P3 and P4.
-Item 7 blocks store submission. Item 8 blocks P1 and is Task 3.
+Item 7 blocks store submission. Item 8 blocks P1 and is Task 3. Item 9 is what finally turns the
+pipeline on.
+
+**Item 8 needs only the free Huawei developer account that D2 confirms already exists** — it is not
+waiting on anything. Items 1–6 are the genuinely pending ones.
 
 1. Register the app in AppGallery Connect under bundle name `dev.orcas.orcasql`.
 2. Generate a `.p12` keystore and a `.csr`, then issue the release certificate (`.cer`).
@@ -2279,6 +2537,18 @@ Item 7 blocks store submission. Item 8 blocks P1 and is Task 3.
    strip its header and footer lines).
 7. Replace `"vendor": "example"` in [`AppScope/app.json5:4`](../../AppScope/app.json5) with a real value.
 8. Mirror the CLT archive to a `toolchain-clt-<version>` pre-release (Task 3).
+9. **Turn it on.** Only after items 1–6 are done and
+   [Task 13](#task-13-prove-the-pipeline-is-dormant) has been re-run as a baseline:
+
+   ```bash
+   gh variable set RELEASE_SIGNING_ENABLED --body true   # after items 1-3 and 6
+   gh variable set RELEASE_AGC_ENABLED     --body true   # after items 4-6
+   ```
+
+   Set them **one at a time**, cutting a throwaway tag between the two, so a failure names its own
+   cause. Turning on `RELEASE_AGC_ENABLED` alone does nothing — see
+   [Task 12 Step 1](#task-12-wire-agc-into-releaseyml). To go back to dormant at any point:
+   `gh variable delete RELEASE_SIGNING_ENABLED`.
 
 ---
 
@@ -2299,9 +2569,12 @@ third-party platform behaviour to be flagged as unverified.
 | `hap-sign-tool`'s path, packaging and flag names | Task 9 Step 1 | P3 |
 | hvigor accepts a **plaintext** password in `signingConfigs` | only if Task 10 is needed | mechanism A |
 | AGC endpoint paths and response field names | Task 11 Step 1 | P4 |
-| A Team-level Connect API client is required | Task 12 Step 3 | P4 |
+| A Team-level Connect API client is required | Task 12 Step 3b | P4 |
 | What AGC does with a re-upload of the same version | Task 12 Step 4 | retry safety |
 | A pre-release still appears on the Releases page | observation after Task 3 | cosmetic only |
+| The official CLT download is login-gated | Task 3 Step 1, checked **signed out** | how much of Task 3 is real work |
+| GitHub rejects a release asset above 2 GiB | Task 3 Step 3 — the archive is 2,120,842,666 bytes, ~26 MB under | whether Task 3 needs a split-and-reassemble fallback |
+| `vars` is available to a step-level `if:` while `secrets` is not | Task 13 observation 2 | the entire feature switch |
 
 **Deliberately out of scope.** Obfuscation is disabled in release mode
 ([`entry/build-profile.json5`](../../entry/build-profile.json5)). Enabling it can break reflection and

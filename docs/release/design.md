@@ -5,7 +5,7 @@
 | **Module** | `release` — cross-cutting automation: continuous build of both modules, plus a tag-driven release path for the app and the `@arkdb/mysql` HAR |
 | **Code (when built)** | `.github/actions/setup-harmonyos/` · `.github/workflows/build.yml` · `.github/workflows/release.yml` · `tools/run-hvigor.mjs` · `tools/set-app-version.mjs` · `tools/agc-publish.mjs` |
 | **Companion docs** | [./plan.md](./plan.md) *(build phases, P1–P4)* · [../architecture.md](../architecture.md#5-security) (security posture) · [../README.md](../README.md#build) (local build commands) |
-| **Last updated** | 2026-07-26 |
+| **Last updated** | 2026-07-27 |
 
 Nothing in CI compiles ArkTS today. [`sql-editor-checks.yml`](../../.github/workflows/sql-editor-checks.yml) runs Node-based checks on `ubuntu-latest`; [`copilot-pr-review.yml`](../../.github/workflows/copilot-pr-review.yml) requests a reviewer. Neither invokes hvigor, so a pull request can break the app build while CI stays green — the compiler only runs on a developer's Windows machine, through DevEco Studio, by hand. There is also no release path at all: no tags, no published artifacts, and no way for anyone outside this repository to obtain either the app or the driver.
 
@@ -72,21 +72,29 @@ The composite action's interface is one input (`clt-version`) and one output (th
 
 > The `chmod +x` step is not incidental. The `Okysu` precedent ([§11](#11-references)) does it, which indicates the archive does not preserve the executable bit.
 
-**Command Line Tools mirror.** The official download sits behind a Huawei developer login, so CI cannot fetch it directly. The archive is mirrored to a GitHub Release on *this* repository, tagged `toolchain-clt-<version>` and marked pre-release, fetched with `GITHUB_TOKEN`. No new infrastructure and no new credential.
+**Command Line Tools mirror.** The official download is *believed* to sit behind a Huawei developer login, so CI cannot fetch it directly (**unverified** — web-sourced, not confirmed against Huawei). The archive is mirrored to a GitHub Release on *this* repository, tagged `toolchain-clt-<version>` and marked pre-release, fetched with `GITHUB_TOKEN`. No new infrastructure and no new credential.
+
+Mirroring it requires only the free Huawei developer account that already exists — **not** the AppGallery registration, certificates, or API client that P3 and P4 wait on. That distinction matters for sequencing: it is the reason P1 and P2 are unblocked today.
+
+**Size risk.** The pinned `6.1.0.816` Linux archive is **2,120,842,666 bytes** — roughly **26 MB under GitHub's 2 GiB per-asset limit**. Today's mirror fits; a future CLT version plausibly will not. When that happens, the fallbacks are a split archive, a separate mirror repository, or cloud object storage — each a URL change in the composite action.
+
+**Why not reuse someone else's mirror.** A public copy of this exact build exists at [`Okysu/harmony-auto-build`](https://github.com/Okysu/harmony-auto-build) and was verified to download anonymously (HTTP 200, no auth header sent). It is deliberately **not** used. Consuming a ~2 GB binary from a third-party account — one whose repository contains only a README and a demo workflow, so it is a demonstration rather than a maintained distribution — makes every build depend on an artifact nobody here controls or can audit. We learn from its workflow; we host our own copy.
 
 Acknowledged friction: [§7.1](#71-github-release-p2) makes this repository's Releases page user-facing, and a pre-release is *believed* to still appear in the list (never as "Latest") — mild clutter. If that becomes annoying, the alternatives are a separate mirror repository or cloud object storage; either is a one-line URL change in the composite action. **Whether Huawei's CLT license permits mirroring is unverified** and is a [spike](#9-the-spike) question.
 
 ### 3.2 Four-phase rollout
 
-| Phase | Delivers | Needs from Phase 0 |
-|---|---|---|
-| **P0** | *(manual — see [§10](#10-phase-0-prerequisites))* register the app in AGC, issue cert/profile/keystore, create a Connect API client | — |
-| **P1** | composite action + `build.yml` — every pull request compiles both modules | mirrored CLT archive (item 8) |
-| **P2** | `release.yml`: tag → version derivation → build HAR → GitHub Release with changelog + HAR | nothing further |
-| **P3** | signed `.app` build added to `release.yml` | cert, profile, keystore |
-| **P4** | AGC upload → draft version | Connect API client |
+| Phase | Delivers | Needs from Phase 0 | Gated by |
+|---|---|---|---|
+| **P0** | *(manual — see [§10](#10-phase-0-prerequisites))* register the app in AGC, issue cert/profile/keystore, create a Connect API client | — | — |
+| **P1** | composite action + `build.yml` — every pull request compiles both modules | mirrored CLT archive (item 8) | always on |
+| **P2** | `release.yml`: tag → version derivation → build HAR → GitHub Release with changelog + HAR | nothing further | always on |
+| **P3** | signed `.app` build added to `release.yml` | cert, profile, keystore | `RELEASE_SIGNING_ENABLED` |
+| **P4** | AGC upload → draft version | Connect API client | `RELEASE_AGC_ENABLED` |
 
-Of the [§10](#10-phase-0-prerequisites) prerequisites, only item 8 (mirroring the CLT archive) blocks P1; the AppGallery paperwork blocks P3 and P4 alone. **P2 satisfies the original ask for the library**, with zero Huawei dependency — which is why the phases are ordered this way rather than by apparent importance.
+Of the [§10](#10-phase-0-prerequisites) prerequisites, only item 8 (mirroring the CLT archive) blocks P1, and it needs nothing more than the free developer account that already exists; the AppGallery paperwork blocks P3 and P4 alone. **P2 satisfies the original ask for the library**, with zero Huawei dependency — which is why the phases are ordered this way rather than by apparent importance.
+
+P3 and P4 are written, reviewed, and merged **before** their prerequisites arrive, held inert by the two repository variables in the last column. [§6.4](#64-secret-hygiene) defines that switch. Nothing about the pipeline changes on the day the certificates land — the variables are set to `true` and the dormant steps begin running.
 
 ---
 
@@ -226,6 +234,53 @@ This extends the repository's existing posture — [architecture.md §5](../arch
 - **Never echo a secret, and no `set -x` in the signing step.** GitHub masks registered secrets but **not values derived from them** — a password read out of a decoded file is unmasked.
 - **`release.yml` never triggers on `pull_request`** — tag push and `workflow_dispatch` only — so forks never see the secrets.
 
+### 6.5 The release feature switch
+
+P3 and P4 depend on Huawei material that does not exist yet. Rather than hold that work on a long-lived branch — where it rots, drifts, and gets reviewed all at once under pressure — it merges to `master` **dormant**, gated by two repository variables (Settings → Secrets and variables → Actions → *Variables*), both unset by default:
+
+| Variable | Gates | Unblocked by Phase 0 items |
+|---|---|---|
+| `RELEASE_SIGNING_ENABLED` | P3 — signing the `.app` | 1–3 and 6 (certificate, profile, keystore, secrets) |
+| `RELEASE_AGC_ENABLED` | P4 — AppGallery upload | 4–6 (Connect API client, App ID, secrets) |
+
+Two variables rather than one because their prerequisites arrive separately; signing can go live while AGC is still pending.
+
+Each has three states, and the third is the point:
+
+| Variable | Secrets | Result |
+|---|---|---|
+| unset *(today)* | absent | step reports **Skipped** · job green · summary says `signing: disabled` |
+| `true` | present | runs |
+| `true` | absent or empty | **hard failure**, naming the missing secrets |
+
+Without that third row, "deliberately off" and "misconfigured" look identical — a silently skipped signing step on a release you believed was signed is exactly the failure this design cannot afford.
+
+The mechanism relies on a GitHub Actions rule: a step-level `if:` may read `vars`, but **not `secrets`**. So the variable is the condition GitHub evaluates (which is what greys the step out in the UI), and the secret check lives in the step body:
+
+```yaml
+- name: Decode signing material
+  id: signing
+  if: vars.RELEASE_SIGNING_ENABLED == 'true'
+  env:
+    KEYSTORE_P12: ${{ secrets.SIGNING_KEYSTORE_P12 }}
+    KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+  run: |
+    set -euo pipefail
+    missing=""
+    [ -n "${KEYSTORE_P12:-}" ]      || missing="$missing SIGNING_KEYSTORE_P12"
+    [ -n "${KEYSTORE_PASSWORD:-}" ] || missing="$missing SIGNING_KEYSTORE_PASSWORD"
+    if [ -n "$missing" ]; then
+      echo "::error::RELEASE_SIGNING_ENABLED=true but these secrets are empty:$missing"
+      exit 1
+    fi
+```
+
+Explicit `[ -n … ]` lines rather than indirect expansion (`${!name:-}`) — this is read far more often than it is written.
+
+Downstream steps keep gating on `steps.signing.outputs.dir != ''`. A skipped step produces no outputs, so that condition already reads correctly with no special casing.
+
+**Testability ceiling.** A `.p12` keystore can be self-generated, but the `.p7b` provision profile must be **Huawei-issued** and cannot be self-signed. There is no rehearsal for the real `hap-sign-tool` invocation. Everything around it — decode, placement, permissions, the shredder, log scrubbing, skip behaviour — is testable now. The plan splits P3/P4 acceptance criteria along exactly that line so nobody is asked to verify something they cannot.
+
 ---
 
 ## 7. Delivery
@@ -244,7 +299,7 @@ The signed `.app` is deliberately **not** attached. Nobody can install it ([§2]
 
 **UNVERIFIED — every endpoint below is web-sourced.**
 
-Credentials come from AGC → Users and Access → API Keys → Connect API. The client must be **Team-level** with the **App Admin** role; project-scoped clients reportedly return 403 on publish. Secrets: `AGC_APP_ID`, `AGC_CLIENT_ID`, `AGC_CLIENT_SECRET`.
+Credentials come from AGC → Users and Access → API Keys → Connect API. The client must be **Team-level** with the **App Admin** role; project-scoped clients reportedly return 403 on publish. Secrets: `AGC_APP_ID`, `AGC_CLIENT_ID`, `AGC_CLIENT_SECRET`, gated by `RELEASE_AGC_ENABLED` per [§6.5](#65-the-release-feature-switch).
 
 | # | Call | Purpose |
 |---|---|---|
@@ -308,7 +363,7 @@ Nothing past P1 is worth designing further until the first three are answered.
 
 ## 10. Phase 0 prerequisites
 
-Manual work only the repository owner can do. Item 8 blocks P1; items 1–6 block P3 and P4; item 7 blocks store submission rather than any CI phase.
+Manual work only the repository owner can do. Item 8 blocks P1 and needs **only the free developer account that already exists**; items 1–6 block P3 and P4 and are the ones genuinely pending; item 7 blocks store submission rather than any CI phase; item 9 is the switch that turns the dormant work on.
 
 1. Register the app in AppGallery Connect under bundle `dev.orcas.orcasql`.
 2. Generate a `.p12` keystore and a `.csr`, then issue the release certificate (`.cer`).
@@ -318,6 +373,7 @@ Manual work only the repository owner can do. Item 8 blocks P1; items 1–6 bloc
 6. Add the nine secrets to the repository — six signing inputs ([§6.2](#62-inputs)) and three AGC credentials ([§7.2](#72-appgallery-connect-p4)).
 7. Replace `vendor: "example"` in [`AppScope/app.json5`](../../AppScope/app.json5) with a real value — a placeholder that likely needs fixing before store submission.
 8. Mirror the CLT archive to a `toolchain-clt-<version>` pre-release on this repository.
+9. **Turn it on.** Once 1–3 and 6 are done, set `RELEASE_SIGNING_ENABLED=true`; once 4–6 are done, set `RELEASE_AGC_ENABLED=true` ([§6.5](#65-the-release-feature-switch)). No code change — the steps are already merged and tested.
 
 ---
 
@@ -325,7 +381,7 @@ Manual work only the repository owner can do. Item 8 blocks P1; items 1–6 bloc
 
 | Source | Use | Status |
 |---|---|---|
-| [`Okysu/harmony-auto-build`](https://github.com/Okysu/harmony-auto-build) (MIT) | Headless HarmonyOS GitHub Actions precedent — confirmed the `hvigorw` command set, cache-key pattern, `chmod +x` step, and the "self-host the CLT" recommendation | README read directly |
+| [`Okysu/harmony-auto-build`](https://github.com/Okysu/harmony-auto-build) (MIT) | Headless HarmonyOS GitHub Actions precedent — confirmed the `hvigorw` command set, cache-key pattern, `chmod +x` step, and the "self-host the CLT" recommendation. Also publishes the exact pinned `6.1.0.816` archive as a public release asset (verified anonymously downloadable); **deliberately not consumed** — see [§3.1](#31-three-artifacts) | README read directly; `demo.yml` not yet read |
 | [`AngChow/harmony-agc-publish`](https://github.com/AngChow/harmony-agc-publish) | AGC publish automation precedent | **not yet inspected** |
 | [AGC Connect API introduction](https://developer.huawei.com/consumer/en/doc/app/agc-help-connect-api-introduction-0000002270974725) | Official publishing API reference | **not yet fetched** |
 | [architecture.md §5](../architecture.md#5-security) | Repository security posture that [§6.4](#64-secret-hygiene) extends | in-repo |
