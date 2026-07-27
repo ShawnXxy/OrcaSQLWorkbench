@@ -4,58 +4,74 @@
 |---|---|
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code (when built)** | `entry/` (HAP) |
-| **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../connector/plan.md](../connector/plan.md) (build phases — incl. this UI's P4) · [../architecture.md](../architecture.md) (system context) |
-| **Last updated** | 2026-07-18 |
+| **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
+| **Last updated** | 2026-07-27 |
 
-The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, and object browser are built; the SQL workspace is now specified in [../sql-editor/design.md](../sql-editor/design.md) and planned in [../sql-editor/plan.md](../sql-editor/plan.md). The **object browser** (the post-login navigator tree of databases & objects) has its own design — see [../object-browser/design.md](../object-browser/design.md).
+The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
-> **The UI has no standalone build plan.** It grows *adaptively* as modules are added: each module's plan includes the UI work that surfaces it (e.g. the connection-management screens are built in [../connector/plan.md](../connector/plan.md) **P4**). This document and [mockup.html](./mockup.html) are the cumulative design those phases build toward.
+> **The UI has no standalone milestone.** It grows *adaptively* as modules are added: each feature ships the UI that surfaces it. This document and [mockup.html](./mockup.html) are the cumulative design those features build toward; shell-level gaps that remain are tracked in [../roadmap.md §4.5](../roadmap.md#45-ui-shell).
 
 ---
 
 ## 1. Layout (PC/2in1 first)
 
-A classic three-pane desktop layout, implemented with ArkUI. The **object browser** (left navigator tree) is built ([../object-browser/design.md](../object-browser/design.md)); the editor/result/output panes below are the specified SQL workspace target ([../sql-editor/design.md](../sql-editor/design.md)).
+A classic three-pane desktop layout, implemented with ArkUI. The **object browser** (left navigator tree) and the editor/result/output panes are built — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
-│  Top bar: OrcaSQL · [New Connection] [Run] [Stop] [Commit] … · profile │
+│  TitleBar: 🐳 OrcaSQL — HarmonyOS Database Client                     │
+├───────────────────────────────────────────────────────────────────────┤
+│  MenuBar: File · Edit · View · Tools · Help                  profile ▾ │
+├───────────────────────────────────────────────────────────────────────┤
+│  Toolbar: ☰ · + New Connection · Refresh · [connection ▾] · [search]  │
 ├──────────────┬────────────────────────────────────────────────────────┤
-│ Navigator    │  Tabbed work area                                       │
-│ (SideBar)    │  ┌───────────────────────────────────────────────────┐  │
-│ • Connections│  │ SQL Editor (CodeMirror)                            │  │
-│   • DBs      │  │                                                   │  │
-│     • Tables │  ├───────────────────────────────────────────────────┤  │
-│     • Views  │  │ Result Grid (bounded rows, columns, filtering)    │  │
-│     • Routines│  └───────────────────────────────────────────────────┘  │
+│ Navigator    │  Work area                                             │
+│ (SideBar)    │  ┌───────────────────────────────────────────────────┐ │
+│ • Connections│  │ SQL Editor (CodeMirror)                           │ │
+│   • DBs      │  │                                                   │ │
+│     • Tables │  ├───────────────────────────────────────────────────┤ │
+│     • Views  │  │ Result Grid (bounded rows, columns, filtering)    │ │
+│     • Routines│ └───────────────────────────────────────────────────┘ │
 ├──────────────┴────────────────────────────────────────────────────────┤
-│  Status bar: connection · server version · rows · elapsed · SSL badge  │
+│  StatusBar: ● connection · server version · 🔒 SSL badge              │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
+The shell render tree is a single `Column` — `TitleBar`, `MenuBar`, `Toolbar`,
+`SideBarContainer{ SideNav, contentArea }`, `StatusBar` — built by the one `@Entry` page,
+`entry/src/main/ets/app/pages/Index.ets`. `contentArea` renders exactly one of the
+workspace pane, the connection detail pane, or the home pane.
+
 | Region | ArkUI building block |
 |---|---|
-| Top bar / toolbar | `Row` + `Button`/`SymbolGlyph` |
-| Left navigator | `SideBarContainer` + custom expandable tree over `List`/`LazyForEach` — see [object browser](../object-browser/design.md#8-navigator-tree-ui) |
-| Tabbed work area | `Tabs` / `TabContent` |
+| Title / menu / toolbar | `Row` + `Text`/`Button`; the toolbar is wrapped in a horizontal `Scroll` |
+| Left navigator | `SideBarContainer` (250 vp, min 200, max 330, `showControlButton false`) + a flattened tree over `List`/`ForEach` — see [object browser](../object-browser/design.md#8-navigator-tree-ui) |
+| Editor tab strip | a horizontal `List` + `ForEach` over the open tabs — **not** ArkUI `Tabs`/`TabContent`, because a tab must keep its retained editor state and result store alive while inactive |
 | SQL editor | one local `Web`/CodeMirror 6 view with a retained `EditorState` per tab |
-| Result grid | native read-only virtualized `Grid`/`List` with a bounded row data source |
-| Connection dialog | `CustomDialog` with internal `Tabs` |
-| Status bar | `Row` with text + an SSL/state badge |
+| Result grid | native read-only virtualized `List` + `LazyForEach` over a bounded row data source |
+| Connection dialog | `@CustomDialog`; its tab strip is hand-rolled (`@State activeTab` + a `@Builder` per pane) for the same reason |
+| Status bar | `Row` with a state dot, connection name, server version, and an SSL/state badge |
 
-Tablet adaptation collapses the sidebar into a drawer and uses breakpoint-driven layout (`GridRow`/`GridCol`, `width`-based media rules).
+Tablet and narrow-window adaptation is a single predicate rather than a breakpoint system:
+`navigatorUsesDrawer(width, height) => width <= 970 || height > width`
+(`app/shell/NavigatorLayout.ets`). When it flips, the same `SideBarContainer` switches from
+`Embed` to `Overlay`, so the navigator becomes a drawer without rebuilding the tree.
+`onAreaChange` on the root `Column` re-evaluates it on every resize. There is no
+`GridRow`/`GridCol` usage anywhere in the app.
 
 ## 2. Connection manager + dialog
 
-This is the **v1 milestone surface** the current milestone delivers — rendered visually in [mockup.html](./mockup.html).
+This is the **v1 milestone surface** — rendered visually in [mockup.html](./mockup.html).
 
-- **Home / connection list:** cards or rows of saved connections (name, host, user, last-used), plus **+ New Connection**. Row actions: Connect, Edit, Delete *(Duplicate is planned, not yet built)*.
-- **New / Edit Connection dialog** — tabbed:
-  - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
-  - **SSL:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), CA Cert, Client Cert, Client Key, TLS versions/cipher.
-  - **Advanced:** Connect timeout, Charset (utf8mb4), SQL Mode, Autocommit, connection attributes.
-  - **Actions:** **Test Connection** (shows success/failure with server version + round-trip), **Cancel**, **Save**, **Save & Connect**.
-- **Test Connection states:** idle → testing (spinner) → success (server version, TLS in-use badge) | failure (typed error: DNS, refused, timeout, auth failed, TLS error).
+- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). Each card shows name, `host:port`, User, Engine, and Security. Selecting a card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete. **+ New Connection** opens the dialog.
+- **New / Edit Connection dialog** — a `@CustomDialog` with **two steps**:
+  - **Step 1 — engine picker.** A grid of driver cards. Only **MySQL** is `available`; PostgreSQL, SQL Server, Oracle, SQLite, MongoDB, and Redis render with a *Coming soon* badge and cannot be selected. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
+  - **Step 2 — settings form**, with a hand-rolled tab strip:
+    - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
+    - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), CA Certificate, Client Certificate (optional), TLS Versions. The whole pane is currently rendered **disabled** behind an explicit banner — see [§2.2](#22-ssltls-is-configured-but-not-yet-enforced).
+    - **Advanced:** Connect timeout, Charset (utf8mb4), SQL Mode, Autocommit, connection attributes.
+    - **Actions:** **Test Connection** (shows success/failure with server version + round-trip), **Cancel**, **Save**, **Save & Connect**.
+- **Test Connection states:** idle → testing (spinner) → success (server version, transport badge) | failure (typed error: DNS, refused, timeout, auth failed, TLS error).
 
 The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
@@ -83,7 +99,40 @@ surfaces cannot disagree.
 - An endpoint edit (driver, host, port, user, or SSL) closes the live session and clears its
   identity, so a new endpoint is never shown beside the previous server's version.
 
-## 3. SQL workspace (authoring + initial streamed execution built; retained result UI next)
+### 2.2 SSL/TLS is configured but not yet enforced
+
+The SSL pane exists so the profile shape is final, but the transport underneath it is not.
+`MySqlDriverFactory` reports `supportsSsl: false`, and every connection runs over plain TCP
+regardless of the saved `SslMode`. Rather than let the UI imply otherwise, the dialog is
+explicit about it:
+
+- the SSL pane renders a literal banner — *“🔒 TLS / SSL is coming soon — connections
+  currently use a plain TCP channel, so these settings are read-only for now.”*
+- every SSL control is `.enabled(false)` and the column is dimmed to `0.45` opacity;
+- the SQL workspace shows a matching insecure-transport warning.
+
+This is the single largest gap in the product and the first item in the roadmap —
+see [../roadmap.md §3.1](../roadmap.md#31-m3--production-readiness) and
+[L1](../roadmap.md#l1). When TLS lands, the banner and the `.enabled(false)` calls are
+removed and the capability flag flips; the field layout does not change.
+
+### 2.3 Theme tokens
+
+There is no ArkUI theme system in play. `shared/theme/Tokens.ets` exports three static
+classes that every surface imports, and their values mirror the CSS custom properties in
+[mockup.html](./mockup.html) one-for-one:
+
+| Class | Contents | Examples |
+|---|---|---|
+| `AppColors` | 21 colour constants | `ocean '#103A5C'`, `accent '#0A7EA4'`, `panel`, `text`, `warn` |
+| `AppDimens` | shell metrics in vp | `titleBarH 40`, `menuBarH 36`, `toolbarH 50`, `statusBarH 28`, `sideBarW 250` |
+| `AppFonts` | type scale | `xs 11` … `xl 20` |
+
+The palette is **light-mode only**. Dark mode is deliberately not faked in TypeScript — the
+note in `Tokens.ets` records that it belongs in `resources/base|dark/element/color.json`,
+which does not exist yet ([U4](../roadmap.md#u4)).
+
+## 3. SQL workspace
 
 The authoritative behavior, state, security, performance budgets, and module decomposition live in [SQL Editor — Design & Product Specification](../sql-editor/design.md). The shell-level decisions are:
 
@@ -96,7 +145,7 @@ The authoritative behavior, state, security, performance budgets, and module dec
 - Place **Results · Messages · History** in a resizable lower pane. Keep connection, schema, row limit, transaction, and insecure-transport state visible.
 - Enable runtime controls from the selected driver's capability snapshot. `SqlDialectProfile` configures editor syntax only; it does not claim transaction, streaming, cancellation, or explain support.
 - Treat profile autocommit as the desired initial mode and normalized server status as authoritative. Manual mode can have no open transaction; Commit/Rollback enable only while `inTransaction` is true.
-- Adapt the embedded navigator into a drawer and stack/switch panes at tablet portrait or narrow split-screen widths. Toolbar labels collapse to icons before controls disappear, tabs/toolbars remain horizontally scrollable, and coarse-pointer controls expand to 44-vp hit areas.
+- Adapt the embedded navigator into a drawer and stack/switch panes at tablet portrait or narrow split-screen widths. Tabs and toolbars remain horizontally scrollable — the toolbar is a horizontal `Scroll` with the scrollbar suppressed rather than a control that sheds labels — and coarse-pointer controls expand to 44-vp hit areas.
 
 The **SQL Workspace** screen in [mockup.html](./mockup.html) demonstrates query tabs, current-statement highlighting, Run/Script/Stop, sorting/filtering, result pin/value/export affordances, Messages/History, transaction controls, recovery, and the plain-TCP warning. Its controls simulate local states and do not contact a database. The **Workspace preview** selector sits outside the product surface and exposes the required visual state matrix:
 

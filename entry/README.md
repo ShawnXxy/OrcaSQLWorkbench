@@ -2,6 +2,12 @@
 
 `entry` is the executable HarmonyOS module. It owns ArkUI, application state, secure persistence, the UI-to-Worker RPC bridge, and the stateful database Worker. Database wire implementations remain in driver HAR packages.
 
+| | |
+|---|---|
+| **Kind** | HAP (executable), form factors `2in1` + `tablet` |
+| **Design docs** | [UI shell](../docs/ui/design.md) · [object browser](../docs/object-browser/design.md) · [SQL editor](../docs/sql-editor/design.md) |
+| **Remaining work** | [../docs/roadmap.md](../docs/roadmap.md) |
+
 ## Structure
 
 ```text
@@ -15,16 +21,21 @@ src/main/
 │  │  ├─ connections/
 │  │  │  ├─ components/         ConnectionCard
 │  │  │  ├─ dialog/             ConnectionDialog
-│  │  │  ├─ model/              ConnectionProfile and UI driver descriptors
+│  │  │  ├─ model/              ConnectionProfile, UI driver descriptors, profile mapper
 │  │  │  └─ data/               Driver list, seed data, Preferences/Asset stores
-│  │  └─ object-browser/
-│  │     ├─ components/         SideNav
-│  │     └─ model/              ObjectTree nodes/builders/flattening
+│  │  ├─ object-browser/
+│  │  │  ├─ components/         SideNav
+│  │  │  └─ model/              ObjectTree nodes/builders/flattening
 │  │  └─ sql-editor/
-│  │     ├─ components/         CodeEditorHost + initial SqlWorkspace
-│  │     └─ model/              Versioned editor bridge messages
+│  │     ├─ components/         SqlWorkspace, CodeEditorHost, ResultPane
+│  │     ├─ dialog/             PreferencesDialog
+│  │     ├─ services/           View model, execution coordinator, result store, policies
+│  │     ├─ model/              Editor tabs, settings, dialect profile, bridge messages
+│  │     └─ data/               Workspace/history/settings stores, private FS, export
 │  ├─ infrastructure/
 │  │  ├─ driver/                DriverRegistry composition root
+│  │  ├─ metadata/              MetadataCatalog (cached neutral metadata)
+│  │  ├─ clipboard/             Pasteboard adapter
 │  │  └─ rpc/                   EngineRpcClient and RpcMessages
 │  ├─ shared/theme/             AppColors, AppDimens, AppFonts
 │  └─ workers/                  engine.worker.ets + queued SessionRegistry
@@ -58,7 +69,9 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
 	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
-8. The active tab now combines exact retained results with authoritative transactions, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Live graceful-cancel/timeout/reuse verification, close/context prompts, virtualization/detail/export, and persistence remain.
+8. The active tab combines exact retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized, exportable, and persisted across restarts.
+
+Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 
 ## Placement guide
 

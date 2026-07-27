@@ -3,19 +3,21 @@
 | | |
 |---|---|
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
-| **Code (when built)** | `entry/` (ArkUI workspace, stores, Worker RPC) + `orcasql_core/` (streaming query/result support) |
-| **Companion docs** | [plan.md](./plan.md) · [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) |
-| **Last updated** | 2026-07-23 |
-| **Status** | P1–P6 implemented; API-24/Azure MySQL execution, exact values, bounded volume, stored programs/multi-results, graceful cancellation/timeout, and same-session reuse verified; broader P7 device gates remain |
+| **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
+| **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
+| **Last updated** | 2026-07-27 |
+| **Status** | Implemented and shipping. Execution, exact values, bounded volume, stored programs/multi-results, graceful cancellation/timeout, same-session reuse, and the device matrix are verified on API 24 against MySQL 8.0/8.4/5.7. One item is not code-verifiable and remains open: the backup/restore migration spike ([roadmap S1](../roadmap.md#s1)). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
 
-This document is the authoritative product and technical specification for the module. The phased implementation checklist is in [plan.md](./plan.md).
+This document is the authoritative product and technical specification for the module. Remaining
+work and known limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-editor).
 
-> **Scope boundary.** The first release provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS remains owned by the connector milestone; until it lands, the workspace must visibly disclose plain transport.
+> **Scope boundary.** v1 provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS is owned by the connector milestone; until it lands, the workspace visibly discloses plain transport.
 
-> **Implemented baseline (2026-07-23).** The app now includes the editor/runtime/result foundations plus authoritative transactions, deterministic interrupt and shutdown handling, terminal Worker-failure disconnection/recreation, guarded profile teardown, private recovery/history with explicit cross-profile rerun and retention settings, persisted keyword/theme/Tab/read-only and Below/Beside preferences, narrow Editor/Results switching, a portrait/narrow navigator drawer, system Open/Save/Save As, run-qualified closable result tabs, a virtualized all-column grid, full-value cell detail/copy, loaded-row CSV/JSON export, statement/run Messages with source reveal, and one retained CodeMirror host behind a global mixed-profile tab strip. Tabs keep destination, dirty, and transaction identity visible while compact non-color markers distinguish opening, running, cancelling, success, failure, cancellation, timeout, and unknown outcome from authoritative runtime/latest-run state. The latest eligible failed server statement is projected into CodeMirror alongside non-authoritative parser hints and clears when its document version becomes stale. Version-2 workspace/bridge snapshots retain bounded per-tab selection and horizontal/vertical viewport offsets; version-1 workspaces migrate with zero offsets. `SqlExecutionCoordinator` owns sequential run state and error policy; an `Index`-owned `WorkspaceExecutionRegistry` gives every tab a stable profile-bound coordinator, result store, active RPC handle, pending ACK state, counters, cancellation state, and status. Independent tabs can continue concurrently across profiles while users edit or execute another tab. Active-tab connection/schema changes and profile-level Disconnect/Delete require explicit transaction continuation; multi-tab profile resolution runs sequentially, applies every authoritative status immediately, and preserves prior outcomes when a later tab fails. API-24/Azure MySQL validation now covers exact values, bounded 10k+ responses, stored programs/multi-results, graceful cancellation/timeout, and same-session reuse; target-device mixed-profile/remount/accessibility validation remains planned.
+> **How to read this document.** Where the document and the code disagree, the code is correct —
+> please fix the document in the same change. Line references are indicative, not pinned.
 
 ---
 
@@ -165,7 +167,7 @@ Buttons use familiar icons with tooltips and at least 44-vp hit areas. The visib
 
 The implemented toolbar uses measured, deterministic modes: **Full** above 1100 vp, **Compact** from 721–1100 vp (and before the first measurement), and **Narrow** at 720 vp or below. Connection/schema selectors remain visible in every mode. Document labels collapse to 44-vp symbol controls with native API-24 tips and semantic names; status text ellipsizes in the remaining context width. Session, transaction, lower-pane, filter/export, and history settings use horizontally scrollable fixed-height tracks instead of wrapping or overlapping, with Stop placed before secondary options. SQL workspace and result-pane actions use at least 44-vp targets; abbreviated query states expand to full screen-reader descriptions. Breakpoint changes never recreate the retained `CodeEditorHost`.
 
-Visible **Run** and **Script** controls send a versioned `requestExecution` command that validates the active tab/document and enters the same CodeMirror planner used by `Ctrl+Enter` and `Alt+X`; no duplicate native planner exists. Delivery is bounded by a 3-second acknowledgement timeout and is never replayed after Web failure. The row-limit selector offers 100/500/1,000/5,000 rows (default 1,000). Row limit, timeout, and stop/continue-on-error policy freeze into the tab's execution context when execution is requested, before lazy session opening, so later tab switches or setting changes cannot alter a background script.
+Visible **Run** and **Script** controls send a versioned `requestExecution` command that validates the active tab/document and enters the same CodeMirror planner used by `Ctrl+Enter` and `Alt+X`; no duplicate native planner exists. Delivery is bounded by a 3-second acknowledgement timeout and is never replayed after Web failure. The row-limit selector offers **100 / 500 / 1,000 / 5,000 / 10,000 / 50,000** rows, defaulting to 1,000 (`SqlWorkspace.ets` `resultLimitValues`; labels in `SqlEditorContext.ets` `ROW_LIMIT_LABELS`). 50,000 is a hard cap — there is no unbounded **All** ([roadmap L11](../roadmap.md#l11)). Row limit, timeout, and stop/continue-on-error policy freeze into the tab's execution context when execution is requested, before lazy session opening, so later tab switches or setting changes cannot alter a background script.
 
 ### 3.5 Lower pane
 
@@ -334,11 +336,25 @@ Use CodeMirror `Compartment`s to change without rebuilding the editor:
 - SQL dialect;
 - schema completion snapshot and default schema;
 - light/dark theme;
-- read-only state;
 - keymap/preferences;
 - parser diagnostics.
 
-Keyword completion uses uppercase labels by default. Persisted settings v6 adds **Light/Dark**, **Tab indents/Tab moves focus**, and **Read only** alongside **UPPER/lower**. Versions 1–5 migrate losslessly to Light, Tab-indent, editable defaults. Theme, keymap, read-only, dialect/completion, and diagnostics each use a retained CodeMirror compartment; current global preferences are resent on every tab activation/reload because each retained `EditorState` owns its compartment state. Read-only blocks typing, formatting, and generated insertion while preserving selection, copy, search, Save, and execution. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
+Keyword completion uses uppercase labels by default. Persisted settings are at **version 7**
+(`SqlEditorSettings.ets`) and cover **UPPER/lower** keyword case, **Light/Dark** theme,
+**Tab indents / Tab moves focus**, pane orientation and sizing, history retention, statement
+timeout, error policy, row limit, and autocommit; versions 1–6 migrate losslessly. Theme, keymap,
+dialect/completion, and diagnostics each use a retained CodeMirror compartment; current global
+preferences are resent on every tab activation/reload because each retained `EditorState` owns its
+compartment state. Schema completion receives databases, tables/views, and lazily loaded columns
+from `MetadataCatalog`.
+
+> **Read-only is retired.** A user-facing read-only toggle existed through settings v6. It was
+> removed in v7 — the field is still decoded for migration but is always persisted as `false` and
+> never applied. The `readOnlyCompartment` in `tools/sql-editor-web/src/main.ts` is initialised to
+> `false` and never reconfigured, and the `readOnlyCommand` in `EditorBridgeMessages.ets` has
+> **zero call sites**. The wiring is left in place so a future per-tab read-only mode (for
+> example, opening a history entry for inspection) does not need a new bridge command. See
+> [roadmap S2](../roadmap.md#s2).
 
 ### 6.3 Formatting
 
@@ -381,9 +397,11 @@ The bridge is structured and versioned. It never builds executable JavaScript st
 | `insertText` | Replace the active selection with bounded, tab/version-addressed generated text |
 | `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
 | `setTheme` | Reconfigure editor theme |
-| `setReadOnly` | Reconfigure editing without replacing the document |
 | `setKeymap` | Switch Tab between indentation and focus traversal |
 | `focusEditor` | Restore keyboard focus |
+
+`readOnlyCommand` is also defined in `EditorBridgeMessages.ets` and handled by the web bundle, but
+nothing sends it — see the read-only note in §6.2.
 
 Every request/reply carries a request id and document version. Stale replies are discarded.
 
@@ -404,21 +422,28 @@ Every request/reply carries a request id and document version. Stale replies are
 The UI chooses editor behavior through an entry-layer profile keyed by `ConnectionConfig.driverId`.
 
 ```typescript
+// entry/src/main/ets/features/sql-editor/model/SqlDialectProfile.ets
 export class SqlDialectProfile {
-  driverId: string = 'mysql';
-  codeMirrorDialect: string = 'mysql';
-  formatterLanguage: string = 'mysql';
-  identifierOpen: string = '`';
-  identifierClose: string = '`';
+  driverId: string = '';               // neutral defaults — no engine baked in
+  codeMirrorDialect: string = '';
+  formatterLanguage: string = '';
+  identifierOpen: string = '';
+  identifierClose: string = '';
   defaultDelimiter: string = ';';
-  supportsDelimiterCommand: boolean = true;
+  supportsDelimiterCommand: boolean = false;
   keywordCase: string = 'upper';
 }
 ```
 
+The class deliberately defaults to **empty strings**, not MySQL values — a profile is meaningless
+until a driver fills it in, and a MySQL-shaped default would let a missing registration silently
+behave like MySQL. Concrete values come from `SqlDialectRegistry.ets` `createMySqlDialect()`:
+`driverId`/`codeMirrorDialect`/`formatterLanguage` = `'mysql'`, backtick identifier quoting,
+`;` delimiter, `supportsDelimiterCommand = true`.
+
 `SqlDialectProfile` belongs to `entry/features/sql-editor/` and describes editor-only syntax behavior. Runtime enablement comes from the registered factory's `DriverCapabilities` (`supportsTransactions`, `supportsStreamingResults`, `supportsMultipleResults`, `supportsGracefulCancel`, `supportsExplain`, and related flags), returned to the UI when a session opens. The two sources must not duplicate capability state.
 
-Only the MySQL profile is executable in v1. Future PostgreSQL support can select its CodeMirror dialect, formatter, quoting, and statement-planning rules while its driver supplies PostgreSQL metadata, streaming, and cancellation implementations. The workspace, tabs, history, and grid remain unchanged.
+`SqlDialectRegistry` registers exactly one dialect today ([roadmap L21](../roadmap.md#l21)). Future PostgreSQL support can select its CodeMirror dialect, formatter, quoting, and statement-planning rules while its driver supplies PostgreSQL metadata, streaming, and cancellation implementations. The workspace, tabs, history, and grid remain unchanged.
 
 Do not prematurely extract `@arkdb/core`. The repository's existing rule still applies: extract shared driver infrastructure when a second wire driver creates real common code.
 
@@ -496,22 +521,36 @@ Editor sessions open lazily on first execution. Before the first cancelable edit
 
 ### 8.4 Strict per-session serialization
 
-The current Worker dispatches asynchronous handlers without awaiting one another. Two operations for the same `DbConnection` could therefore overlap and corrupt driver state or wire sequencing.
+Two operations for the same `DbConnection` must never overlap — the MySQL wire protocol is a
+strict request/response sequence, so an interleaved command corrupts sequencing for every later
+statement on that connection.
 
-`SessionRegistry` owns a promise queue per session. Only one command can touch a connection at a time. Different editor sessions and the control session can progress concurrently.
+`SessionRegistry` enforces this with a per-session promise queue. `SessionQueue` holds a `tail`
+promise; each `run()` chains onto the previous tail and returns the new one, so commands for one
+session execute strictly in order regardless of how the Worker's message handler is scheduled.
+Different editor sessions and the control session progress concurrently because each owns its own
+queue.
 
 ```typescript
-export class SessionRecord {
+// entry/src/main/ets/workers/session/SessionRegistry.ets — non-exported
+class SessionRecord {
   sessionId: string = '';
   profileId: string = '';
-  kind: string = '';           // browser | editor | control
+  kind: string = '';                  // browser | editor | control
   connectionHandle: string = '';
-  state: string = 'opening';
-  inTransaction: boolean = false;
-  autocommit: boolean = true;
-  // DbConnection/MetadataProvider/DbExecutionController and queue remain Worker-private
+  connection: DbConnection | null = null;
+  metadata: MetadataProvider | null = null;
+  controller: DbExecutionController | null = null;
+  controlReferences: number = 0;
 }
 ```
+
+`SessionRecord` is intentionally **not exported** — it holds live `DbConnection` /
+`MetadataProvider` / `DbExecutionController` instances, which must never escape the Worker. The
+record carries no `state` / `autocommit` / `inTransaction`: session status is authoritative only as
+reported by the server on each response, and the UI-side copy lives in `WorkspaceTabRuntime`.
+`controlReferences` reference-counts the shared per-profile control session so it is closed only
+when the last user releases it.
 
 ### 8.5 Execution and cancellation sequence
 
@@ -544,7 +583,10 @@ sequenceDiagram
 
 ### 9.1 Recoverable versus fatal errors
 
-`MySqlConnection.query()` currently moves to `ConnectionState.Error` for every exception. That is incorrect for ordinary server ERR packets such as syntax error or duplicate key.
+An ordinary server ERR packet — syntax error, duplicate key, missing table — is a *result*, not a
+connection fault. `MySqlConnection` therefore leaves the connection in `Ready` after a server ERR
+is fully consumed; only transport or framing failures are fatal. See
+[connector design §10](../connector/design.md#10-connection-lifecycle).
 
 | Error kind | Connection after fully consumed response |
 |---|---|
@@ -656,24 +698,36 @@ The Worker measures these phases with API-24 monotonic startup uptime, not wall-
 
 ### 10.1 Message model
 
-Keep flat primitive-only `@Sendable` envelopes. Add a protocol version and distinguish final responses from stream events.
+Flat primitive-only `@Sendable` envelopes carry a protocol version and distinguish final responses
+from stream events.
 
 ```typescript
+// entry/src/main/ets/workers/rpc/RpcMessages.ets
 @Sendable
 export class RpcEvent {
+  messageType: string = 'event';   // discriminates event from response on the same channel
   version: number = 1;
   requestId: number = 0;
   op: string = '';
-  event: string = '';        // resultStart | rowChunk | resultEnd | progress
+  event: string = '';              // resultStart | rowChunk | resultEnd | progress
   profileId: string = '';
   sessionId: string = '';
+  sessionKind: string = '';        // browser | editor | control
   runId: string = '';
   statementId: string = '';
   resultSetId: string = '';
-  sequence: number = 0;
+  resultIndex: number = 0;         // ordinal within a multi-result statement
+  rowOffset: number = 0;           // absolute index of the first row in this chunk
+  sequence: number = 0;            // acknowledgement sequence for backpressure
+  encodedBytes: number = 0;        // payload size, for the retention budget
   dataJson: string = '';
 }
 ```
+
+`sessionKind` lets the UI drop events from a session it no longer owns. `resultIndex` and
+`rowOffset` make each chunk self-describing, so a late or out-of-order chunk can be discarded
+rather than appended at the wrong position. `encodedBytes` feeds the retention budget without
+re-measuring `dataJson`.
 
 `EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
 
@@ -948,31 +1002,40 @@ Deletion is immediate from the catalog/manifest and completed asynchronously on 
 
 ### 15.1 Editor tab
 
+`EditorTab` is the **durable** half of a tab: document identity and editor position only. Nothing
+that depends on a live connection is stored here, so a persisted workspace can always be restored
+without a server.
+
 ```typescript
+// entry/src/main/ets/features/sql-editor/model/EditorTab.ets
 export class EditorTab {
   id: string = '';
-  title: string = 'Query';
-  fileUri: string = '';
-  profileId: string = '';
-  schema: string = '';
-  dialectId: string = 'mysql';
+  title: string = 'Untitled';
+  text: string = '';
   documentVersion: number = 0;
   dirty: boolean = false;
-  sessionId: string = '';
-  sessionState: string = 'offline';
-  executionState: string = 'idle';
-  activeRunId: string = '';
-  activeStatementId: string = '';
-  inTransaction: boolean = false;
-  autocommit: boolean = true;
+  profileId: string = '';          // binding only — not a live session
+  schema: string = '';
+  documentUri: string = '';        // persisted file URI, may expire
+  selectionAnchor: number = 0;
+  selectionHead: number = 0;
+  scrollLeft: number = 0;
+  scrollTop: number = 0;
 }
 ```
 
+Runtime state lives separately in `WorkspaceTabRuntime` (`WorkspaceViewModel.ets`): session id and
+state, execution state, active run/statement ids, `autocommit`, `inTransaction`,
+`supportsGracefulCancel`, TLS status, and server product/version. Splitting the two is what makes
+recovery safe — runtime state is reset on restore and *cannot* be serialised, so a stale session id
+can never be resurrected. There is no `dialectId` on the tab: the dialect is derived from the bound
+profile's `driverId` through `SqlDialectRegistry`.
+
 Large editor text and result rows should not be copied through ArkUI `@State` on every keystroke/chunk. CodeMirror owns active document state; stores receive debounced snapshots. A result data source owns rows and emits lightweight revision/count state for rendering.
 
-`WorkspaceViewModel` now separates durable global tab order/document metadata from runtime-only session, execution, command-pending, autocommit, and transaction state. `Index` owns the shared instance across shell context changes. Recovery resets all runtime state, and persistence cannot serialize it. The ArkUI surface renders one global mixed-profile tab strip with connection and schema selectors; a removed saved profile remains visible as an unavailable binding so its SQL can be saved, closed, or rebound.
+`Index` owns the shared `WorkspaceViewModel` across shell context changes. The ArkUI surface renders one global mixed-profile tab strip with connection and schema selectors; a removed saved profile remains visible as an unavailable binding so its SQL can be saved, closed, or rebound.
 
-`WorkspaceExecutionRegistry`, also owned by `Index`, binds each tab id immutably to its current profile and retains its `SqlExecutionCoordinator`, `WorkspaceResultStore`, session-opening Promise, active `StatementExecutionHandle`, pending row-chunk/ACK state, counters, cancellation/timeout fallback, force-disconnect action, and status. Every RPC and stream callback carries that originating profile explicitly and updates ArkUI only when its tab is active. Safe connection rebinding closes the old idle session and removes its immutable context before constructing one for the new profile. This permits cross-profile background execution and concurrent work on independent editor sessions. Target-device retained-Web/remount behavior and live concurrent-profile execution remain validation gates.
+`WorkspaceExecutionRegistry`, also owned by `Index`, binds each tab id immutably to its current profile and retains its `SqlExecutionCoordinator`, `WorkspaceResultStore`, session-opening Promise, active `StatementExecutionHandle`, pending row-chunk/ACK state, counters, cancellation/timeout fallback, force-disconnect action, and status. Every RPC and stream callback carries that originating profile explicitly and updates ArkUI only when its tab is active. Safe connection rebinding closes the old idle session and removes its immutable context before constructing one for the new profile. This permits cross-profile background execution and concurrent work on independent editor sessions.
 
 ### 15.2 Execution states
 
@@ -993,22 +1056,43 @@ The Run button is disabled from queued through finalization for that tab. Other 
 ### 15.3 Result state
 
 ```typescript
+// entry/src/main/ets/features/sql-editor/model/QueryExecution.ets
 export class ResultSetState {
-  id: string = '';
+  runId: string = '';
   statementId: string = '';
-  ordinal: number = 0;
+  statementOrdinal: number = 0;
+  resultSetId: string = '';
+  resultIndex: number = 0;
+  hasRows: boolean = false;
+  columns: ResultColumn[] = [];
+  rows: ResultRow[] = [];
+  state: string = '';              // single field, not loading/complete booleans
   rowCount: number = 0;
-  encodedBytes: number = 0;
-  loading: boolean = false;
-  complete: boolean = false;
+  rowCountKnown: boolean = false;
+  loadedRowCount: number = 0;
+  retainedBytes: number = 0;
+  affectedRows: number = 0;
+  lastInsertId: string = '';
+  warningCount: number = 0;
   truncated: boolean = false;
-  truncationReason: string = ''; // rowLimit | resultBytes | workspaceBytes
-  pinned: boolean = false;
-  sortColumn: number = -1;
-  sortDirection: string = 'none';
-  filterText: string = '';
+  truncationReason: string = '';   // rowLimit | resultBytes | workspaceBytes
+  released: boolean = false;
+  discardPending: boolean = false;
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+  statusKnown: boolean = false;
 }
 ```
+
+Three deliberate placements:
+
+- **`state` is a single string, not `loading` + `complete` booleans.** Two booleans admit an
+  impossible `loading && complete` combination; one field cannot.
+- **`rowCount` is paired with `rowCountKnown`.** A streaming result has no total until the last
+  chunk arrives, and `0` must not be mistaken for "empty result".
+- **Pin, sort, filter, and column width are *not* here.** Pin state lives in `RunResultState`
+  because it scopes to the run, and sort/filter/width are `ResultPane` component state because
+  they are view concerns that must survive neither persistence nor a re-run.
 
 ---
 
@@ -1151,33 +1235,55 @@ No raw SQL or result data is logged.
 
 ### 20.3 Application state/services (`entry`)
 
+`features/sql-editor/` is organised as `services/` (21 files), `model/` (7), `data/` (6),
+`components/` (3), `dialog/` (1). The load-bearing pieces:
+
 | File/module | Responsibility |
 |---|---|
-| `features/sql-editor/services/WorkspaceViewModel.ets` *(new)* | Tabs, active document, layout, session/transaction state |
-| `features/sql-editor/services/SqlExecutionCoordinator.ets` *(new)* | Planning, sequential runs, events, results/messages/history |
-| `features/sql-editor/services/StatementPlanner.ets` *(new)* | MySQL current/selection/script ranges and `DELIMITER` |
-| `infrastructure/metadata/MetadataCatalog.ets` *(new)* | Cross-feature lazy metadata cache over neutral provider/RPC contracts |
-| `features/connections/model/ConnectionProfileMapper.ets` *(new)* | Shared profile/config mapping, including autocommit migration/defaults |
-| `features/sql-editor/model/EditorTab.ets` *(new)* | Lightweight tab/session state |
-| `features/sql-editor/model/QueryExecution.ets` *(new)* | Run/statement/result/message models |
-| `features/sql-editor/data/EditorWorkspaceStore.ets` *(new)* | Draft and layout recovery |
-| `features/sql-editor/data/PrivateFileSystem.ets` *(new)* | Injectable durable-write adapter shared by private workspace/history stores |
-| `features/sql-editor/data/QueryHistoryStore.ets` *(new)* | Capped private history |
-| `features/sql-editor/data/SqlEditorSettingsStore.ets` *(new)* | Limits, formatting, history, layout preferences |
+| `services/WorkspaceViewModel.ets` | Tabs, active document, layout; splits durable `EditorTab` from runtime `WorkspaceTabRuntime` |
+| `services/WorkspaceExecutionRegistry.ets` | Immutable tab→profile execution contexts; owned by `Index.ets` |
+| `services/SqlExecutionCoordinator.ets` | Sequential script runs, events, results/messages/history |
+| `services/WorkspaceResultStore.ets` | Per-tab result sets and the retention budget |
+| `services/ResultRowDataSource.ets` | `IDataSource` backing the virtualized grid |
+| `services/ResultEventCodec.ets` | Typed JSON row decoding (§10.3) |
+| `services/SqlDialectRegistry.ets` | Builds the MySQL `SqlDialectProfile` |
+| `services/CancellationPolicy.ets` · `SessionControlPolicy.ets` | Cancel/timeout decisions and control-session lifetime |
+| `services/RetentionPressurePolicy.ets` · `ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Pure decision functions, unit-testable without UI |
+| `services/SqlAccessibility.ets` | Screen-reader announcements |
+| `model/EditorTab.ets` · `QueryExecution.ets` · `QueryHistory.ets` · `SqlEditorSettings.ets` · `SqlEditorContext.ets` · `SqlDialectProfile.ets` · `EditorBridgeMessages.ets` | Data shapes and bridge envelopes |
+| `data/EditorWorkspaceStore.ets` | Draft and layout recovery (workspace schema v2) |
+| `data/PrivateFileSystem.ets` | Injectable durable-write adapter shared by the private stores |
+| `data/QueryHistoryStore.ets` | Capped private history |
+| `data/SqlEditorSettingsStore.ets` | Limits, formatting, history, layout preferences (settings v7) |
+| `data/SqlDocumentFileService.ets` · `ResultExportFileService.ets` | Document open/save and CSV/JSON export |
+| `infrastructure/metadata/MetadataCatalog.ets` | Cross-feature lazy metadata cache over neutral provider/RPC contracts |
+| `features/connections/model/ConnectionProfileMapper.ets` | Shared profile/config mapping, including autocommit migration/defaults |
+
+There is **no ArkTS `StatementPlanner`**. Statement planning is TypeScript inside the web bundle
+(`tools/sql-editor-web/src/statement-planner.ts`); ArkTS only ever receives pre-planned ranges. This
+is deliberate — the planner must agree byte-for-byte with the CodeMirror document that produced the
+offsets, so keeping one implementation next to the editor removes a whole class of drift bugs. The
+cost is [roadmap L22](../roadmap.md#l22): any execution path that bypasses the editor has no
+planner.
 
 ### 20.4 UI (`entry`)
 
 | File/module | Responsibility |
 |---|---|
-| `features/sql-editor/components/SqlWorkspace.ets` *(new)* | Workspace composition and adaptive split |
-| `features/sql-editor/components/EditorTabs.ets` *(new)* | Tab strip and tab actions |
-| `features/sql-editor/components/SqlToolbar.ets` *(new)* | Document/context/execution/transaction controls |
-| `features/sql-editor/components/CodeEditorHost.ets` *(new)* | Local Web component and structured bridge |
-| `features/sql-editor/components/ResultPane.ets` *(new)* | Results/Messages/History lower tabs |
-| `features/sql-editor/components/ResultGrid.ets` *(new)* | Virtualized grid and value interactions |
-| `features/sql-editor/components/OutputPane.ets` *(new)* | Statement messages and navigation |
-| `app/pages/Index.ets` | Shell ownership and delegation; remove single-active-session assumption |
-| `app/shell/Toolbar.ets` | Remains home/browser toolbar or delegates contextually |
+| `features/sql-editor/components/SqlWorkspace.ets` | Workspace composition: tab strip, toolbar, adaptive split, row-limit/timeout selectors |
+| `features/sql-editor/components/CodeEditorHost.ets` | Local `Web` component and structured bridge |
+| `features/sql-editor/components/ResultPane.ets` | Results grid, cell detail, copy/export, sort/filter, Messages and History tabs |
+| `features/sql-editor/dialog/PreferencesDialog.ets` | Keyword case, Tab-key behavior, statement timeout, error policy, row limit, autocommit |
+| `app/pages/Index.ets` | Shell ownership; owns `WorkspaceViewModel` and `WorkspaceExecutionRegistry` |
+| `app/shell/Toolbar.ets` | Home/browser toolbar |
+
+The tab strip, SQL toolbar, result grid, and output pane are **not** separate components —
+`SqlWorkspace.ets` composes the first two and `ResultPane.ets` the last two. They were split in the
+original design and merged during implementation: the tab strip and toolbar share too much
+execution state to separate cleanly, and Results/Messages/History are lower-pane tabs of one
+surface rather than independent panes. `check:architecture` asserts specific structure inside both
+files (retention buttons in a horizontal `Scroll` of `.height(44)`, `CodeEditorHost` prop order),
+so treat their shape as load-bearing.
 
 ### 20.5 Web assets
 
@@ -1232,16 +1338,19 @@ No raw SQL or result data is logged.
 
 ---
 
-## 22. Open implementation spikes
+## 22. Resolved implementation spikes
 
-These are feasibility questions, not unresolved product decisions:
+Five feasibility questions gated this design before implementation. All were resolved during
+Phase 1 and are recorded here because the answers explain why the surrounding design looks the way
+it does.
 
-1. Which HarmonyOS Web bridge shape (`javaScriptProxy`, message port, or controller calls) gives reliable structured request/reply, IME, and hardware-key handling on API 24?
-2. Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure on target 2-in-1/tablet hardware?
-3. Does direct access to a previously picked document URI survive restart on each target device? The implemented fallback requests Save As without discarding the recovered private draft when direct access is unavailable or expired.
-4. What chunk byte/row and workspace memory budgets perform best on the minimum supported device?
-5. Does graceful `KILL QUERY` preserve protocol synchronization for all tested query/result phases, especially truncation after the selected row limit?
+| Question | Resolution |
+|---|---|
+| Which HarmonyOS `Web` bridge shape gives reliable structured request/reply, IME, and hardware-key handling on API 24? | `javaScriptProxy` for Web→ArkTS plus `runJavaScript` for ArkTS→Web, with a MessagePort fallback. See §6.4 — this is why SQL is base64-framed rather than interpolated into script text. |
+| Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure? | Yes, measured at 10 retained tabs on target hardware. This is why each tab keeps its own `EditorState` and why global preferences must be resent on every activation. |
+| Does access to a previously picked document URI survive restart? | Not reliably. The round-trip works, but access can expire — hence the Save As fallback that never discards the recovered private draft. |
+| What chunk byte/row and workspace memory budgets perform best on the minimum supported device? | 200 rows / 256 KiB per chunk with a single in-flight chunk; see §10.4. |
+| Does graceful `KILL QUERY` preserve protocol synchronization across all query/result phases, including truncation after the row limit? | Yes, validated live against Azure Database for MySQL and a local server. The remaining gap is automated race coverage, tracked as [roadmap C9](../roadmap.md#c9). |
 
-The draft/history backup-rule spike is resolved: `filesDir/sql-editor-private` is excluded by the validated backup profile. The document workflow and expired-access fallback compile against the installed SDK; restart behavior still requires target-device validation.
-
-These spikes are the first phase of [plan.md](./plan.md); they must be resolved before the dependent UI/persistence promises ship.
+The draft/history backup-rule question is likewise settled: `filesDir/sql-editor-private` is
+excluded by the validated backup profile, and `check:architecture` asserts that wiring.

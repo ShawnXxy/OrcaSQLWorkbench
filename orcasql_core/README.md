@@ -10,8 +10,8 @@ authenticate, run SQL, and read typed result sets.
 | **Package** | `@arkdb/mysql` (part of the `@arkdb/*` driver family) |
 | **Build module / folder** | `orcasql_core` *(folder name ≠ package name)* |
 | **Kind** | HAR (Harmony Archive), headless — **no UI imports** |
-| **Status** | Engine functional over **plain TCP**; **TLS paused**. See [status](#current-status). |
-| **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/connector/plan.md](../docs/connector/plan.md) · [../docs/architecture.md](../docs/architecture.md) |
+| **Status** | Engine functional over **plain TCP**; **no TLS**. See [status](#current-status). |
+| **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/roadmap.md](../docs/roadmap.md#41-connector) · [../docs/architecture.md](../docs/architecture.md) |
 
 The source separates database-neutral contracts under `src/main/ets/core/` from the
 MySQL/MariaDB implementation under `src/main/ets/mysql/`. The package remains `@arkdb/mysql`;
@@ -85,7 +85,9 @@ backpressure; row, decoded-byte, result-count, and synchronization-drain budgets
 `MySqlDriverFactory` implements the neutral `DbDriverFactory` contract. It creates connections,
 publishes capability flags, and creates metadata/execution-control adapters. The metadata provider owns
 metadata SQL; `MySqlExecutionController` alone owns fixed `KILL QUERY` construction, so the application
-Worker contains no MySQL SQL. Graceful-cancel capability remains false until live cancel/reuse/race tests pass.
+Worker contains no MySQL SQL. `supportsGracefulCancel` is `true`, so the UI offers cancellation; the
+live cancel/reuse/race test matrix that would confirm the control-connection path under load is still
+outstanding — see [roadmap C9](../docs/roadmap.md#c9).
 
 ### Configuration model
 
@@ -165,16 +167,18 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
 - ✅ **Editor-safe query foundation:** bounded awaited chunks, classic/deprecated EOF status,
   multiple protocol result sets, normalized transaction status, row/byte/result/drain safety caps,
   and recoverable ordinary server errors. Packet fixtures run in the HAR test target.
-- ⏸️ **TLS is paused.** `TlsTransport`, in-handshake SSL negotiation, and the cleartext-over-TLS
-  caching_sha2 path are deferred to a device spike. Until then connections run over plain TCP and
-  the host app greys out its SSL settings.
+- ⛔ **No TLS.** `MySqlDriverFactory` reports `supportsSsl = false`; `TlsTransport`, in-handshake SSL
+  negotiation, and the cleartext-over-TLS caching_sha2 path are not implemented. Connections run over
+  plain TCP and the host app greys out its SSL settings — see [roadmap C4](../docs/roadmap.md#c4) and
+  [L1](../docs/roadmap.md#l1).
 - ✅ **Runtime-verified** against MySQL 8.0.44 (Azure) over plain TCP through the object browser
   (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
-- ⚠️ Still unverified: TLS, caching-SHA2 RSA full auth, MySQL 5.7/native-password, and large edge results.
-- 🟡 Query-stream packet fixtures are built; codec round-trips, framing splits, auth vectors, and
-  the broader live-server matrix remain.
+- ⚠️ Still unverified: TLS, caching-SHA2 RSA full auth, MySQL 5.7/native-password, MariaDB, and large
+  edge results.
+- 🟡 Query-stream packet fixtures are built; codec round-trips, framing splits, auth vectors, live
+  cancellation races, and the broader live-server matrix remain.
 
-See [../docs/connector/plan.md](../docs/connector/plan.md) for the full phase breakdown (P1–P4).
+Remaining connector work is tracked in [../docs/roadmap.md § 4.1](../docs/roadmap.md#41-connector).
 
 ---
 
