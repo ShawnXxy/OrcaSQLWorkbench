@@ -307,7 +307,11 @@ export struct ConnectionDialog {
             .fontColor(AppColors.text)
             .border({ width: 1, color: AppColors.border })
             .onClick((): void => { this.selectTlsFile('ca'); })
-        }.width('100%').margin({ bottom: 14 })
+        }.width('100%')
+        Text('Used only by Verify CA and Verify Identity.')
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .margin({ top: 6, bottom: 14 })
 
         Text('Client Certificate').fieldLabel()
         Row({ space: 8 }) {

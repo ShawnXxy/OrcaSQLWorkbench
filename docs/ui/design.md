@@ -110,6 +110,8 @@ test/reconnect so the Worker can open the selected files after application or de
 - `Preferred` upgrades when the server offers `CLIENT_SSL`; `Required` fails rather than downgrade.
 - `Verify CA` uses a supplied PEM CA path or the system trust store.
 - `Verify Identity` adds DNS/IP hostname matching.
+- The CA picker stays available in every enabled TLS mode for configuration reuse, while an inline
+  note states that only `Verify CA` and `Verify Identity` consume it.
 - Test Connection and the status bar display the **negotiated** transport (`TLS` or `Plain TCP`),
   not merely the configured mode.
 
