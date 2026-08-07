@@ -424,7 +424,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
 export function tlsPermissionUris(config: ConnectionConfig): string[] {
   const uris: string[] = [];
   if (config.ssl.mode === SslMode.DISABLED) return uris;
-  appendPickerUri(uris, config.ssl.caCertPath);
+  if (config.ssl.mode === SslMode.VERIFY_CA || config.ssl.mode === SslMode.VERIFY_IDENTITY) {
+    appendPickerUri(uris, config.ssl.caCertPath);
+  }
   appendPickerUri(uris, config.ssl.clientCertPath);
   appendPickerUri(uris, config.ssl.clientKeyPath);
   return uris;

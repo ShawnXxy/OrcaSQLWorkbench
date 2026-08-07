@@ -69,8 +69,7 @@ export class TcpTransport {
       throw OrcaSqlError.protocol('Cannot start TLS while plaintext data is pending');
     }
     tcp.off('message');
-    tcp.off('close');
-    tcp.off('error');
+    // constructTLSSocketInstance() transfers the FD and removes the remaining TCP listeners.
     this.tlsPrepared = true;
   }
 

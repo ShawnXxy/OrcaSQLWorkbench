@@ -124,8 +124,9 @@ export function decodeConnectionProfiles(json: string): ConnectionProfile[] {
   return profiles;
 }
 
-function decodeSslMode(value: SslMode | number | undefined): SslMode {
-  const encoded = value !== undefined ? String(value) : '';
+function decodeSslMode(value: SslMode | number | null | undefined): SslMode {
+  if (value === undefined || value === null) return SslMode.DISABLED;
+  const encoded = String(value);
   switch (encoded) {
     case '0':
     case 'disabled':

@@ -32,7 +32,7 @@ export default function connectionProfileCodecTest() {
 
     it('appliesExistingDefaultsForAbsentOptionalFields', 0, () => {
       const minimal = '[{"id":"only","name":"Only","host":"h","port":3306,"user":"u",' +
-        '"kind":"MySQL","ssl":0,"lastUsed":"","glyph":"D","driverId":"mysql"}]';
+        '"kind":"MySQL","lastUsed":"","glyph":"D","driverId":"mysql"}]';
       const profiles = decodeConnectionProfiles(minimal);
 
       expect(profiles.length).assertEqual(1);

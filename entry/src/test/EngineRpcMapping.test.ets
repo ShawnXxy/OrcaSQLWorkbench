@@ -47,14 +47,21 @@ export default function engineRpcMappingTest() {
       expect(result.errorMessage).assertEqual('connection refused');
     });
 
-    it('activatesOnlyUniquePickerUrisWhenTlsIsEnabled', 0, () => {
+    it('activatesOnlyFilesUsedByTheSelectedSslMode', 0, () => {
       const config = new ConnectionConfig();
       config.ssl.caCertPath = 'file://docs/Download/ca.pem';
-      config.ssl.clientCertPath = 'C:\\certs\\client.pem';
-      config.ssl.clientKeyPath = 'file://docs/Download/ca.pem';
-      const uris = tlsPermissionUris(config);
-      expect(uris.length).assertEqual(1);
-      expect(uris[0]).assertEqual('file://docs/Download/ca.pem');
+      config.ssl.clientCertPath = 'file://docs/Download/client.pem';
+      config.ssl.clientKeyPath = 'file://docs/Download/client.pem';
+      config.ssl.mode = SslMode.REQUIRED;
+      const requiredUris = tlsPermissionUris(config);
+      expect(requiredUris.length).assertEqual(1);
+      expect(requiredUris[0]).assertEqual('file://docs/Download/client.pem');
+
+      config.ssl.mode = SslMode.VERIFY_CA;
+      const verifiedUris = tlsPermissionUris(config);
+      expect(verifiedUris.length).assertEqual(2);
+      expect(verifiedUris[0]).assertEqual('file://docs/Download/ca.pem');
+      expect(verifiedUris[1]).assertEqual('file://docs/Download/client.pem');
 
       config.ssl.mode = SslMode.DISABLED;
       expect(tlsPermissionUris(config).length).assertEqual(0);
