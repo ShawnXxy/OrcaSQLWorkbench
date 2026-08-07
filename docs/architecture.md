@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — TLS is implemented and API-24 build/unit verified; target-device TLS and broader device gates remain |
+| **Status** | v1 in progress — connector, object browser, SQL editor, and bounded results are implemented; production-readiness work remains in the roadmap |
 | **Last updated** | 2026-08-07 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
-| **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
+| **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |
 
 > **Cross-cutting reference.** For module detail see [connector/design.md](./connector/design.md) and [ui/design.md](./ui/design.md); for the build order see [roadmap.md](./roadmap.md).
 
@@ -15,11 +15,10 @@
 
 ## 1. Product overview
 
-OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **MySQL Workbench, DBeaver, and Navicat** — built for HarmonyOS tablets and PC/2in1 devices. It lets a DBA or developer connect to remote database servers, browse schema objects, run SQL, inspect results, and review server health.
+OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **MySQL Workbench, DBeaver, and Navicat** — built for HarmonyOS tablets and PC/2in1 devices. It lets a DBA or developer connect to remote database servers, browse schema objects, run SQL, and inspect results.
 
 - **Audience:** DBAs and developers who manage/maintain MySQL servers.
-- **v1 engine:** MySQL (8.x/9.x, 5.7). MariaDB and PostgreSQL are later drivers that reuse the same architecture (the engine already speaks the MariaDB-compatible wire protocol, but MariaDB is not offered as a selectable engine yet).
-- **Current next milestone:** implement the [SQL editor + bounded result workspace](./sql-editor/design.md) on the working connection/object-browser foundation. Server metrics follow it.
+- **v1 engine:** MySQL (8.x/9.x, 5.7). The connector detects the MariaDB-compatible protocol, but MariaDB is not offered as a separate selectable engine and still requires end-to-end verification. PostgreSQL would be a separate driver.
 
 ### 1.1 What we learned from existing clients
 
@@ -154,16 +153,19 @@ flowchart TB
 
 ### 4.2 Module layout
 
-Two HarmonyOS modules, aligned 1:1 with the doc folders ([docs/connector/](./connector/design.md) ↔ `orcasql_core`, [docs/ui/](./ui/design.md) ↔ `entry`).
+Two HarmonyOS modules define the build boundary. Documentation is organized by feature area;
+the module READMEs provide the file-level maps.
 
 | Module | Type | Responsibility |
 |---|---|---|
-| `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, grid, metrics. |
+| `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, and result grid. |
 | `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL/MariaDB implementation under `mysql/`. **No UI imports**; published today as **`@arkdb/mysql`**. |
 
-> Keeping `orcasql_core` UI-free is what makes a future CLI/REPL or an ohpm-published library essentially free. It ships as the package **`@arkdb/mysql`** (build module/folder `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract) for the portability contract that guarantees zero-change extraction.
+> Keeping `orcasql_core` UI-free allows non-UI consumers and later package distribution without
+> introducing an application dependency. It ships as **`@arkdb/mysql`** (build module/folder
+> `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract).
 
-**Source layout** (current; `*` marks planned items, built out across the phases in [roadmap.md](./roadmap.md)):
+**Source layout** (current):
 
 ```
 OrcaSQL/
@@ -179,9 +181,9 @@ OrcaSQL/
 │     │  ├─ infrastructure/
 │     │  │  ├─ driver/          # concrete factory composition root
 │     │  │  ├─ rpc/             # EngineRpcClient + @Sendable messages
-│     │  │  └─ metadata/*        # shared cross-feature metadata catalog (planned)
+│     │  │  └─ metadata/*        # shared cross-feature metadata catalog
 │     │  ├─ shared/             # cross-feature theme/primitives
-│     │  └─ workers/            # engine.worker.ets + SessionRegistry* (planned)
+│     │  └─ workers/            # engine.worker.ets + queued session/stream registries
 │     ├─ resources/rawfile/editor/   # generated local CodeMirror bundle
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
@@ -207,9 +209,15 @@ OrcaSQL/
 
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
-- **Implemented now:** the UI talks to the Worker through a Promise-based request/response layer. `EngineRpcClient` posts flat `@Sendable` DTOs; `SessionRegistry` owns queued browser connections and matching `MetadataProvider` instances selected through `DriverRegistry`.
-- **SQL-authoring foundation:** the workspace mounts one generated local CodeMirror bundle through `CodeEditorHost`; native activation revisions swap retained per-tab `EditorState`s without recreating `Web`, and tab-addressed snapshots prevent delayed-timer cross-talk. `Index` owns `WorkspaceViewModel` for global mixed-profile tab metadata and `WorkspaceExecutionRegistry` for immutable profile-bound per-tab coordinators, results, RPC handles, ACKs, and status. Every RPC and stream callback captures its originating profile/context, allowing independent cross-profile concurrency while active-tab connection/schema changes safely close and replace only that tab's idle session. Each tab's schema is threaded into editor-session creation, completion context, and history. Catalog invalidation emits a scoped profile-generation signal that refreshes mounted completion metadata, invalidates older native completion promises, and marks loaded navigator nodes stale without collapsing them; per-node metadata and connection versions suppress obsolete/detached browser results without conflating authentication with cache invalidation, and accepted DDL conservatively invalidates the full profile cache. System Open/Save/Save As uses bounded UTF-8 URI I/O; Save writes only a fresh addressed Web snapshot and falls back to Save As when prior URI access expires. History Run submits one exact recorded statement through native execution without Web replanning; Preferences persist capture, retention, keyword case, pane mode/height, and narrow primary choice while SQL remains in the backup-excluded private history file. Maximized and narrow one-pane results retain the Web host at zero size rather than recreating it; normal-mode pan resizing clamps against measured body height. Tab close resolves execution/command/transaction/dirty state before session, registry, manifest, and Web cleanup; target-device mixed-profile/remount validation remains.
-- **Engine foundation:** neutral `DbConnection` exposes streaming and transaction methods, and MySQL streams bounded acknowledged chunks, consumes multiple results, and normalizes transaction status. UI stream events, ACK backpressure, transaction commands, timeout intent, and guarded force disconnect are wired through the Worker RPC layer.
+- The UI talks to the Worker through `EngineRpcClient`, using flat `@Sendable` request, response,
+  and event DTOs. Live connector classes never cross the boundary.
+- `SessionRegistry` owns browser, editor, and control sessions. A per-session promise queue prevents
+  overlapping commands on one connection while independent sessions can progress concurrently.
+- Stream events carry their profile, session, run, and statement identity. The UI drops stale or
+  detached callbacks and acknowledges each bounded row chunk before the Worker continues.
+- The SQL editor's detailed lifecycle, persistence, cancellation, and result ownership belong in
+  [sql-editor/design.md](./sql-editor/design.md); metadata cache behavior belongs in
+  [object-browser/design.md](./object-browser/design.md).
 
 ```mermaid
 sequenceDiagram
@@ -225,17 +233,6 @@ sequenceDiagram
   DB-->>W: result set
   W-->>UI: {id2, dataJson, typed error fields}
 ```
-
-#### SQL-editor runtime extension (planned)
-
-The SQL editor extends rather than bypasses this boundary:
-
-1. Neutral `DbConnection` gains bounded `queryStream`, transaction operations, and normalized session status. Buffered `query()` remains as a collector for metadata callers.
-2. `SessionRegistry` owns browser/editor/control sessions and a strict promise queue per session. Different sessions may progress concurrently; one connection never processes overlapping commands.
-3. Versioned RPC events carry result start/chunks/end/progress. Chunk ACKs propagate backpressure into the parser.
-4. A neutral `DbExecutionController` accepts an opaque `ServerInfo.connectionHandle`. `MySqlExecutionController` alone validates the numeric handle and emits fixed `KILL QUERY`; Worker/features contain no MySQL control SQL.
-5. A capability snapshot from `DriverCapabilities` enables transaction, streaming, multiple-result, graceful-cancel, and explain controls. UI code never infers runtime support from `driverId`.
-6. `infrastructure/metadata/MetadataCatalog` exposes the existing neutral provider operations, including columns, to object browser and editor completion without a feature-to-feature dependency.
 
 ### 4.4 Reusability & distribution (portability contract)
 
@@ -270,7 +267,9 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and 
 
 ## 5. Security
 
-- **Network permission:** `ohos.permission.INTERNET` is declared under `requestPermissions` in `entry/src/main/module.json5`.
+- **Permissions:** `entry/src/main/module.json5` requests `ohos.permission.INTERNET` for database
+  sockets and `ohos.permission.FILE_ACCESS_PERSIST` so user-selected document/certificate URI access
+  can be retained.
 - **Credential storage:** passwords and key files are stored via the **Asset Store Kit (HUKS-backed)** — never in plaintext preferences and never embedded in the saved `ConnectionConfig`.
 - **TLS verification:** honor `SslMode` strictly — `VERIFY_CA` validates the server certificate chain against the supplied CA; `VERIFY_IDENTITY` additionally checks the hostname. `DISABLED`/`PREFERRED`/`REQUIRED` follow MySQL semantics.
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
@@ -298,34 +297,18 @@ No third-party **runtime** ArkTS packages are required for the connector itself.
 
 ---
 
-## 7. Testing strategy (system-level)
+## 7. Verification boundaries
 
-Detailed, per-module test checklists live with each module's design document; remaining coverage gaps are tracked in [roadmap.md](./roadmap.md#4-pending-backlog). System-level coverage:
-
-- **Unit (headless `orcasql_core`):**
-  - length-encoded int/string codec round-trips;
-  - packet framing across arbitrary chunk splits/coalescing;
-  - auth scramble against **known test vectors** for `mysql_native_password` and `caching_sha2_password`.
-- **Integration (real servers):** MySQL 8 over TLS (caching_sha2 fast + full), MySQL 8 plaintext (RSA path), MySQL 5.7 (native). *(MariaDB native is deferred with the MariaDB engine; the wire protocol is already compatible.)* Exercise: `SELECT` with NULLs, utf8mb4, large TEXT/BLOB, 64-bit ints/decimals, multi-statement, ERR packet, `USE db`, and 10k+ row result sets.
-- **UI:** Test Connection state machine; tree population; editor highlight/lint/run-selection; grid paging/sort; verify **no plaintext credentials** persist in preferences.
-- **Threading:** confirm the UI stays responsive during a large query (Worker offload).
+- Node-based architecture and SQL-editor web checks run in CI.
+- ArkTS/Hypium suites exist under both modules and run locally through `npm run test:ohos`.
+- Live server, target-device, TLS, MariaDB, and cancellation-race evidence is not reproducible from
+  CI today. The authoritative pending checks and limitations are in
+  [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
+- Commands and contributor expectations belong in [contributing.md](./contributing.md#4-checks-and-tests).
 
 ---
 
-## 8. Risks & open questions
-
-| # | Risk / question | Status | Where it stands |
-|---|---|---|---|
-| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | **Implemented, runtime-unverified** | `TcpTransport.upgradeToTls()` wraps the connected socket after the MySQL SSL Request; strict mode, chain, hostname, client-certificate, and protocol-version paths compile and pass unit tests on API 24. Target-device/live-server validation remains [roadmap C4](./roadmap.md#c4). |
-| 2 | `caching_sha2_password` full-auth RSA path correctness. | **Implemented, runtime-unverified** | Fast-auth sufficed against MySQL 8.0.44, so the RSA branch has never executed against a real server. OAEP parameters are asserted only by unit tests. Verification is [roadmap C3](./roadmap.md#c3). |
-| 3 | `Web`-component ↔ ArkTS bridge correctness and latency for the editor. | **Resolved** | Bridge v2 ships: Web→ArkTS through `javaScriptProxy` (`orcasqlHost.postMessage`), ArkTS→Web through a single base64 `runJavaScript` entry point, so SQL never appears in executable script text. One `Web` instance holds a per-tab `EditorState`. See [sql-editor/design.md](./sql-editor/design.md). |
-| 4 | A virtualized grid still exhausts memory if the engine/Worker buffers every row. | **Resolved** | End-to-end chunk-ACK backpressure: the Worker emits at most 200 rows / 256 KiB per chunk and blocks until the UI acknowledges. There is no unbounded *All* option; the hard cap is 50,000 rows ([L11](./roadmap.md#l11)). |
-| 5 | Character-set decoding beyond utf8mb4 (latin1, gbk…). | **Open** | utf8mb4 only. A decoding table is added when a real server needs it. |
-| 6 | CI does not compile ArkTS or run the on-device tests. | **Open** | Only the Node-side checks run in CI; ArkTS compilation and Hypium tests are local-only, so a change can pass CI and still fail to build. Tracked as [roadmap R2](./roadmap.md#r2) / [L26](./roadmap.md#l26). |
-
----
-
-## 9. References
+## 8. References
 
 - HarmonyOS `@ohos.net.socket` (TCP/TLS, SOCKS5 proxy) — Network Kit.
 - HarmonyOS Crypto Architecture Kit (`cryptoFramework`) — SHA-256 MD, RSA.

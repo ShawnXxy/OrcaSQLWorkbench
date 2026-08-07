@@ -1,4 +1,4 @@
-# SQL Editor — Design & Product Specification
+# SQL Editor — Design
 
 | | |
 |---|---|
@@ -6,13 +6,13 @@
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
 | **Last updated** | 2026-08-07 |
-| **Status** | Implemented and shipping. Execution, exact values, bounded volume, stored programs/multi-results, graceful cancellation/timeout, same-session reuse, and the device matrix are verified on API 24 against MySQL 8.0/8.4/5.7. One item is not code-verifiable and remains open: the backup/restore migration spike ([roadmap S1](../roadmap.md#s1)). |
+| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. Backup migration remains [S1](../roadmap.md#s1); repeatable target-device evidence is [S3](../roadmap.md#s3). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
 
-This document is the authoritative product and technical specification for the module. Remaining
-work and known limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-editor).
+This document is the maintenance reference for the shipped module. Remaining work and known
+limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-editor).
 
 > **Scope boundary.** v1 provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS is owned by the connector; the workspace carries and displays the negotiated transport per live session.
 
@@ -45,7 +45,7 @@ work and known limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-e
 - Full-result streaming export; v1 exports rows already loaded in the grid.
 - Visual EXPLAIN graphs, visual query builder, debugger, scheduling, or AI assistance.
 - Detached result windows or arbitrary user-configurable keymaps.
-- Executing PostgreSQL, SQL Server, Oracle, SQLite, or other future drivers.
+- Executing through any driver other than MySQL.
 
 ### 1.3 Approved v1 product choices
 
@@ -309,7 +309,7 @@ Every planned statement retains its source range. Results, errors, history, and 
 - may be incomplete for server-version-specific syntax and stored programs;
 - disappear or move with document edits through CodeMirror diagnostics.
 
-Server ERR packets, including code and SQLSTATE, are authoritative. `EXPLAIN` is an explicit future command, not silent validation on every edit.
+Server ERR packets, including code and SQLSTATE, are authoritative. Visual `EXPLAIN` is not implemented ([roadmap L19](../roadmap.md#l19)); validation is never run silently on every edit.
 
 ---
 
@@ -349,12 +349,9 @@ compartment state. Schema completion receives databases, tables/views, and lazil
 from `MetadataCatalog`.
 
 > **Read-only is retired.** A user-facing read-only toggle existed through settings v6. It was
-> removed in v7 — the field is still decoded for migration but is always persisted as `false` and
-> never applied. The `readOnlyCompartment` in `tools/sql-editor-web/src/main.ts` is initialised to
-> `false` and never reconfigured, and the `readOnlyCommand` in `EditorBridgeMessages.ets` has
-> **zero call sites**. The wiring is left in place so a future per-tab read-only mode (for
-> example, opening a history entry for inspection) does not need a new bridge command. See
-> [roadmap S2](../roadmap.md#s2).
+> removed in v7 — the field is still decoded for migration but is always persisted as `false`.
+> `EditorBridgeMessages.ets` and the web bundle still implement `setReadOnly`, but production ArkTS
+> has no sender, so the compartment remains writable. See [roadmap S2](../roadmap.md#s2).
 
 ### 6.3 Formatting
 
@@ -367,7 +364,7 @@ from `MetadataCatalog`.
 
 The bridge is structured and versioned. It never builds executable JavaScript strings containing SQL.
 
-**Selected P1 transport.** Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.postMessage(serializedEvent)`. ArkTS-to-Web commands use `WebviewController.runJavaScript()` only to invoke `receiveBase64('<base64-json>')`; SQL and document JSON never appear directly in executable script text. A browser-only custom event fallback supports the deterministic test harness. Message ports remain a future optimization if device profiling proves proxy calls insufficient.
+Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.postMessage(serializedEvent)`. ArkTS-to-Web commands use `WebviewController.runJavaScript()` only to invoke `receiveBase64('<base64-json>')`; SQL and document JSON never appear directly in executable script text. A browser-only custom event fallback supports the deterministic test harness.
 
 **Web → ArkTS events**
 
@@ -400,8 +397,8 @@ The bridge is structured and versioned. It never builds executable JavaScript st
 | `setKeymap` | Switch Tab between indentation and focus traversal |
 | `focusEditor` | Restore keyboard focus |
 
-`readOnlyCommand` is also defined in `EditorBridgeMessages.ets` and handled by the web bundle, but
-nothing sends it — see the read-only note in §6.2.
+`readOnlyCommand` is defined in `EditorBridgeMessages.ets` and handled by the web bundle, but
+production ArkTS does not send it — see the read-only note in §6.2.
 
 Every request/reply carries a request id and document version. Stale replies are discarded.
 
@@ -443,7 +440,9 @@ behave like MySQL. Concrete values come from `SqlDialectRegistry.ets` `createMyS
 
 `SqlDialectProfile` belongs to `entry/features/sql-editor/` and describes editor-only syntax behavior. Runtime enablement comes from the registered factory's `DriverCapabilities` (`supportsTransactions`, `supportsStreamingResults`, `supportsMultipleResults`, `supportsGracefulCancel`, `supportsExplain`, and related flags), returned to the UI when a session opens. The two sources must not duplicate capability state.
 
-`SqlDialectRegistry` registers exactly one dialect today ([roadmap L21](../roadmap.md#l21)). Future PostgreSQL support can select its CodeMirror dialect, formatter, quoting, and statement-planning rules while its driver supplies PostgreSQL metadata, streaming, and cancellation implementations. The workspace, tabs, history, and grid remain unchanged.
+`SqlDialectRegistry` registers exactly one dialect today ([roadmap L21](../roadmap.md#l21)).
+The profile boundary keeps dialect syntax choices separate from driver metadata, streaming, and
+cancellation implementations.
 
 Do not prematurely extract `@arkdb/core`. The repository's existing rule still applies: extract shared driver infrastructure when a second wire driver creates real common code.
 
@@ -532,7 +531,7 @@ Different editor sessions and the control session progress concurrently because 
 queue.
 
 ```typescript
-// entry/src/main/ets/workers/session/SessionRegistry.ets — non-exported
+// entry/src/main/ets/workers/SessionRegistry.ets — non-exported
 class SessionRecord {
   sessionId: string = '';
   profileId: string = '';
@@ -611,7 +610,8 @@ Parse and retain status/warning fields from both classic EOF and `CLIENT_DEPRECA
 
 ### 9.3 Streaming API
 
-Extend the neutral `DbConnection` contract and keep its buffered method for compatibility:
+The neutral `DbConnection` contract exposes streaming while keeping its buffered method for
+metadata and compatibility callers:
 
 ```typescript
 query(sql: string): Promise<QueryResult>;
@@ -665,7 +665,9 @@ This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitra
 
 Truncation is a successful bounded result, not a query failure. If statement completion wins a cancellation race, the late cancel is ignored and the completed result state wins.
 
-API-24 live validation against local MySQL 8.0.44 covers both first-hit paths: a delayed stream stopped at 100 rows and a large-value stream stopped at 83 rows under the 32-MiB result budget. Both reported truncation, refreshed authoritative Autocommit state, retained the same connection id, and completed a subsequent scalar query. That run predates the TLS implementation; the Azure `require_secure_transport` case must be rerun as part of [roadmap C4](../roadmap.md#c4).
+Manual validation has been reported for row- and byte-limit truncation with same-session reuse, but
+the evidence is not stored in the repository. Repeatable editor evidence is [roadmap S3](../roadmap.md#s3);
+the TLS matrix is [C4](../roadmap.md#c4).
 
 | Event | Result state | Stream/session action |
 |---|---|---|
@@ -702,7 +704,7 @@ Flat primitive-only `@Sendable` envelopes carry a protocol version and distingui
 from stream events.
 
 ```typescript
-// entry/src/main/ets/workers/rpc/RpcMessages.ets
+// entry/src/main/ets/infrastructure/rpc/RpcMessages.ets
 @Sendable
 export class RpcEvent {
   messageType: string = 'event';   // discriminates event from response on the same channel
@@ -794,7 +796,7 @@ The row selector and decoded-byte cap are independent. The first cap reached det
 
 The v1 grid is read-only and uses vertical virtualization with a stable header/body layout.
 
-The current native implementation uses one persistent API-24 `IDataSource` with `LazyForEach`, so filtering, sorting, streaming, and result switches reload stable result/source row keys while only visible rows are instantiated. Header and body are children of one horizontal `Scroll`, eliminating separate-offset synchronization. All columns render; widths default to 150 vp, clamp to 80–480 vp, and are retained per result for its lifetime. Row ordinals toggle row selection; selecting a cell switches exclusively to rectangular selection and clears prior row selections. Shift-click extends the rectangle for hardware input, and touch Range mode accepts anchor/focus taps. Compact/comfortable density changes row/header height without shifting columns. A focusable grid surface handles arrows, Shift+arrows, Ctrl+C, and the dedicated Copy key, revealing virtual rows and horizontally scrolling to selected columns. Target-device performance and interaction evidence remain open.
+The current native implementation uses one persistent API-24 `IDataSource` with `LazyForEach`, so filtering, sorting, streaming, and result switches reload stable result/source row keys while only visible rows are instantiated. Header and body are children of one horizontal `Scroll`, eliminating separate-offset synchronization. All columns render; widths default to 150 vp, clamp to 80–480 vp, and are retained per result for its lifetime. Row ordinals toggle row selection; selecting a cell switches exclusively to rectangular selection and clears prior row selections. Shift-click extends the rectangle for hardware input, and touch Range mode accepts anchor/focus taps. Compact/comfortable density changes row/header height without shifting columns. A focusable grid surface handles arrows, Shift+arrows, Ctrl+C, and the dedicated Copy key, revealing virtual rows and horizontally scrolling to selected columns. Repeatable target-device performance and interaction evidence is tracked by [roadmap S3](../roadmap.md#s3).
 
 - Sticky header with type/nullable indicator.
 - Synchronized horizontal scrolling between header and body.
@@ -894,7 +896,7 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
-The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Mixed-profile history activation remains.
+The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Target-device mixed-profile validation is tracked by [roadmap S3](../roadmap.md#s3).
 
 ### 12.3 Logging privacy
 
@@ -912,7 +914,9 @@ The existing `Logger` remains for operational diagnostics, but SQL text is sensi
 
 ### 13.1 Shared catalog
 
-The editor must not scrape or depend on `ObjectTree`. Add `MetadataCatalog` under `entry/src/main/ets/infrastructure/metadata/` as the shared service consumed by both the navigator and SQL completion. This avoids either feature depending on the other.
+The editor does not scrape or depend on `ObjectTree`. `MetadataCatalog` lives under
+`entry/src/main/ets/infrastructure/metadata/` as the shared service consumed by both the navigator
+and SQL completion, avoiding a feature-to-feature dependency.
 
 ```typescript
 export class CatalogColumn {
@@ -968,7 +972,7 @@ export class CatalogObject {
 - cursor/selection/scroll information;
 - active tab and layout preferences.
 
-The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection/scroll, lower-pane mode, narrow choice, Below/Beside orientation, and independent divider sizes. Workspace schema v2 migrates v1 manifests with zero scroll offsets; bridge v2 captures the active DOM viewport on debounced snapshots and tab switches, then restores the retained viewport after state activation. It restores the globally active mixed-profile tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Target-device retained-host validation across profile changes remains a release gate.
+The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection/scroll, lower-pane mode, narrow choice, Below/Beside orientation, and independent divider sizes. Workspace schema v2 migrates v1 manifests with zero scroll offsets; bridge v2 captures the active DOM viewport on debounced snapshots and tab switches, then restores the retained viewport after state activation. It restores the globally active mixed-profile tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Repeatable retained-host validation across profile changes is tracked by [roadmap S3](../roadmap.md#s3).
 
 Do not persist:
 
@@ -983,7 +987,8 @@ SQL drafts and history can contain credentials, customer data, or production sta
 
 Drafts and bounded query history are stored under `filesDir/sql-editor-private`. The backup profile keeps backup enabled for unrelated application data and explicitly excludes `file://<files>/sql-editor-private`.
 
-The Harmony resource/package validator accepts the exclusion. A target-device backup/restore acceptance test must still demonstrate that connection metadata follows its existing policy while SQL drafts/history do not leave the device through backup or sync.
+The Harmony resource/package validator accepts the exclusion. Target-device backup/restore
+validation remains [roadmap S1](../roadmap.md#s1).
 
 ### 14.3 Clearing data
 
@@ -1110,14 +1115,19 @@ Three deliberate placements:
 | History/recovery write failure | Keep in-memory document, show storage warning, retry on next flush |
 | Result memory limit | Stop accepting rows, cancel/close safely, retain bounded rows and explain limit |
 | Cancel race | Successful completed statement wins if completion arrived first; no error on late KILL |
-
-After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses are conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is never replayed, and the user must explicitly run a later command to open a fresh session. API-24 validation committed one marker inside a stored procedure, killed the connection during its delayed response, showed Outcome unknown, and confirmed the marker remained exactly once after explicit recovery.
 | Graceful cancel denied/fails | Offer force disconnect and explain transaction/session consequence |
 | App backgrounds | Flush drafts; do not promise continued background execution; reconcile/ping on foreground |
 
+After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses are
+conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is
+never replayed, and the user must explicitly run a later command to open a fresh session. Repeatable
+target-device evidence for the write-outcome scenario is tracked by [roadmap S3](../roadmap.md#s3).
+
 The implemented Worker surface leaves an already-mounted workspace visible, resets every runtime, preserves durable documents and decoded results, and shows a persistent generic reconnect band until a fresh Worker operation succeeds. Failure elsewhere in the shell does not navigate into a hidden workspace. The implemented Web surface covers local resource-load, render-exit, bridge, and renderer-hang failures without implying database failure; it flushes the latest scheduled native snapshot, keeps the Web host mounted, and offers explicit API-24 `refresh(true)` recovery. Page epochs suppress stale command failures, and the overlay clears only after a uniquely addressed `activateTab` acknowledgement from the reloaded bridge (or renderer responsiveness returns without an explicit reload).
 
-On Worker recreation, do not assume previous sessions or transactions survived. Documents remain open offline and reconnect explicitly. Repeated Worker/Web crash-recovery cycles remain a target-device P7 gate.
+On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
+open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
+[roadmap S3](../roadmap.md#s3).
 
 ---
 
@@ -1132,10 +1142,10 @@ On Worker recreation, do not assume previous sessions or transactions survived. 
 - Touch targets are at least 44 vp; resize handles have an expanded invisible hit region.
 - IME composition must not trigger execution/completion state corruption.
 
-The implemented announcer uses API-24 `announceForAccessibility` only for semantic transitions: run start, terminal completion/failure/cancel/timeout, the first row/byte truncation result, and transaction open/close. Streaming progress remains silent, announcements contain no SQL/server error text, and delivery failure cannot affect query state. Target-device ordering and interruption behavior remain a P7 gate.
+The implemented announcer uses API-24 `announceForAccessibility` only for semantic transitions: run start, terminal completion/failure/cancel/timeout, the first row/byte truncation result, and transaction open/close. Streaming progress remains silent, announcements contain no SQL/server error text, and delivery failure cannot affect query state. Target-device ordering and interruption evidence is tracked by [roadmap S3](../roadmap.md#s3).
 - Text remains readable under system font scaling without overlapping fixed toolbars or grid headers.
 
-Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live announcements remain release gates.
+Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live-announcement evidence is tracked by [roadmap S3](../roadmap.md#s3).
 
 ### 17.1 Default shortcuts
 
@@ -1187,7 +1197,8 @@ Potential destructive statements are not blocked in v1. A later safety policy ma
 | UI memory | Enforce per-result/workspace budgets from §10.4 |
 | Backgrounding | Draft snapshot queued immediately; no SQL text lost after a completed flush |
 
-Exact thresholds are tuned on target hardware during P0/P6 rather than asserted from desktop-browser behavior.
+These targets require the repeatable target-device evidence tracked by
+[roadmap S3](../roadmap.md#s3); desktop-browser behavior is not sufficient.
 
 ### 19.2 Operational telemetry
 
@@ -1215,23 +1226,23 @@ No raw SQL or result data is logged.
 | `mysql/command/Query.ets` | Parse OK/ERR/result sets, stream rows, consume multiple result sets |
 | `mysql/command/ResultPackets.ets` | Complete OK/EOF status and warning parsing |
 | `core/model/QueryResult.ets` | Database-neutral buffered compatibility model |
-| `core/model/QueryStream.ets` *(new)* | Neutral stream metadata/chunks/summaries/sink contracts |
+| `core/model/QueryStream.ets` | Neutral stream metadata/chunks/summaries/sink contracts |
 | `core/connection/DbConnection.ets` | Buffered/stream execution, context, transaction, and lifecycle contract |
-| `core/execution/DbExecutionController.ets` *(new)* | Neutral graceful-cancellation contract over opaque connection handles |
+| `core/execution/DbExecutionController.ets` | Neutral graceful-cancellation contract over opaque connection handles |
 | `core/driver/DbDriverFactory.ets` | Connection, metadata-provider, and execution-controller creation contract |
-| `mysql/execution/MySqlExecutionController.ets` *(new)* | Numeric-handle validation and fixed MySQL `KILL QUERY` implementation |
+| `mysql/execution/MySqlExecutionController.ets` | Numeric-handle validation and fixed MySQL `KILL QUERY` implementation |
 | `Index.ets` | Export stable public query stream contracts only |
 
 ### 20.2 Worker/RPC (`entry`)
 
 | File/module | Responsibility |
 |---|---|
-| `workers/SessionRegistry.ets` *(new)* | Browser/editor/control sessions, per-session queues, lifetimes |
+| `workers/SessionRegistry.ets` | Browser/editor/control sessions, per-session queues, lifetimes |
 | `workers/engine.worker.ets` | Neutral RPC dispatch/session host and stream event emission |
 | `infrastructure/driver/DriverRegistry.ets` | Sole application composition root for concrete factories |
 | `infrastructure/rpc/RpcMessages.ets` | Versioned flat requests/responses/events |
 | `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, execution streams, ACK, cancellation, typed errors |
-| `infrastructure/rpc/ResultCodec.ets` *(new)* | Tagged SQL value encode/decode |
+| `infrastructure/rpc/ResultCodec.ets` | Tagged SQL value encode/decode |
 
 ### 20.3 Application state/services (`entry`)
 
@@ -1289,12 +1300,12 @@ so treat their shape as load-bearing.
 
 | Path | Responsibility |
 |---|---|
-| `tools/sql-editor-web/` *(new)* | TypeScript source, pinned npm dependencies, tests, bundle script |
+| `tools/sql-editor-web/` | TypeScript source, pinned npm dependencies, tests, bundle script |
 | `entry/src/main/resources/rawfile/editor/` *(generated)* | Local HTML/JS/CSS bundle and notices |
 
 ---
 
-## 21. Acceptance criteria
+## 21. Verification checklist
 
 ### 21.1 Authoring and documents
 
@@ -1338,19 +1349,17 @@ so treat their shape as load-bearing.
 
 ---
 
-## 22. Resolved implementation spikes
+## 22. Implementation decisions
 
-Five feasibility questions gated this design before implementation. All were resolved during
-Phase 1 and are recorded here because the answers explain why the surrounding design looks the way
-it does.
+These resolved questions are retained because their answers explain the current design.
 
 | Question | Resolution |
 |---|---|
 | Which HarmonyOS `Web` bridge shape gives reliable structured request/reply, IME, and hardware-key handling on API 24? | `javaScriptProxy` for Web→ArkTS plus `runJavaScript` for ArkTS→Web, with a MessagePort fallback. See §6.4 — this is why SQL is base64-framed rather than interpolated into script text. |
-| Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure? | Yes, measured at 10 retained tabs on target hardware. This is why each tab keeps its own `EditorState` and why global preferences must be resent on every activation. |
+| Can CodeMirror tab `EditorState`s be retained and swapped without Web memory pressure? | The implementation caps retained tabs at 10 and resends global preferences on activation; repeatable target-device evidence is [roadmap S3](../roadmap.md#s3). |
 | Does access to a previously picked document URI survive restart? | Not reliably. The round-trip works, but access can expire — hence the Save As fallback that never discards the recovered private draft. |
 | What chunk byte/row and workspace memory budgets perform best on the minimum supported device? | 200 rows / 256 KiB per chunk with a single in-flight chunk; see §10.4. |
-| Does graceful `KILL QUERY` preserve protocol synchronization across all query/result phases, including truncation after the row limit? | Yes, validated live against Azure Database for MySQL and a local server. The remaining gap is automated race coverage, tracked as [roadmap C9](../roadmap.md#c9). |
+| Does graceful `KILL QUERY` preserve protocol synchronization across all query/result phases, including truncation after the row limit? | The implementation preserves synchronized sessions on confirmed interruption; repeatable device evidence is [roadmap S3](../roadmap.md#s3) and automated race coverage is [C9](../roadmap.md#c9). |
 
 The draft/history backup-rule question is likewise settled: `filesDir/sql-editor-private` is
 excluded by the validated backup profile, and `check:architecture` asserts that wiring.

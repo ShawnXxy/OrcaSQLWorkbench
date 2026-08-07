@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
-| **Code (when built)** | `entry/` (HAP) |
+| **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
 | **Last updated** | 2026-08-07 |
 
@@ -65,13 +65,13 @@ This is the **v1 milestone surface** — rendered visually in [mockup.html](./mo
 
 - **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). Each card shows name, `host:port`, User, Engine, and Security. Selecting a card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete. **+ New Connection** opens the dialog.
 - **New / Edit Connection dialog** — a `@CustomDialog` with **two steps**:
-  - **Step 1 — engine picker.** A grid of driver cards. Only **MySQL** is `available`; PostgreSQL, SQL Server, Oracle, SQLite, MongoDB, and Redis render with a *Coming soon* badge and cannot be selected. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
+  - **Step 1 — engine picker.** A grid of available driver cards. Only **MySQL** is currently available, so unavailable registry entries are filtered out. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
   - **Step 2 — settings form**, with a hand-rolled tab strip:
     - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
     - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), native document pickers for CA/client certificate/private key, a TLS Version dropdown (`TLSv1.2 / TLSv1.3`), and optional cipher suites. TLS-only controls are hidden when SSL is disabled.
     - **Advanced:** Connect timeout, Charset (utf8mb4), SQL Mode, Autocommit, connection attributes.
-    - **Actions:** **Test Connection** (shows success/failure with server version + round-trip), **Cancel**, **Save**, **Save & Connect**.
-- **Test Connection states:** idle → testing (spinner) → success (server version, transport badge) | failure (typed error: DNS, refused, timeout, auth failed, TLS error).
+    - **Actions:** **Test Connection** (shows success/failure, server identity, and negotiated transport), **Cancel**, **Save**, **Save & Connect**.
+- **Test Connection states:** idle → testing (spinner) → success (server product/version and transport badge) | failure (the surfaced connection error message).
 
 The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 

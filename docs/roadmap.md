@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | v1 (MySQL / MariaDB engine) and the near-term path beyond it |
-| **Companion docs** | [`architecture.md`](architecture.md) · per-module [`design.md`](README.md#module-documentation) · [`contributing.md`](contributing.md) |
+| **Companion docs** | [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
 | **Last updated** | 2026-08-07 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
@@ -27,7 +27,7 @@
 | SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation |
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, privacy-safe |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
-| Build & release | [`release/design.md`](release/design.md) | **Designed, not built** — see [§4.6](#46-build--release) |
+| Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
 | Server metrics | — | Not started — see [§3.2](#32-m4--server-metrics) |
 
 ---
@@ -53,7 +53,8 @@ server's schema tree.
 - **Metadata provider** issues `SHOW DATABASES` and `information_schema` queries for tables,
   views, routines, triggers, events, and columns, behind a 60-second `MetadataCatalog` cache
   with in-flight de-duplication.
-- **Live-verified** on API 24 against MySQL 8.0.44, 8.4.10, and 5.7.44 with both auth plugins.
+- **Manual live validation has been reported** against MySQL 8.0.44, 8.4.10, and 5.7.44 with
+  both auth plugins, but repeatable evidence is not stored in the repository; see [C10](#c10).
 
 ### 2.2 M2 — Execute SQL and read results
 
@@ -83,8 +84,8 @@ and a signed artifact that can reach AppGallery.
 
 1. **TLS live matrix** — exercise the implemented TLS path on target devices and real servers.
    See [C4](#c4) and [L1](#l1).
-2. **CI/CD** — the pipeline is fully designed in [`release/design.md`](release/design.md) but
-   nothing beyond two PR checks exists. See [§4.6](#46-build--release).
+2. **CI/CD** — nothing beyond two PR workflows exists. The current state is documented in
+   [`release/design.md`](release/design.md); pending work is [§4.6](#46-build--release).
 3. **Protocol test coverage** — round-trip and boundary tests for the reader/writer and framing
    layers, plus known-vector tests for the auth plugins. See [C1](#c1)–[C3](#c3).
 4. **MariaDB verification** — claimed as supported, never exercised. See [C5](#c5).
@@ -105,8 +106,8 @@ Design doc to be written under `docs/server-metrics/` when the milestone starts.
 
 | Theme | Notes |
 |---|---|
-| Second engine (PostgreSQL) | Ships as a separate `@arkdb/postgres` HAR. The neutrality contract in [`architecture.md` §4.4](architecture.md#44-reusability--distribution-portability-contract) exists so this needs **no** change to `entry` beyond one registry line. |
-| Table data editing | Insert / update / delete with generated DML and an undo buffer. Requires primary-key metadata that is not collected today — see [L12](#l12). |
+| Second engine (PostgreSQL) | Ships as a separate `@arkdb/postgres` HAR. `entry` still needs a concrete factory registration, a UI driver descriptor, and a SQL dialect profile; neutral workspace and metadata contracts should not need redesign. |
+| Table data editing | Insert / update / delete with generated DML and an undo buffer. Requires primary-key metadata that is not collected today — see [O2](#o2) / [L13](#l13). |
 | Visual EXPLAIN | The connector reports `supportsExplain = true`, but the editor has no plan visualiser. |
 | Prepared statements | `COM_STMT_PREPARE` / `COM_STMT_EXECUTE` and the binary result protocol. See [L4](#l4). |
 | Import / export beyond CSV-JSON | Whole-table export, `INSERT` script generation, file import. |
@@ -163,7 +164,7 @@ wired.
 <a id="c7"></a>
 **C7 — Promote the connection list to a dedicated page.**
 It currently renders as a card grid inside the home content area
-(`entry/src/main/ets/pages/Index.ets`). A dedicated route would allow search, sort, and grouping.
+(`entry/src/main/ets/app/pages/Index.ets`). A dedicated route would allow search, sort, and grouping.
 
 <a id="c8"></a>
 **C8 — Duplicate action on a saved connection.**
@@ -175,6 +176,13 @@ Frequently requested pattern (clone then edit one field); no code path exists.
 is exercised by the SQL editor, but there is no test covering the races that make cancellation
 hard: cancel arriving after the statement already finished, cancel during the drain of a
 truncated result, and reuse of the session immediately after a successful KILL.
+
+<a id="c10"></a>
+**C10 — Capture repeatable live-server connector evidence.**
+The implementation under `orcasql_core/src/main/ets/mysql/` has reported manual coverage across
+MySQL versions and authentication plugins, but no sanitized command log or reproducible matrix is
+stored in the repository. Record server/version/auth/transport cases and results without
+credentials or customer identifiers.
 
 ### 4.2 Object browser
 
@@ -189,23 +197,12 @@ keys is not implemented in `SideNav.ets` or the metadata provider.
 `KEY_COLUMN_USAGE`. No layer — provider, RPC, or tree — carries this data. Prerequisite for
 [O1](#o1) and for table editing.
 
-<a id="o3"></a>
-**O3 — `escapeIdent` helper.**
-Only `escapeString` exists (`MySqlMetadataProvider.ets:104`). Identifiers are currently
-interpolated into generated SQL without backtick escaping. Adding the helper — and routing all
-app-generated SQL through it — closes the gap for identifiers containing backticks.
-
 <a id="o4"></a>
 **O4 — Disconnect action.**
 The connection context menu offers only *Refresh*. There is no way to release a connection from
 the tree without closing the app.
 
 ### 4.3 Logging
-
-<a id="g1"></a>
-**G1 — `Logger` re-export inside `entry`.**
-The design describes `entry/src/main/ets/shared/logging/Logger.ets` as a thin re-export of the
-core logger. The file does not exist; `entry` imports the core logger directly.
 
 <a id="g2"></a>
 **G2 — Instrument `mysql/auth/`.**
@@ -243,16 +240,23 @@ files under `filesDir/sql-editor-private` behave across device migration, given 
 
 <a id="s2"></a>
 **S2 — Read-only mode: finish or remove.**
-A `readOnlyCommand` exists in `EditorBridgeMessages.ets:218` with zero call sites, the web
-bundle's `readOnlyCompartment` (`main.ts:48`) is never reconfigured, and
-`SqlEditorSettings.ets:39-43` holds a `readOnly` field that is always `false` and never applied.
-Either wire it end-to-end or delete the dead surface. See [L18](#l18).
+`EditorBridgeMessages.ets:218` and the web bundle still support a `setReadOnly` command, but
+production ArkTS has no sender. `SqlEditorSettings` retains only migration compatibility for the
+removed setting and persists it as `false`. Either add a real per-tab use case or delete the dormant
+bridge surface. See [L18](#l18).
+
+<a id="s3"></a>
+**S3 — Capture repeatable target-device SQL editor evidence.**
+The implementation spans `SqlWorkspace.ets`, `CodeEditorHost.ets`, and `ResultPane.ets`, but the
+repository has no repeatable evidence package for retained-Web recovery, mixed-profile activation,
+large-grid interaction, screen-reader ordering, font scaling, or repeated Worker/Web crash recovery.
+Record the device/OS matrix, steps, and results so these claims are verifiable rather than prose-only.
 
 ### 4.5 UI shell
 
 <a id="u2"></a>
 **U2 — Complete the menu bar.**
-Nine of thirteen `MenuBar` items are bound to `(): void => {}`.
+Twelve of sixteen submenu items in `app/shell/MenuBar.ets` are bound to `(): void => {}`.
 
 <a id="u3"></a>
 **U3 — Wire toolbar search.**
@@ -265,13 +269,13 @@ listener. (The *editor* has its own theme setting; that is separate.)
 
 <a id="u5"></a>
 **U5 — Replace the hardcoded account chip.**
-`Text('shawn ▾')` is a mockup remnant in the title bar.
+`Text('shawn ▾')` is a mockup remnant in `app/shell/MenuBar.ets`.
 
 ### 4.6 Build & release
 
-The pipeline is designed end to end in [`release/design.md`](release/design.md). What exists
-today is two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml`.
-Everything below is unbuilt.
+[`release/design.md`](release/design.md) documents the current automation. What exists today is
+two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml`. Everything
+below is unbuilt.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
@@ -292,6 +296,8 @@ API client, add the corresponding repository secrets, replace the placeholder
 <a id="r11"></a>**R11** — `tools/agc-publish.mjs` — AppGallery Connect upload client.
 <a id="r12"></a>**R12** — AGC upload step, dormant behind `RELEASE_AGC_ENABLED`.
 <a id="r13"></a>**R13** — A regression test proving both gated paths stay dormant when their variables are unset.
+<a id="r14"></a>**R14** — Include `orcasql_core/**` in the existing
+`sql-editor-checks.yml:5-17` path filter so core-only pull requests run the architecture gate.
 
 Also missing: `CODEOWNERS` and a pull-request template.
 
@@ -381,14 +387,14 @@ not rendered anywhere in the UI.
 sizes; a server with many thousands of visible nodes will materialise them all.
 
 <a id="l17"></a>
-**L17 — Only MySQL is registered.** `DriverRegistry` lists seven engines in the picker but marks
-one `available: true`. This is deliberate: the registry is the single composition point that a
-second driver plugs into.
+**L17 — Only MySQL is registered.** The `DbDrivers` descriptor list names seven engines but marks
+one `available: true`; the picker filters unavailable descriptors, so only MySQL is shown and
+selectable. `DriverRegistry` contains only the MySQL concrete factory.
 
 ### Editor
 
 <a id="l18"></a>
-**L18 — Read-only mode is half-wired and inert.** See [S2](#s2).
+**L18 — Read-only mode has dormant bridge support but no product entry point.** See [S2](#s2).
 
 <a id="l19"></a>
 **L19 — No visual EXPLAIN**, despite `supportsExplain = true` on the driver.
@@ -433,7 +439,7 @@ someone builds locally. See [R6](#r6).
 `versionCode 1000000`, and nothing derives them from a tag. See [R7](#r7).
 
 <a id="l28"></a>
-**L28 — Command-line tools and SDK versions diverge.** The release design targets CLT
+**L28 — Command-line tools and SDK versions diverge.** The planned release work targets CLT
 `6.1.0.816` while the project builds against SDK `6.1.1(24)`. Reconcile during [R3](#r3).
 
 ### Platform
@@ -447,9 +453,10 @@ have no non-HarmonyOS equivalent; there is no desktop or mobile port path.
 are not designed.
 
 <a id="l31"></a>
-**L31 — The only requested permission is `ohos.permission.INTERNET`** (`module.json5:50-53`).
-Any feature needing file-system access beyond the app sandbox — import, export to an arbitrary
-path, backup/restore — requires a permission review first.
+**L31 — The app requests two permissions** (`module.json5:50-56`):
+`ohos.permission.INTERNET` for database sockets and `ohos.permission.FILE_ACCESS_PERSIST` for
+retaining access to user-selected documents and TLS files. Any additional platform access requires
+a permission review first.
 
 ---
 
@@ -467,14 +474,15 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
 
 ## 7. Suggested working order
 
-1. **[C4](#c4) TLS live validation** — verify the implemented path against target hardware and
-   the real server matrix.
-2. **[R1](#r1)–[R6](#r6) CI foundation** — get ArkTS compiling on every pull request before the
-   surface grows further.
+1. **[C4](#c4) TLS live validation + [C10](#c10) evidence capture** — verify the implemented path
+   against target hardware and keep a sanitized, repeatable server matrix.
+2. **[R1](#r1)–[R6](#r6) and [R14](#r14) CI foundation** — cover core-only changes and get
+   ArkTS compiling on every pull request before the surface grows further.
 3. **[C1](#c1)–[C3](#c3) protocol tests** — cheap, and they protect the port from silent
    regressions when the crypto framework or SDK moves.
 4. **[G5](#g5) worker `onexit`** — small change, removes a class of UI hangs.
 5. **[O2](#o2) index / FK metadata** — prerequisite for both [O1](#o1) and table editing.
-6. **[S2](#s2) read-only decision** — remove the dead surface or finish it; do not leave it.
+6. **[S2](#s2) read-only decision + [S3](#s3) device evidence** — remove dormant surface without
+   a use case and make target-device claims reproducible.
 7. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.
 8. **M4 server metrics** — after M3 closes.

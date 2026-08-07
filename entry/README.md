@@ -44,6 +44,132 @@ src/main/
 └─ module.json5                 Ability, device, and permission declarations
 ```
 
+## Production file map
+
+Paths below are relative to `entry/`. Tests, resources, and generated editor assets are
+intentionally excluded.
+
+### Application shell
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that initializes logging and window color mode before loading the root page. |
+| `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
+| `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, metadata, and workspace state. |
+| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for shell commands. |
+| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers that choose embedded or drawer navigation from the measured window. |
+| `src/main/ets/app/shell/StatusBar.ets` | Bottom status surface for connection, server, transaction, and transport state. |
+| `src/main/ets/app/shell/TitleBar.ets` | Application title chrome and branding. |
+| `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions plus optional connection and schema selectors. |
+
+### Connections
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/connections/components/ConnectionCard.ets` | Saved-connection summary card used by the home grid. |
+| `src/main/ets/features/connections/data/ConnectionStore.ets` | Preferences-backed persistence for connection profiles without passwords. |
+| `src/main/ets/features/connections/data/DbDrivers.ets` | Driver descriptor registry and available-category filters for the engine picker. |
+| `src/main/ets/features/connections/data/MockData.ets` | Seed profiles shown when no saved connection data exists. |
+| `src/main/ets/features/connections/data/SecretStore.ets` | Asset Store Kit adapter that stores passwords by connection id. |
+| `src/main/ets/features/connections/dialog/ConnectionDialog.ets` | Create/edit/test dialog for engine, endpoint, TLS, and advanced settings. |
+| `src/main/ets/features/connections/model/ConnectionProfile.ets` | Persisted profile model, codec, endpoint-change detection, and SSL display ordering. |
+| `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Converts a saved profile into the connector's `ConnectionConfig` and `SslConfig`. |
+| `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
+| `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
+
+### Object browser
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/object-browser/components/SideNav.ets` | Renders the flattened navigator tree, loading/error rows, selection, and row actions. |
+| `src/main/ets/features/object-browser/model/ObjectBrowserActions.ets` | Computes the actions allowed for each navigator row kind. |
+| `src/main/ets/features/object-browser/model/ObjectTree.ets` | Owns tree nodes, builders, lazy-load guards, staleness tracking, and flattening. |
+
+### SQL editor components and dialog
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/sql-editor/components/CodeEditorHost.ets` | Hosts the local CodeMirror `Web` view and the versioned native bridge. |
+| `src/main/ets/features/sql-editor/components/ResultPane.ets` | Renders results, messages, history, copy/export, and retention-pressure actions. |
+| `src/main/ets/features/sql-editor/components/SqlWorkspace.ets` | Composes tabs, toolbar, editor, results, sessions, transactions, persistence, and adaptive layout. |
+| `src/main/ets/features/sql-editor/dialog/PreferencesDialog.ets` | Presents SQL editor settings through the shell-owned editor context. |
+
+### SQL editor data
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/sql-editor/data/EditorWorkspaceStore.ets` | Atomically persists recoverable workspace manifests and per-tab drafts. |
+| `src/main/ets/features/sql-editor/data/PrivateFileSystem.ets` | Injectable file adapter shared by private workspace and history stores. |
+| `src/main/ets/features/sql-editor/data/QueryHistoryStore.ets` | Loads, appends, compacts, searches, and clears private query history. |
+| `src/main/ets/features/sql-editor/data/ResultExportFileService.ets` | Writes bounded CSV or JSON export text to a user-selected URI. |
+| `src/main/ets/features/sql-editor/data/SqlDocumentFileService.ets` | Opens and saves SQL documents and derives display titles from document URIs. |
+| `src/main/ets/features/sql-editor/data/SqlEditorSettingsStore.ets` | Persists the versioned SQL editor settings model in ArkData Preferences. |
+
+### SQL editor models
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/sql-editor/model/EditorBridgeMessages.ets` | Defines versioned ArkTS-to-Web commands and Web-to-ArkTS event envelopes. |
+| `src/main/ets/features/sql-editor/model/EditorTab.ets` | Durable editor-tab model and workspace snapshot codec. |
+| `src/main/ets/features/sql-editor/model/QueryExecution.ets` | Run, statement, result, message, and streamed payload state models. |
+| `src/main/ets/features/sql-editor/model/QueryHistory.ets` | Query-history entry model, codec, compaction, and search helpers. |
+| `src/main/ets/features/sql-editor/model/SqlDialectProfile.ets` | Driver-neutral editor syntax, formatting, delimiter, and quoting profile. |
+| `src/main/ets/features/sql-editor/model/SqlEditorContext.ets` | Shell-facing editor state and command-handler bundle. |
+| `src/main/ets/features/sql-editor/model/SqlEditorSettings.ets` | Versioned editor preferences, migrations, and pane-layout helpers. |
+
+### SQL editor services
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/sql-editor/services/CancellationPolicy.ets` | Converts stop and timeout intent into coordinator cancellation state. |
+| `src/main/ets/features/sql-editor/services/MetadataInvalidationPolicy.ets` | Detects successful SQL that should invalidate cached metadata. |
+| `src/main/ets/features/sql-editor/services/ObjectBrowserSql.ets` | Quotes object names and builds bounded SQL for navigator actions. |
+| `src/main/ets/features/sql-editor/services/ProfileTransactionResolver.ets` | Resolves transactions across a profile's tabs before destructive profile changes. |
+| `src/main/ets/features/sql-editor/services/QueryMessages.ets` | Projects run and statement state into Messages and History rows. |
+| `src/main/ets/features/sql-editor/services/QueryTabStatus.ets` | Derives compact tab badges and descriptions from runtime state. |
+| `src/main/ets/features/sql-editor/services/ResultEventCodec.ets` | Decodes streamed worker result and progress payloads into typed models. |
+| `src/main/ets/features/sql-editor/services/ResultExportModel.ets` | Serializes loaded result rows to bounded CSV or JSON. |
+| `src/main/ets/features/sql-editor/services/ResultGridModel.ets` | Implements loaded-row sorting, filtering, selection, navigation, and copy helpers. |
+| `src/main/ets/features/sql-editor/services/ResultPaneContentPolicy.ets` | Selects which lower-pane content should be visible for the current state. |
+| `src/main/ets/features/sql-editor/services/ResultRowDataSource.ets` | `IDataSource` adapter that virtualizes result rows for `LazyForEach`. |
+| `src/main/ets/features/sql-editor/services/RetentionPressurePolicy.ets` | Decides whether a blocked result continues, is discarded, or is cancelled. |
+| `src/main/ets/features/sql-editor/services/ServerDiagnostics.ets` | Converts the latest failed statement into editor diagnostic payloads. |
+| `src/main/ets/features/sql-editor/services/SessionControlPolicy.ets` | Computes enablement and actions for schema, transaction, stop, and connection controls. |
+| `src/main/ets/features/sql-editor/services/SqlAccessibility.ets` | Builds privacy-safe accessibility announcements for execution and transaction changes. |
+| `src/main/ets/features/sql-editor/services/SqlDialectRegistry.ets` | Registers and returns the current MySQL editor dialect profile. |
+| `src/main/ets/features/sql-editor/services/SqlExecutionCoordinator.ets` | Serializes each tab's script and statement execution state machine. |
+| `src/main/ets/features/sql-editor/services/WorkspaceExecutionRegistry.ets` | Owns immutable per-tab execution contexts, coordinators, and result stores. |
+| `src/main/ets/features/sql-editor/services/WorkspaceFailurePolicy.ets` | Maps editor failure kinds to user-facing recovery messages. |
+| `src/main/ets/features/sql-editor/services/WorkspaceResultStore.ets` | Retains in-memory runs and results under a workspace byte budget. |
+| `src/main/ets/features/sql-editor/services/WorkspaceViewModel.ets` | Combines durable tabs with live per-tab runtime state. |
+
+### Infrastructure and shared UI
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/infrastructure/clipboard/ClipboardService.ets` | Pasteboard adapter for copying SQL and qualified object names. |
+| `src/main/ets/infrastructure/driver/DriverRegistry.ets` | Sole application composition root that selects concrete driver factories. |
+| `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Shared cached metadata facade with de-duplication, generation invalidation, and completion snapshots. |
+| `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Application metadata DTOs and the catalog-source contract. |
+| `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Decodes worker metadata JSON into typed catalog objects. |
+| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client for sessions, metadata, execution streams, and typed errors. |
+| `src/main/ets/infrastructure/rpc/PendingRpcRegistry.ets` | Tracks and settles in-flight RPC requests by request id. |
+| `src/main/ets/infrastructure/rpc/ResultCodec.ets` | Preserves typed SQL values across the JSON RPC boundary. |
+| `src/main/ets/infrastructure/rpc/RpcMessages.ets` | Flat `@Sendable` request, response, and event envelopes. |
+| `src/main/ets/shared/theme/Tokens.ets` | Shared shell color, dimension, and typography constants. |
+
+### Worker runtime
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/workers/ActiveStatementRegistry.ets` | Tracks active statements and their interruption state. |
+| `src/main/ets/workers/SessionRegistry.ets` | Owns browser, editor, and control sessions with strict per-session queues. |
+| `src/main/ets/workers/StatementCancellationFlight.ets` | Coalesces concurrent cancellation requests for one statement. |
+| `src/main/ets/workers/StatementInterruptionPolicy.ets` | Maps interrupted truncation and cancellation outcomes to terminal error kinds. |
+| `src/main/ets/workers/StatementTimingTracker.ets` | Measures queue, first-response, fetch, and total statement timings. |
+| `src/main/ets/workers/StreamAckRegistry.ets` | Tracks row chunks blocked on UI acknowledgements. |
+| `src/main/ets/workers/engine.worker.ets` | Worker entry point for neutral RPC dispatch, session lifecycle, streaming, and cancellation. |
+
 ## Dependency direction
 
 ```text
@@ -69,7 +195,7 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
 	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
-8. The active tab combines exact retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized, exportable, and persisted across restarts.
+8. The active tab combines in-memory retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized and exportable; only documents and private history persist across restarts.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 

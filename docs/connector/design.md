@@ -5,10 +5,10 @@
 | **Module** | `connector` — neutral database contracts + the headless MySQL/MariaDB driver |
 | **Code** | `orcasql_core/` (HAR, UI-free), published as `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
-| **Status** | Plain TCP + strict in-handshake TLS implemented. Handshake, both auth plugins, text-protocol result sets, streaming, transactions, and `KILL QUERY` cancellation work; target-device TLS validation remains. |
+| **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, and cancellation are implemented. Repeatable live-server evidence remains [C10](../roadmap.md#c10); target-device TLS validation remains [C4](../roadmap.md#c4). |
 | **Last updated** | 2026-08-07 |
 
-The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable (future CLI/REPL, ohpm release).
+The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
 > **TLS implementation status.** `TcpTransport.upgradeToTls()` wraps the connected
 > `TCPSocket` only after the MySQL SSL Request. All `SslMode` values are enforced and the
@@ -321,12 +321,11 @@ session id of the connection being cancelled — the same mechanism MySQL Workbe
 
 ### 8.4 Diagnostics
 
-`core/diagnostics/` is part of the HAR, not the app: `Logger`, `LogLevel`, `LogSink`,
-`HilogSink`, `FileSink`, `LOG_DOMAIN`, and `LogTag` are exported from `Index.ets:31-33`. The
-connector logs through this façade so a consumer that embeds `@arkdb/mysql` gets protocol
-tracing without pulling in any app code, and so the app can route Worker-thread logs to their
-own file. Redaction rules (passwords, salts, key material and SQL text are never logged) live in
-[../logging/design.md](../logging/design.md).
+`core/diagnostics/` is part of the HAR, not the app. `Index.ets:31-33` exports `Logger`,
+`LogLevel`, `LogSink`, `LOG_DOMAIN`, and `LogTag`; `HilogSink` and `FileSink` remain internal
+implementations. The connector logs through this façade so an embedding application gets protocol
+tracing without pulling in app code. Redaction rules (passwords, salts, key material, and SQL text
+are never logged) live in [../logging/design.md](../logging/design.md).
 
 ---
 
@@ -377,7 +376,7 @@ export class ConnectionConfig {
   connectTimeoutMs: number = 10000;
   charset: string = 'utf8mb4';
   autocommit: boolean = true;
-  compression: boolean = false;  // future
+  compression: boolean = false;  // reserved; the driver does not negotiate compression
 
   // engine-specific (optional; only where the driver supports them)
   sqlMode?: string;                            // MySQL / MariaDB

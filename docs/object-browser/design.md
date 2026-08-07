@@ -117,10 +117,10 @@ The **Columns** row is the odd one out: `listColumns` is implemented end-to-end
 the SQL editor's completion snapshot (§3.5). Surfacing it in the navigator is
 [roadmap O1](../roadmap.md#o1).
 
-> **Escaping.** Every one of these statements interpolates a *string literal*, escaped by
-> `escapeString` (`MySqlMetadataProvider.ets`). No statement interpolates an **identifier**, and
-> no `escapeIdent` helper exists in the codebase. Any future generated statement that needs
-> backtick-quoted identifiers must add one first — [roadmap O3](../roadmap.md#o3).
+> **Escaping.** Every provider statement above interpolates a *string literal*, escaped by
+> `escapeString` (`MySqlMetadataProvider.ets`); none interpolates an identifier. App-generated
+> object actions quote qualified identifiers through
+> `features/sql-editor/services/ObjectBrowserSql.ets`.
 
 > **Why `information_schema` (not `SHOW …`)?** Uniform `SELECT`s keep the object name at **column 0** for every group and dodge `SHOW TABLES`' dynamic `Tables_in_<db>` column name and `SHOW EVENTS`' name-in-column-1 quirk. **Routines** combine stored procedures and functions in one node (the roadmap taxonomy), each leaf tagged by `ROUTINE_TYPE`; they can later split into two folders with no model change. (`SHOW FULL TABLES … Table_type` is the documented alternative for Tables vs Views.)
 
@@ -128,7 +128,7 @@ the SQL editor's completion snapshot (§3.5). Surfacing it in the navigator is
 
 ### 3.5 `MetadataCatalog` — the cache that sits in front of every fetch
 
-The tree never calls `EngineRpcClient` directly. `entry/src/main/ets/features/object-browser/MetadataCatalog.ets`
+The tree never calls `EngineRpcClient` directly. `entry/src/main/ets/infrastructure/metadata/MetadataCatalog.ets`
 sits between them and is the single owner of *"what does this connection currently look like"*.
 It exists because two consumers need the same metadata — the navigator tree and the SQL
 editor's completion engine — and neither should trigger a duplicate round-trip.
@@ -260,12 +260,10 @@ Database, routine, and object names **come back from the server** and are then *
 private escapeString(s: string): string { … }   // MySqlMetadataProvider
 ```
 
-Every implemented MySQL object query addresses the schema and object as a **string literal**
-inside `information_schema … WHERE … = '<db>'`, so **string escaping is the only helper the
-current statement set needs — and the only one that exists.** There is deliberately no
-`escapeIdent` in the codebase today; adding one is a prerequisite for any future generated
-statement that interpolates a backtick-quoted identifier (`SHOW CREATE TABLE`, `DESCRIBE`,
-data preview) — [roadmap O3](../roadmap.md#o3).
+Every implemented MySQL metadata query addresses the schema and object as a **string literal**
+inside `information_schema … WHERE … = '<db>'`, so the provider needs only string escaping.
+Navigator actions that generate executable SQL use the dialect-aware identifier quoting in
+`ObjectBrowserSql.ets`.
 
 Metadata providers issue read-only statements only; `LOCAL INFILE` is already refused by the engine. Passwords/salts are never logged.
 
