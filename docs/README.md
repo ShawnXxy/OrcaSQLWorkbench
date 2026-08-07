@@ -17,11 +17,12 @@ v1 supports one engine: **MySQL / MariaDB**.
 | Understand how the system is put together and why | [`architecture.md`](architecture.md) |
 | Know what is left to do, or what does not work yet | [`roadmap.md`](roadmap.md) |
 | Build, test, or contribute | [`contributing.md`](contributing.md) |
-| Understand one module in depth | [Module documentation](#module-documentation) |
+| Understand one feature area in depth | [Feature-area documentation](#feature-area-documentation) |
+| Find the purpose of a production source file | [`entry/README.md`](../entry/README.md#production-file-map) · [`orcasql_core/README.md`](../orcasql_core/README.md#production-file-map) |
 
 ---
 
-## Module documentation
+## Feature-area documentation
 
 Each design document describes **how the shipped module actually works** — it is a maintenance
 reference, not a plan. Remaining work for every module lives in [`roadmap.md`](roadmap.md).
@@ -33,7 +34,7 @@ reference, not a plan. Remaining work for every module lives in [`roadmap.md`](r
 | **SQL editor** — CodeMirror host, execution, result grid | [`sql-editor/design.md`](sql-editor/design.md) | `entry/.../features/sql-editor/` + `resources/rawfile/editor/` |
 | **Logging** — HiLog + rotating privacy-safe file sink | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
 | **UI shell** — app shell and adaptive layout | [`ui/design.md`](ui/design.md) · [mockup](ui/mockup.html) | `entry/` · [README](../entry/README.md) |
-| **Build & release** — CI and distribution | [`release/design.md`](release/design.md) | `.github/` · `tools/` |
+| **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` |
 | **Server metrics** *(planned)* | — | — |
 
 > **Preview the UI without building.** Open [`ui/mockup.html`](ui/mockup.html) in any browser. The
@@ -51,8 +52,10 @@ docs/README.md                This index
 docs/architecture.md          System architecture and rationale
 docs/roadmap.md               Future plan + pending backlog + current limitations
 docs/contributing.md          Environment, build, tests, conventions
-docs/<module>/design.md       How the shipped module works
+docs/<area>/design.md         How the shipped feature area works
 docs/ui/mockup.html           Interactive UI preview
+entry/README.md               HAP day-to-day reference + production file map
+orcasql_core/README.md        HAR day-to-day reference + production file map
 ```
 
 Three conventions keep this set maintainable:
@@ -60,16 +63,16 @@ Three conventions keep this set maintainable:
 1. **Design docs describe the present.** If one says "will", "planned", or "phase N", it is stale —
    the item belongs in the roadmap.
 2. **All pending work is in `roadmap.md`,** with a code reference on every entry so a reader can
-   re-verify rather than trust. There are deliberately no per-module plan files.
+   re-verify rather than trust. There are deliberately no feature-specific plan files.
 3. **No duplication.** A fact is stated once and linked to from everywhere else.
 
-Module folders mirror code modules 1:1, which is why the layout is `docs/<module>/design.md` rather
-than a flat `docs/connector-design.md`. It keeps module-local assets (`ui/mockup.html`) beside their
-document and scales as modules are added.
+Folders under `docs/` are feature areas, not HarmonyOS module boundaries. This keeps related assets
+such as `ui/mockup.html` beside their design while the two code-module READMEs own the detailed
+production file maps.
 
-When a module is implemented, it also gets a short `README.md` **inside the code module**
+Each code module has a `README.md`
 ([`orcasql_core/README.md`](../orcasql_core/README.md),
-[`entry/README.md`](../entry/README.md)) for day-to-day reference, linking back here.
+[`entry/README.md`](../entry/README.md)) for day-to-day reference and file-level navigation.
 
 ---
 

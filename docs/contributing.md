@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-07-27 |
+| **Last updated** | 2026-08-07 |
 
 ---
 
@@ -30,7 +30,7 @@ Set `DEVECO_HOME` if DevEco Studio is not at `C:\Program Files\Huawei\DevEco Stu
 | `entry/` | The ArkUI application (HAP) — shell, connections, object browser, SQL editor |
 | `orcasql_core/` | Headless driver (HAR), published as `@arkdb/mysql` |
 | `tools/` | Node tooling — architecture guard, test runner, CodeMirror bundle build |
-| `docs/` | Architecture, roadmap, and per-module design documents |
+| `docs/` | Architecture, roadmap, and feature-area design documents |
 
 `orcasql_core` imports no UI code and must stay extractable without change. See
 [`architecture.md` §4.4](architecture.md#44-reusability--distribution-portability-contract).
@@ -173,13 +173,14 @@ These are non-negotiable; see [`architecture.md` §5](architecture.md#5-security
 | [`docs/README.md`](README.md) | English navigation index |
 | [`docs/architecture.md`](architecture.md) | System architecture and the rationale behind it |
 | [`docs/roadmap.md`](roadmap.md) | **All** remaining work: future plan, backlog, limitations |
-| `docs/<module>/design.md` | How the shipped module actually works |
+| `docs/<area>/design.md` | How the shipped feature area actually works |
+| `entry/README.md` · `orcasql_core/README.md` | Day-to-day module reference and production file map |
 
 Three rules keep this from rotting:
 
 1. **Design docs describe the present, not the plan.** If a `design.md` says "will", "planned", or
    "P3", it is wrong. Move the item to the roadmap and describe what exists.
-2. **All pending work lives in `roadmap.md`, nowhere else.** There are deliberately no per-module
+2. **All pending work lives in `roadmap.md`, nowhere else.** There are deliberately no feature-specific
    plan files. Every backlog entry and every limitation carries a code reference so a reader can
    re-verify it instead of trusting it.
 3. **No duplication.** State a fact in one document and link to it from the others.
@@ -193,8 +194,11 @@ which are English regardless.
 
 ### When you change code
 
-Update the module's `design.md` in the same change. If your change closes a roadmap item, delete the
-item; if it introduces a known gap, add one with a code reference.
+Update the owning feature area's `design.md` in the same change. If your change closes a roadmap
+item, delete the item; if it introduces a known gap, add one with a code reference.
+
+When adding, deleting, renaming, or materially repurposing a production `.ets` file, update the
+owning module's **Production file map** in `entry/README.md` or `orcasql_core/README.md`.
 
 ---
 

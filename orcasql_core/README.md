@@ -49,9 +49,10 @@ Application infrastructure should prefer `DbConnection` and `DbDriverFactory`. C
 
 ### Connection
 
-`MySqlConnection` is a concrete class created through a factory (construction stays internal
-and swappable). It is **not thread-safe** — run one instance per Worker connection and keep
-requests serialized.
+`MySqlConnection` is the exported concrete implementation and can be created directly or through
+`createMySqlConnection()` / `MySqlDriverFactory`. Application infrastructure should prefer the
+factory and neutral `DbConnection` contract. A connection is **not thread-safe** — run one instance
+per Worker session and keep requests serialized.
 
 ```typescript
 function createMySqlConnection(config: ConnectionConfig, password: string): MySqlConnection;
@@ -138,6 +139,58 @@ mysql/                             MySQL/MariaDB-only implementation
 | **MySQL auth** | `mysql/auth` | Handshake v10, native/caching-SHA2 auth, auth-switch, and crypto. |
 | **MySQL query/value** | `mysql/command`, `mysql/value` | `COM_QUERY`, result packets/columns, and native value decoding. |
 | **MySQL adapters** | `mysql/driver`, `mysql/metadata` | Neutral factory/metadata contracts implemented with MySQL behavior. |
+
+## Production file map
+
+Paths below are relative to `orcasql_core/`. Tests, manifests, and generated build files are
+intentionally excluded.
+
+### Package boundary and neutral core
+
+| File | Purpose |
+|---|---|
+| `Index.ets` | Public `@arkdb/mysql` barrel for supported contracts, models, logging, and MySQL entry points. |
+| `src/main/ets/core/connection/DbConnection.ets` | Neutral connection contract for lifecycle, buffered/streamed queries, context, and transactions. |
+| `src/main/ets/core/diagnostics/FileSink.ets` | Internal rotating app-sandbox log sink enabled explicitly by a host application. |
+| `src/main/ets/core/diagnostics/HilogSink.ets` | Internal native HiLog sink used by the logging facade. |
+| `src/main/ets/core/diagnostics/LogSink.ets` | Logging levels, domain, tags, and the public sink contract. |
+| `src/main/ets/core/diagnostics/Logger.ets` | Privacy-aware logging facade that gates messages and fans them out to configured sinks. |
+| `src/main/ets/core/driver/DbDriverFactory.ets` | Neutral factory contract for connections, metadata providers, and execution controllers. |
+| `src/main/ets/core/driver/DriverCapabilities.ets` | Driver capability snapshot consumed by the Worker and UI. |
+| `src/main/ets/core/execution/DbExecutionController.ets` | Neutral graceful-cancellation contract over opaque connection handles. |
+| `src/main/ets/core/metadata/Metadata.ets` | Database-neutral catalog, schema, object, and column models. |
+| `src/main/ets/core/metadata/MetadataProvider.ets` | Neutral metadata-query contract implemented by each driver. |
+| `src/main/ets/core/model/ConnectionConfig.ets` | Universal connection and TLS configuration with validation and cloning. |
+| `src/main/ets/core/model/DatabaseContext.ets` | Catalog/schema context value passed to a connection. |
+| `src/main/ets/core/model/OrcaSqlError.ets` | Typed error categories and construction helpers shared across layers. |
+| `src/main/ets/core/model/QueryResult.ets` | Buffered query result, column, and SQL value models. |
+| `src/main/ets/core/model/QueryStream.ets` | Streaming budgets, chunks, summaries, sink contract, and byte estimators. |
+| `src/main/ets/core/model/ServerInfo.ets` | Connection state, server family, version, capabilities, and connection handle. |
+| `src/main/ets/core/time/MonotonicClock.ets` | Monotonic time source used by deadlines and execution timing. |
+| `src/main/ets/core/transport/TcpTransport.ets` | TCP byte stream with exact reads/writes and in-place TLS upgrade. |
+
+### MySQL implementation
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/mysql/MySqlConnection.ets` | MySQL connection state machine for handshake, commands, streaming, transactions, and lifecycle. |
+| `src/main/ets/mysql/auth/CachingSha2.ets` | `caching_sha2_password` fast and full authentication helpers. |
+| `src/main/ets/mysql/auth/Crypto.ets` | SHA, XOR, concatenation, and RSA-OAEP primitives used during authentication. |
+| `src/main/ets/mysql/auth/Handshake.ets` | Parses the initial handshake and detects server family and authentication plugin. |
+| `src/main/ets/mysql/auth/HandshakeResponse.ets` | Computes client capabilities and builds SSL Request and HandshakeResponse41 payloads. |
+| `src/main/ets/mysql/auth/NativePassword.ets` | Implements the `mysql_native_password` scramble. |
+| `src/main/ets/mysql/command/ColumnDefinition.ets` | Decodes `ColumnDefinition41` packets into neutral column models. |
+| `src/main/ets/mysql/command/Query.ets` | Builds `COM_QUERY` and parses buffered or streamed text-protocol results. |
+| `src/main/ets/mysql/command/ResultPackets.ets` | Parses MySQL OK, ERR, and EOF packet variants. |
+| `src/main/ets/mysql/driver/MySqlDriverFactory.ets` | Wires the MySQL connection, metadata, cancellation, and capability implementations. |
+| `src/main/ets/mysql/execution/MySqlExecutionController.ets` | Validates connection handles and performs dedicated `KILL QUERY` cancellation. |
+| `src/main/ets/mysql/metadata/MySqlMetadataProvider.ets` | Owns MySQL metadata SQL and maps rows to neutral metadata models. |
+| `src/main/ets/mysql/protocol/Charsets.ets` | UTF-8 encoding and decoding helpers for protocol text. |
+| `src/main/ets/mysql/protocol/Constants.ets` | MySQL capability, command, packet, status, type, flag, and collation constants. |
+| `src/main/ets/mysql/protocol/PacketChannel.ets` | Frames MySQL packets over the transport and reassembles multi-packet payloads. |
+| `src/main/ets/mysql/protocol/PacketReader.ets` | Reads fixed-width and length-encoded values from packet payloads. |
+| `src/main/ets/mysql/protocol/PacketWriter.ets` | Writes fixed-width and length-encoded values into packet payloads. |
+| `src/main/ets/mysql/value/TypeMapper.ets` | Converts text-protocol fields into exact neutral SQL values. |
 
 ---
 

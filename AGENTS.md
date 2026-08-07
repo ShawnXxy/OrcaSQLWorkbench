@@ -47,7 +47,7 @@ deep-import HAR internals.
 | [`docs/architecture.md`](docs/architecture.md) | ArkTS limits (§3.1), module layout (§4.2), threading (§4.3), portability contract (§4.4), security (§5), dependencies (§6) |
 | [`docs/roadmap.md`](docs/roadmap.md) | **All** remaining work: future plan, pending backlog, current limitations |
 | [`docs/contributing.md`](docs/contributing.md) | Environment, build commands, checks, ArkTS + doc conventions |
-| `docs/<module>/design.md` | How the shipped module works: `connector`, `object-browser`, `sql-editor`, `logging`, `ui`, `release` |
+| `docs/<area>/design.md` | How the shipped feature area works: `connector`, `object-browser`, `sql-editor`, `logging`, `ui`, `release` |
 | [`entry/README.md`](entry/README.md) · [`orcasql_core/README.md`](orcasql_core/README.md) | Day-to-day module references |
 
 There are no per-module `plan.md` files. A `design.md` describes only what exists; anything
