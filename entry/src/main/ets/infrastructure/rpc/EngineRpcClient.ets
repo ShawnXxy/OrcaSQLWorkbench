@@ -1,6 +1,6 @@
 import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { fileShare } from '@kit.CoreFileKit';
-import { ConnectionConfig, DatabaseSessionStatus, QueryOptions,
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, SslMode,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
 import { MetadataCatalogSource, MetadataColumn, MetadataObject } from '../metadata/MetadataModels';
 import { decodeMetadataColumns, decodeMetadataObjects, decodeMetadataSchemas } from
@@ -423,6 +423,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
 export function tlsPermissionUris(config: ConnectionConfig): string[] {
   const uris: string[] = [];
+  if (config.ssl.mode === SslMode.DISABLED) return uris;
   appendPickerUri(uris, config.ssl.caCertPath);
   appendPickerUri(uris, config.ssl.clientCertPath);
   appendPickerUri(uris, config.ssl.clientKeyPath);
