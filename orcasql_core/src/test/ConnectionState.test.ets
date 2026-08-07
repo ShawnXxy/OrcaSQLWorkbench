@@ -1,11 +1,13 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { ConnectionState } from '../main/ets/core/model/ServerInfo';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../main/ets/core/model/OrcaSqlError';
+import { ConnectionConfig, SslMode } from '../main/ets/core/model/ConnectionConfig';
 import { MAX_QUERY_DRAIN_TIME_MS, MAX_STATEMENT_TIMEOUT_MS, QueryOptions } from
   '../main/ets/core/model/QueryStream';
 import { connectionStateAfterQueryFailure, remainingSynchronizationTimeMs,
-  synchronizationRefreshFailure } from
+  mysqlTlsRequested, synchronizationRefreshFailure } from
   '../main/ets/mysql/MySqlConnection';
+import { Capabilities } from '../main/ets/mysql/protocol/Constants';
 import { validateQueryOptions } from '../main/ets/mysql/command/Query';
 
 export default function connectionStateTest() {
@@ -81,6 +83,51 @@ export default function connectionStateTest() {
 
       expect(failure.kind).assertEqual(OrcaSqlErrorKind.Protocol);
       expect(connectionStateAfterQueryFailure(failure.kind)).assertEqual(ConnectionState.Error);
+    });
+
+    it('honorsEverySslModeBeforeSendingCredentials', 0, () => {
+      expect(mysqlTlsRequested(SslMode.DISABLED, Capabilities.SSL)).assertFalse();
+      expect(mysqlTlsRequested(SslMode.PREFERRED, 0)).assertFalse();
+      expect(mysqlTlsRequested(SslMode.PREFERRED, Capabilities.SSL)).assertTrue();
+      expect(mysqlTlsRequested(SslMode.REQUIRED, Capabilities.SSL)).assertTrue();
+      expect(mysqlTlsRequested(SslMode.VERIFY_CA, Capabilities.SSL)).assertTrue();
+      expect(mysqlTlsRequested(SslMode.VERIFY_IDENTITY, Capabilities.SSL)).assertTrue();
+
+      let error: OrcaSqlError | null = null;
+      try {
+        mysqlTlsRequested(SslMode.REQUIRED, 0);
+      } catch (caught) {
+        error = caught as OrcaSqlError;
+      }
+      expect(error !== null).assertTrue();
+      expect(error!.kind).assertEqual(OrcaSqlErrorKind.Tls);
+    });
+
+    it('ignoresInactiveTlsFieldsWhenSslIsDisabled', 0, () => {
+      const config = new ConnectionConfig();
+      config.name = 'Local';
+      config.host = 'localhost';
+      config.user = 'root';
+      config.ssl.mode = SslMode.DISABLED;
+      config.ssl.clientCertPath = 'client.pem';
+      config.ssl.tlsVersions = ['TLSv1.1'];
+      expect(config.validate().length).assertEqual(0);
+
+      config.ssl.mode = SslMode.REQUIRED;
+      expect(config.validate().length).assertEqual(2);
+    });
+
+    it('normalizesTlsVersionsLikeTheTransport', 0, () => {
+      const config = new ConnectionConfig();
+      config.name = 'Azure';
+      config.host = 'example.mysql.database.azure.com';
+      config.user = 'admin';
+      config.ssl.mode = SslMode.VERIFY_CA;
+      config.ssl.tlsVersions = ['TLSv1.2', ' TLSv1.3 ', ''];
+      expect(config.validate().length).assertEqual(0);
+
+      config.ssl.tlsVersions = [' TLSv1.1 '];
+      expect(config.validate().length).assertEqual(1);
     });
   });
 }

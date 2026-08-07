@@ -7,6 +7,7 @@ export struct StatusBar {
   @Prop name: string;
   @Prop serverVersion: string;
   @Prop sslLabel: string;
+  @Prop tlsActive: boolean;
   @Prop hasActive: boolean;
 
   private dotColor(): string {
@@ -35,6 +36,16 @@ export struct StatusBar {
     return this.name;
   }
 
+  private sslPrefix(): string {
+    if (this.connState !== 'connected') return '';
+    return this.tlsActive ? '🔒 ' : '⚠ ';
+  }
+
+  private sslColor(): string {
+    if (this.connState !== 'connected') return AppColors.muted;
+    return this.tlsActive ? AppColors.ok : AppColors.warn;
+  }
+
   build() {
     Row() {
       Row({ space: 6 }) {
@@ -51,7 +62,9 @@ export struct StatusBar {
       if (this.hasActive) {
         Row({ space: 12 }) {
           Text(this.serverVersion).fontSize(AppFonts.sm).fontColor(AppColors.muted)
-          Text('🔒 ' + this.sslLabel).fontSize(AppFonts.sm).fontColor(AppColors.ok)
+          Text(this.sslPrefix() + this.sslLabel)
+            .fontSize(AppFonts.sm)
+            .fontColor(this.sslColor())
         }
       } else {
         Text('OrcaSQL · ready').fontSize(AppFonts.sm).fontColor(AppColors.muted)

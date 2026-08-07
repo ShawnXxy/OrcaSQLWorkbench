@@ -81,6 +81,26 @@ export class ConnectionConfig {
     if (this.user.trim().length === 0) {
       errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Username is required'));
     }
+    if (this.ssl.mode !== SslMode.DISABLED) {
+      const hasClientCert = this.ssl.clientCertPath !== undefined &&
+        this.ssl.clientCertPath.trim().length > 0;
+      const hasClientKey = this.ssl.clientKeyPath !== undefined &&
+        this.ssl.clientKeyPath.trim().length > 0;
+      if (hasClientCert !== hasClientKey) {
+        errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
+          'Client certificate and private key must be configured together'));
+      }
+      if (this.ssl.tlsVersions !== undefined) {
+        for (const version of this.ssl.tlsVersions) {
+          const normalized = version.trim();
+          if (normalized.length === 0) continue;
+          if (normalized !== 'TLSv1.2' && normalized !== 'TLSv1.3') {
+            errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
+              'Unsupported TLS version: ' + normalized));
+          }
+        }
+      }
+    }
     return errors;
   }
 

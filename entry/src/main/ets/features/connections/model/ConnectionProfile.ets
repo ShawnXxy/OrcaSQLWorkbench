@@ -58,6 +58,11 @@ export interface ConnectionProfile {
   driverId: string;
   schema: string;
   autocommit?: boolean;
+  caCertPath?: string;
+  clientCertPath?: string;
+  clientKeyPath?: string;
+  tlsVersions?: string;
+  cipherSuites?: string;
 }
 
 /**
@@ -68,7 +73,12 @@ export interface ConnectionProfile {
 export function endpointIdentityChanged(before: ConnectionProfile,
   after: ConnectionProfile): boolean {
   return before.driverId !== after.driverId || before.host !== after.host ||
-    before.port !== after.port || before.user !== after.user || before.ssl !== after.ssl;
+    before.port !== after.port || before.user !== after.user || before.ssl !== after.ssl ||
+    before.caCertPath !== after.caCertPath ||
+    before.clientCertPath !== after.clientCertPath ||
+    before.clientKeyPath !== after.clientKeyPath ||
+    before.tlsVersions !== after.tlsVersions ||
+    before.cipherSuites !== after.cipherSuites;
 }
 
 /**
@@ -97,14 +107,43 @@ export function decodeConnectionProfiles(json: string): ConnectionProfile[] {
       port: entry.port !== undefined ? entry.port : 0,
       user: entry.user !== undefined ? entry.user : '',
       kind: entry.kind !== undefined ? entry.kind : DbKind.MySQL,
-      ssl: entry.ssl !== undefined ? entry.ssl : SslMode.DISABLED,
+      ssl: decodeSslMode(entry.ssl),
       lastUsed: entry.lastUsed !== undefined ? entry.lastUsed : '',
       glyph: entry.glyph !== undefined ? entry.glyph : '?',
       driverId: entry.driverId !== undefined ? entry.driverId : 'mysql',
       schema: entry.schema !== undefined ? entry.schema : '',
-      autocommit: entry.autocommit !== undefined ? entry.autocommit : true
+      autocommit: entry.autocommit !== undefined ? entry.autocommit : true,
+      caCertPath: entry.caCertPath !== undefined ? String(entry.caCertPath) : undefined,
+      clientCertPath: entry.clientCertPath !== undefined ? String(entry.clientCertPath) : undefined,
+      clientKeyPath: entry.clientKeyPath !== undefined ? String(entry.clientKeyPath) : undefined,
+      tlsVersions: entry.tlsVersions !== undefined ? String(entry.tlsVersions) : undefined,
+      cipherSuites: entry.cipherSuites !== undefined ? String(entry.cipherSuites) : undefined
     };
     profiles.push(profile);
   }
   return profiles;
+}
+
+function decodeSslMode(value: SslMode | number | null | undefined): SslMode {
+  if (value === undefined || value === null) return SslMode.DISABLED;
+  const encoded = String(value);
+  switch (encoded) {
+    case '0':
+    case 'disabled':
+      return SslMode.DISABLED;
+    case '1':
+    case 'preferred':
+      return SslMode.PREFERRED;
+    case '2':
+    case 'required':
+      return SslMode.REQUIRED;
+    case '3':
+    case 'verify_ca':
+      return SslMode.VERIFY_CA;
+    case '4':
+    case 'verify_identity':
+      return SslMode.VERIFY_IDENTITY;
+    default:
+      return SslMode.PREFERRED;
+  }
 }

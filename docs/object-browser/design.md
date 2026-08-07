@@ -6,11 +6,11 @@
 | **Code** | `entry/` (HAP) — UI + view-model + Worker ops, plus the neutral metadata layer added to `orcasql_core` (`core/metadata/Metadata.ets`, `core/metadata/MetadataProvider.ets`, `mysql/metadata/MySqlMetadataProvider.ets`) |
 | **Companion docs** | [../roadmap.md](../roadmap.md#42-object-browser) (remaining work) · [../connector/design.md](../connector/design.md) (engine it drives) · [../ui/design.md](../ui/design.md) (shell host) · [../ui/mockup.html](../ui/mockup.html) (visual reference) · [../architecture.md](../architecture.md) (system context) |
 | **Status** | Built and in use — connection → databases → object groups → leaves, with a caching metadata catalog |
-| **Last updated** | 2026-07-27 |
+| **Last updated** | 2026-08-07 |
 
 After a connection authenticates, the left navigator turns it into an **expandable tree** — Connection → Databases → object groups → leaf objects — lazily loaded from server metadata. This is the **Object Browser**, the visible surface of **Milestone 1** ([../roadmap.md](../roadmap.md#21-m1--connect-and-browse)). It reuses the Worker RPC bridge and neutral `MetadataProvider`; the registered MySQL provider owns its `SHOW …` / `information_schema` statements while the Worker remains database-neutral.
 
-> **Scope of this iteration.** Databases and their **Tables · Views · Routines · Triggers · Events**. Per-table detail (columns, indexes, foreign keys) and data preview are not built — see [roadmap O1–O2](../roadmap.md#42-object-browser). TLS remains paused — a live session runs over **plain TCP** regardless of the configured SSL mode ([roadmap L1](../roadmap.md#l1)).
+> **Scope of this iteration.** Databases and their **Tables · Views · Routines · Triggers · Events**. Per-table detail (columns, indexes, foreign keys) and data preview are not built — see [roadmap O1–O2](../roadmap.md#42-object-browser).
 
 ---
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { toTestResult } from '../main/ets/infrastructure/rpc/EngineRpcClient';
+import { ConnectionConfig, SslMode } from '@arkdb/mysql';
+import { tlsPermissionUris, toTestResult } from '../main/ets/infrastructure/rpc/EngineRpcClient';
 import { RpcResponse } from '../main/ets/infrastructure/rpc/RpcMessages';
 
 export default function engineRpcMappingTest() {
@@ -44,6 +45,26 @@ export default function engineRpcMappingTest() {
       expect(result.serverProduct).assertEqual('');
       expect(result.serverVersion).assertEqual('');
       expect(result.errorMessage).assertEqual('connection refused');
+    });
+
+    it('activatesOnlyFilesUsedByTheSelectedSslMode', 0, () => {
+      const config = new ConnectionConfig();
+      config.ssl.caCertPath = 'file://docs/Download/ca.pem';
+      config.ssl.clientCertPath = 'file://docs/Download/client.pem';
+      config.ssl.clientKeyPath = 'file://docs/Download/client.pem';
+      config.ssl.mode = SslMode.REQUIRED;
+      const requiredUris = tlsPermissionUris(config);
+      expect(requiredUris.length).assertEqual(1);
+      expect(requiredUris[0]).assertEqual('file://docs/Download/client.pem');
+
+      config.ssl.mode = SslMode.VERIFY_CA;
+      const verifiedUris = tlsPermissionUris(config);
+      expect(verifiedUris.length).assertEqual(2);
+      expect(verifiedUris[0]).assertEqual('file://docs/Download/ca.pem');
+      expect(verifiedUris[1]).assertEqual('file://docs/Download/client.pem');
+
+      config.ssl.mode = SslMode.DISABLED;
+      expect(tlsPermissionUris(config).length).assertEqual(0);
     });
   });
 }

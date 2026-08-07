@@ -5,17 +5,15 @@
 | **Module** | `connector` — neutral database contracts + the headless MySQL/MariaDB driver |
 | **Code** | `orcasql_core/` (HAR, UI-free), published as `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
-| **Status** | Implemented over **plain TCP**. Handshake, both auth plugins, text-protocol result sets, streaming, transactions, and `KILL QUERY` cancellation all work. **TLS is not implemented** — see the callout below. |
-| **Last updated** | 2026-07-27 |
+| **Status** | Plain TCP + strict in-handshake TLS implemented. Handshake, both auth plugins, text-protocol result sets, streaming, transactions, and `KILL QUERY` cancellation work; target-device TLS validation remains. |
+| **Last updated** | 2026-08-07 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable (future CLI/REPL, ohpm release).
 
-> **⚠ TLS is designed here but not built.** `core/transport/` contains only `TcpTransport.ets`.
-> `MySqlConnection.ets:80` passes `withSsl = false` unconditionally, so `CLIENT_SSL` is never
-> asserted and `MySqlDriverFactory.ets:30` advertises `supportsSsl = false`. **No `SslMode`
-> value is enforced** — selecting `REQUIRED` still connects in plaintext without an error.
-> Sections marked *(designed, not built)* below describe the target, not today's behaviour.
-> Tracked as [roadmap C4](../roadmap.md#c4) and [L1](../roadmap.md#l1)–[L2](../roadmap.md#l2).
+> **TLS implementation status.** `TcpTransport.upgradeToTls()` wraps the connected
+> `TCPSocket` only after the MySQL SSL Request. All `SslMode` values are enforced and the
+> driver advertises `supportsSsl = true`. API-24 compilation and unit checks pass; the
+> target-device/live-server matrix remains [roadmap C4](../roadmap.md#c4).
 
 ---
 
@@ -45,12 +43,11 @@ sibling `postgres/` tree and its own factory — nothing under `core/` would cha
 - TCP delivers a **byte stream**, not packets — reassembling MySQL packets from arbitrary
   chunk boundaries is the framing layer's job (§3), not the transport's.
 - `TcpByteSender` is the write side; it is the single seam the framing layer writes through.
-- **TLS upgrade *(designed, not built)*.** MySQL SSL behaves like STARTTLS — connect plain,
-  read the server handshake, then upgrade the *same* connection to TLS before sending
-  credentials. HarmonyOS exposes `socket.constructTLSSocketInstance(tcpSocket)` (API 11+),
-  which wraps an already-connected `TCPSocket`. That overload has **not** been validated on a
-  device; the spike is the first task of [roadmap C4](../roadmap.md#c4) and is listed in
-  [risks in architecture.md](../architecture.md#8-risks--open-questions).
+- **TLS upgrade.** MySQL SSL behaves like STARTTLS — connect plain, read the server handshake,
+  write the SSL Request, then call `socket.constructTLSSocketInstance(tcpSocket)` and complete
+  TLS before sending credentials. The same chunk queue/framing layer continues over the TLS
+  socket, avoiding a second buffering stack. Certificate files are read only inside the Worker;
+  target-device validation remains [roadmap C4](../roadmap.md#c4).
 
 ## 3. Packet framing
 
@@ -94,7 +91,7 @@ reading and concatenating until a short packet terminates the logical message. I
 
    Three more are **conditional**: `CLIENT_DEPRECATE_EOF` when the server offers it,
    `CLIENT_CONNECT_WITH_DB` when a default schema is configured, and `CLIENT_SSL` when
-   `withSsl` is true — which today it never is (see the callout at the top).
+   `withSsl` is true.
 
    > **`CLIENT_MULTI_STATEMENTS` is deliberately *not* asserted.** The constant exists
    > (`Constants.ets:26`) but is omitted, so a single `COM_QUERY` containing `SELECT 1; SELECT 2`
@@ -103,8 +100,8 @@ reading and concatenating until a short packet terminates the logical message. I
    > what makes multi-statement scripts run. See [roadmap L5](../roadmap.md#l5).
 
 3. `buildHandshakeResponse()` writes the HandshakeResponse41 payload.
-   `buildSslRequest()` also exists but has **no call site** — it is the pre-built half of the
-   future TLS upgrade.
+   `buildSslRequest()` writes packet sequence 1 before the socket upgrade; the full response
+   follows inside TLS at sequence 2.
 4. **MariaDB detection:** the version string is prefixed `5.5.5-` (e.g. `5.5.5-10.11.x-MariaDB`).
    `Handshake.ets:71` strips that prefix and falls back to a `MariaDB` substring match when
    deriving the server family.
@@ -148,9 +145,7 @@ sequenceDiagram
 - **`caching_sha2_password`** (MySQL 8.x/9.x default) — `CachingSha2.ets`:
   - *fast path:* `SHA256(pwd) XOR SHA256(SHA256(SHA256(pwd)) ‖ salt)`; the server may answer
     fast-auth-success and the exchange ends.
-  - *full path over TLS:* send the cleartext password. **This branch is currently unreachable** —
-    it is guarded on `this.tlsActive` (`MySqlConnection.ets:292-298`), which is set false at
-    `:372` and never changes. See [roadmap L2](../roadmap.md#l2).
+  - *full path over TLS:* send the cleartext password inside the encrypted channel.
   - *full path over a plaintext channel:* request the server RSA public key, then send
     `rsaOaepEncrypt(obfuscatePassword(pwd, nonce))`. `obfuscatePassword()`
     (`CachingSha2.ets:24-36`) appends a NUL terminator and XORs the result with the nonce
@@ -402,11 +397,10 @@ failed invariant, so a caller can map them onto individual form fields. The conn
 currently only surfaces them on submit — per-field inline feedback is
 [roadmap C6](../roadmap.md#c6).
 
-> **`SslMode` is accepted but not enforced.** Every value above is persisted and shown in the UI,
-> but because there is no TLS transport the connection is always plaintext — including for
-> `REQUIRED`, `VERIFY_CA`, and `VERIFY_IDENTITY`, which should fail rather than downgrade. The
-> SSL pane in the connection dialog is disabled for this reason. See
-> [roadmap L1](../roadmap.md#l1).
+> **`SslMode` is enforced before credentials.** `PREFERRED` uses TLS only when the server offers
+> it; `REQUIRED` and both verification modes fail if `CLIENT_SSL` is absent. `VERIFY_CA` uses the
+> supplied PEM CA or the system trust store. `VERIFY_IDENTITY` additionally matches DNS SAN/CN
+> or IP SAN against the configured host.
 
 Connection metadata (everything except the password) is persisted with `@ohos.data.preferences`. The **password/key material is stored separately in the Asset Store Kit**, referenced by `ConnectionConfig.id`. See [../architecture.md](../architecture.md#5-security).
 

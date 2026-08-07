@@ -310,6 +310,7 @@ export struct SqlWorkspace {
     context.sessionProfileId = tab.profileId;
     context.serverProduct = runtime.serverProduct;
     context.serverVersion = runtime.serverVersion;
+    context.tlsActive = runtime.tlsActive;
   }
 
   /** Mirrors the active connection/schema/keyword selection to the shell toolbar. */

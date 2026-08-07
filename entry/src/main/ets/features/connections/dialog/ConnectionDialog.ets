@@ -4,6 +4,8 @@ import { visibleCategories, availableDriversByCategory, driverById } from '../da
 import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
+import { common } from '@kit.AbilityKit';
+import { fileShare, picker } from '@kit.CoreFileKit';
 
 @Extend(TextInput) function inputBox() {
   .height(36)
@@ -13,6 +15,11 @@ import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
   .border({ width: 1, color: AppColors.border })
   .padding({ left: 10, right: 10 })
   .width('100%')
+}
+
+function optionalText(value: string): string | undefined {
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 @Extend(Text) function fieldLabel() {
@@ -58,7 +65,12 @@ export struct ConnectionDialog {
   @State private password: string = 'supersecret';
   @State private schema: string = '';
   @State private autocommit: boolean = true;
-  @State private sslIndex: number = 0; // locked to Disabled while TLS is pending
+  @State private sslIndex: number = 1;
+  @State private caCertPath: string = '';
+  @State private clientCertPath: string = '';
+  @State private clientKeyPath: string = '';
+  @State private tlsVersionIndex: number = 0;
+  @State private cipherSuites: string = '';
   @State private testState: number = 0; // 0 idle · 1 testing · 2 success · 3 failure
   @State private testMessage: string = '';
 
@@ -70,6 +82,11 @@ export struct ConnectionDialog {
     { value: 'Verify Identity' }
   ];
   private sslLabels: string[] = ['Disabled', 'Preferred', 'Required', 'Verify CA', 'Verify Identity'];
+  private tlsVersionOptions: SelectOption[] = [
+    { value: 'TLSv1.2' },
+    { value: 'TLSv1.3' }
+  ];
+  private tlsVersionLabels: string[] = ['TLSv1.2', 'TLSv1.3'];
 
   aboutToAppear(): void {
     this.step = this.startAtForm ? 1 : 0;
@@ -84,12 +101,25 @@ export struct ConnectionDialog {
       this.user = target.user;
       this.schema = target.schema;
       this.autocommit = target.autocommit !== undefined ? target.autocommit : true;
+      const savedSslIndex = SSL_MODE_ORDER.indexOf(target.ssl);
+      this.sslIndex = savedSslIndex >= 0 ? savedSslIndex : 1;
+      this.caCertPath = target.caCertPath !== undefined ? target.caCertPath : '';
+      this.clientCertPath = target.clientCertPath !== undefined ? target.clientCertPath : '';
+      this.clientKeyPath = target.clientKeyPath !== undefined ? target.clientKeyPath : '';
+      this.tlsVersionIndex = target.tlsVersions === 'TLSv1.3' ? 1 : 0;
+      this.cipherSuites = target.cipherSuites !== undefined ? target.cipherSuites : '';
       this.password = this.initialPassword;
     } else {
       this.editingId = '';
       this.driverId = this.initialDriverId;
       this.port = this.currentDriver().defaultPort.toString();
       this.autocommit = true;
+      this.sslIndex = 1;
+      this.caCertPath = '';
+      this.clientCertPath = '';
+      this.clientKeyPath = '';
+      this.tlsVersionIndex = 0;
+      this.cipherSuites = '';
     }
   }
 
@@ -118,18 +148,26 @@ export struct ConnectionDialog {
     }
     const ssl = new SslConfig();
     ssl.mode = SSL_MODE_ORDER[this.sslIndex];
+    ssl.caCertPath = optionalText(this.caCertPath);
+    ssl.clientCertPath = optionalText(this.clientCertPath);
+    ssl.clientKeyPath = optionalText(this.clientKeyPath);
+    ssl.tlsVersions = [this.tlsVersionLabels[this.tlsVersionIndex]];
+    ssl.cipherSuites = optionalText(this.cipherSuites);
     cfg.ssl = ssl;
     return cfg;
   }
 
   runTest(): void {
+    const config = this.buildConfig();
+    if (!this.validateConfig(config)) return;
     this.testState = 1;
     this.testMessage = '';
-    this.onTest(this.buildConfig(), this.password)
+    this.onTest(config, this.password)
       .then((r: TestResult): void => {
         if (r.ok) {
           this.testState = 2;
-          this.testMessage = 'Connected — ' + r.serverProduct + ' ' + r.serverVersion + (r.tlsActive ? ' · TLS' : '');
+          this.testMessage = 'Connected — ' + r.serverProduct + ' ' + r.serverVersion +
+            (r.tlsActive ? ' · TLS' : ' · Plain TCP');
         } else {
           this.testState = 3;
           this.testMessage = r.errorMessage.length > 0 ? r.errorMessage : 'Connection failed';
@@ -140,6 +178,56 @@ export struct ConnectionDialog {
         const ex = e as Error;
         this.testMessage = ex !== null && ex !== undefined && ex.message !== undefined ? ex.message : 'Connection failed';
       });
+  }
+
+  private saveConnection(connect: boolean): void {
+    const config = this.buildConfig();
+    if (!this.validateConfig(config)) return;
+    this.onSaved(config, this.password, connect);
+    this.controller.close();
+  }
+
+  private validateConfig(config: ConnectionConfig): boolean {
+    const errors = config.validate();
+    if (errors.length === 0) return true;
+    this.testState = 3;
+    this.testMessage = errors[0].message;
+    return false;
+  }
+
+  private selectTlsFile(target: string): void {
+    const options = new picker.DocumentSelectOptions();
+    options.fileSuffixFilters = target === 'key' ?
+      ['PEM private key|.pem,.key'] : ['PEM certificate|.pem,.crt,.cer'];
+    options.maxSelectNumber = 1;
+    new picker.DocumentViewPicker(getContext(this) as common.Context).select(options).then(
+      (uris: string[]): void => {
+        if (uris.length === 0) return;
+        const policy: fileShare.PolicyInfo = {
+          uri: uris[0],
+          operationMode: fileShare.OperationMode.READ_MODE
+        };
+        fileShare.persistPermission([policy]).then(
+          (): void => {
+            if (target === 'ca') {
+              this.caCertPath = uris[0];
+            } else if (target === 'cert') {
+              this.clientCertPath = uris[0];
+            } else {
+              this.clientKeyPath = uris[0];
+            }
+          },
+          (error: Object): void => {
+            this.testState = 3;
+            this.testMessage = 'Could not retain access to TLS file: ' + (error as Error).message;
+          }
+        );
+      },
+      (error: Object): void => {
+        this.testState = 3;
+        this.testMessage = 'Could not select TLS file: ' + (error as Error).message;
+      }
+    );
   }
 
   @Builder
@@ -193,48 +281,82 @@ export struct ConnectionDialog {
   @Builder
   sslPane() {
     Column() {
-      Row({ space: 8 }) {
-        Text('🔒').fontSize(14)
-        Text('TLS / SSL is coming soon — connections currently use a plain TCP channel, so these settings are read-only for now.')
-          .fontSize(AppFonts.xs).fontColor(AppColors.warn).layoutWeight(1)
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .backgroundColor(AppColors.warnBg)
-      .borderRadius(8)
-      .margin({ bottom: 14 })
+      Text('SSL Mode').fieldLabel()
+      Select(this.sslOptions)
+        .selected(this.sslIndex)
+        .value(this.sslLabels[this.sslIndex])
+        .font({ size: AppFonts.md })
+        .width('100%')
+        .onSelect((index: number, value: string): void => { this.sslIndex = index; })
+      Text('Preferred uses TLS when the server offers it. Verify CA/Identity also validate the server certificate.')
+        .fontSize(AppFonts.xs)
+        .fontColor(AppColors.muted)
+        .margin({ top: 6, bottom: 14 })
 
-      Column() {
-        Text('SSL Mode').fieldLabel()
-        Select(this.sslOptions)
-          .selected(this.sslIndex)
-          .value(this.sslLabels[this.sslIndex])
-          .font({ size: AppFonts.md })
-          .width('100%')
-          .enabled(false)
-        Text('Required = encrypt the connection; Verify CA/Identity also validate the server certificate.')
+      if (this.sslIndex > 0) {
+        Text('CA Certificate').fieldLabel()
+        Row({ space: 8 }) {
+          TextInput({ placeholder: 'Use system CA when empty', text: this.caCertPath })
+            .inputBox()
+            .layoutWeight(1)
+            .onChange((value: string): void => { this.caCertPath = value; })
+          Button('Browse')
+            .dlgBtn()
+            .height(36)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .border({ width: 1, color: AppColors.border })
+            .onClick((): void => { this.selectTlsFile('ca'); })
+        }.width('100%')
+        Text('Used only by Verify CA and Verify Identity.')
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
           .margin({ top: 6, bottom: 14 })
 
-        Text('CA Certificate').fieldLabel()
+        Text('Client Certificate').fieldLabel()
         Row({ space: 8 }) {
-          TextInput({ text: '/sdcard/certs/ca.pem' }).inputBox().layoutWeight(1).enabled(false)
-          Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border }).enabled(false)
+          TextInput({ placeholder: 'client-cert.pem', text: this.clientCertPath })
+            .inputBox()
+            .layoutWeight(1)
+            .onChange((value: string): void => { this.clientCertPath = value; })
+          Button('Browse')
+            .dlgBtn()
+            .height(36)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .border({ width: 1, color: AppColors.border })
+            .onClick((): void => { this.selectTlsFile('cert'); })
         }.width('100%').margin({ bottom: 14 })
 
-        Text('Client Certificate (optional)').fieldLabel()
+        Text('Client Private Key').fieldLabel()
         Row({ space: 8 }) {
-          TextInput({ placeholder: 'client-cert.pem' }).inputBox().layoutWeight(1).enabled(false)
-          Button('Browse').dlgBtn().height(36).backgroundColor(AppColors.panel).fontColor(AppColors.text).border({ width: 1, color: AppColors.border }).enabled(false)
+          TextInput({ placeholder: 'client-key.pem', text: this.clientKeyPath })
+            .inputBox()
+            .layoutWeight(1)
+            .onChange((value: string): void => { this.clientKeyPath = value; })
+          Button('Browse')
+            .dlgBtn()
+            .height(36)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .border({ width: 1, color: AppColors.border })
+            .onClick((): void => { this.selectTlsFile('key'); })
         }.width('100%').margin({ bottom: 14 })
 
-        Text('TLS Versions').fieldLabel()
-        TextInput({ text: 'TLSv1.2, TLSv1.3' }).inputBox().enabled(false)
+        Text('TLS Version').fieldLabel()
+        Select(this.tlsVersionOptions)
+          .selected(this.tlsVersionIndex)
+          .value(this.tlsVersionLabels[this.tlsVersionIndex])
+          .font({ size: AppFonts.md })
+          .width('100%')
+          .onSelect((index: number, value: string): void => { this.tlsVersionIndex = index; })
+          .margin({ bottom: 14 })
+
+        Text('Cipher Suites (optional OpenSSL list)').fieldLabel()
+        TextInput({ placeholder: 'Use platform defaults when empty', text: this.cipherSuites })
+          .inputBox()
+          .onChange((value: string): void => { this.cipherSuites = value; })
       }
-      .alignItems(HorizontalAlign.Start)
-      .width('100%')
-      .opacity(0.45)
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -466,12 +588,12 @@ export struct ConnectionDialog {
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .border({ width: 1, color: AppColors.border })
-          .onClick((): void => { this.onSaved(this.buildConfig(), this.password, false); this.controller.close(); })
+          .onClick((): void => { this.saveConnection(false); })
         Button('Save & Connect')
           .dlgBtn()
           .backgroundColor(AppColors.accent)
           .fontColor(Color.White)
-          .onClick((): void => { this.onSaved(this.buildConfig(), this.password, true); this.controller.close(); })
+          .onClick((): void => { this.saveConnection(true); })
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 14, bottom: 16 })

@@ -158,7 +158,7 @@ These are non-negotiable; see [`architecture.md` §5](architecture.md#5-security
 - **Refuse server `LOCAL INFILE` requests.**
 - **App-generated SQL** (object browser, metrics) uses parameter and identifier escaping. SQL the
   user types into the editor executes by design — that is not an injection bug.
-- **Honour `SslMode` strictly** once TLS lands: `VERIFY_CA` validates the chain, `VERIFY_IDENTITY`
+- **Honour `SslMode` strictly:** `VERIFY_CA` validates the chain, `VERIFY_IDENTITY`
   also checks the hostname.
 
 ---

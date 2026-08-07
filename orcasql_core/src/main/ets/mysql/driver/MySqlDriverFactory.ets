@@ -27,7 +27,7 @@ export class MySqlDriverFactory implements DbDriverFactory {
 
 function mysqlCapabilities(): DriverCapabilities {
   const capabilities = new DriverCapabilities();
-  capabilities.supportsSsl = false;
+  capabilities.supportsSsl = true;
   capabilities.supportsCatalogs = true;
   capabilities.supportsSchemas = true;
   capabilities.supportsTransactions = true;

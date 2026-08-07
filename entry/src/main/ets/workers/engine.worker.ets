@@ -261,6 +261,11 @@ function buildConfig(req: RpcRequest): ConnectionConfig {
   cfg.autocommit = req.autocommit;
   const ssl = new SslConfig();
   ssl.mode = sslModeFromString(req.sslMode);
+  ssl.caCertPath = req.sslCaCertPath.length > 0 ? req.sslCaCertPath : undefined;
+  ssl.clientCertPath = req.sslClientCertPath.length > 0 ? req.sslClientCertPath : undefined;
+  ssl.clientKeyPath = req.sslClientKeyPath.length > 0 ? req.sslClientKeyPath : undefined;
+  ssl.tlsVersions = req.sslTlsVersions.length > 0 ? req.sslTlsVersions.split(',') : undefined;
+  ssl.cipherSuites = req.sslCipherSuites.length > 0 ? req.sslCipherSuites : undefined;
   cfg.ssl = ssl;
   return cfg;
 }

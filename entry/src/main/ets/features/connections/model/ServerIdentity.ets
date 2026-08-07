@@ -28,16 +28,22 @@ export class ServerIdentity {
   version: string = '';
   host: string = '';
   port: number = 0;
+  tlsActive: boolean = false;
 }
 
 /** Product and version observed on one live session; discarded when that session ends. */
 export class LiveServerVersion {
   product: string = '';
   version: string = '';
+  tlsActive: boolean = false;
 }
 
 function isLive(source: ServerIdentitySource): boolean {
   return source === ServerIdentitySource.Browser || source === ServerIdentitySource.Editor;
+}
+
+export function serverIdentityIsLive(identity: ServerIdentity): boolean {
+  return isLive(identity.source);
 }
 
 function stateLabel(source: ServerIdentitySource): string {
