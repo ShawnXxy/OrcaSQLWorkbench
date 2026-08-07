@@ -92,9 +92,11 @@ export class ConnectionConfig {
       }
       if (this.ssl.tlsVersions !== undefined) {
         for (const version of this.ssl.tlsVersions) {
-          if (version !== 'TLSv1.2' && version !== 'TLSv1.3') {
+          const normalized = version.trim();
+          if (normalized.length === 0) continue;
+          if (normalized !== 'TLSv1.2' && normalized !== 'TLSv1.3') {
             errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
-              'Unsupported TLS version: ' + version));
+              'Unsupported TLS version: ' + normalized));
           }
         }
       }

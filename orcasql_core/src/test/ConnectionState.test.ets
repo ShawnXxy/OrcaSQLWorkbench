@@ -116,6 +116,19 @@ export default function connectionStateTest() {
       config.ssl.mode = SslMode.REQUIRED;
       expect(config.validate().length).assertEqual(2);
     });
+
+    it('normalizesTlsVersionsLikeTheTransport', 0, () => {
+      const config = new ConnectionConfig();
+      config.name = 'Azure';
+      config.host = 'example.mysql.database.azure.com';
+      config.user = 'admin';
+      config.ssl.mode = SslMode.VERIFY_CA;
+      config.ssl.tlsVersions = ['TLSv1.2', ' TLSv1.3 ', ''];
+      expect(config.validate().length).assertEqual(0);
+
+      config.ssl.tlsVersions = [' TLSv1.1 '];
+      expect(config.validate().length).assertEqual(1);
+    });
   });
 }
 
