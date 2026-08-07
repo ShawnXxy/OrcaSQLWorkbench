@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | v1 (MySQL / MariaDB engine) and the near-term path beyond it |
 | **Companion docs** | [`architecture.md`](architecture.md) · per-module [`design.md`](README.md#module-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-07-27 |
+| **Last updated** | 2026-08-07 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -22,7 +22,7 @@
 
 | Module | Design doc | State |
 |---|---|---|
-| Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Shipping — plaintext MySQL only, see [L1](#l1) |
+| Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Shipping — plain TCP + TLS; live TLS matrix remains [C4](#c4) |
 | Object browser | [`object-browser/design.md`](object-browser/design.md) | Shipping — schema/table/view/routine/trigger/event tree |
 | SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation |
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, privacy-safe |
@@ -43,6 +43,9 @@ server's schema tree.
 - **Wire protocol in pure ArkTS.** Packet framing, capability negotiation, authentication,
   `COM_QUERY` / `COM_PING` / `COM_INIT_DB` / `COM_QUIT`, text result sets, `OK` / `ERR` / `EOF`
   parsing, and the MySQL type map are implemented under `orcasql_core/src/main/ets/mysql/`.
+- **Strict TLS modes.** The connector upgrades the existing TCP socket after the MySQL SSL
+  Request, supports system/custom CA and optional client credentials, and reports negotiated
+  transport to the UI. API-24 build/unit checks pass; live TLS validation is [C4](#c4).
 - **Off the UI thread.** All socket work runs in `entry/src/main/ets/workers/engine.worker.ets`;
   the UI talks to it through `EngineRpcClient` with flat `@Sendable` DTOs.
 - **Credentials in Asset Store Kit.** Passwords are HUKS-backed; a saved `ConnectionConfig`
@@ -78,7 +81,8 @@ server's schema tree.
 The theme is *trust*: encrypted transport, a build that is reproducible outside DevEco Studio,
 and a signed artifact that can reach AppGallery.
 
-1. **TLS** — the single largest functional gap. See [C4](#c4) and [L1](#l1).
+1. **TLS live matrix** — exercise the implemented TLS path on target devices and real servers.
+   See [C4](#c4) and [L1](#l1).
 2. **CI/CD** — the pipeline is fully designed in [`release/design.md`](release/design.md) but
    nothing beyond two PR checks exists. See [§4.6](#46-build--release).
 3. **Protocol test coverage** — round-trip and boundary tests for the reader/writer and framing
@@ -137,11 +141,13 @@ multi-packet split. Neither path is covered by a test that feeds deliberately fr
 scramble/password vectors so a crypto-framework change cannot silently break login.
 
 <a id="c4"></a>
-**C4 — TLS transport.**
-Requires a spike on `@ohos.net.socket` `TLSSocket` upgrade semantics, then a `TlsTransport.ets`
-alongside the existing TCP transport, `CLIENT_SSL` capability negotiation, the SSL request
-packet, and honouring every `SslMode` value. Today `MySqlConnection.ets:80` passes
-`withSsl = false` unconditionally. Blocks [L1](#l1) and [L2](#l2).
+**C4 — TLS target-device/live-server validation.**
+`TcpTransport.upgradeToTls()` and `MySqlConnection.connect()` implement the SSL Request,
+same-socket upgrade, strict modes, CA/identity checks, optional client credentials, and TLS
+version selection. API-24 build and unit checks pass. Exercise MySQL 8 fast/full
+`caching_sha2_password`, system and custom CA, hostname mismatch, `REQUIRED` against a
+non-TLS server, native-picker URI access from the Worker after app restart, and MySQL
+5.7/native auth on target hardware.
 
 <a id="c5"></a>
 **C5 — MariaDB end-to-end verification.**
@@ -244,11 +250,6 @@ Either wire it end-to-end or delete the dead surface. See [L18](#l18).
 
 ### 4.5 UI shell
 
-<a id="u1"></a>
-**U1 — Enable the SSL/TLS pane.**
-`ConnectionDialog.ets:197-200` renders the pane with `.enabled(false)` and a banner explaining
-it is unavailable. Unblocked by [C4](#c4).
-
 <a id="u2"></a>
 **U2 — Complete the menu bar.**
 Nine of thirteen `MenuBar` items are bound to `(): void => {}`.
@@ -314,15 +315,8 @@ Behaviour that is intentional-for-now or simply absent. Each is traceable to cod
 ### Security and transport
 
 <a id="l1"></a>
-**L1 — TLS is not implemented.** `MySqlConnection.ets:80` connects with `withSsl = false`
-unconditionally. **Consequently `SslMode.REQUIRED` silently establishes a plaintext
-connection rather than failing.** Do not use this client against a server reachable over an
-untrusted network. Tracked by [C4](#c4); the UI surface is disabled by [U1](#u1).
-
-<a id="l2"></a>
-**L2 — `caching_sha2_password` cannot use the cleartext-over-TLS path.**
-`MySqlConnection.ets:292-298` implements it, but the branch is unreachable while [L1](#l1)
-holds. Full authentication therefore always uses the RSA public-key exchange.
+**L1 — TLS target-device integration is not yet verified.** The strict TLS implementation
+compiles and passes unit tests on API 24, but has not yet completed the live matrix in [C4](#c4).
 
 <a id="l3"></a>
 **L3 — `ed25519` authentication is out of scope**, so MariaDB servers configured for it
@@ -473,8 +467,8 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
 
 ## 7. Suggested working order
 
-1. **[C4](#c4) TLS** — the largest correctness and security gap, and it unblocks [U1](#u1),
-   [L1](#l1), and [L2](#l2).
+1. **[C4](#c4) TLS live validation** — verify the implemented path against target hardware and
+   the real server matrix.
 2. **[R1](#r1)–[R6](#r6) CI foundation** — get ArkTS compiling on every pull request before the
    surface grows further.
 3. **[C1](#c1)–[C3](#c3) protocol tests** — cheap, and they protect the port from silent

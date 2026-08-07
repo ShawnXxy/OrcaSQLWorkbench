@@ -10,7 +10,7 @@ authenticate, run SQL, and read typed result sets.
 | **Package** | `@arkdb/mysql` (part of the `@arkdb/*` driver family) |
 | **Build module / folder** | `orcasql_core` *(folder name ≠ package name)* |
 | **Kind** | HAR (Harmony Archive), headless — **no UI imports** |
-| **Status** | Engine functional over **plain TCP**; **no TLS**. See [status](#current-status). |
+| **Status** | Plain TCP + in-handshake TLS implemented; live TLS matrix pending. See [status](#current-status). |
 | **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/roadmap.md](../docs/roadmap.md#41-connector) · [../docs/architecture.md](../docs/architecture.md) |
 
 The source separates database-neutral contracts under `src/main/ets/core/` from the
@@ -149,12 +149,14 @@ A `connect()` call runs this sequence:
 2. **Read Handshake v10** — salt, capability flags, default auth plugin, charset. The server
    **family** (MySQL vs MariaDB) is detected from the version string (`5.5.5-` prefix → MariaDB,
    prefix stripped).
-3. **Compute client capabilities** and the auth response for the server's plugin:
+3. **Apply `SslMode`.** When selected and offered by the server, send `CLIENT_SSL`, write the
+   SSL Request, and upgrade the same `TCPSocket` to `TLSSocket` before credentials.
+4. **Compute the auth response** for the server's plugin:
    - `mysql_native_password` — SHA-1 scramble.
    - `caching_sha2_password` — fast path (SHA-256 scramble); full path requests the server's
-     RSA public key and sends `RSA-OAEP(pwd ⊕ salt)`. *(The cleartext-over-TLS variant waits on TLS.)*
+     RSA public key and sends `RSA-OAEP(pwd ⊕ salt)` on plaintext, or sends the password inside TLS.
    - `AuthSwitchRequest` is handled by recomputing with the new plugin + salt.
-4. **Send the Handshake Response** and read OK / ERR.
+5. **Send the Handshake Response** and read OK / ERR.
 
 After authentication, `query(sql)` sends `COM_QUERY` and parses the text protocol result set into
 a `QueryResult` (`columns`, `rows`, `executionTimeMs`, …). `ping()`, `useDatabase()`, and `close()`
@@ -167,13 +169,13 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
 - ✅ **Editor-safe query foundation:** bounded awaited chunks, classic/deprecated EOF status,
   multiple protocol result sets, normalized transaction status, row/byte/result/drain safety caps,
   and recoverable ordinary server errors. Packet fixtures run in the HAR test target.
-- ⛔ **No TLS.** `MySqlDriverFactory` reports `supportsSsl = false`; `TlsTransport`, in-handshake SSL
-  negotiation, and the cleartext-over-TLS caching_sha2 path are not implemented. Connections run over
-  plain TCP and the host app greys out its SSL settings — see [roadmap C4](../docs/roadmap.md#c4) and
-  [L1](../docs/roadmap.md#l1).
+- ✅ **TLS implementation:** strict `SslMode` negotiation, in-place TCP→TLS upgrade, system/custom
+  CA validation, optional client certificate/key, TLS 1.2/1.3 selection, and explicit hostname
+  verification. `MySqlDriverFactory` reports `supportsSsl = true`.
 - ✅ **Runtime-verified** against MySQL 8.0.44 (Azure) over plain TCP through the object browser
   (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
-- ⚠️ Still unverified: TLS, caching-SHA2 RSA full auth, MySQL 5.7/native-password, MariaDB, and large
+- ⚠️ Still unverified on a target device/live server: TLS and caching-SHA2 full auth over TLS;
+  caching-SHA2 RSA full auth, MariaDB, and large
   edge results.
 - 🟡 Query-stream packet fixtures are built; codec round-trips, framing splits, auth vectors, live
   cancellation races, and the broader live-server matrix remain.

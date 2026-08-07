@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — authoring, streaming, virtual results, transactions, graceful cancellation/timeout, and recovery are API-24/Azure MySQL verified; broader device gates remain; TLS paused |
-| **Last updated** | 2026-07-23 |
+| **Status** | v1 in progress — TLS is implemented and API-24 build/unit verified; target-device TLS and broader device gates remain |
+| **Last updated** | 2026-08-07 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, the ArkTS/HarmonyOS analysis, threading, security, dependencies, and risks. Module-specific design lives under each module folder. |
@@ -316,7 +316,7 @@ Detailed, per-module test checklists live with each module's design document; re
 
 | # | Risk / question | Status | Where it stands |
 |---|---|---|---|
-| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | **Open** | Every connection runs over plain TCP. `MySqlDriverFactory` reports `supportsSsl = false`, and the connection form disables the SSL controls. The spike is [roadmap C4](./roadmap.md#c4); the user-visible consequence is [L1](./roadmap.md#l1). If `constructTLSSocketInstance(tcpSocket)` cannot upgrade mid-stream, the fallbacks are connecting a `TLSSocket` from the start where the server permits it, or a native transport. |
+| 1 | **TLS upgrade of an existing `TCPSocket`** must work for MySQL SSL. | **Implemented, runtime-unverified** | `TcpTransport.upgradeToTls()` wraps the connected socket after the MySQL SSL Request; strict mode, chain, hostname, client-certificate, and protocol-version paths compile and pass unit tests on API 24. Target-device/live-server validation remains [roadmap C4](./roadmap.md#c4). |
 | 2 | `caching_sha2_password` full-auth RSA path correctness. | **Implemented, runtime-unverified** | Fast-auth sufficed against MySQL 8.0.44, so the RSA branch has never executed against a real server. OAEP parameters are asserted only by unit tests. Verification is [roadmap C3](./roadmap.md#c3). |
 | 3 | `Web`-component ↔ ArkTS bridge correctness and latency for the editor. | **Resolved** | Bridge v2 ships: Web→ArkTS through `javaScriptProxy` (`orcasqlHost.postMessage`), ArkTS→Web through a single base64 `runJavaScript` entry point, so SQL never appears in executable script text. One `Web` instance holds a per-tab `EditorState`. See [sql-editor/design.md](./sql-editor/design.md). |
 | 4 | A virtualized grid still exhausts memory if the engine/Worker buffers every row. | **Resolved** | End-to-end chunk-ACK backpressure: the Worker emits at most 200 rows / 256 KiB per chunk and blocks until the UI acknowledges. There is no unbounded *All* option; the hard cap is 50,000 rows ([L11](./roadmap.md#l11)). |

@@ -1,4 +1,5 @@
 import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
+import { fileShare } from '@kit.CoreFileKit';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
 import { MetadataCatalogSource, MetadataColumn, MetadataObject } from '../metadata/MetadataModels';
@@ -109,7 +110,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const req = new RpcRequest();
     req.op = 'test';
     this.fillConn(req, cfg, password);
-    return this.send(req, undefined, connectionDeadline(cfg)).then((r: RpcResponse): TestResult => toTestResult(r));
+    return activateTlsPermissions(cfg).then(
+      (): Promise<RpcResponse> => this.send(req, undefined, connectionDeadline(cfg))
+    ).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openSession(connId: string, cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -120,7 +123,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionId = connId;
     req.sessionKind = 'browser';
     this.fillConn(req, cfg, password);
-    return this.send(req).then((r: RpcResponse): TestResult => toTestResult(r));
+    return activateTlsPermissions(cfg).then(
+      (): Promise<RpcResponse> => this.send(req)
+    ).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openEditorSession(profileId: string, sessionId: string, tabId: string,
@@ -133,7 +138,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionKind = 'editor';
     req.tabId = tabId;
     this.fillConn(req, cfg, password);
-    return this.send(req).then((r: RpcResponse): TestResult => toTestResult(r));
+    return activateTlsPermissions(cfg).then(
+      (): Promise<RpcResponse> => this.send(req)
+    ).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   executeStatement(profileId: string, sessionId: string, runId: string, statementId: string,
@@ -290,6 +297,11 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.password = password;
     req.database = cfg.defaultSchema !== undefined ? cfg.defaultSchema : '';
     req.sslMode = String(cfg.ssl.mode);
+    req.sslCaCertPath = cfg.ssl.caCertPath !== undefined ? cfg.ssl.caCertPath : '';
+    req.sslClientCertPath = cfg.ssl.clientCertPath !== undefined ? cfg.ssl.clientCertPath : '';
+    req.sslClientKeyPath = cfg.ssl.clientKeyPath !== undefined ? cfg.ssl.clientKeyPath : '';
+    req.sslTlsVersions = cfg.ssl.tlsVersions !== undefined ? cfg.ssl.tlsVersions.join(',') : '';
+    req.sslCipherSuites = cfg.ssl.cipherSuites !== undefined ? cfg.ssl.cipherSuites : '';
     req.connectTimeoutMs = cfg.connectTimeoutMs;
     req.charset = cfg.charset;
     req.autocommit = cfg.autocommit;
@@ -407,6 +419,31 @@ export class EngineRpcClient implements MetadataCatalogSource {
         Logger.errorToken(listenerError as Object));
     }
   }
+}
+
+export function tlsPermissionUris(config: ConnectionConfig): string[] {
+  const uris: string[] = [];
+  appendPickerUri(uris, config.ssl.caCertPath);
+  appendPickerUri(uris, config.ssl.clientCertPath);
+  appendPickerUri(uris, config.ssl.clientKeyPath);
+  return uris;
+}
+
+function appendPickerUri(uris: string[], value: string | undefined): void {
+  if (value === undefined || !value.startsWith('file://')) return;
+  if (uris.indexOf(value) < 0) uris.push(value);
+}
+
+function activateTlsPermissions(config: ConnectionConfig): Promise<void> {
+  const policies: fileShare.PolicyInfo[] = [];
+  for (const uri of tlsPermissionUris(config)) {
+    const policy: fileShare.PolicyInfo = {
+      uri: uri,
+      operationMode: fileShare.OperationMode.READ_MODE
+    };
+    policies.push(policy);
+  }
+  return policies.length > 0 ? fileShare.activatePermission(policies) : Promise.resolve();
 }
 
 export function toTestResult(r: RpcResponse): TestResult {

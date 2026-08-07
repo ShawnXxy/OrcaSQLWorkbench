@@ -43,6 +43,11 @@ export class RpcRequest {
   password: string = '';
   database: string = '';
   sslMode: string = 'preferred';
+  sslCaCertPath: string = '';
+  sslClientCertPath: string = '';
+  sslClientKeyPath: string = '';
+  sslTlsVersions: string = '';
+  sslCipherSuites: string = '';
   connectTimeoutMs: number = 10000;
   charset: string = 'utf8mb4';
   autocommit: boolean = true;

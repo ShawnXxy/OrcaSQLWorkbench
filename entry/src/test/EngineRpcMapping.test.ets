@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { toTestResult } from '../main/ets/infrastructure/rpc/EngineRpcClient';
+import { ConnectionConfig } from '@arkdb/mysql';
+import { tlsPermissionUris, toTestResult } from '../main/ets/infrastructure/rpc/EngineRpcClient';
 import { RpcResponse } from '../main/ets/infrastructure/rpc/RpcMessages';
 
 export default function engineRpcMappingTest() {
@@ -44,6 +45,16 @@ export default function engineRpcMappingTest() {
       expect(result.serverProduct).assertEqual('');
       expect(result.serverVersion).assertEqual('');
       expect(result.errorMessage).assertEqual('connection refused');
+    });
+
+    it('activatesOnlyUniquePickerUrisForTlsFiles', 0, () => {
+      const config = new ConnectionConfig();
+      config.ssl.caCertPath = 'file://docs/Download/ca.pem';
+      config.ssl.clientCertPath = 'C:\\certs\\client.pem';
+      config.ssl.clientKeyPath = 'file://docs/Download/ca.pem';
+      const uris = tlsPermissionUris(config);
+      expect(uris.length).assertEqual(1);
+      expect(uris[0]).assertEqual('file://docs/Download/ca.pem');
     });
   });
 }

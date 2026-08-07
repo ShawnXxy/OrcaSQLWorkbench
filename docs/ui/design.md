@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code (when built)** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-07-27 |
+| **Last updated** | 2026-08-07 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -68,7 +68,7 @@ This is the **v1 milestone surface** — rendered visually in [mockup.html](./mo
   - **Step 1 — engine picker.** A grid of driver cards. Only **MySQL** is `available`; PostgreSQL, SQL Server, Oracle, SQLite, MongoDB, and Redis render with a *Coming soon* badge and cannot be selected. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
   - **Step 2 — settings form**, with a hand-rolled tab strip:
     - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
-    - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), CA Certificate, Client Certificate (optional), TLS Versions. The whole pane is currently rendered **disabled** behind an explicit banner — see [§2.2](#22-ssltls-is-configured-but-not-yet-enforced).
+    - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), native document pickers for CA/client certificate/private key, a TLS Version dropdown (`TLSv1.2 / TLSv1.3`), and optional cipher suites. TLS-only controls are hidden when SSL is disabled.
     - **Advanced:** Connect timeout, Charset (utf8mb4), SQL Mode, Autocommit, connection attributes.
     - **Actions:** **Test Connection** (shows success/failure with server version + round-trip), **Cancel**, **Save**, **Save & Connect**.
 - **Test Connection states:** idle → testing (spinner) → success (server version, transport badge) | failure (typed error: DNS, refused, timeout, auth failed, TLS error).
@@ -99,22 +99,19 @@ surfaces cannot disagree.
 - An endpoint edit (driver, host, port, user, or SSL) closes the live session and clears its
   identity, so a new endpoint is never shown beside the previous server's version.
 
-### 2.2 SSL/TLS is configured but not yet enforced
+### 2.2 SSL/TLS
 
-The SSL pane exists so the profile shape is final, but the transport underneath it is not.
-`MySqlDriverFactory` reports `supportsSsl: false`, and every connection runs over plain TCP
-regardless of the saved `SslMode`. Rather than let the UI imply otherwise, the dialog is
-explicit about it:
+`MySqlDriverFactory` reports `supportsSsl: true`, so the SSL pane is active. Its primitive
+fields persist with the profile and cross the Worker RPC bridge without certificate content or
+private-key material entering Preferences. The Worker reads configured files only when opening
+the connection. Picker URI read grants are persisted when selected and reactivated before every
+test/reconnect so the Worker can open the selected files after application or device restart.
 
-- the SSL pane renders a literal banner — *“🔒 TLS / SSL is coming soon — connections
-  currently use a plain TCP channel, so these settings are read-only for now.”*
-- every SSL control is `.enabled(false)` and the column is dimmed to `0.45` opacity;
-- the SQL workspace shows a matching insecure-transport warning.
-
-This is the single largest gap in the product and the first item in the roadmap —
-see [../roadmap.md §3.1](../roadmap.md#31-m3--production-readiness) and
-[L1](../roadmap.md#l1). When TLS lands, the banner and the `.enabled(false)` calls are
-removed and the capability flag flips; the field layout does not change.
+- `Preferred` upgrades when the server offers `CLIENT_SSL`; `Required` fails rather than downgrade.
+- `Verify CA` uses a supplied PEM CA path or the system trust store.
+- `Verify Identity` adds DNS/IP hostname matching.
+- Test Connection and the status bar display the **negotiated** transport (`TLS` or `Plain TCP`),
+  not merely the configured mode.
 
 ### 2.3 Theme tokens
 

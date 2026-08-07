@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { formatServerIdentity, formatServerProductVersion, ServerIdentity,
-  ServerIdentitySource } from '../main/ets/features/connections/model/ServerIdentity';
+  serverIdentityIsLive, ServerIdentitySource } from
+  '../main/ets/features/connections/model/ServerIdentity';
 
 export default function serverIdentityTest() {
   describe('ServerIdentity', () => {
@@ -47,6 +48,16 @@ export default function serverIdentityTest() {
       offline.configuredDriver = 'PostgreSQL';
       // Offline must never show a version, only the configured engine.
       expect(formatServerProductVersion(offline)).assertEqual('PostgreSQL');
+    });
+
+    it('treatsEditorAndBrowserSessionsAsLiveTransportSources', 0, () => {
+      const editor = new ServerIdentity();
+      editor.source = ServerIdentitySource.Editor;
+      expect(serverIdentityIsLive(editor)).assertTrue();
+      const browser = new ServerIdentity();
+      browser.source = ServerIdentitySource.Browser;
+      expect(serverIdentityIsLive(browser)).assertTrue();
+      expect(serverIdentityIsLive(new ServerIdentity())).assertFalse();
     });
   });
 }

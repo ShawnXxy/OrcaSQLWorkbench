@@ -22,6 +22,24 @@ export default function connectionProfileMapperTest() {
       expect(configFromProfile(profile, tab.schema).defaultSchema).assertEqual('history_schema');
     });
 
+    it('keepsTlsOptionsAcrossSavedProfileReconnects', 0, () => {
+      const profile = profileWithSchema('app');
+      profile.ssl = SslMode.VERIFY_IDENTITY;
+      profile.caCertPath = '/data/ca.pem';
+      profile.clientCertPath = '/data/client.pem';
+      profile.clientKeyPath = '/data/client-key.pem';
+      profile.tlsVersions = 'TLSv1.2,TLSv1.3';
+      profile.cipherSuites = 'TLS_AES_256_GCM_SHA384';
+
+      const config = configFromProfile(profile);
+      expect(config.ssl.mode).assertEqual(SslMode.VERIFY_IDENTITY);
+      expect(config.ssl.caCertPath).assertEqual('/data/ca.pem');
+      expect(config.ssl.clientCertPath).assertEqual('/data/client.pem');
+      expect(config.ssl.clientKeyPath).assertEqual('/data/client-key.pem');
+      expect(config.ssl.tlsVersions!.length).assertEqual(2);
+      expect(config.ssl.cipherSuites).assertEqual('TLS_AES_256_GCM_SHA384');
+    });
+
     it('detectsEndpointEditsThatMustInvalidateALiveVersion', 0, () => {
       const before = profileWithSchema('app');
 

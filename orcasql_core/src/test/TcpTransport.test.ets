@@ -1,6 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../main/ets/core/model/OrcaSqlError';
-import { TcpByteSender, TcpTransport } from '../main/ets/core/transport/TcpTransport';
+import { dnsNameFromSan, dnsNameMatchesHost, ipAddressBytes, TcpByteSender,
+  TcpTransport } from '../main/ets/core/transport/TcpTransport';
 import { remainingPacketWriteTimeMs } from '../main/ets/mysql/protocol/PacketChannel';
 
 class HangingSender implements TcpByteSender {
@@ -68,5 +69,43 @@ export default function tcpTransportTest() {
       expect(remainingPacketWriteTimeMs(5000, 1000, 1500)).assertEqual(4500);
       expect(remainingPacketWriteTimeMs(5000, 1000, 6100) <= 0).assertTrue();
     });
+
+    it('matchesCertificateDnsNamesWithoutBroadeningWildcards', 0, () => {
+      expect(dnsNameMatchesHost('db.example.com', 'DB.EXAMPLE.COM.')).assertTrue();
+      expect(dnsNameMatchesHost('*.example.com', 'db.example.com')).assertTrue();
+      expect(dnsNameMatchesHost('*.example.com', 'nested.db.example.com')).assertFalse();
+      expect(dnsNameMatchesHost('*db.example.com', 'db.example.com')).assertFalse();
+    });
+
+    it('readsRawAndDerEncodedDnsSubjectAltNames', 0, () => {
+      const raw = asciiBytes('db.example.com', 1);
+      const der = new Uint8Array(raw.length + 1);
+      der[0] = 0x82;
+      der[1] = raw.length - 1;
+      der.set(raw.subarray(0, raw.length - 1), 2);
+      expect(dnsNameFromSan(raw)).assertEqual('db.example.com');
+      expect(dnsNameFromSan(der)).assertEqual('db.example.com');
+    });
+
+    it('parsesIpLiteralsForCertificateIdentityMatching', 0, () => {
+      const ipv4 = ipAddressBytes('127.0.0.1');
+      expect(ipv4 !== null).assertTrue();
+      expect(ipv4!.length).assertEqual(4);
+      expect(ipv4![3]).assertEqual(1);
+
+      const ipv6 = ipAddressBytes('[2001:db8::1]');
+      expect(ipv6 !== null).assertTrue();
+      expect(ipv6!.length).assertEqual(16);
+      expect(ipv6![0]).assertEqual(0x20);
+      expect(ipv6![15]).assertEqual(1);
+      expect(ipAddressBytes('2001:db8::1::2') === null).assertTrue();
+    });
+
   });
+}
+
+function asciiBytes(value: string, trailingZeroes: number): Uint8Array {
+  const data = new Uint8Array(value.length + trailingZeroes);
+  for (let index = 0; index < value.length; index++) data[index] = value.charCodeAt(index);
+  return data;
 }

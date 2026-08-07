@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
+import { SslMode } from '@arkdb/mysql';
 import { decodeConnectionProfiles, DbKind } from
   '../main/ets/features/connections/model/ConnectionProfile';
 
@@ -23,6 +24,7 @@ export default function connectionProfileCodecTest() {
       expect(profile.driverId).assertEqual('mysql');
       expect(profile.schema).assertEqual('app');
       expect(profile.autocommit).assertFalse();
+      expect(profile.ssl).assertEqual(SslMode.REQUIRED);
       // The obsolete live-version field must not survive into the next save.
       expect(JSON.stringify(profiles).includes('serverVersion')).assertFalse();
       expect(JSON.stringify(profiles).includes('8.0.36')).assertFalse();
@@ -37,6 +39,7 @@ export default function connectionProfileCodecTest() {
       expect(profiles[0].schema).assertEqual('');
       expect(profiles[0].autocommit).assertTrue();
       expect(profiles[0].kind).assertEqual(DbKind.MySQL);
+      expect(profiles[0].ssl).assertEqual(SslMode.DISABLED);
     });
 
     it('returnsEmptyForUnreadableOrNonArrayPayloads', 0, () => {

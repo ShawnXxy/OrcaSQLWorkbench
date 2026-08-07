@@ -10,7 +10,7 @@ import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, endpointIdentityChanged, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
-  ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
+  serverIdentityIsLive, ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
 import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
 import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/metadata/MetadataCatalog';
@@ -282,6 +282,7 @@ struct Index {
       identity.source = ServerIdentitySource.Editor;
       identity.detectedProduct = this.sqlEditorContext.serverProduct;
       identity.version = this.sqlEditorContext.serverVersion;
+      identity.tlsActive = this.sqlEditorContext.tlsActive;
       return identity;
     }
     const browser = this.browserIdentity.get(profile.id);
@@ -289,6 +290,7 @@ struct Index {
       identity.source = ServerIdentitySource.Browser;
       identity.detectedProduct = browser.product;
       identity.version = browser.version;
+      identity.tlsActive = browser.tlsActive;
     }
     return identity;
   }
@@ -323,7 +325,17 @@ struct Index {
 
   private statusSsl(): string {
     const p = this.statusActive();
-    return p !== null ? sslModeLabel(p.ssl) : '';
+    if (p === null) return '';
+    const identity = this.serverIdentityFor(p);
+    if (!serverIdentityIsLive(identity)) return sslModeLabel(p.ssl) + ' configured';
+    return identity.tlsActive ? 'TLS' : 'Plain TCP';
+  }
+
+  private statusTlsActive(): boolean {
+    const p = this.statusActive();
+    if (p === null) return false;
+    const identity = this.serverIdentityFor(p);
+    return serverIdentityIsLive(identity) && identity.tlsActive;
   }
 
   // Double-click handler: connect a connection (other nodes just toggle).
@@ -507,6 +519,7 @@ struct Index {
           const identity = new LiveServerVersion();
           identity.product = res.serverProduct;
           identity.version = res.serverVersion;
+          identity.tlsActive = res.tlsActive;
           this.browserIdentity.set(node.connId, identity);
           node.connState = 'connected';
           this.activeConnId = node.connId;
@@ -855,7 +868,12 @@ struct Index {
       glyph: drv.glyph,
       driverId: cfg.driverId,
       schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : '',
-      autocommit: cfg.autocommit
+      autocommit: cfg.autocommit,
+      caCertPath: cfg.ssl.caCertPath,
+      clientCertPath: cfg.ssl.clientCertPath,
+      clientKeyPath: cfg.ssl.clientKeyPath,
+      tlsVersions: cfg.ssl.tlsVersions !== undefined ? cfg.ssl.tlsVersions.join(',') : undefined,
+      cipherSuites: cfg.ssl.cipherSuites
     };
     return profile;
   }
@@ -1516,6 +1534,7 @@ struct Index {
         name: this.statusName(),
         serverVersion: this.statusServer(),
         sslLabel: this.statusSsl(),
+        tlsActive: this.statusTlsActive(),
         hasActive: this.statusActive() !== null
       })
     }

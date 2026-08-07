@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-07-27 |
+| **Last updated** | 2026-08-07 |
 | **Status** | Implemented and shipping. Execution, exact values, bounded volume, stored programs/multi-results, graceful cancellation/timeout, same-session reuse, and the device matrix are verified on API 24 against MySQL 8.0/8.4/5.7. One item is not code-verifiable and remains open: the backup/restore migration spike ([roadmap S1](../roadmap.md#s1)). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -14,7 +14,7 @@ The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA cre
 This document is the authoritative product and technical specification for the module. Remaining
 work and known limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-editor).
 
-> **Scope boundary.** v1 provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS is owned by the connector milestone; until it lands, the workspace visibly discloses plain transport.
+> **Scope boundary.** v1 provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS is owned by the connector; the workspace carries and displays the negotiated transport per live session.
 
 > **How to read this document.** Where the document and the code disagree, the code is correct —
 > please fix the document in the same change. Line references are indicative, not pinned.
@@ -121,7 +121,7 @@ Navicat, DBeaver, and MySQL Workbench converge on the same durable interaction m
 │                  │ │ id   │ customer     │ total    │                        │
 │                  │ └──────┴──────────────┴──────────┘                        │
 ├──────────────────┴───────────────────────────────────────────────────────────┤
-│ Prod · sales · Autocommit · 248 rows loaded · 42 ms · plain TCP             │
+│ Prod · sales · Autocommit · 248 rows loaded · 42 ms · TLS                   │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -665,7 +665,7 @@ This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitra
 
 Truncation is a successful bounded result, not a query failure. If statement completion wins a cancellation race, the late cancel is ignored and the completed result state wins.
 
-API-24 live validation against local MySQL 8.0.44 covers both first-hit paths: a delayed stream stopped at 100 rows and a large-value stream stopped at 83 rows under the 32-MiB result budget. Both reported truncation, refreshed authoritative Autocommit state, retained the same connection id, and completed a subsequent scalar query. The Azure profile remains blocked by its `require_secure_transport` policy while connector TLS is deferred; validation did not weaken that policy.
+API-24 live validation against local MySQL 8.0.44 covers both first-hit paths: a delayed stream stopped at 100 rows and a large-value stream stopped at 83 rows under the 32-MiB result budget. Both reported truncation, refreshed authoritative Autocommit state, retained the same connection id, and completed a subsequent scalar query. That run predates the TLS implementation; the Azure `require_secure_transport` case must be rerun as part of [roadmap C4](../roadmap.md#c4).
 
 | Event | Result state | Stream/session action |
 |---|---|---|
@@ -1168,7 +1168,7 @@ CodeMirror's default `Ctrl+Enter` inserts a blank line, so OrcaSQL's execution b
 - The control session is never selectable as an editor target and is reachable only through `DbExecutionController`. For MySQL, that adapter accepts an opaque connection handle, validates it as an unsigned numeric thread id, and emits only fixed `KILL QUERY` SQL.
 - Result and SQL export use explicit user-selected destinations.
 - History/recovery are local-only, capped, clearable, and excluded from backup/sync.
-- Plain TCP is prominently labeled until TLS is implemented and runtime-verified.
+- Negotiated transport is prominently labeled as TLS or Plain TCP.
 
 Potential destructive statements are not blocked in v1. A later safety policy may warn on unqualified `UPDATE`/`DELETE`, but naive client-side rules must not create false confidence.
 

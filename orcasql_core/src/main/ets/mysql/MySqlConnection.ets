@@ -1,4 +1,4 @@
-import { ConnectionConfig } from '../core/model/ConnectionConfig';
+import { ConnectionConfig, SslMode } from '../core/model/ConnectionConfig';
 import { DatabaseContext } from '../core/model/DatabaseContext';
 import { ConnectionState, ServerInfo } from '../core/model/ServerInfo';
 import { QueryResult } from '../core/model/QueryResult';
@@ -8,12 +8,13 @@ import { DbConnection } from '../core/connection/DbConnection';
 import { TcpTransport } from '../core/transport/TcpTransport';
 import { PacketChannel, MysqlPacket } from './protocol/PacketChannel';
 import { PacketWriter } from './protocol/PacketWriter';
-import { Command, PacketType } from './protocol/Constants';
+import { Capabilities, Command, PacketType } from './protocol/Constants';
 import { parseHandshake, HandshakePacket } from './auth/Handshake';
 import { nativeScramble } from './auth/NativePassword';
 import { cachingSha2Scramble, obfuscatePassword } from './auth/CachingSha2';
 import { rsaOaepEncrypt } from './auth/Crypto';
-import { buildHandshakeResponse, computeClientCapabilities, HandshakeResponseParams } from './auth/HandshakeResponse';
+import { buildHandshakeResponse, buildSslRequest, computeClientCapabilities,
+  HandshakeResponseParams } from './auth/HandshakeResponse';
 import { parseErr, parseOk } from './command/ResultPackets';
 import { buildComQuery, parseQueryStream, parseResultSet, validateQueryOptions } from './command/Query';
 import { Logger } from '../core/diagnostics/Logger';
@@ -21,7 +22,7 @@ import { LogTag } from '../core/diagnostics/LogSink';
 import { monotonicNowMs } from '../core/time/MonotonicClock';
 
 /**
- * A single MySQL/MariaDB connection over plain TCP (TLS lands in P3).
+ * A single MySQL/MariaDB connection over TCP with an optional in-handshake TLS upgrade.
  * Orchestrates: connect → handshake → mysql_native_password auth → commands.
  * Not thread-safe — run one per Worker connection, requests strictly serialized.
  */
@@ -61,6 +62,7 @@ export class MySqlConnection implements DbConnection {
     }
     try {
       this.connState = ConnectionState.Connecting;
+      this.tlsActive = false;
       Logger.i(LogTag.Conn, 'connecting host=' + Logger.mask(this.config.host) + ' port=' + this.config.port);
       await this.transport.connect(this.config.host, this.config.port, this.config.connectTimeoutMs);
       const channel = new PacketChannel(this.transport);
@@ -77,19 +79,27 @@ export class MySqlConnection implements DbConnection {
       Logger.i(LogTag.Conn, 'handshake server=' + handshake.serverVersion + ' family=' + String(handshake.family) + ' plugin=' + handshake.authPluginName);
 
       const withDb = this.config.defaultSchema !== undefined && this.config.defaultSchema.length > 0;
-      this.clientCaps = computeClientCapabilities(handshake.capabilities, withDb, false);
+      const withTls = mysqlTlsRequested(this.config.ssl.mode, handshake.capabilities);
+      this.clientCaps = computeClientCapabilities(handshake.capabilities, withDb, withTls);
 
       this.connState = ConnectionState.Authenticating;
-      const authResponse = await this.computeAuth(handshake.authPluginName, handshake.salt);
-
       const params = new HandshakeResponseParams();
       params.capabilities = this.clientCaps;
       params.user = this.config.user;
-      params.authResponse = authResponse;
       params.authPluginName = handshake.authPluginName;
       if (withDb) {
         params.database = this.config.defaultSchema;
       }
+      if (withTls) {
+        this.transport.prepareTlsUpgrade();
+        await channel.writePacket(buildSslRequest(
+          params.capabilities, params.charset, params.maxPacketSize));
+        await this.transport.upgradeToTls(
+          this.config.host, this.config.port, this.config.ssl, this.config.connectTimeoutMs);
+        this.tlsActive = true;
+        this.info.tlsActive = true;
+      }
+      params.authResponse = await this.computeAuth(handshake.authPluginName, handshake.salt);
       await channel.writePacket(buildHandshakeResponse(params));
 
       const authStatusFlags = await this.readAuthResult(channel);
@@ -369,7 +379,7 @@ export class MySqlConnection implements DbConnection {
     si.capabilities = hp.capabilities;
     si.charset = hp.charset;
     si.authPlugin = hp.authPluginName;
-    si.tlsActive = false;
+    si.tlsActive = this.tlsActive;
     this.info = si;
     this.applyStatusFlags(hp.statusFlags);
   }
@@ -398,6 +408,20 @@ export class MySqlConnection implements DbConnection {
 
 export function connectionStateAfterQueryFailure(kind: OrcaSqlErrorKind): ConnectionState {
   return kind === OrcaSqlErrorKind.Server ? ConnectionState.Ready : ConnectionState.Error;
+}
+
+export function mysqlTlsRequested(mode: SslMode, serverCapabilities: number): boolean {
+  const supported = (serverCapabilities & Capabilities.SSL) !== 0;
+  if (mode === SslMode.DISABLED) return false;
+  if (mode === SslMode.PREFERRED) return supported;
+  if (mode === SslMode.REQUIRED || mode === SslMode.VERIFY_CA ||
+    mode === SslMode.VERIFY_IDENTITY) {
+    if (!supported) {
+      throw OrcaSqlError.tls('Server does not support TLS required by SSL mode ' + String(mode));
+    }
+    return true;
+  }
+  throw OrcaSqlError.tls('Unsupported SSL mode: ' + String(mode));
 }
 
 export function remainingSynchronizationTimeMs(deadlineMs: number, nowMs: number): number {

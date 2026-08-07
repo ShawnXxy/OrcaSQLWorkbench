@@ -16,6 +16,12 @@ export function configFromProfile(profile: ConnectionProfile,
   }
   const ssl = new SslConfig();
   ssl.mode = profile.ssl;
+  ssl.caCertPath = profile.caCertPath;
+  ssl.clientCertPath = profile.clientCertPath;
+  ssl.clientKeyPath = profile.clientKeyPath;
+  ssl.tlsVersions = profile.tlsVersions !== undefined && profile.tlsVersions.length > 0 ?
+    profile.tlsVersions.split(',') : undefined;
+  ssl.cipherSuites = profile.cipherSuites;
   config.ssl = ssl;
   return config;
 }

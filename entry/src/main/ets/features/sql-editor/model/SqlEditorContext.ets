@@ -28,6 +28,7 @@ export class SqlEditorContext {
   sessionProfileId: string = '';
   serverProduct: string = '';
   serverVersion: string = '';
+  tlsActive: boolean = false;
   /** Editor preferences presented in the shell Preferences dialog. */
   timeoutLabels: string[] = [];
   timeoutIndex: number = 0;
