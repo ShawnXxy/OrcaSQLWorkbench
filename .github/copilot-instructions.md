@@ -72,3 +72,10 @@ Result streaming uses chunk-ACK backpressure. Flag unbounded buffering of result
 - Tab and session close resolves execution, command, transaction, and dirty state **in that
   order** before teardown.
 - Cancellation and timeout paths are carried to completion, not merely initiated.
+
+<!-- mermaid-ai-skills:start -->
+## Mermaid Diagrams
+
+When the user asks to create, edit, or visualize a diagram, follow the
+instructions in `.github/instructions/mermaid.instructions.md`.
+<!-- mermaid-ai-skills:end -->
