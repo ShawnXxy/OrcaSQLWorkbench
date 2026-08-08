@@ -53,8 +53,6 @@ export struct SideNav {
           .fontSize(AppFonts.sm)
           .fontColor(row.isError ? AppColors.err : AppColors.muted)
           .fontStyle(FontStyle.Italic)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
       } else {
         if (row.loading) {
@@ -94,7 +92,7 @@ export struct SideNav {
       }
     }
     .width('100%')
-    .height(44)
+    .constraintSize({ minHeight: 44 })
     .padding({ left: 8 + row.depth * 14, right: 8 })
     .borderRadius(6)
     .backgroundColor(this.selectedKey === row.key ? AppColors.select : Color.Transparent)
