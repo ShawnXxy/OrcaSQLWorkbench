@@ -6,7 +6,6 @@ import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
-import { MOCK_CONNECTIONS } from '../../features/connections/data/MockData';
 import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, endpointIdentityChanged, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
@@ -48,15 +47,11 @@ enum ProfileContextAction {
   Delete = 'delete'
 }
 
-/**
- * The OrcaSQL app shell (Phase 0 foundation).
- * Frame: title bar · menu bar · toolbar · [sidebar | content] · status bar.
- * Mock data only — backend functions plug into these slots later.
- */
+/** OrcaSQL application shell and root feature composition. */
 @Entry
 @Component
 struct Index {
-  @State private connections: ConnectionProfile[] = MOCK_CONNECTIONS;
+  @State private connections: ConnectionProfile[] = [];
   @State private selectedId: string = '';
   @State private selectedKey: string = '';
   @State private selectedConnState: string = 'disconnected';
@@ -191,14 +186,11 @@ struct Index {
     return this.openSqlEditorSession(profile, sessionId, tabId, schema);
   }
 
-  // Load any persisted connections; fall back to the mock seed on first run.
+  // Persisted storage is authoritative, including an intentionally empty list.
   aboutToAppear(): void {
     const ctx = getContext(this) as common.Context;
     this.logDir = ctx.filesDir + '/logs';
-    const stored = ConnectionStore.load(ctx);
-    if (stored.length > 0) {
-      this.connections = stored;
-    }
+    this.connections = ConnectionStore.load(ctx);
     this.rebuildForest();
   }
 
@@ -869,6 +861,7 @@ struct Index {
       driverId: cfg.driverId,
       schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : '',
       autocommit: cfg.autocommit,
+      connectTimeoutMs: cfg.connectTimeoutMs,
       caCertPath: cfg.ssl.caCertPath,
       clientCertPath: cfg.ssl.clientCertPath,
       clientKeyPath: cfg.ssl.clientKeyPath,

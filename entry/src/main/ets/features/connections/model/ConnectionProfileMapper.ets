@@ -11,6 +11,8 @@ export function configFromProfile(profile: ConnectionProfile,
   config.port = profile.port;
   config.user = profile.user;
   config.autocommit = profile.autocommit !== undefined ? profile.autocommit : true;
+  config.connectTimeoutMs = profile.connectTimeoutMs !== undefined ?
+    profile.connectTimeoutMs : config.connectTimeoutMs;
   if (defaultSchema.length > 0) {
     config.defaultSchema = defaultSchema;
   }

@@ -64,7 +64,7 @@ export class ConnectionConfig {
   driverOptionsJson: string = '{}';            // driver-owned versioned settings
 
   /**
-   * Universal invariants (name / host / port / user). Capability-gated checks
+   * Universal invariants (name / host / port / user / timeout). Capability-gated checks
    * (e.g. a file path for file engines) are layered by the caller using the driver flags.
    */
   validate(): OrcaSqlError[] {
@@ -80,6 +80,10 @@ export class ConnectionConfig {
     }
     if (this.user.trim().length === 0) {
       errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Username is required'));
+    }
+    if (!Number.isSafeInteger(this.connectTimeoutMs) || this.connectTimeoutMs <= 0) {
+      errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
+        'Connect timeout must be a positive integer'));
     }
     if (this.ssl.mode !== SslMode.DISABLED) {
       const hasClientCert = this.ssl.clientCertPath !== undefined &&

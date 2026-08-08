@@ -157,9 +157,8 @@ capability flags, `information_schema` shape, and `KILL QUERY` behaviour.
 
 <a id="c6"></a>
 **C6 — Inline validation in the connection form.**
-`ConnectionConfig.validate()` performs four checks (non-empty host, port range, non-empty user,
-non-empty name). The dialog surfaces failures only on submit; per-field inline feedback is not
-wired.
+`ConnectionConfig.validate()` covers the core identity fields, connect timeout, and active TLS
+options. The dialog surfaces failures only on submit; per-field inline feedback is not wired.
 
 <a id="c7"></a>
 **C7 — Promote the connection list to a dedicated page.**
@@ -183,6 +182,14 @@ The implementation under `orcasql_core/src/main/ets/mysql/` has reported manual 
 MySQL versions and authentication plugins, but no sanitized command log or reproducible matrix is
 stored in the repository. Record server/version/auth/transport cases and results without
 credentials or customer identifiers.
+
+<a id="c11"></a>
+**C11 — Additional connection-session settings.**
+`orcasql_core/src/main/ets/core/model/ConnectionConfig.ets` reserves charset, SQL mode, and
+connection-attribute fields, but `mysql/MySqlConnection.ets` does not apply them during
+handshake/session setup. The connection dialog therefore exposes only the working timeout and
+autocommit settings. Add these controls only with the corresponding driver behavior and reconnect
+persistence.
 
 ### 4.2 Object browser
 

@@ -63,13 +63,13 @@ Tablet and narrow-window adaptation is a single predicate rather than a breakpoi
 
 This is the **v1 milestone surface** — rendered visually in [mockup.html](./mockup.html).
 
-- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). Each card shows name, `host:port`, User, Engine, and Security. Selecting a card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete. **+ New Connection** opens the dialog.
+- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). First run is empty and always shows **+ New Connection**; no sample profiles are injected. Each saved card shows name, `host:port`, User, Engine, and Security. Selecting a card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete.
 - **New / Edit Connection dialog** — a `@CustomDialog` with **two steps**:
   - **Step 1 — engine picker.** A grid of available driver cards. Only **MySQL** is currently available, so unavailable registry entries are filtered out. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
   - **Step 2 — settings form**, with a hand-rolled tab strip:
     - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
     - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), native document pickers for CA/client certificate/private key, a TLS Version dropdown (`TLSv1.2 / TLSv1.3`), and optional cipher suites. TLS-only controls are hidden when SSL is disabled.
-    - **Advanced:** Connect timeout, Charset (utf8mb4), SQL Mode, Autocommit, connection attributes.
+    - **Advanced:** Connect timeout and Autocommit.
     - **Actions:** **Test Connection** (shows success/failure, server identity, and negotiated transport), **Cancel**, **Save**, **Save & Connect**.
 - **Test Connection states:** idle → testing (spinner) → success (server product/version and transport badge) | failure (the surfaced connection error message).
 
