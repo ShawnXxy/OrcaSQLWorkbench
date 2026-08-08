@@ -57,7 +57,7 @@ intentionally excluded.
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, metadata, and workspace state. |
 | `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for shell commands. |
-| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers that choose embedded or drawer navigation from the measured window. |
+| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout and connection-page selection. |
 | `src/main/ets/app/shell/StatusBar.ets` | Bottom status surface for connection, server, transaction, and transport state. |
 | `src/main/ets/app/shell/TitleBar.ets` | Application title chrome and branding. |
 | `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions plus optional connection and schema selectors. |

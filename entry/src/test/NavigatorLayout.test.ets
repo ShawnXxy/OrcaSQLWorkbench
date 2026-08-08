@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { navigatorShownAfterResize, navigatorUsesDrawer } from
+import { navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection, ShellPage } from
   '../main/ets/app/shell/NavigatorLayout';
 
 export default function navigatorLayoutTest() {
@@ -17,6 +17,11 @@ export default function navigatorLayoutTest() {
       expect(navigatorShownAfterResize(false, true, false)).assertTrue();
       expect(navigatorShownAfterResize(false, true, true)).assertFalse();
       expect(navigatorShownAfterResize(true, false, false)).assertTrue();
+    });
+
+    it('opensConnectedProfilesInTheirRetainedWorkspace', 0, () => {
+      expect(shellPageForConnection(true)).assertEqual(ShellPage.Workspace);
+      expect(shellPageForConnection(false)).assertEqual(ShellPage.Detail);
     });
   });
 }
