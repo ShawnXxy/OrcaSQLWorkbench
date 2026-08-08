@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-08-07 |
+| **Last updated** | 2026-08-08 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -23,7 +23,7 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 ├───────────────────────────────────────────────────────────────────────┤
 │  MenuBar: File · Edit · View · Tools · Help                  profile ▾ │
 ├───────────────────────────────────────────────────────────────────────┤
-│  Toolbar: ☰ · + New Connection · Refresh · [connection ▾] · [search]  │
+│  Toolbar: ☰ · ⌂ · + New · Refresh · [connection ▾] · [search]           │
 ├──────────────┬────────────────────────────────────────────────────────┤
 │ Navigator    │  Work area                                             │
 │ (SideBar)    │  ┌───────────────────────────────────────────────────┐ │
@@ -40,7 +40,8 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 The shell render tree is a single `Column` — `TitleBar`, `MenuBar`, `Toolbar`,
 `SideBarContainer{ SideNav, contentArea }`, `StatusBar` — built by the one `@Entry` page,
 `entry/src/main/ets/app/pages/Index.ets`. `contentArea` renders exactly one of the
-workspace pane, the connection detail pane, or the home pane.
+workspace pane, the connection detail pane, or the home pane. Its page state is independent
+of the active connection, so opening Home does not disconnect browser or editor sessions.
 
 | Region | ArkUI building block |
 |---|---|
@@ -63,7 +64,7 @@ Tablet and narrow-window adaptation is a single predicate rather than a breakpoi
 
 This is the **v1 milestone surface** — rendered visually in [mockup.html](./mockup.html).
 
-- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). First run is empty and always shows **+ New Connection**; no sample profiles are injected. Each saved card shows name, `host:port`, User, Engine, and Security. Selecting a card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete.
+- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). First run is empty and always shows **+ New Connection**; no sample profiles are injected. Each saved card shows name, `host:port`, User, Engine, and Security. The toolbar Home button returns to this list without closing live sessions. Selecting a connected card restores its retained workspace; selecting an offline card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete.
 - **New / Edit Connection dialog** — a `@CustomDialog` with **two steps**:
   - **Step 1 — engine picker.** A grid of available driver cards. Only **MySQL** is currently available, so unavailable registry entries are filtered out. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
   - **Step 2 — settings form**, with a hand-rolled tab strip:

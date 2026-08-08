@@ -1,7 +1,8 @@
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
-import { navigatorShownAfterResize, navigatorUsesDrawer } from '../shell/NavigatorLayout';
+import { navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection, ShellPage } from
+  '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
@@ -75,6 +76,7 @@ struct Index {
   @State private profileContextPending: boolean = false;
   @State private profileContextError: string = '';
   private forest: TreeNode[] = [];
+  @State private shellPage: ShellPage = ShellPage.Home;
   @State private sideBarShown: boolean = true;
   @State private shellWidth: number = 0;
   @State private shellHeight: number = 0;
@@ -166,6 +168,22 @@ struct Index {
 
   private navigatorDrawer(): boolean {
     return navigatorUsesDrawer(this.shellWidth, this.shellHeight);
+  }
+
+  private showHome(): void {
+    this.shellPage = ShellPage.Home;
+    this.selectedId = '';
+    this.selectedKey = '';
+    this.selectedConnState = 'disconnected';
+  }
+
+  private showProfile(id: string): void {
+    this.selectedId = id;
+    this.selectedKey = id;
+    this.selectedConnState = this.connStateOf(id);
+    const connected = this.selectedConnState === 'connected';
+    if (connected) this.activeConnId = id;
+    this.shellPage = shellPageForConnection(connected);
   }
 
   private updateShellArea(area: Area): void {
@@ -337,8 +355,7 @@ struct Index {
       return;
     }
     if (node.kind === TreeKind.Connection) {
-      this.selectedId = node.connId;
-      this.selectedKey = key;
+      this.showProfile(node.connId);
       const p = this.profileById(node.connId);
       if (p !== null) {
         this.connectProfile(p);
@@ -376,13 +393,12 @@ struct Index {
     }
   }
 
-  // Card tap: single click opens the detail pane; double click connects.
+  // Card tap: connected profiles reopen their workspace; offline profiles open details.
   private onCardTap(id: string): void {
     const now = Date.now();
     if (id === this.lastTapKey && (now - this.lastTapTime) < 350) {
       this.lastTapTime = 0;
-      this.selectedId = id;
-      this.selectedKey = id;
+      this.showProfile(id);
       const p = this.profileById(id);
       if (p !== null) {
         this.connectProfile(p);
@@ -391,9 +407,7 @@ struct Index {
     }
     this.lastTapKey = id;
     this.lastTapTime = now;
-    this.selectedId = id;
-    this.selectedKey = id;
-    this.selectedConnState = this.connStateOf(id);
+    this.showProfile(id);
   }
 
   private profileById(id: string): ConnectionProfile | null {
@@ -413,12 +427,15 @@ struct Index {
     return node !== null ? node.connState : 'disconnected';
   }
 
-  // Selecting a row highlights it; selecting a connection also opens its detail pane.
+  // Selecting a connection reopens its workspace when connected, otherwise its detail pane.
   private onTreeSelect(key: string): void {
     this.selectedKey = key;
     const node = findNode(this.forest, key);
     if (node !== null && node.kind === TreeKind.Connection) {
-      this.selectedId = node.connId;
+      this.showProfile(node.connId);
+    } else if (node !== null) {
+      this.activeConnId = node.connId;
+      this.shellPage = ShellPage.Workspace;
     }
     this.selectedConnState = this.connStateOf(this.selectedId);
   }
@@ -471,6 +488,7 @@ struct Index {
     }
     if (node.connState === 'connected') {
       this.activeConnId = node.connId;
+      this.shellPage = ShellPage.Workspace;
       if (!node.loaded || node.stale) {
         this.loadDatabases(node);
       } else {
@@ -515,6 +533,7 @@ struct Index {
           this.browserIdentity.set(node.connId, identity);
           node.connState = 'connected';
           this.activeConnId = node.connId;
+          this.shellPage = ShellPage.Workspace;
           this.refreshRows();
           this.loadDatabases(node);
         } else {
@@ -822,6 +841,8 @@ struct Index {
       this.objectActionProfileId = row.connId;
       this.objectActionSchema = row.schema.length > 0 ? row.schema : row.label;
       this.objectActionText = text;
+      this.activeConnId = row.connId;
+      this.shellPage = ShellPage.Workspace;
       this.objectActionRevision++;
       if (action !== ObjectBrowserAction.InsertQualifiedName) {
         this.selectedId = row.connId;
@@ -958,10 +979,9 @@ struct Index {
       Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id +
         ' error=' + Logger.errorToken(e));
     });
-    if (this.selectedId === p.id) {
-      this.selectedId = '';
-      this.selectedKey = '';
-    }
+    const returnHome = this.selectedId === p.id || this.activeConnId === p.id;
+    if (this.activeConnId === p.id) this.activeConnId = '';
+    if (returnHome) this.showHome();
   }
 
   private dialogController: CustomDialogController = new CustomDialogController({
@@ -1096,7 +1116,7 @@ struct Index {
           .fontSize(AppFonts.md)
           .fontColor(AppColors.accent)
           .margin({ bottom: 16 })
-          .onClick((): void => { this.selectedId = ''; })
+          .onClick((): void => { this.showHome(); })
 
         Row({ space: 14 }) {
           Text(p.glyph)
@@ -1432,6 +1452,7 @@ struct Index {
           this.activeConnId = profileId;
           this.selectedId = profileId;
           this.selectedKey = profileId;
+          this.shellPage = ShellPage.Workspace;
           this.refreshRows();
         },
         onObjectActionHandled: (revision: number, status: string): void => {
@@ -1456,7 +1477,9 @@ struct Index {
         this.profileContextResolutionBand()
       }
       Column() {
-        if (this.activeConnId.length > 0) {
+        if (this.shellPage === ShellPage.Home) {
+          this.homePane()
+        } else if (this.shellPage === ShellPage.Workspace && this.activeConnId.length > 0) {
           this.workspacePane()
         } else if (this.currentProfile() != null) {
           this.detailPane(this.currentProfile()!)
@@ -1482,8 +1505,10 @@ struct Index {
         onPreferences: (): void => { this.preferencesController.open(); }
       })
       Toolbar({
+        onHome: (): void => { this.showHome(); },
         onNewConnection: (): void => { this.openNewDialog(); },
         onRefresh: (): void => { this.refreshSelected(); },
+        homeActive: this.shellPage === ShellPage.Home,
         showNavigatorToggle: this.navigatorDrawer(),
         navigatorShown: this.sideBarShown,
         onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; },

@@ -1,10 +1,12 @@
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 
-/** Action toolbar — primary "New Connection", refresh, and a search box. */
+/** Action toolbar — Home, primary "New Connection", refresh, and a search box. */
 @Component
 export struct Toolbar {
+  onHome: () => void = () => {};
   onNewConnection: () => void = () => {};
   onRefresh: () => void = () => {};
+  @Prop homeActive: boolean = false;
   /** True while the navigator is an overlay drawer (portrait/narrow shells). */
   @Prop showNavigatorToggle: boolean = false;
   @Prop navigatorShown: boolean = false;
@@ -46,6 +48,18 @@ export struct Toolbar {
           'Show connections navigator')
         .onClick((): void => this.onToggleNavigator())
       }
+
+      Button({ type: ButtonType.Normal }) {
+        Text('⌂').fontSize(18).fontColor(AppColors.text)
+      }
+      .width(40)
+      .height(40)
+      .borderRadius(AppDimens.radiusSm)
+      .backgroundColor(this.homeActive ? AppColors.select : AppColors.panel)
+      .border({ width: 1, color: this.homeActive ? AppColors.accent : AppColors.border })
+      .accessibilityText(this.homeActive ? 'Connections home' : 'Go to connections home')
+      .bindTips('Home')
+      .onClick((): void => this.onHome())
 
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
