@@ -129,6 +129,16 @@ export default function connectionStateTest() {
       config.ssl.tlsVersions = [' TLSv1.1 '];
       expect(config.validate().length).assertEqual(1);
     });
+
+    it('rejectsNonPositiveConnectTimeouts', 0, () => {
+      const config = new ConnectionConfig();
+      config.name = 'Local';
+      config.host = 'localhost';
+      config.user = 'root';
+      config.connectTimeoutMs = 0;
+
+      expect(config.validate().length).assertEqual(1);
+    });
   });
 }
 

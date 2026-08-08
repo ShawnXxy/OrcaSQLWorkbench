@@ -22,7 +22,7 @@ src/main/
 │  │  │  ├─ components/         ConnectionCard
 │  │  │  ├─ dialog/             ConnectionDialog
 │  │  │  ├─ model/              ConnectionProfile, UI driver descriptors, profile mapper
-│  │  │  └─ data/               Driver list, seed data, Preferences/Asset stores
+│  │  │  └─ data/               Driver list and Preferences/Asset stores
 │  │  ├─ object-browser/
 │  │  │  ├─ components/         SideNav
 │  │  │  └─ model/              ObjectTree nodes/builders/flattening
@@ -69,7 +69,6 @@ intentionally excluded.
 | `src/main/ets/features/connections/components/ConnectionCard.ets` | Saved-connection summary card used by the home grid. |
 | `src/main/ets/features/connections/data/ConnectionStore.ets` | Preferences-backed persistence for connection profiles without passwords. |
 | `src/main/ets/features/connections/data/DbDrivers.ets` | Driver descriptor registry and available-category filters for the engine picker. |
-| `src/main/ets/features/connections/data/MockData.ets` | Seed profiles shown when no saved connection data exists. |
 | `src/main/ets/features/connections/data/SecretStore.ets` | Asset Store Kit adapter that stores passwords by connection id. |
 | `src/main/ets/features/connections/dialog/ConnectionDialog.ets` | Create/edit/test dialog for engine, endpoint, TLS, and advanced settings. |
 | `src/main/ets/features/connections/model/ConnectionProfile.ets` | Persisted profile model, codec, endpoint-change detection, and SSL display ordering. |

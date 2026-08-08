@@ -38,8 +38,7 @@ function optionalText(value: string): string | undefined {
 }
 
 /**
- * The "connection prompt window" — a tabbed dialog to create/edit a connection.
- * Mock only: fields carry sample values and Test Connection fakes a success.
+ * The tabbed dialog used to create, edit, and test a connection.
  */
 @CustomDialog
 export struct ConnectionDialog {
@@ -58,13 +57,14 @@ export struct ConnectionDialog {
   @State private driverId: string = 'mysql';
   @State private editingId: string = '';
   @State private activeTab: string = 'general';
-  @State private connName: string = 'OrcaSQL Prod';
-  @State private host: string = '10.0.0.12';
+  @State private connName: string = '';
+  @State private host: string = '';
   @State private port: string = '3306';
-  @State private user: string = 'dba_admin';
-  @State private password: string = 'supersecret';
+  @State private user: string = '';
+  @State private password: string = '';
   @State private schema: string = '';
   @State private autocommit: boolean = true;
+  @State private connectTimeout: string = '10000';
   @State private sslIndex: number = 1;
   @State private caCertPath: string = '';
   @State private clientCertPath: string = '';
@@ -90,7 +90,9 @@ export struct ConnectionDialog {
 
   aboutToAppear(): void {
     this.step = this.startAtForm ? 1 : 0;
+    this.activeTab = 'general';
     this.testState = 0;
+    this.testMessage = '';
     const target = this.editTarget;
     if (target !== null) {
       this.editingId = target.id;
@@ -101,6 +103,8 @@ export struct ConnectionDialog {
       this.user = target.user;
       this.schema = target.schema;
       this.autocommit = target.autocommit !== undefined ? target.autocommit : true;
+      this.connectTimeout = target.connectTimeoutMs !== undefined ?
+        target.connectTimeoutMs.toString() : '10000';
       const savedSslIndex = SSL_MODE_ORDER.indexOf(target.ssl);
       this.sslIndex = savedSslIndex >= 0 ? savedSslIndex : 1;
       this.caCertPath = target.caCertPath !== undefined ? target.caCertPath : '';
@@ -112,8 +116,14 @@ export struct ConnectionDialog {
     } else {
       this.editingId = '';
       this.driverId = this.initialDriverId;
+      this.connName = '';
+      this.host = '';
       this.port = this.currentDriver().defaultPort.toString();
+      this.user = '';
+      this.password = this.initialPassword;
+      this.schema = '';
       this.autocommit = true;
+      this.connectTimeout = '10000';
       this.sslIndex = 1;
       this.caCertPath = '';
       this.clientCertPath = '';
@@ -143,6 +153,7 @@ export struct ConnectionDialog {
     cfg.port = parsed > 0 ? parsed : this.currentDriver().defaultPort;
     cfg.user = this.user;
     cfg.autocommit = this.autocommit;
+    cfg.connectTimeoutMs = Number(this.connectTimeout);
     if (this.schema.length > 0) {
       cfg.defaultSchema = this.schema;
     }
@@ -365,19 +376,12 @@ export struct ConnectionDialog {
   @Builder
   advancedPane() {
     Column() {
-      Row({ space: 14 }) {
-        Column() {
-          Text('Connect Timeout (ms)').fieldLabel()
-          TextInput({ text: '10000' }).type(InputType.Number).inputBox()
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Column() {
-          Text('Charset').fieldLabel()
-          TextInput({ text: 'utf8mb4' }).inputBox()
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      }.width('100%').margin({ bottom: 14 })
-
-      Text('SQL Mode (optional)').fieldLabel()
-      TextInput({ placeholder: 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION' }).inputBox().margin({ bottom: 14 })
+      Text('Connect Timeout (ms)').fieldLabel()
+      TextInput({ text: this.connectTimeout })
+        .type(InputType.Number)
+        .inputBox()
+        .onChange((value: string): void => { this.connectTimeout = value; })
+        .margin({ bottom: 14 })
 
       Text('Autocommit').fieldLabel()
       Row({ space: 10 }) {
@@ -385,10 +389,7 @@ export struct ConnectionDialog {
           .selectedColor(AppColors.accent)
           .onChange((enabled: boolean): void => { this.autocommit = enabled; })
         Text(this.autocommit ? 'Enabled' : 'Disabled').fontSize(AppFonts.md).fontColor(AppColors.text)
-      }.width('100%').margin({ bottom: 14 })
-
-      Text('Connection Attributes (optional)').fieldLabel()
-      TextInput({ placeholder: 'program_name=OrcaSQL' }).inputBox()
+      }.width('100%')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

@@ -386,12 +386,12 @@ export class ConnectionConfig {
 
   /** Universal invariants; capability-gated fields
    *  (e.g. filePath for file engines) are layered by the caller using the driver flags. */
-  validate(): OrcaSqlError[];    // 4 checks: name, host, port 1–65535 integer, user
+  validate(): OrcaSqlError[];    // core identity/timeout checks + active TLS options
   clone(): ConnectionConfig;
 }
 ```
 
-`validate()` (`ConnectionConfig.ets:70-85`) returns one `OrcaSqlError` of kind `Validation` per
+`validate()` (`ConnectionConfig.ets:70-109`) returns one `OrcaSqlError` of kind `Validation` per
 failed invariant, so a caller can map them onto individual form fields. The connection dialog
 currently only surfaces them on submit — per-field inline feedback is
 [roadmap C6](../roadmap.md#c6).

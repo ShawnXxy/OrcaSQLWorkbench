@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { SslMode } from '@arkdb/mysql';
-import { ConnectionProfile, DbKind, endpointIdentityChanged } from
+import { ConnectionProfile, DbKind, decodeConnectionProfiles, endpointIdentityChanged } from
   '../main/ets/features/connections/model/ConnectionProfile';
 import { configFromProfile } from
   '../main/ets/features/connections/model/ConnectionProfileMapper';
@@ -38,6 +38,15 @@ export default function connectionProfileMapperTest() {
       expect(config.ssl.clientKeyPath).assertEqual('/data/client-key.pem');
       expect(config.ssl.tlsVersions!.length).assertEqual(2);
       expect(config.ssl.cipherSuites).assertEqual('TLS_AES_256_GCM_SHA384');
+    });
+
+    it('restoresSavedConnectTimeoutAcrossReconnects', 0, () => {
+      const profiles = decodeConnectionProfiles(
+        '[{"id":"profile","name":"Profile","host":"localhost","port":3306,"user":"user",' +
+        '"kind":"MySQL","ssl":"disabled","lastUsed":"","glyph":"DB","driverId":"mysql",' +
+        '"schema":"","autocommit":true,"connectTimeoutMs":25000}]');
+
+      expect(configFromProfile(profiles[0]).connectTimeoutMs).assertEqual(25000);
     });
 
     it('detectsEndpointEditsThatMustInvalidateALiveVersion', 0, () => {

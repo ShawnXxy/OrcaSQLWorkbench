@@ -37,10 +37,9 @@ export function sslModeLabel(mode: SslMode): string {
 
 /**
  * UI display view-model for a saved connection. One shape for every engine —
- * glyph/kind come from the driver registry. P4 derives this from a ConnectionConfig
- * + DbDriver (see docs/connector/plan.md P4). It also carries the persistable
- * settings (driverId, schema) needed to rebuild a ConnectionConfig when reconnecting;
- * the password is never stored here (it lives in the keystore).
+ * glyph/kind come from the driver registry. It also carries the persistable settings
+ * needed to rebuild a ConnectionConfig when reconnecting; the password is never
+ * stored here (it lives in the keystore).
  *
  * Deliberately carries NO server version: a live product/version belongs to a live
  * session (see ServerIdentity) and would otherwise be shown as current after it went stale.
@@ -58,6 +57,7 @@ export interface ConnectionProfile {
   driverId: string;
   schema: string;
   autocommit?: boolean;
+  connectTimeoutMs?: number;
   caCertPath?: string;
   clientCertPath?: string;
   clientKeyPath?: string;
@@ -113,6 +113,9 @@ export function decodeConnectionProfiles(json: string): ConnectionProfile[] {
       driverId: entry.driverId !== undefined ? entry.driverId : 'mysql',
       schema: entry.schema !== undefined ? entry.schema : '',
       autocommit: entry.autocommit !== undefined ? entry.autocommit : true,
+      connectTimeoutMs: entry.connectTimeoutMs !== undefined &&
+        Number.isSafeInteger(entry.connectTimeoutMs) && entry.connectTimeoutMs > 0 ?
+        entry.connectTimeoutMs : undefined,
       caCertPath: entry.caCertPath !== undefined ? String(entry.caCertPath) : undefined,
       clientCertPath: entry.clientCertPath !== undefined ? String(entry.clientCertPath) : undefined,
       clientKeyPath: entry.clientKeyPath !== undefined ? String(entry.clientKeyPath) : undefined,
