@@ -54,7 +54,7 @@ test('accepts the sanitized observation fields reserved for later tasks', async 
   const fixture = await createArtifactFixture(t, 'future-observation-fields');
   const value = createExecutedCampaign(fixture.relativePath, fixture.sha256);
   Object.assign(value.cases[0].observation, {
-    observedAtUtc: '2026-08-22T23:14:45Z',
+    observedAtUtc: '2025-01-15T12:34:56Z',
     authMarker: 'caching_sha2_password',
     statementOutcome: 'rows-returned',
     cancellationOutcome: 'cancelled-by-user',
@@ -259,6 +259,14 @@ test('requires the raw normalized artifact path to start with artifacts/', async
     assert.match((await connectorEvidenceViolations(value, fixture.root)).join('\n'),
       /artifact path must start with artifacts\//);
   }
+});
+
+test('accepts Windows separators after path normalization', async (t) => {
+  const fixture = await createArtifactFixture(t, 'windows-separators');
+  const value = createExecutedCampaign(
+    fixture.relativePath.replaceAll('/', '\\'),
+    fixture.sha256);
+  assert.deepEqual(await connectorEvidenceViolations(value, fixture.root), []);
 });
 
 test('rejects missing artifacts and directories', async (t) => {

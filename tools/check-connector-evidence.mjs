@@ -264,7 +264,7 @@ export function connectorEvidenceViolations(document, evidenceRoot = defaultEvid
         return;
       }
 
-      const resolvedPath = resolve(root, artifact.path);
+      const resolvedPath = resolve(root, normalizedPath);
       if (!isStrictDescendant(artifactsRoot, resolvedPath)) {
         violations.push(`${artifactPath}: artifact path must stay under docs/connector/evidence/artifacts`);
         return;
