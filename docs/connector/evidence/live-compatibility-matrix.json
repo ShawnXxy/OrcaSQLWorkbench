@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 1,
+  "campaignId": "mysql-tls-api24-001",
+  "gitCommit": "0000000000000000000000000000000000000000",
+  "buildMode": "debug",
+  "sdkVersion": "6.1.1(24)",
+  "apiLevel": 24,
+  "cases": [
+    {
+      "caseId": "tls-system-ca-fast-auth",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "sslMode": "verify_identity",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-private-ca-verify-ca",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-private-ca-verify-identity",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_identity",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-private-ca-full-auth",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-private-ca-full",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mysql57-native-tls",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql57-native-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-mtls-client-cert",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-mtls",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls12-only",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-tls12",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls13-only",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-tls13",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-hostname-mismatch",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-host-mismatch",
+      "sslMode": "verify_identity",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-required-no-tls",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-no-tls",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-untrusted-private-ca",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-mtls-missing-client-cert",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-mtls",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-unsupported-version",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-tls12",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "tls-picker-uri-restart",
+      "requirements": ["C4", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "rsa-full-auth-plaintext",
+      "requirements": ["C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "sslMode": "disabled",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mariadb-handshake",
+      "requirements": ["C5", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mariadb-tls",
+      "requirements": ["C5", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mariadb-metadata",
+      "requirements": ["C5", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mariadb-query-transaction",
+      "requirements": ["C5", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mariadb-cancel",
+      "requirements": ["C5", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "mariadb-session-reuse",
+      "requirements": ["C5", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-before-completion",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-after-completion",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-during-drain",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-reuse-after-1317",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-timeout-classification",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-user-stop-classification",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-standalone-sleep",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    },
+    {
+      "caseId": "cancel-delayed-predicate",
+      "requirements": ["C9", "C10"],
+      "deviceFixture": "api24-device-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+    }
+  ]
+}

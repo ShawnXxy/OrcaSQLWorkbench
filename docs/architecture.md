@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
 | **Status** | v1 in progress — connector, object browser, SQL editor, and bounded results are implemented; production-readiness work remains in the roadmap |
-| **Last updated** | 2026-08-07 |
+| **Last updated** | 2026-08-22 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |
@@ -218,6 +218,14 @@ OrcaSQL/
 - The SQL editor's detailed lifecycle, persistence, cancellation, and result ownership belong in
   [sql-editor/design.md](./sql-editor/design.md); metadata cache behavior belongs in
   [object-browser/design.md](./object-browser/design.md).
+
+The repository-only connector evidence check lives in
+[connector/evidence/README.md](./connector/evidence/README.md) and runs via
+`npm run check:connector-evidence`. A passing check confirms the stored document shape, blocked-row scaffolding, artifact
+path/SHA-256 rules, and privacy constraints. It does **not** validate live compatibility. C4,
+C5, C9, and C10 verdicts require exercising the production `ConnectionDialog` →
+`EngineRpcClient` → Worker → `MySqlConnection` path on approved physical API-24 devices
+against operator-verified isolated synthetic fixtures.
 
 ```mermaid
 sequenceDiagram

@@ -10,7 +10,7 @@ authenticate, run SQL, and read typed result sets.
 | **Package** | `@arkdb/mysql` (part of the `@arkdb/*` driver family) |
 | **Build module / folder** | `orcasql_core` *(folder name ≠ package name)* |
 | **Kind** | HAR (Harmony Archive), headless — **no UI imports** |
-| **Status** | Plain TCP + in-handshake TLS implemented; live TLS matrix pending. See [status](#current-status). |
+| **Status** | Plain TCP + in-handshake TLS implemented; the repository-side evidence contract and checker are documented in [../docs/connector/evidence/README.md](../docs/connector/evidence/README.md), while live TLS/MariaDB/cancellation verdicts remain pending. See [status](#current-status). |
 | **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/roadmap.md](../docs/roadmap.md#41-connector) · [../docs/architecture.md](../docs/architecture.md) |
 
 The source separates database-neutral contracts under `src/main/ets/core/` from the
@@ -22,6 +22,12 @@ the neutral folder can be extracted to `@arkdb/core` once a second driver proves
 > (`@kit.CryptoArchitectureKit`). This module ports the protocol layer of the MIT-licensed
 > `mysql2`/`mysqljs` onto those Kits. Full rationale in
 > [../docs/architecture.md](../docs/architecture.md#3-connecting-to-mysql-from-harmonyos).
+>
+> **Evidence boundary.** `npm run check:connector-evidence` validates the repository evidence
+> package only — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. Live C4/C5/C9/C10
+> verdicts still require the production `ConnectionDialog` → `EngineRpcClient` → Worker →
+> `MySqlConnection` path on approved physical API-24 devices against operator-verified isolated
+> synthetic fixtures.
 
 ---
 
@@ -227,9 +233,11 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
   verification. `MySqlDriverFactory` reports `supportsSsl = true`.
 - ✅ **Runtime-verified** against MySQL 8.0.44 (Azure) over plain TCP through the object browser
   (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
+- ✅ **Repository evidence contract/checker** stored under
+  [../docs/connector/evidence/README.md](../docs/connector/evidence/README.md) for C4/C5/C9/C10.
 - ⚠️ Still unverified on a target device/live server: TLS and caching-SHA2 full auth over TLS;
-  caching-SHA2 RSA full auth, MariaDB, and large
-  edge results.
+  caching-SHA2 RSA full auth, MariaDB, cancellation races/session reuse, and large edge
+  results.
 - 🟡 Query-stream packet fixtures are built; codec round-trips, framing splits, auth vectors, live
   cancellation races, and the broader live-server matrix remain.
 

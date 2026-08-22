@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-08-07 |
+| **Last updated** | 2026-08-22 |
 
 ---
 
@@ -74,6 +74,7 @@ $env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
 | Command | What it does | Needs DevEco? |
 |---|---|---|
 | `npm run check:sql-editor` | **The gate.** Runs everything below except `test:ohos`. | No |
+| `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm --prefix tools/sql-editor-web test` | Statement-planner and bridge tests | No |
@@ -92,6 +93,13 @@ $env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
 Unit suites use static `List.test.ets` registries. `npm run check:ohos-tests` fails when a
 suite is outside its owning area or cannot be reached from the module root registry. Test source
 is compiled only by test targets and is not part of the production HAP or HAR.
+
+`check:connector-evidence` is the repository-side guard for
+[`docs/connector/evidence/README.md`](connector/evidence/README.md). It verifies the stored
+document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. It does **not**
+replace live compatibility validation. C4, C5, C9, and C10 still require the production
+`ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path on approved physical
+API-24 devices against operator-verified isolated synthetic fixtures.
 
 `check:sql-editor` is what CI runs
 ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). **CI does
