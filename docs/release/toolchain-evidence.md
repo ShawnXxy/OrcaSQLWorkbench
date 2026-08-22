@@ -35,7 +35,7 @@ match the official `6.1.1.300` compatibility set.
 |---|---|
 | `ohpm install --all` in a clean archive of `d1849b3c800fa1bbf42d2b99c0c80e79024c1554` | Exit 0; root and `entry` dependencies installed |
 | `npm run test:hvigor-runner` | Exit 0; 10 tests passed |
-| `npm run test:ohos-runner` | Exit 0; 2 tests passed |
+| `npm run test:ohos-runner` | Exit 0; 3 tests passed |
 | `npm run build:core` | Exit 0; `orcasql_core/build/default/outputs/default/orcasql_core.har` created |
 | `npm run build:entry` | Exit 0; `entry/build/default/outputs/default/entry-default-unsigned.hap` created |
 | `npm run test:ohos` | Exit 0; `orcasql_core` and `entry` passed |

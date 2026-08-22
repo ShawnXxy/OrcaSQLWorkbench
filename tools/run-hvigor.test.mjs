@@ -122,6 +122,18 @@ test('derives SDK home and prepends the bundled Node directory only when it exis
   assert.equal(childEnv.DEVECO_SDK_HOME, join(devecoHome, 'sdk'));
   assert.equal(childEnv.PATH, `${bundledNode}${delimiter}original-path`);
 
+  runHvigor([], {
+    hvigorw: executable,
+    env: { DEVECO_HOME: devecoHome },
+    platform: 'linux',
+    spawnSync(command, args, options) {
+      childEnv = options.env;
+      return { status: 0, stdout: '', stderr: '' };
+    },
+    output: { write() {} }
+  });
+  assert.equal(childEnv.PATH, bundledNode);
+
   await rm(bundledNode, { recursive: true, force: true });
   runHvigor([], {
     hvigorw: executable,

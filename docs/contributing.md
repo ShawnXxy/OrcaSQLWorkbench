@@ -76,7 +76,7 @@ npm run build:entry
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
-| `npm run test:ohos-runner` | Proves non-zero exits and `hvigor ERROR:` output fail the strict Hypium runner | No |
+| `npm run test:ohos-runner` | Proves invocation errors, non-zero exits, and `hvigor ERROR:` output fail the strict Hypium runner | No |
 | `npm --prefix tools/sql-editor-web test` | Statement-planner and bridge tests | No |
 | `npm --prefix tools/sql-editor-web run check` | Asserts the committed bundle matches its source | No |
 | `npm run build:core` | Builds the `orcasql_core` HAR through the shared Hvigor wrapper | Yes |

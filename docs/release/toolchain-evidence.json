@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "hostedConfigurationReady": false,
-  "observedAt": "2026-08-23T01:22:58.1180633+08:00",
+  "observedAt": "2026-08-23T07:16:19.3614850+08:00",
   "officialCompatibility": {
     "commandLineToolsVersion": "6.1.1.300",
     "sdkVersion": "HarmonyOS 6.1.1 Release SDK",
@@ -53,7 +53,7 @@
       {
         "command": "npm run test:ohos-runner",
         "exitCode": 0,
-        "result": "2 tests passed"
+        "result": "3 tests passed"
       },
       {
         "command": "npm run build:core",

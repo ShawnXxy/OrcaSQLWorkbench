@@ -20,12 +20,20 @@ if (modules.length === 0) modules.push('orcasql_core', 'entry');
 let failed = false;
 for (const module of modules) {
   process.stdout.write(`\n== ${module}: ArkTS unit tests ==\n`);
-  const result = runHvigor([
-    '--mode', 'module',
-    '-p', `module=${module}@default`,
-    '-p', 'product=default',
-    'test', '--no-daemon'
-  ]);
+  let result;
+  try {
+    result = runHvigor([
+      '--mode', 'module',
+      '-p', `module=${module}@default`,
+      '-p', 'product=default',
+      'test', '--no-daemon'
+    ]);
+  } catch (error) {
+    failed = true;
+    console.error(`FAILED ${module} (Hvigor invocation failed)`);
+    console.error(error instanceof Error ? error.message : String(error));
+    break;
+  }
 
   const output = result.output;
   const errorLines = output.split('\n').filter(line => ERROR_LINE.test(line));

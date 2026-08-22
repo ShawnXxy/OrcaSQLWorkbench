@@ -55,7 +55,8 @@ path, `HARMONYOS_HVIGORW`, or `DEVECO_HOME`.
 `tools/run-ohos-tests.mjs` runs both modules by default and fails on either a non-zero process exit
 or an `hvigor ERROR:` line, because Hvigor can print assertion failures while still returning a
 successful exit code. `tools/run-ohos-tests.test.mjs` preserves both failure cases with executable
-fixtures that do not require DevEco Studio.
+fixtures that do not require DevEco Studio, and verifies invocation errors use the same failure
+summary without an uncaught stack.
 
 The repository exposes independent `test:ohos:core` and `test:ohos:entry` commands, and
 `check:ohos-tests` verifies static suite registration without DevEco Studio. `npm run check` is the

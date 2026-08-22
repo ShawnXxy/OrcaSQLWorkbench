@@ -83,7 +83,10 @@ function createChildEnvironment(env, options, platform, existsSync) {
   if (devecoHome !== undefined) {
     const bundledNode = join(devecoHome, 'tools', 'node');
     if (existsSync(bundledNode)) {
-      childEnv.PATH = `${bundledNode}${delimiter}${childEnv.PATH ?? ''}`;
+      const currentPath = nonEmpty(childEnv.PATH);
+      childEnv.PATH = currentPath === undefined
+        ? bundledNode
+        : `${bundledNode}${delimiter}${currentPath}`;
     }
   }
   return childEnv;
