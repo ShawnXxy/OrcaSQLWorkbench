@@ -80,6 +80,19 @@ $env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
 | `npm --prefix tools/sql-editor-web run check` | Asserts the committed bundle matches its source | No |
 | `npm run test:ohos` | ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | **Yes** (Windows) |
 
+### Test source sets
+
+| Source set | Scope | Standard command |
+|---|---|---|
+| `entry/src/test/` | Deterministic application, RPC, Worker, editor, and persistence unit tests | `npm run test:ohos:entry` |
+| `orcasql_core/src/test/` | Deterministic connector, transport, protocol, and value unit tests | `npm run test:ohos:core` |
+| `entry/src/ohosTest/` | Target-device application and platform integration tests | Separate device job when S3 lands |
+| Live-server matrix | MySQL/MariaDB, TLS, cancellation races, and session reuse | C4, C5, C9, and C10 evidence workflow |
+
+Unit suites use static `List.test.ets` registries. `npm run check:ohos-tests` fails when a
+suite is outside its owning area or cannot be reached from the module root registry. Test source
+is compiled only by test targets and is not part of the production HAP or HAR.
+
 `check:sql-editor` is what CI runs
 ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). **CI does
 not compile ArkTS and does not run the Hypium tests** — that is [roadmap R2](roadmap.md#r2) and

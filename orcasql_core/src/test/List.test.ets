@@ -1,15 +1,7 @@
-import connectionStateTest from './ConnectionState.test';
-import loggerPrivacyTest from './LoggerPrivacy.test';
-import queryStreamTest from './QueryStream.test';
-import mySqlExecutionControllerTest from './MySqlExecutionController.test';
-import tcpTransportTest from './TcpTransport.test';
-import typeMapperTest from './TypeMapper.test';
+import coreTests from './core/List.test';
+import mysqlTests from './mysql/List.test';
 
-export default function testsuite() {
-  connectionStateTest();
-  loggerPrivacyTest();
-  queryStreamTest();
-  mySqlExecutionControllerTest();
-  tcpTransportTest();
-  typeMapperTest();
+export default function testsuite(): void {
+  coreTests();
+  mysqlTests();
 }

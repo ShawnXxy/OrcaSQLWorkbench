@@ -2,8 +2,11 @@
   "scripts": {
     "check:architecture": "node tools/check-architecture.mjs",
     "test:architecture": "node --test tools/check-architecture.test.mjs",
-    "test:ohos": "node tools/run-ohos-tests.mjs",
-    "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check"
+    "check:ohos-tests": "node --test tools/check-ohos-test-layout.test.mjs && node tools/check-ohos-test-layout.mjs",
+    "test:ohos": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs",
+    "test:ohos:core": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs orcasql_core",
+    "test:ohos:entry": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs entry",
+    "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm run check:ohos-tests && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check"
   },
   "engines": {
     "node": ">=22"

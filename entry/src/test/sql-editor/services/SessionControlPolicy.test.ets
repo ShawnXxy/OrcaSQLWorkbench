@@ -1,0 +1,92 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
+  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
+  schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  transactionCommandEnabled } from
+  '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
+
+export default function sessionControlPolicyTest() {
+  describe('SessionControlPolicy', () => {
+    it('requiresAnOpenTransactionForCommitAndRollback', 0, () => {
+      expect(transactionCommandEnabled(true, true, false, false, false)).assertFalse();
+      expect(transactionCommandEnabled(true, true, false, false, true)).assertTrue();
+      expect(transactionCommandEnabled(true, true, true, false, true)).assertFalse();
+      expect(transactionCommandEnabled(false, true, false, false, true)).assertFalse();
+    });
+
+    it('requiresResolutionBeforeEnablingAutocommitInTransaction', 0, () => {
+      expect(autocommitChangeAction(true, true, false, false, false, true, true))
+        .assertEqual(AutocommitChangeAction.ResolveTransaction);
+      expect(autocommitChangeAction(true, true, false, false, false, false, true))
+        .assertEqual(AutocommitChangeAction.Apply);
+      expect(autocommitChangeAction(true, true, true, false, false, false, true))
+        .assertEqual(AutocommitChangeAction.Ignore);
+    });
+
+    it('neverChoosesForceDisconnectWithoutConfirmation', 0, () => {
+      expect(stopAction(true, false, 'statement', true)).assertEqual(StopAction.GracefulCancel);
+      expect(stopAction(true, false, 'statement', false)).assertEqual(StopAction.ConfirmForceDisconnect);
+      expect(stopAction(false, false, 'statement', false)).assertEqual(StopAction.Ignore);
+      expect(stopAction(true, true, 'statement', false)).assertEqual(StopAction.Ignore);
+    });
+
+    it('invalidatesOnlyFatalExecutionSessions', 0, () => {
+      expect(sessionInvalidatedByExecutionError('network')).assertTrue();
+      expect(sessionInvalidatedByExecutionError('tls')).assertTrue();
+      expect(sessionInvalidatedByExecutionError('auth')).assertTrue();
+      expect(sessionInvalidatedByExecutionError('protocol')).assertTrue();
+      expect(sessionInvalidatedByExecutionError('server')).assertFalse();
+      expect(sessionInvalidatedByExecutionError('validation')).assertFalse();
+      expect(sessionInvalidatedByExecutionError('cancelled')).assertFalse();
+      expect(sessionInvalidatedByExecutionError('timeout')).assertFalse();
+      expect(sessionInvalidatedByExecutionError('unknownOutcome')).assertFalse();
+    });
+
+    it('marksFatalPostDispatchFailuresAsUnknownOutcomes', 0, () => {
+      expect(executionOutcomeErrorKind('network')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('tls')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('auth')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('protocol')).assertEqual('unknownOutcome');
+      expect(executionOutcomeErrorKind('server')).assertEqual('server');
+      expect(executionOutcomeErrorKind('validation')).assertEqual('validation');
+      expect(executionOutcomeErrorKind('cancelled')).assertEqual('cancelled');
+      expect(executionOutcomeErrorKind('timeout')).assertEqual('timeout');
+    });
+
+    it('choosesSafeSchemaChangeContinuation', 0, () => {
+      expect(schemaChangeAction(false, false, false, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.RebindOffline);
+      expect(schemaChangeAction(true, false, false, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.ApplySession);
+      expect(schemaChangeAction(true, false, false, true, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.ResolveTransaction);
+      expect(schemaChangeAction(true, true, false, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.Ignore);
+      expect(schemaChangeAction(true, false, true, false, 'sales', 'archive'))
+        .assertEqual(SchemaChangeAction.Ignore);
+      expect(schemaChangeAction(true, false, false, false, 'sales', 'sales'))
+        .assertEqual(SchemaChangeAction.Ignore);
+      expect(schemaOptionIndex(['', 'sales', 'archive'], 'archive')).assertEqual(2);
+      expect(schemaOptionIndex(['', 'sales'], 'missing')).assertEqual(0);
+      expect(schemaOptionIndex([], 'sales')).assertEqual(0);
+    });
+
+    it('choosesSafeConnectionChangeContinuation', 0, () => {
+      expect(connectionChangeAction(false, false, false, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.RebindOffline);
+      expect(connectionChangeAction(true, false, false, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.ReplaceSession);
+      expect(connectionChangeAction(true, false, false, true, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.ResolveTransaction);
+      expect(connectionChangeAction(true, true, false, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.Ignore);
+      expect(connectionChangeAction(true, false, true, false, 'profile-a', 'profile-b'))
+        .assertEqual(ConnectionChangeAction.Ignore);
+      expect(connectionChangeAction(true, false, false, false, 'profile-a', 'profile-a'))
+        .assertEqual(ConnectionChangeAction.Ignore);
+      expect(connectionOptionIndex(['profile-a', 'profile-b'], 'profile-b')).assertEqual(1);
+      expect(connectionOptionIndex(['profile-a'], 'missing')).assertEqual(0);
+      expect(connectionOptionIndex([], 'missing')).assertEqual(0);
+    });
+  });
+}
