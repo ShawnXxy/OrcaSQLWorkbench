@@ -16,3 +16,9 @@
 
 # Superpowers working artifacts (design specs, implementation plans)
 /docs/superpowers/
+
+# HarmonyOS signing material
+*.p12
+*.p7b
+*.cer
+*.csr

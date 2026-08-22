@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-08-22 |
+| **Last updated** | 2026-08-23 |
 
 ---
 
@@ -12,14 +12,18 @@
 
 | Tool | Version | Why |
 |---|---|---|
-| **DevEco Studio** | with HarmonyOS SDK **API 24 / 6.1.1** | Supplies Hvigor, the ArkTS compiler, and the SDK. There is no standalone toolchain today ([roadmap R1](roadmap.md#r1)). |
+| **DevEco Studio** | **6.1.1.300** with HarmonyOS SDK **API 24 / 6.1.1** | Supplies the locally verified Hvigor, ArkTS compiler, and SDK. Hosted toolchain distribution remains [roadmap R3](roadmap.md#r3). |
 | **Node.js** | **≥ 22** | Runs the repository tooling in `tools/`. |
 
 Everything in `tools/` runs on plain Node. Everything that compiles ArkTS needs DevEco Studio
-installed locally — including `npm run test:ohos`, which shells out to `hvigorw.bat` and therefore
-only runs on Windows today.
+or an equivalent Command Line Tools installation. The verified local set is DevEco Studio
+`6.1.1.300`, SDK `6.1.1(24)`, Hvigor `6.24.4`, ohpm `6.1.2.285`, and bundled Node.js
+`18.20.1`; see [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
 
-Set `DEVECO_HOME` if DevEco Studio is not at `C:\Program Files\Huawei\DevEco Studio`.
+`tools/run-hvigor.mjs` resolves the executable from an explicit `--hvigorw` argument, then
+`HARMONYOS_HVIGORW`, then `DEVECO_HOME`. On Windows, `DEVECO_HOME` defaults to
+`C:\Program Files\Huawei\DevEco Studio`. Set `DEVECO_SDK_HOME` when the SDK is outside that
+installation.
 
 ---
 
@@ -49,18 +53,11 @@ If you need to change the editor, change the TypeScript source and rebuild the b
 ## 3. Build
 
 ```powershell
-$env:DEVECO_SDK_HOME = "C:\Program Files\Huawei\DevEco Studio\sdk"
-$env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
-
 # Headless driver HAR
-& "C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" `
-    --mode module -p module=orcasql_core@default -p product=default `
-    assembleHar --no-daemon
+npm run build:core
 
 # Full application HAP
-& "C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" `
-    --mode module -p module=entry@default -p product=default `
-    assembleHap --no-daemon
+npm run build:entry
 ```
 
 > **Use the real compiler, not just the editor.** The VS Code / DevEco language service misses
@@ -71,15 +68,20 @@ $env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
 
 ## 4. Checks and tests
 
-| Command | What it does | Needs DevEco? |
+| Command | What it does | Needs HarmonyOS toolchain? |
 |---|---|---|
-| `npm run check:sql-editor` | **The gate.** Runs everything below except `test:ohos`. | No |
+| `npm run check` | **The full local gate.** Runs the Node gate, both builds, and both Hypium suites. | Yes |
+| `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
+| `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
+| `npm run test:ohos-runner` | Proves invocation errors, non-zero exits, and `hvigor ERROR:` output fail the strict Hypium runner | No |
 | `npm --prefix tools/sql-editor-web test` | Statement-planner and bridge tests | No |
 | `npm --prefix tools/sql-editor-web run check` | Asserts the committed bundle matches its source | No |
-| `npm run test:ohos` | ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | **Yes** (Windows) |
+| `npm run build:core` | Builds the `orcasql_core` HAR through the shared Hvigor wrapper | Yes |
+| `npm run build:entry` | Builds the `entry` HAP through the shared Hvigor wrapper | Yes |
+| `npm run test:ohos` | Runs the ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | Yes |
 
 ### Test source sets
 
@@ -103,13 +105,15 @@ API-24 devices against operator-verified isolated synthetic fixtures.
 
 `check:sql-editor` is what CI runs
 ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). **CI does
-not compile ArkTS and does not run the Hypium tests** — that is [roadmap R2](roadmap.md#r2) and
-[L26](roadmap.md#l26). Until it lands, run `npm run test:ohos` locally before pushing anything that
-touches ArkTS.
+not compile ArkTS and does not run the Hypium tests** — that remains
+[roadmap R3–R6](roadmap.md#r3) and [L26](roadmap.md#l26). Core-only changes do trigger the fast
+Node gate. Until hosted jobs land, run `npm run check` locally before pushing.
 
 > `hvigorw test` exits 0 and prints `BUILD SUCCESSFUL` even when assertions fail. That is why
-> `test:ohos` goes through [`tools/run-ohos-tests.mjs`](../tools/run-ohos-tests.mjs), which also
-> fails on any `hvigor ERROR:` line. Do not call `hvigorw test` directly and trust the exit code.
+> `test:ohos` goes through [`tools/run-ohos-tests.mjs`](../tools/run-ohos-tests.mjs) and the shared
+> [`tools/run-hvigor.mjs`](../tools/run-hvigor.mjs) process wrapper. The strict runner fails on a
+> non-zero exit or any `hvigor ERROR:` line. Do not call `hvigorw test` directly and trust the exit
+> code.
 
 ---
 
@@ -232,6 +236,5 @@ order](roadmap.md#7-suggested-working-order) gives a dependency-aware sequence i
 Before opening a pull request:
 
 ```powershell
-npm run check:sql-editor
-npm run test:ohos          # if you touched ArkTS
+npm run check
 ```
