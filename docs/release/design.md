@@ -28,6 +28,7 @@ Two workflows exist:
 ```text
 test:architecture
   -> check:architecture
+  -> check:ohos-tests
   -> tools/sql-editor-web tests
   -> generated CodeMirror bundle consistency check
 ```
@@ -49,6 +50,10 @@ commands and prerequisites are in [contributing.md](../contributing.md#3-build).
 `tools/run-ohos-tests.mjs` runs both modules by default and fails on either a non-zero process exit
 or an `hvigor ERROR:` line, because Hvigor can print assertion failures while still returning a
 successful exit code.
+
+The repository exposes independent `test:ohos:core` and `test:ohos:entry` commands, and
+`check:ohos-tests` verifies static suite registration without DevEco Studio. ArkTS execution
+still requires the DevEco toolchain; adding those commands to hosted CI remains R2-R6 and X1.
 
 CI does not currently:
 
