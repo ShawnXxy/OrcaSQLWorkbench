@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrcaSQL connector live compatibility evidence",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "campaignId",
+    "gitCommit",
+    "buildMode",
+    "sdkVersion",
+    "apiLevel",
+    "cases"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "campaignId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "gitCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "buildMode": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sdkVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "apiLevel": {
+      "type": "integer"
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "artifact": {
+      "type": "object",
+      "description": "The checker accepts only regular UTF-8 text files with no binary control characters, links, canonical escape, or prohibited privacy markers.",
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "After separator normalization, the raw path starts with artifacts/.",
+          "pattern": "^artifacts[/\\\\].+"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "observation": {
+      "type": "object",
+      "required": [
+        "result"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "success",
+            "failure"
+          ]
+        },
+        "serverProduct": {
+          "type": "string"
+        },
+        "serverVersion": {
+          "type": "string"
+        },
+        "tlsActive": {
+          "type": "boolean"
+        },
+        "errorKind": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "integer"
+        },
+        "observedAtUtc": {
+          "type": "string"
+        },
+        "authMarker": {
+          "type": "string"
+        },
+        "statementOutcome": {
+          "type": "string"
+        },
+        "cancellationOutcome": {
+          "type": "string"
+        },
+        "synchronizationState": {
+          "type": "string"
+        },
+        "sessionReuseResult": {
+          "type": "string"
+        },
+        "metadataKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "transactionState": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "case": {
+      "type": "object",
+      "required": [
+        "caseId",
+        "requirements",
+        "deviceFixture",
+        "serverFixture",
+        "sslMode",
+        "expectedOutcome",
+        "verdict"
+      ],
+      "properties": {
+        "caseId": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "C4",
+              "C5",
+              "C9",
+              "C10"
+            ]
+          }
+        },
+        "deviceFixture": {
+          "type": "string",
+          "minLength": 1
+        },
+        "serverFixture": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sslMode": {
+          "enum": [
+            "disabled",
+            "preferred",
+            "required",
+            "verify_ca",
+            "verify_identity"
+          ]
+        },
+        "expectedOutcome": {
+          "enum": [
+            "success",
+            "failure"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked"
+          ]
+        },
+        "blockedReason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observation": {
+          "$ref": "#/$defs/observation"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "blocked"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "blockedReason"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "observation"
+                  ]
+                },
+                {
+                  "required": [
+                    "evidence"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "observation",
+              "evidence"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "pass"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "expectedOutcome": {
+                    "const": "success"
+                  },
+                  "observation": {
+                    "properties": {
+                      "result": {
+                        "const": "success"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ]
+                  }
+                },
+                "required": [
+                  "expectedOutcome",
+                  "observation"
+                ]
+              },
+              {
+                "properties": {
+                  "expectedOutcome": {
+                    "const": "failure"
+                  },
+                  "observation": {
+                    "properties": {
+                      "result": {
+                        "const": "failure"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ]
+                  }
+                },
+                "required": [
+                  "expectedOutcome",
+                  "observation"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "fail"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "expectedOutcome": {
+                    "const": "success"
+                  },
+                  "observation": {
+                    "properties": {
+                      "result": {
+                        "const": "failure"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ]
+                  }
+                },
+                "required": [
+                  "expectedOutcome",
+                  "observation"
+                ]
+              },
+              {
+                "properties": {
+                  "expectedOutcome": {
+                    "const": "failure"
+                  },
+                  "observation": {
+                    "properties": {
+                      "result": {
+                        "const": "success"
+                      }
+                    },
+                    "required": [
+                      "result"
+                    ]
+                  }
+                },
+                "required": [
+                  "expectedOutcome",
+                  "observation"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

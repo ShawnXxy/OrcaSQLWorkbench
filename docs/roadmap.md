@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | v1 (MySQL / MariaDB engine) and the near-term path beyond it |
 | **Companion docs** | [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-08-07 |
+| **Last updated** | 2026-08-22 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -22,7 +22,7 @@
 
 | Module | Design doc | State |
 |---|---|---|
-| Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Shipping — plain TCP + TLS; live TLS matrix remains [C4](#c4) |
+| Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Shipping — plain TCP + TLS; the repository evidence contract and checker are stored, and the live TLS matrix remains [C4](#c4) |
 | Object browser | [`object-browser/design.md`](object-browser/design.md) | Shipping — schema/table/view/routine/trigger/event tree |
 | SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation |
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, privacy-safe |
@@ -45,7 +45,8 @@ server's schema tree.
   parsing, and the MySQL type map are implemented under `orcasql_core/src/main/ets/mysql/`.
 - **Strict TLS modes.** The connector upgrades the existing TCP socket after the MySQL SSL
   Request, supports system/custom CA and optional client credentials, and reports negotiated
-  transport to the UI. API-24 build/unit checks pass; live TLS validation is [C4](#c4).
+  transport to the UI. Earlier API-24 validation reported successful build/unit checks; live TLS
+  validation is [C4](#c4).
 - **Off the UI thread.** All socket work runs in `entry/src/main/ets/workers/engine.worker.ets`;
   the UI talks to it through `EngineRpcClient` with flat `@Sendable` DTOs.
 - **Credentials in Asset Store Kit.** Passwords are HUKS-backed; a saved `ConnectionConfig`
@@ -54,7 +55,13 @@ server's schema tree.
   views, routines, triggers, events, and columns, behind a 60-second `MetadataCatalog` cache
   with in-flight de-duplication.
 - **Manual live validation has been reported** against MySQL 8.0.44, 8.4.10, and 5.7.44 with
-  both auth plugins, but repeatable evidence is not stored in the repository; see [C10](#c10).
+  both auth plugins, and the repository now stores the evidence contract and blocked case matrix;
+  executed repository evidence is still absent because every required row remains blocked. See
+  [C10](#c10) and [`connector/evidence/README.md`](connector/evidence/README.md).
+
+The current evidence campaign's `test:ohos` and `assembleHap` runs stopped before test and build
+completion because unchanged ArkTS compiler failures outside this diff remain. No production or
+test ArkTS changed in this campaign.
 
 ### 2.2 M2 — Execute SQL and read results
 
@@ -145,15 +152,19 @@ scramble/password vectors so a crypto-framework change cannot silently break log
 **C4 — TLS target-device/live-server validation.**
 `TcpTransport.upgradeToTls()` and `MySqlConnection.connect()` implement the SSL Request,
 same-socket upgrade, strict modes, CA/identity checks, optional client credentials, and TLS
-version selection. API-24 build and unit checks pass. Exercise MySQL 8 fast/full
+version selection. Earlier API-24 validation reported successful build and unit checks; the
+current campaign status is recorded in [§2.1](#21-m1--connect-and-browse). Exercise MySQL 8 fast/full
 `caching_sha2_password`, system and custom CA, hostname mismatch, `REQUIRED` against a
 non-TLS server, native-picker URI access from the Worker after app restart, and MySQL
-5.7/native auth on target hardware.
+5.7/native auth on target hardware. `npm run check:connector-evidence` validates the
+repository-side matrix only; it does not satisfy this live task.
 
 <a id="c5"></a>
 **C5 — MariaDB end-to-end verification.**
 MariaDB is listed as a supported engine but has never been connected to. Confirm handshake,
-capability flags, `information_schema` shape, and `KILL QUERY` behaviour.
+capability flags, `information_schema` shape, and `KILL QUERY` behaviour through the production
+`ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path. The repository matrix rows for this work remain blocked until approved physical API-24
+devices and operator-verified isolated synthetic fixtures are available.
 
 <a id="c6"></a>
 **C6 — Inline validation in the connection form.**
@@ -174,13 +185,17 @@ Frequently requested pattern (clone then edit one field); no code path exists.
 `MySqlDriverFactory.ets:36` advertises `supportsGracefulCancel = true` and the `KILL QUERY` path
 is exercised by the SQL editor, but there is no test covering the races that make cancellation
 hard: cancel arriving after the statement already finished, cancel during the drain of a
-truncated result, and reuse of the session immediately after a successful KILL.
+truncated result, and reuse of the session immediately after a successful KILL. The repository
+check guards the stored matrix only; this item still requires live execution through the
+production `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path.
 
 <a id="c10"></a>
 **C10 — Capture repeatable live-server connector evidence.**
-The implementation under `orcasql_core/src/main/ets/mysql/` has reported manual coverage across
-MySQL versions and authentication plugins, but no sanitized command log or reproducible matrix is
-stored in the repository. Record server/version/auth/transport cases and results without
+The repository now stores the sanitized evidence contract, fixture inventory, and blocked case
+matrix under [`connector/evidence/README.md`](connector/evidence/README.md). What is still
+missing is executed evidence from the production `ConnectionDialog` → `EngineRpcClient` →
+Worker → `MySqlConnection` path on approved physical API-24 devices against operator-verified
+isolated synthetic fixtures. Record server/version/auth/transport cases and results without
 credentials or customer identifiers.
 
 <a id="c11"></a>
@@ -329,7 +344,9 @@ Behaviour that is intentional-for-now or simply absent. Each is traceable to cod
 
 <a id="l1"></a>
 **L1 — TLS target-device integration is not yet verified.** The strict TLS implementation
-compiles and passes unit tests on API 24, but has not yet completed the live matrix in [C4](#c4).
+previously compiled and passed unit tests on API 24. The current campaign is blocked as recorded
+in [§2.1](#21-m1--connect-and-browse), and repository checker success still does not close this
+limitation; the live matrix in [C4](#c4) is still incomplete.
 
 <a id="l3"></a>
 **L3 — `ed25519` authentication is out of scope**, so MariaDB servers configured for it
@@ -360,7 +377,8 @@ down explicitly.
 values are exact but consumers must handle the `bigint` type.
 
 <a id="l9"></a>
-**L9 — MariaDB is unverified.** See [C5](#c5).
+**L9 — MariaDB is unverified.** Repository matrix rows exist for [C5](#c5), but they remain
+blocked until live execution is available. See [`connector/evidence/README.md`](connector/evidence/README.md).
 
 ### Results
 

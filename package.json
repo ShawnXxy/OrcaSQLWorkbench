@@ -2,6 +2,7 @@
   "scripts": {
     "check:architecture": "node tools/check-architecture.mjs",
     "test:architecture": "node --test tools/check-architecture.test.mjs",
+    "check:connector-evidence": "node --test tools/check-connector-evidence.test.mjs && node tools/check-connector-evidence.mjs",
     "check:ohos-tests": "node --test tools/check-ohos-test-layout.test.mjs && node tools/check-ohos-test-layout.mjs",
     "test:ohos": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs",
     "test:ohos:core": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs orcasql_core",

@@ -46,6 +46,11 @@ HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js �
 > ⚠️ **TLS 代码路径已实现，但尚未完成真机与真实 TLS 服务器矩阵验证。**
 > `SslMode` 会严格控制升级、证书链校验与主机名校验；投入生产前请在目标设备上通过
 > **Test Connection** 验证实际服务器。详见 [路线图 C4](docs/roadmap.md#c4)。
+>
+> 仓库内的兼容性证据契约与 `npm run check:connector-evidence` 只校验证据文档结构、阻塞行脚手架、制品路径/SHA-256
+> 规则与隐私约束，不等于兼容性结论。C4 / C5 / C9 / C10 的最终结论仍需在获批的 API 24 真机上，
+> 走生产 `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` 路径，并配合经操作员
+> 核验的隔离合成夹具。详见 [`docs/connector/evidence/README.md`](docs/connector/evidence/README.md)。
 
 完整的模块状态、待办事项与已知限制，以路线图为准：
 **[`docs/roadmap.md`](docs/roadmap.md)**
