@@ -6,6 +6,7 @@ on:
       - '.github/workflows/sql-editor-checks.yml'
       - 'entry/src/main/ets/**'
       - 'entry/src/main/resources/rawfile/editor/**'
+      - 'orcasql_core/**'
       - 'tools/**'
       - 'package.json'
   push:
@@ -13,6 +14,7 @@ on:
       - '.github/workflows/sql-editor-checks.yml'
       - 'entry/src/main/ets/**'
       - 'entry/src/main/resources/rawfile/editor/**'
+      - 'orcasql_core/**'
       - 'tools/**'
       - 'package.json'
 

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "hostedConfigurationReady": false,
+  "observedAt": "2026-08-23T01:22:58.1180633+08:00",
+  "officialCompatibility": {
+    "commandLineToolsVersion": "6.1.1.300",
+    "sdkVersion": "HarmonyOS 6.1.1 Release SDK",
+    "compileSdkVersion": "6.1.1(24)",
+    "hvigorVersion": "6.24.4",
+    "ohpmVersion": "6.1.2.285",
+    "bundledNodeVersion": "18.20.1",
+    "supportedCommandLineOperatingSystems": [
+      "Windows",
+      "Linux",
+      "macOS"
+    ],
+    "documentedArchiveDirectories": [
+      "command-line-tools/bin",
+      "command-line-tools/tool/node",
+      "command-line-tools/sdk/default/openharmony"
+    ],
+    "sources": [
+      "https://developer.huawei.com/consumer/cn/doc/harmonyos-releases/deveco-studio-new-features-611.md",
+      "https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-command-line-building-app.md",
+      "https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-commandline-get.md"
+    ]
+  },
+  "localVerification": {
+    "sourceRevision": "d1849b3c800fa1bbf42d2b99c0c80e79024c1554",
+    "workingTreeState": "uncommitted HarmonyOS CI foundation changes",
+    "platform": "Windows_NT",
+    "devEcoStudioVersion": "6.1.1.300",
+    "devEcoStudioBuildNumber": "243.24978.46.36.611300",
+    "sdkDisplayName": "HarmonyOS 6.1.1",
+    "sdkPackageVersion": "6.1.1.125",
+    "apiLevel": 24,
+    "hvigorVersion": "6.24.4",
+    "ohpmVersion": "6.1.2.285",
+    "bundledNodeVersion": "18.20.1",
+    "repositoryNodeVersion": "22.19.0",
+    "cleanCheckoutDependencyRestore": {
+      "command": "ohpm install --all",
+      "exitCode": 0,
+      "rootDependenciesPresent": true,
+      "entryDependenciesPresent": true
+    },
+    "commands": [
+      {
+        "command": "npm run test:hvigor-runner",
+        "exitCode": 0,
+        "result": "10 tests passed"
+      },
+      {
+        "command": "npm run test:ohos-runner",
+        "exitCode": 0,
+        "result": "2 tests passed"
+      },
+      {
+        "command": "npm run build:core",
+        "exitCode": 0,
+        "outputPath": "orcasql_core/build/default/outputs/default/orcasql_core.har"
+      },
+      {
+        "command": "npm run build:entry",
+        "exitCode": 0,
+        "outputPath": "entry/build/default/outputs/default/entry-default-unsigned.hap"
+      },
+      {
+        "command": "npm run test:ohos",
+        "exitCode": 0,
+        "result": "orcasql_core and entry passed"
+      },
+      {
+        "command": "npm run check",
+        "exitCode": 0,
+        "result": "Node gate, HAR/HAP builds, and both module suites passed"
+      }
+    ]
+  },
+  "forkPullRequestConstraint": {
+    "fact": "GitHub Actions does not pass repository secrets to workflows triggered from forks, except GITHUB_TOKEN.",
+    "source": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets"
+  },
+  "unresolvedHostedInputs": [
+    "redistributionPermission",
+    "archiveDownloadUrl",
+    "archiveSha256",
+    "hvigorwRelativePath",
+    "runnerOs",
+    "repositorySecretOrPublicAccess",
+    "forkPullRequestAccessModel"
+  ]
+}

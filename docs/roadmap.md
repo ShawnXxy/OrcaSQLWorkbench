@@ -297,7 +297,7 @@ listener. (The *editor* has its own theme setting; that is separate.)
 
 [`release/design.md`](release/design.md) documents the current automation. What exists today is
 two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml`. Everything
-below is unbuilt.
+below is unbuilt hosted or release automation.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
@@ -305,12 +305,13 @@ API client, add the corresponding repository secrets, replace the placeholder
 `"vendor": "example"` in `AppScope/app.json5:3`, and set the `RELEASE_SIGNING_ENABLED` /
 `RELEASE_AGC_ENABLED` repository variables.
 
-<a id="r1"></a>**R1** — Add signing-material patterns (`*.p12`, `*.p7b`, `*.cer`, `*.csr`) to `.gitignore`.
-<a id="r2"></a>**R2** — `tools/run-hvigor.mjs`, so the hvigor invocation is defined once instead of duplicated between local scripts and CI.
-<a id="r3"></a>**R3** — Mirror the HarmonyOS command-line tools so CI does not depend on an interactive Huawei download. Note the version mismatch in [L25](#l25).
+<a id="r3"></a>**R3** — Establish an approved noninteractive distribution for the verified
+Command Line Tools `6.1.1.300` / SDK `6.1.1(24)` set. Redistribution permission, the exact archive
+URL and SHA-256, executable layout, hosted-runner choice, secret or public access, and fork access
+remain blocked in [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
 <a id="r4"></a>**R4** — `.github/actions/setup-harmonyos` composite action (inputs: CLT version, token; outputs: SDK home, `hvigorw` path).
 <a id="r5"></a>**R5** — Toolchain spike: confirm hvigor builds headlessly on a GitHub-hosted runner.
-<a id="r6"></a>**R6** — `build.yml` — compile the HAR and HAP on every pull request. This is the gap behind [L23](#l23).
+<a id="r6"></a>**R6** — `build.yml` — compile the HAR and HAP on every pull request. This is the gap behind [L26](#l26).
 <a id="r7"></a>**R7** — `tools/set-app-version.mjs` to derive `versionName` / `versionCode` from the release tag. See [L24](#l24).
 <a id="r8"></a>**R8** — `release.yml` — on tag, build and attach the `@arkdb/mysql` HAR to a draft GitHub Release.
 <a id="r9"></a>**R9** — Signing step, dormant behind `RELEASE_SIGNING_ENABLED`.
@@ -318,17 +319,9 @@ API client, add the corresponding repository secrets, replace the placeholder
 <a id="r11"></a>**R11** — `tools/agc-publish.mjs` — AppGallery Connect upload client.
 <a id="r12"></a>**R12** — AGC upload step, dormant behind `RELEASE_AGC_ENABLED`.
 <a id="r13"></a>**R13** — A regression test proving both gated paths stay dormant when their variables are unset.
-<a id="r14"></a>**R14** — Include `orcasql_core/**` in the existing
-`sql-editor-checks.yml:5-17` path filter so core-only pull requests run the architecture gate.
-
 Also missing: `CODEOWNERS` and a pull-request template.
 
 ### 4.7 Cross-cutting
-
-<a id="x1"></a>
-**X1 — Make `test:ohos` portable and part of the standard check.**
-`tools/run-ohos-tests.mjs:17` hardcodes `C:\Program Files\Huawei\DevEco Studio`, so the Hypium
-suite runs on Windows only and is excluded from `npm run check:sql-editor`.
 
 <a id="x2"></a>
 **X2 — Server-metrics design document.**
@@ -455,17 +448,18 @@ logging is close to zero outside `LoggerPrivacy.test.ets`.
 ### Build and release
 
 <a id="l26"></a>
-**L26 — CI does not compile ArkTS.** The only automated checks are the architecture guard and
-the SQL-editor web-bundle tests. A change that breaks the Hvigor build is not caught until
-someone builds locally. See [R6](#r6).
+**L26 — CI does not compile ArkTS.** The automated gate covers architecture, test layout, wrapper
+failure behavior, and the SQL-editor web bundle, but a change that breaks the Hvigor build is not
+caught until someone runs the local full gate. See [R6](#r6).
 
 <a id="l27"></a>
 **L27 — The app version is frozen.** `AppScope/app.json5:5` pins `versionName 1.0.0` /
 `versionCode 1000000`, and nothing derives them from a tag. See [R7](#r7).
 
 <a id="l28"></a>
-**L28 — Command-line tools and SDK versions diverge.** The planned release work targets CLT
-`6.1.0.816` while the project builds against SDK `6.1.1(24)`. Reconcile during [R3](#r3).
+**L28 — Hosted toolchain distribution is unverified.** The compatible Command Line Tools
+`6.1.1.300` / SDK `6.1.1(24)` set is recorded, but the approved archive source, digest, exact
+layout, runner behavior, and pull-request access model remain unresolved. See [R3](#r3).
 
 ### Platform
 
@@ -501,7 +495,7 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
 
 1. **[C4](#c4) TLS live validation + [C10](#c10) evidence capture** — verify the implemented path
    against target hardware and keep a sanitized, repeatable server matrix.
-2. **[R1](#r1)–[R6](#r6) and [R14](#r14) CI foundation** — cover core-only changes and get
+2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
 3. **[C1](#c1)–[C3](#c3) protocol tests** — cheap, and they protect the port from silent
    regressions when the crypto framework or SDK moves.
