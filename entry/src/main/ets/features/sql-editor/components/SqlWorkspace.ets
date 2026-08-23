@@ -1939,7 +1939,7 @@ export struct SqlWorkspace {
     execution.finalResponse.then(
       (response: RpcResponse): void => { this.finishExecution(context, execution!, response); },
       (error: Object): void => {
-        this.failExecution(context, execution!.requestId, (error as Error).message);
+        this.failExecution(context, execution!, (error as Error).message);
       }
     );
   }
@@ -2355,8 +2355,8 @@ export struct SqlWorkspace {
   }
 
   private failExecution(context: WorkspaceExecutionContext,
-    requestId: number, message: string): void {
-    if (context.activeExecution === null || context.activeExecution.requestId !== requestId) {
+    execution: StatementExecutionHandle, message: string): void {
+    if (context.activeExecution !== execution) {
       return;
     }
     context.activeExecution = null;

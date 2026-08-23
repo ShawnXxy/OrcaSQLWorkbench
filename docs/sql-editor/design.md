@@ -1135,7 +1135,9 @@ identity and marks workspace runtimes disconnected while durable documents and a
 results remain UI-owned. A completed response remains completed, but its handle becomes unavailable:
 late chunk acknowledgements are suppressed, state-changing UI continuations are rejected, and a
 multi-statement run does not dispatch its next statement. The failed client does not post later
-requests or replay SQL; recovery creates fresh sessions only through a later connection action.
+requests or replay SQL. Lifecycle guards cover secret/TLS preflight as well as posted RPCs, settle
+immediately on terminal failure, and retain the client that originated multi-step operations.
+Recovery creates fresh sessions only through a later connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by

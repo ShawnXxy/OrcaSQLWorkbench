@@ -200,6 +200,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 8. The active tab combines in-memory retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized and exportable; only documents and private history persist across restarts.
 9. A completed response remains available after a later Worker exit, but stale UI state changes,
    chunk acknowledgements, and remaining script statements are suppressed until explicit reconnect.
+   Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client
+   and reject when that client terminates.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 

@@ -154,11 +154,12 @@ struct Index {
 
   private openSqlEditorSession(profile: ConnectionProfile,
     sessionId: string, tabId: string, schema: string): Promise<TestResult> {
-    return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
-      const client = this.engineClientInstance();
-      return client.guardLifecycle(client.openEditorSession(
-        profile.id, sessionId, tabId, configFromProfile(profile, schema), password));
-    }).then((result: TestResult): TestResult => {
+    const client = this.engineClientInstance();
+    const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
+      return client.openEditorSession(profile.id, sessionId, tabId,
+        configFromProfile(profile, schema), password);
+    });
+    return client.guardLifecycle(operation).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
     });
@@ -644,13 +645,15 @@ struct Index {
       return;
     }
     const epoch = this.profileContextEpoch;
+    const client = this.engineClientInstance();
     this.profileContextPending = true;
     this.profileContextError = '';
     resolveProfileTransactions(tabIds,
       (tabId: string): Promise<DatabaseSessionStatus> => {
         const sessionId = this.editorSessionId(profileId, tabId);
-        return commit ? this.engineClientInstance().commit(profileId, sessionId) :
-          this.engineClientInstance().rollback(profileId, sessionId);
+        const operation = commit ? client.commit(profileId, sessionId) :
+          client.rollback(profileId, sessionId);
+        return client.guardLifecycle(operation);
       },
       (tabId: string, status: DatabaseSessionStatus): void => {
         if (epoch !== this.profileContextEpoch) return;

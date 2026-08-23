@@ -261,6 +261,50 @@ export default function engineRpcLifecycleTest(): void {
       expect(await operation).assertTrue();
     });
 
+    it('rejectsAGuardedPreflightImmediatelyWhenTheWorkerExits', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      let resolvePreflight: (value: string) => void = (value: string): void => {};
+      const preflight = new Promise<string>((resolve: (value: string) => void): void => {
+        resolvePreflight = resolve;
+      });
+      let rejected = false;
+      const guarded = client.guardLifecycle(preflight).then(
+        (value: string): void => {},
+        (error: Object): void => {
+          rejected = true;
+        }
+      );
+
+      worker.emitExit(1);
+      await Promise.resolve();
+
+      expect(rejected).assertTrue();
+      resolvePreflight('late');
+      await guarded;
+    });
+
+    it('doesNotPostAfterAGuardedPreflightOutlivesItsOriginatingWorker', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      let resolvePreflight: (value: string) => void = (value: string): void => {};
+      const preflight = new Promise<string>((resolve: (value: string) => void): void => {
+        resolvePreflight = resolve;
+      });
+      const operation = client.guardLifecycle(preflight.then(
+        (value: string): Promise<string[]> => client.listDatabases('profile')
+      )).then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+
+      worker.emitExit(1);
+      resolvePreflight('late');
+
+      expect(await operation).assertTrue();
+      expect(worker.postedCount()).assertEqual(1);
+    });
+
     it('rejectsEveryPendingRequestForAnUnsupportedResponseVersion', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const timers = new FakeRpcTimerPort();

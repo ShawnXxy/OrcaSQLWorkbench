@@ -80,7 +80,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
   private w: EngineWorkerPort;
   private timers: EngineRpcTimerPort;
   private pending: PendingRpcRegistry = new PendingRpcRegistry();
+  private lifecycleGuards: Map<number, (error: Object) => void> = new Map();
   private nextId: number = 1;
+  private nextLifecycleGuardId: number = 1;
   private terminated: boolean = false;
   private failureListener: (message: string) => void;
 
@@ -146,11 +148,37 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   guardLifecycle<T>(operation: Promise<T>): Promise<T> {
-    return operation.then((value: T): T => {
-      if (this.terminated) {
-        throw new Error('Engine Worker disconnected; reconnect to continue.');
-      }
-      return value;
+    if (this.terminated) {
+      return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+    }
+    const guardId = this.nextLifecycleGuardId;
+    this.nextLifecycleGuardId++;
+    return new Promise<T>((resolve: (value: T) => void, reject: (error: Object) => void): void => {
+      let settled = false;
+      this.lifecycleGuards.set(guardId, (error: Object): void => {
+        if (settled) return;
+        settled = true;
+        this.lifecycleGuards.delete(guardId);
+        reject(error);
+      });
+      operation.then(
+        (value: T): void => {
+          if (settled) return;
+          settled = true;
+          this.lifecycleGuards.delete(guardId);
+          if (this.terminated) {
+            reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          } else {
+            resolve(value);
+          }
+        },
+        (error: Object): void => {
+          if (settled) return;
+          settled = true;
+          this.lifecycleGuards.delete(guardId);
+          reject(error);
+        }
+      );
     });
   }
 
@@ -450,6 +478,15 @@ export class EngineRpcClient implements MetadataCatalogSource {
     }
   }
 
+  private rejectLifecycleGuards(error: Object): void {
+    const guards: ((error: Object) => void)[] = [];
+    this.lifecycleGuards.forEach((reject: (error: Object) => void): void => {
+      guards.push(reject);
+    });
+    this.lifecycleGuards.clear();
+    for (const reject of guards) reject(error);
+  }
+
   private failWorker(error: Error, signal: string, exitCode: number = -1, cause?: Object,
     deferFailureListener: boolean = false): void {
     if (this.terminated) return;
@@ -465,6 +502,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
         Logger.errorToken(terminateError as Object));
     }
     this.rejectAll(error);
+    this.rejectLifecycleGuards(error);
     if (deferFailureListener) {
       Promise.resolve<Error>(error).then((deferredError: Error): void => {
         this.notifyFailure(deferredError);
