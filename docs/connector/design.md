@@ -56,7 +56,7 @@ sibling `postgres/` tree and its own factory — nothing under `core/` would cha
   `TcpTransport` is the production adapter; the HAR test target supplies an in-memory adapter for
   fragmented reads and captured writes without introducing a reverse dependency from `core/` to
   `mysql/`.
-- `TcpByteSender` is the write side; it is the single seam the framing layer writes through.
+- `TcpByteSender` is the lower-level send seam used by the sender adapter inside `TcpTransport`.
 - **TLS upgrade.** MySQL SSL behaves like STARTTLS — connect plain, read the server handshake,
   write the SSL Request, then call `socket.constructTLSSocketInstance(tcpSocket)` and complete
   TLS before sending credentials. The same chunk queue/framing layer continues over the TLS
@@ -85,8 +85,8 @@ The HAR unit suite covers fixed-width and length-encoded boundaries, NULL versus
 ASCII/utf8mb4 strings, every split point in a small frame, sequence reset/wrap, payload writes from
 zero bytes through 16 MiB, and fragmented `0xFFFFFF` continuation reassembly.
 
-`Charsets.ets` supplies `utf8Encode()` / `utf8Decode()` over `@kit.ArkTS`
-`util.TextEncoder` / `TextDecoder`; `Constants.ets` holds `Capabilities`, `Command`,
+`Charsets.ets` supplies `utf8Encode()` / `utf8Decode()` over `@kit.ArkTS` `buffer`;
+`Constants.ets` holds `Capabilities`, `Command`,
 `PacketType`, `StatusFlags`, `ColumnType`, `FieldFlag`, and `Collation`.
 
 ## 4. Handshake & capability negotiation

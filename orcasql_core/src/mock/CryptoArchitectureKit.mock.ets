@@ -1,6 +1,6 @@
 /**
  * Local Hypium replaces platform CryptoKit calls. This fixture supplies only the independently
- * pinned digest stages and variable-length RSA output contract used by authentication unit tests.
+ * pinned digest stages and distinct 256-byte RSA outputs used by authentication unit tests.
  */
 export namespace cryptoFramework {
   export enum CryptoMode {
@@ -149,7 +149,7 @@ function digestHex(algorithm: string, input: string): string {
       return '0628f76106f6dde0fe78c2b18477ed3602fab6fa33cf1c91252fd8a0a6e7cdf7';
     }
   }
-  throw new Error('Unexpected ' + algorithm + ' digest fixture input: ' + input);
+  throw new Error('Unexpected ' + algorithm + ' digest fixture input');
 }
 
 function bytesHex(bytes: number[]): string {
