@@ -1,4 +1,4 @@
-import { TcpTransport } from '../../core/transport/TcpTransport';
+import { PacketByteTransport } from '../../core/transport/TcpTransport';
 import { PacketReader } from './PacketReader';
 import { Logger } from '../../core/diagnostics/Logger';
 import { LogTag } from '../../core/diagnostics/LogSink';
@@ -30,10 +30,10 @@ export interface MysqlPacketSource {
  * large packets and tracks the running sequence id (reset per command/handshake).
  */
 export class PacketChannel implements MysqlPacketSource {
-  private transport: TcpTransport;
+  private transport: PacketByteTransport;
   private seq: number = 0;
 
-  constructor(transport: TcpTransport) {
+  constructor(transport: PacketByteTransport) {
     this.transport = transport;
   }
 

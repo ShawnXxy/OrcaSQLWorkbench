@@ -173,7 +173,7 @@ intentionally excluded.
 | `src/main/ets/core/model/QueryStream.ets` | Streaming budgets, chunks, summaries, sink contract, and byte estimators. |
 | `src/main/ets/core/model/ServerInfo.ets` | Connection state, server family, version, capabilities, and connection handle. |
 | `src/main/ets/core/time/MonotonicClock.ets` | Monotonic time source used by deadlines and execution timing. |
-| `src/main/ets/core/transport/TcpTransport.ets` | TCP byte stream with exact reads/writes and in-place TLS upgrade. |
+| `src/main/ets/core/transport/TcpTransport.ets` | Neutral packet byte-transport seam plus the TCP adapter with exact reads/writes and in-place TLS upgrade. |
 
 ### MySQL implementation
 
@@ -227,7 +227,12 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
   `COM_QUERY` text result sets, `PING`/`INIT_DB`/`QUIT`, utf8mb4 typed values.
 - ✅ **Editor-safe query foundation:** bounded awaited chunks, classic/deprecated EOF status,
   multiple protocol result sets, normalized transaction status, row/byte/result/drain safety caps,
-  and recoverable ordinary server errors. Packet fixtures run in the HAR test target.
+  and recoverable ordinary server errors.
+- ✅ **Protocol regression coverage:** fixed-width and length-encoded codecs, NULL/string boundaries,
+  fragmented and 16 MiB packet framing, sequence reset/wrap, native/caching-SHA2 vectors, cyclic
+  password obfuscation, and randomized OAEP expectations run in the HAR test target. Immutable
+  upstream references and fixed bytes are recorded in
+  [protocol-test-provenance.md](../docs/connector/protocol-test-provenance.md).
 - ✅ **TLS implementation:** strict `SslMode` negotiation, in-place TCP→TLS upgrade, system/custom
   CA validation, optional client certificate/key, TLS 1.2/1.3 selection, and explicit hostname
   verification. `MySqlDriverFactory` reports `supportsSsl = true`.
@@ -238,8 +243,6 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
 - ⚠️ Still unverified on a target device/live server: TLS and caching-SHA2 full auth over TLS;
   caching-SHA2 RSA full auth, MariaDB, cancellation races/session reuse, and large edge
   results.
-- 🟡 Query-stream packet fixtures are built; codec round-trips, framing splits, auth vectors, live
-  cancellation races, and the broader live-server matrix remain.
 
 Remaining connector work is tracked in [../docs/roadmap.md § 4.1](../docs/roadmap.md#41-connector).
 

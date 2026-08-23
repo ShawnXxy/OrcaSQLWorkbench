@@ -19,12 +19,17 @@ export interface TcpByteSender {
   send(data: Uint8Array): Promise<void>;
 }
 
+export interface PacketByteTransport {
+  read(length: number, timeoutMs?: number): Promise<Uint8Array>;
+  write(data: Uint8Array, timeoutMs?: number): Promise<void>;
+}
+
 /**
  * Thin TCP byte-stream over the HarmonyOS TCPSocket. Inbound bytes accumulate into a
  * chunk queue; the framing layer pulls exact-length reads. One sequential reader at a
  * time (the protocol is strictly request/response per connection).
  */
-export class TcpTransport {
+export class TcpTransport implements PacketByteTransport {
   private tcp: socket.TCPSocket | null = null;
   private tls: socket.TLSSocket | null = null;
   private rxChunks: Uint8Array[] = [];

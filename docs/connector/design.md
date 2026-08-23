@@ -5,8 +5,8 @@
 | **Module** | `connector` — neutral database contracts + the headless MySQL/MariaDB driver |
 | **Code** | `orcasql_core/` (HAR, UI-free), published as `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
-| **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, and cancellation are implemented. The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
-| **Last updated** | 2026-08-22 |
+| **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, cancellation, and deterministic packet/auth regression suites are implemented. Upstream test provenance is pinned in [protocol-test-provenance.md](./protocol-test-provenance.md). The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
+| **Last updated** | 2026-08-23 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
@@ -52,6 +52,10 @@ sibling `postgres/` tree and its own factory — nothing under `core/` would cha
   rather than a rolling buffer so no copy happens until a packet boundary is actually reached.
 - TCP delivers a **byte stream**, not packets — reassembling MySQL packets from arbitrary
   chunk boundaries is the framing layer's job (§3), not the transport's.
+- `PacketByteTransport` is the neutral exact-read/write seam consumed by `PacketChannel`.
+  `TcpTransport` is the production adapter; the HAR test target supplies an in-memory adapter for
+  fragmented reads and captured writes without introducing a reverse dependency from `core/` to
+  `mysql/`.
 - `TcpByteSender` is the write side; it is the single seam the framing layer writes through.
 - **TLS upgrade.** MySQL SSL behaves like STARTTLS — connect plain, read the server handshake,
   write the SSL Request, then call `socket.constructTLSSocketInstance(tcpSocket)` and complete
@@ -76,6 +80,10 @@ reading and concatenating until a short packet terminates the logical message. I
 - `readLenEncString()` / `writeLenEncString()` — length-encoded strings.
 - Fixed-width little-endian 8/16/24/32/64-bit integers, length-encoded byte arrays,
   NUL-terminated and EOF-terminated strings, and the `0xfb` NULL sentinel.
+
+The HAR unit suite covers fixed-width and length-encoded boundaries, NULL versus empty values,
+ASCII/utf8mb4 strings, every split point in a small frame, sequence reset/wrap, payload writes from
+zero bytes through 16 MiB, and fragmented `0xFFFFFF` continuation reassembly.
 
 `Charsets.ets` supplies `utf8Encode()` / `utf8Decode()` over `@kit.ArkTS`
 `util.TextEncoder` / `TextDecoder`; `Constants.ets` holds `Capabilities`, `Command`,
@@ -170,6 +178,12 @@ sequenceDiagram
 
 `Crypto.ets` is the shared primitive layer: `sha1()`, `sha256()`, `rsaOaepEncrypt()`,
 `xorBytes()`, `concatBytes()`.
+
+Authentication tests compare empty, ASCII, and non-ASCII passwords with fixed independent native
+and caching-SHA2 vectors, including cyclic password obfuscation. Local Hypium replaces platform
+CryptoKit calls with pinned digest-stage fixtures and variable 256-byte RSA outputs, so these tests
+protect algorithm composition and avoid a deterministic OAEP assertion. Actual CryptoKit RSA and
+live authentication remain within the target-device evidence boundary.
 
 ## 6. Command & result-set parsing
 
@@ -443,6 +457,8 @@ every later result.
 
 - MySQL Client/Server Protocol (handshake, auth plugins, COM_QUERY, result sets).
 - `mysql2` / `mysqljs` (MIT) — the protocol reference implementations this module ports.
+- [Protocol test provenance](./protocol-test-provenance.md) — immutable upstream revisions and
+  independent authentication vectors.
 - HarmonyOS `@ohos.net.socket` (TCP/TLS) and Crypto Architecture Kit (`cryptoFramework`:
   SHA-1/256, RSA).
 - [../roadmap.md](../roadmap.md#41-connector) — remaining connector work and known limitations.

@@ -43,6 +43,10 @@ server's schema tree.
 - **Wire protocol in pure ArkTS.** Packet framing, capability negotiation, authentication,
   `COM_QUERY` / `COM_PING` / `COM_INIT_DB` / `COM_QUIT`, text result sets, `OK` / `ERR` / `EOF`
   parsing, and the MySQL type map are implemented under `orcasql_core/src/main/ets/mysql/`.
+- **Protocol regression suites.** HAR tests cover packet codec boundaries, fragmented and 16 MiB
+  framing, sequence behavior, fixed native/caching-SHA2 vectors, cyclic password obfuscation, and
+  non-deterministic OAEP expectations. Immutable upstream references and fixed bytes are recorded in
+  [`connector/protocol-test-provenance.md`](connector/protocol-test-provenance.md).
 - **Strict TLS modes.** The connector upgrades the existing TCP socket after the MySQL SSL
   Request, supports system/custom CA and optional client credentials, and reports negotiated
   transport to the UI. Earlier API-24 validation reported successful build/unit checks; live TLS
@@ -93,9 +97,7 @@ and a signed artifact that can reach AppGallery.
    See [C4](#c4) and [L1](#l1).
 2. **CI/CD** — nothing beyond two PR workflows exists. The current state is documented in
    [`release/design.md`](release/design.md); pending work is [§4.6](#46-build--release).
-3. **Protocol test coverage** — round-trip and boundary tests for the reader/writer and framing
-   layers, plus known-vector tests for the auth plugins. See [C1](#c1)–[C3](#c3).
-4. **MariaDB verification** — claimed as supported, never exercised. See [C5](#c5).
+3. **MariaDB verification** — claimed as supported, never exercised. See [C5](#c5).
 
 ### 3.2 M4 — Server metrics
 
@@ -131,22 +133,6 @@ module plan documents but were already implemented have been dropped rather than
 forward.
 
 ### 4.1 Connector
-
-<a id="c1"></a>
-**C1 — `PacketReader` / `PacketWriter` round-trip tests.**
-Length-encoded integers and strings, NUL-terminated strings, and fixed-width reads have no unit
-coverage. `orcasql_core/src/main/ets/mysql/protocol/`.
-
-<a id="c2"></a>
-**C2 — Framing split-boundary tests.**
-`PacketChannel.ets:32-126` reassembles payloads across chunk boundaries and handles the 16 MiB
-multi-packet split. Neither path is covered by a test that feeds deliberately fragmented input.
-
-<a id="c3"></a>
-**C3 — Authentication known-vector tests.**
-`mysql/auth/` implements `mysql_native_password` (SHA-1 XOR chain) and `caching_sha2_password`
-(SHA-256 XOR chain, fast-auth, RSA-OAEP password obfuscation). Verify each against fixed
-scramble/password vectors so a crypto-framework change cannot silently break login.
 
 <a id="c4"></a>
 **C4 — TLS target-device/live-server validation.**
@@ -497,11 +483,9 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    against target hardware and keep a sanitized, repeatable server matrix.
 2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
-3. **[C1](#c1)–[C3](#c3) protocol tests** — cheap, and they protect the port from silent
-   regressions when the crypto framework or SDK moves.
-4. **[G5](#g5) worker `onexit`** — small change, removes a class of UI hangs.
-5. **[O2](#o2) index / FK metadata** — prerequisite for both [O1](#o1) and table editing.
-6. **[S2](#s2) read-only decision + [S3](#s3) device evidence** — remove dormant surface without
+3. **[G5](#g5) worker `onexit`** — small change, removes a class of UI hangs.
+4. **[O2](#o2) index / FK metadata** — prerequisite for both [O1](#o1) and table editing.
+5. **[S2](#s2) read-only decision + [S3](#s3) device evidence** — remove dormant surface without
    a use case and make target-device claims reproducible.
-7. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.
-8. **M4 server metrics** — after M3 closes.
+6. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.
+7. **M4 server metrics** — after M3 closes.
