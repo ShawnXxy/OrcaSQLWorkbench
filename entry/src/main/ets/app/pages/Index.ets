@@ -722,13 +722,16 @@ struct Index {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.browserIdentity.delete(p.id);
-    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
-        ' error=' + Logger.errorToken(e));
-    });
+    const client = this.engineClient;
+    if (client !== null) {
+      client.guardLifecycle(client.closeSession(p.id)).catch((e: Object): void => {
+        Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
+          ' error=' + Logger.errorToken(e));
+      });
+    }
     this.workspaceModel.markProfileDisconnected(p.id);
     this.workspaceRuntimeRevision++;
-    this.metadataCatalogInstance().invalidateProfile(p.id);
+    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
     if (node !== null) {
       node.connState = 'disconnected';
       node.loaded = false;
@@ -973,13 +976,16 @@ struct Index {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.browserIdentity.delete(p.id);
-    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
-        ' error=' + Logger.errorToken(e));
-    });
+    const client = this.engineClient;
+    if (client !== null) {
+      client.guardLifecycle(client.closeSession(p.id)).catch((e: Object): void => {
+        Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
+          ' error=' + Logger.errorToken(e));
+      });
+    }
     this.workspaceModel.markProfileDisconnected(p.id);
     this.workspaceRuntimeRevision++;
-    this.metadataCatalogInstance().invalidateProfile(p.id);
+    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
@@ -1475,17 +1481,20 @@ struct Index {
           return client.guardLifecycle(client.changeSchema(profileId, sessionId, schema));
         },
         loadSchemas: (profileId: string): Promise<string[]> => {
-          if (this.engineClient === null) {
+          const client = this.engineClient;
+          if (client === null) {
             return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
           }
-          return this.metadataCatalogInstance().listSchemas(profileId);
+          return client.guardLifecycle(this.metadataCatalogInstance().listSchemas(profileId));
         },
         loadCompletionMetadata: (profileId: string, schema: string,
           objectName: string): Promise<string> => {
-          if (this.engineClient === null) {
+          const client = this.engineClient;
+          if (client === null) {
             return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
           }
-          return this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName);
+          return client.guardLifecycle(
+            this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName));
         },
         invalidateMetadata: (profileId: string): void => {
           if (this.engineClient === null) return;

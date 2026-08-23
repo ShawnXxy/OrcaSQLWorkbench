@@ -203,7 +203,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client
    and reject when that client terminates. Tab teardown does not spawn a replacement Worker, and
    run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an
-   unknown statement outcome, while incompatible late or unknown protocol messages terminate the Worker.
+   unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or
+   malformed late/unknown protocol messages terminate the Worker.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 

@@ -108,12 +108,26 @@ export class EngineRpcClient implements MetadataCatalogSource {
     this.w = workerPort;
     this.timers = timerPort;
     this.w.setMessageHandler((e: MessageEvents): void => {
-      const event = e.data as RpcEvent;
-      if (event.messageType === 'event') {
+      const payload = e.data as Object;
+      if (payload === null || typeof payload !== 'object') {
+        this.failWorker(new Error('Malformed Engine Worker message.'), 'malformed-message');
+        return;
+      }
+      const message = e.data as RpcResponse;
+      if (message.messageType === 'event') {
+        const event = e.data as RpcEvent;
+        if (!validRpcEvent(event)) {
+          this.failWorker(new Error('Malformed Engine Worker event.'), 'malformed-message');
+          return;
+        }
         this.receiveEvent(event);
         return;
       }
       const resp = e.data as RpcResponse;
+      if (!validRpcResponse(resp)) {
+        this.failWorker(new Error('Malformed Engine Worker response.'), 'malformed-message');
+        return;
+      }
       if (resp.version !== RPC_PROTOCOL_VERSION) {
         this.failWorker(new Error('Unsupported RPC response version: ' + resp.version),
           'response-version');
@@ -578,6 +592,54 @@ export function toTestResult(r: RpcResponse): TestResult {
   out.inTransaction = r.inTransaction;
   out.errorMessage = r.errorMessage;
   return out;
+}
+
+function validRpcResponse(response: RpcResponse): boolean {
+  return response.messageType === 'response' &&
+    Number.isSafeInteger(response.version) &&
+    Number.isSafeInteger(response.id) && response.id >= 0 &&
+    typeof response.op === 'string' && response.op.length > 0 &&
+    typeof response.ok === 'boolean' &&
+    typeof response.profileId === 'string' &&
+    typeof response.sessionId === 'string' &&
+    typeof response.sessionKind === 'string' &&
+    typeof response.runId === 'string' &&
+    typeof response.statementId === 'string' &&
+    typeof response.autocommit === 'boolean' &&
+    typeof response.inTransaction === 'boolean' &&
+    typeof response.supportsTransactions === 'boolean' &&
+    typeof response.supportsStreamingResults === 'boolean' &&
+    typeof response.supportsMultipleResults === 'boolean' &&
+    typeof response.supportsGracefulCancel === 'boolean' &&
+    typeof response.supportsExplain === 'boolean' &&
+    typeof response.serverProduct === 'string' &&
+    typeof response.serverVersion === 'string' &&
+    typeof response.serverFamily === 'string' &&
+    typeof response.tlsActive === 'boolean' &&
+    typeof response.dataJson === 'string' &&
+    typeof response.errorKind === 'string' &&
+    Number.isSafeInteger(response.errorCode) &&
+    typeof response.errorSqlState === 'string' &&
+    typeof response.errorMessage === 'string';
+}
+
+function validRpcEvent(event: RpcEvent): boolean {
+  return event.messageType === 'event' &&
+    Number.isSafeInteger(event.version) &&
+    Number.isSafeInteger(event.requestId) && event.requestId > 0 &&
+    typeof event.op === 'string' &&
+    typeof event.event === 'string' && event.event.length > 0 &&
+    typeof event.profileId === 'string' &&
+    typeof event.sessionId === 'string' &&
+    typeof event.sessionKind === 'string' &&
+    typeof event.runId === 'string' &&
+    typeof event.statementId === 'string' &&
+    typeof event.resultSetId === 'string' &&
+    Number.isSafeInteger(event.sequence) && event.sequence >= 0 &&
+    Number.isSafeInteger(event.resultIndex) && event.resultIndex >= 0 &&
+    Number.isSafeInteger(event.rowOffset) && event.rowOffset >= 0 &&
+    Number.isSafeInteger(event.encodedBytes) && event.encodedBytes >= 0 &&
+    typeof event.dataJson === 'string';
 }
 
 function kindFromString(s: string): OrcaSqlErrorKind {

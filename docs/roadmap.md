@@ -237,9 +237,10 @@ post-failure requests, posting failure, protocol-version failures, late acknowle
 stale UI-result rejection, preflight rejection, originating-client retention, script-continuation
 suppression, ACK posting failure, unknown post-dispatch outcomes, local teardown after invalidation,
 editor-operation rejection without Worker recreation, incompatible late-message rejection, and
-failure-listener isolation. Closure remains blocked on an approved test-only Worker fault injection
-and an approved API-24 target-device run confirming one visible recovery notification, no hanging
-request, retained UI-owned state, and no SQL replay.
+malformed-envelope cleanup, lifecycle-guarded metadata, local profile teardown, and failure-listener
+isolation. Closure remains blocked on an approved test-only Worker fault injection and an approved
+API-24 target-device run confirming one visible recovery notification, no hanging request, retained
+UI-owned state, and no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**

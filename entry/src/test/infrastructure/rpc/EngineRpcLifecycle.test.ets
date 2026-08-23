@@ -36,6 +36,20 @@ class FakeRpcTimerPort implements EngineRpcTimerPort {
   }
 }
 
+class MalformedRpcResponse {
+  version: number = RPC_PROTOCOL_VERSION;
+  messageType: string = 'response';
+  id: number = 0;
+  op: string = 'listDatabases';
+  ok: boolean = true;
+}
+
+class MalformedRpcEvent {
+  version: number = RPC_PROTOCOL_VERSION;
+  messageType: string = 'event';
+  requestId: number = 999;
+}
+
 export default function engineRpcLifecycleTest(): void {
   describe('EngineRpcLifecycle', () => {
     it('rejectsPendingRequestsAndCancelsTheirTimersWhenWorkerExits', 0, async () => {
@@ -455,6 +469,43 @@ export default function engineRpcLifecycleTest(): void {
       event.event = 'late';
 
       worker.emitMessage(event);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('rejectsPendingWorkForAMalformedCurrentVersionResponse', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      const response = new MalformedRpcResponse();
+      response.id = worker.postedRequest(1).id;
+
+      worker.emitMessage(response);
+
+      expect(await operation).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAMalformedCurrentVersionEvent', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+
+      worker.emitMessage(new MalformedRpcEvent());
 
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);

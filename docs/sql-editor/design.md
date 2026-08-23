@@ -1141,9 +1141,10 @@ They also observe operations that failed while entering the terminal state, so t
 rejection is not orphaned. Post-dispatch Worker loss records an unknown statement outcome, and
 late force-disconnect failures cannot restore a cleared run. Local tab teardown skips Worker RPC
 after invalidation, and editor session, command, and metadata operations reject instead of creating
-a replacement Worker.
-Protocol-version validation precedes request lookup, so incompatible late or unknown messages also
-terminate the Worker. Recovery creates fresh sessions only through a later connection action.
+a replacement Worker. Profile disconnect/delete remains local when the engine is unavailable, and
+metadata promises use the originating lifecycle guard. Protocol-version and envelope validation
+precede request lookup, so incompatible, malformed, late, or unknown messages enter terminal
+cleanup. Recovery creates fresh sessions only through a later connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
