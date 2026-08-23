@@ -151,7 +151,8 @@ intentionally excluded.
 | `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Shared cached metadata facade with de-duplication, generation invalidation, and completion snapshots. |
 | `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Application metadata DTOs and the catalog-source contract. |
 | `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Decodes worker metadata JSON into typed catalog objects. |
-| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client for sessions, metadata, execution streams, and typed errors. |
+| `src/main/ets/infrastructure/rpc/EngineWorkerPort.ets` | Nominal adapter for Worker messaging and lifecycle callbacks. |
+| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client with bounded pending-request and terminal-signal cleanup. |
 | `src/main/ets/infrastructure/rpc/PendingRpcRegistry.ets` | Tracks and settles in-flight RPC requests by request id. |
 | `src/main/ets/infrastructure/rpc/ResultCodec.ets` | Preserves typed SQL values across the JSON RPC boundary. |
 | `src/main/ets/infrastructure/rpc/RpcMessages.ets` | Flat `@Sendable` request, response, and event envelopes. |
@@ -188,7 +189,9 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 
 1. `EntryAbility` initializes logging and loads `app/pages/Index`.
 2. `Index` loads saved connection profiles and renders app shell/features.
-3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`.
+3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error,
+   message-deserialization failure, posting failure, and explicit termination drain pending work
+   through one idempotent cleanup path.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
 5. Browser, editor, and capability-gated control sessions run through independent promise queues in `SessionRegistry`.
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.

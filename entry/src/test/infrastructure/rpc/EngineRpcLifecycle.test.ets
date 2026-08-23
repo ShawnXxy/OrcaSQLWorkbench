@@ -1,0 +1,287 @@
+import { describe, expect, it } from '@ohos/hypium';
+import { RpcResponse } from '../../../main/ets/infrastructure/rpc/RpcMessages';
+import { EngineRpcClient, EngineRpcTimerPort } from
+  '../../../main/ets/infrastructure/rpc/EngineRpcClient';
+import { FakeEngineWorkerPort } from './FakeEngineWorkerPort';
+
+class FakeRpcTimerPort implements EngineRpcTimerPort {
+  private nextId: number = 1;
+  private callbacks: Map<number, () => void> = new Map();
+
+  schedule(handler: () => void, timeoutMs: number): number {
+    const id = this.nextId;
+    this.nextId++;
+    this.callbacks.set(id, handler);
+    return id;
+  }
+
+  cancel(timerId: number): void {
+    this.callbacks.delete(timerId);
+  }
+
+  activeCount(): number {
+    return this.callbacks.size;
+  }
+
+  fireAll(): number {
+    const callbacks: (() => void)[] = [];
+    this.callbacks.forEach((callback: () => void): void => {
+      callbacks.push(callback);
+    });
+    this.callbacks.clear();
+    for (const callback of callbacks) callback();
+    return callbacks.length;
+  }
+}
+
+export default function engineRpcLifecycleTest(): void {
+  describe('EngineRpcLifecycle', () => {
+    it('rejectsPendingRequestsAndCancelsTheirTimersWhenWorkerExits', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+
+      const first = client.listDatabases('profile-a').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      const second = client.listDatabases('profile-b').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      expect(client.pendingRequestCount).assertEqual(2);
+      expect(timers.activeCount()).assertEqual(2);
+      expect(worker.postedCount()).assertEqual(3);
+
+      worker.emitExit(1);
+
+      const rejected = await Promise.all([first, second]);
+      expect(rejected[0]).assertTrue();
+      expect(rejected[1]).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(timers.fireAll()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('handlesExitFollowedByErrorOnlyOnce', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      let rejections = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => {
+          rejections++;
+          return true;
+        }
+      );
+
+      worker.emitExit(1);
+      worker.emitError('late error');
+
+      expect(await operation).assertTrue();
+      expect(rejections).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+    });
+
+    it('handlesErrorFollowedByExitOnlyOnce', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      let failureMessage = '';
+      let rejections = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+        failureMessage = message;
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => {
+          rejections++;
+          return true;
+        }
+      );
+
+      worker.emitError('private runtime detail');
+      worker.emitExit(1);
+
+      expect(await operation).assertTrue();
+      expect(rejections).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+      expect(failureMessage).assertEqual('Engine Worker failed.');
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+    });
+
+    it('handlesExplicitTerminationFollowedByExitOnlyOnce', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      let rejections = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => {
+          rejections++;
+          return true;
+        }
+      );
+
+      client.terminate();
+      worker.emitExit(0);
+
+      expect(await operation).assertTrue();
+      expect(rejections).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+    });
+
+    it('rejectsRequestsAfterTerminalFailureWithoutPosting', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      worker.emitExit(1);
+      const postedBeforeRequest = worker.postedCount();
+      let rejected = false;
+
+      try {
+        await client.listDatabases('profile');
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(worker.postedCount()).assertEqual(postedBeforeRequest);
+      expect(client.pendingRequestCount).assertEqual(0);
+    });
+
+    it('keepsACompletedResponseSettledWhenExitFollowsImmediately', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      let resolutions = 0;
+      let rejections = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): number => {
+          resolutions++;
+          return value.length;
+        },
+        (error: Object): number => {
+          rejections++;
+          return -1;
+        }
+      );
+      const response = new RpcResponse();
+      response.id = worker.postedRequest(1).id;
+      response.op = 'listDatabases';
+      response.ok = true;
+      response.dataJson = '[]';
+
+      worker.emitMessage(response);
+      worker.emitExit(1);
+
+      expect(await operation).assertEqual(0);
+      expect(resolutions).assertEqual(1);
+      expect(rejections).assertEqual(0);
+      expect(failureNotifications).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+    });
+
+    it('isolatesFailureListenerErrorsFromPendingCleanup', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        throw new Error('listener failed');
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+
+      worker.emitExit(1);
+
+      expect(await operation).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+    });
+
+    it('routesMessageErrorsThroughTheSameTerminalCleanup', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+
+      worker.emitMessageError();
+      worker.emitExit(1);
+
+      expect(await operation).assertTrue();
+      expect(failureNotifications).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+    });
+
+    it('routesRequestPostingFailureThroughTerminalCleanup', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      worker.failNextPost();
+
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+
+      expect(await operation).assertTrue();
+      expect(failureNotifications).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(worker.postedCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+    });
+
+    it('routesInitializationPostingFailureThroughCleanupAndFailsConstruction', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      worker.failNextPost();
+      let failureNotifications = 0;
+      let constructionFailed = false;
+      try {
+        new EngineRpcClient('', 0, (message: string): void => {
+          failureNotifications++;
+        }, worker);
+      } catch (error) {
+        constructionFailed = true;
+      }
+
+      expect(constructionFailed).assertTrue();
+      expect(failureNotifications).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(worker.postedCount()).assertEqual(0);
+    });
+  });
+}

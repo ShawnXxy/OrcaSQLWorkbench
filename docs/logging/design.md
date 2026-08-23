@@ -5,7 +5,7 @@
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + internal sinks, public API exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#11-error-handling) (typed error model) · [../roadmap.md](../roadmap.md#43-logging) (remaining work) |
-| **Last updated** | 2026-08-07 |
+| **Last updated** | 2026-08-23 |
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating, PII-free file** in the app sandbox (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
 
@@ -254,7 +254,7 @@ sequenceDiagram
 Logging exposes failures, but two structural gaps make them hard to trace; this module also fixes them:
 
 1. **Preserve typed errors across the Worker boundary.** `RpcResponse` carries `errorKind/errorCode/errorSqlState/errorMessage` ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)); `EngineRpcClient` reconstructs the typed error so UI and logs retain classification.
-2. **Worker resilience.** [engine.worker.ets](../../entry/src/main/ets/workers/engine.worker.ets) logs uncaught escapes; `EngineRpcClient.onerror` logs before `rejectAll`.
+2. **Worker resilience.** [engine.worker.ets](../../entry/src/main/ets/workers/engine.worker.ets) logs uncaught escapes. The API-24 SDK declares `ThreadWorker.onexit?: (code: number) => void`, and the HAP compiler accepts that assignment. `EngineRpcClient` installs it through the nominal `EngineWorkerPort` adapter. Exit, error, message-deserialization failure, posting failure, and explicit termination share one idempotent cleanup path that terminates the Worker, cancels pending timers, rejects pending requests, and notifies the application once. Diagnostics include only a static signal name, the public numeric exit code when present, and tokenized exceptions.
 3. **Close the silent catches.** The ~9 empty/return-only handlers get a deliberate level: best-effort `close()` failures → `DEBUG`; `ConnectionStore.load()` parse failures → `WARN` (data corruption was invisible); password-fetch failures → `WARN`; non-`NOT_FOUND` keystore errors → `ERROR` (**never** the secret). Silent-by-design stays silent **only** with an explicit comment.
 
 ---
@@ -285,6 +285,7 @@ still allowing a UI line and its Worker/engine lines to be stitched across the t
 |---|---|---|
 | **Startup (UI)** | `EntryAbility.onCreate` | `enableFileSink(filesDir+'/logs','main',level)` (earliest point with `Context`). The level itself is already set by the build-aware static initialiser in `Logger.ets`, so no `setLevel` call is needed here. |
 | **Worker spawn** | `EngineRpcClient` ctor → `init` msg → `engine.worker` | Worker sets its level from the message and calls `enableFileSink(logDir,'engine',level)`. |
+| **Worker terminal signal** | `EngineRpcClient.failWorker()` | Mark the client terminated before callbacks, terminate once, clear and reject all pending requests, then invoke the failure listener once. Later RPCs reject before posting. |
 | **Steady state** | every layer | call `Logger.d/i/w/e/f(tag, message)` only. |
 | **Runtime tune** | programmatic callers | `Logger.setLevel(...)`; no settings UI exposes it today. |
 

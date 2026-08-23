@@ -5,8 +5,8 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-08-07 |
-| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. Backup migration remains [S1](../roadmap.md#s1); repeatable target-device evidence is [S3](../roadmap.md#s3). |
+| **Last updated** | 2026-08-23 |
+| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. Backup migration remains [S1](../roadmap.md#s1); Worker-exit target-device evidence remains [G5](../roadmap.md#g5), and the broader editor evidence matrix remains [S3](../roadmap.md#s3). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -745,7 +745,10 @@ Session-open responses also carry a versioned, non-sensitive capability snapshot
 6. `progress: complete` — final monotonic queue/first-response/fetch/total timing snapshot.
 7. One final response — success, error, cancel, timeout, and engine execution summary where available.
 
-Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `EngineRpcClient.terminate()`. Late events are ignored safely.
+Listeners and pending promises are removed on completion, tab close, session close, timeout,
+Worker exit/error/message-deserialization failure, posting failure, and
+`EngineRpcClient.terminate()`. Terminal Worker signals share one cleanup path, and late events are
+ignored safely.
 
 ### 10.3 Typed JSON codec
 
@@ -1125,6 +1128,13 @@ target-device evidence for the write-outcome scenario is tracked by [roadmap S3]
 
 The implemented Worker surface leaves an already-mounted workspace visible, resets every runtime, preserves durable documents and decoded results, and shows a persistent generic reconnect band until a fresh Worker operation succeeds. Failure elsewhere in the shell does not navigate into a hidden workspace. The implemented Web surface covers local resource-load, render-exit, bridge, and renderer-hang failures without implying database failure; it flushes the latest scheduled native snapshot, keeps the Web host mounted, and offers explicit API-24 `refresh(true)` recovery. Page epochs suppress stale command failures, and the overlay clears only after a uniquely addressed `activateTab` acknowledgement from the reloaded bridge (or renderer responsiveness returns without an explicit reload).
 
+`EngineRpcClient` installs the API-24 `ThreadWorker.onexit` callback through
+`EngineWorkerPort`. An exit drains and rejects every pending request, cancels its timer, terminates
+the Worker once, and invokes `Index.handleEngineFailure()` once. That handler clears live session
+identity and marks workspace runtimes disconnected while durable documents and already decoded
+results remain UI-owned. The failed client does not post later requests or replay SQL; recovery
+creates fresh sessions only through a later connection action.
+
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
 [roadmap S3](../roadmap.md#s3).
@@ -1241,7 +1251,8 @@ No raw SQL or result data is logged.
 | `workers/engine.worker.ets` | Neutral RPC dispatch/session host and stream event emission |
 | `infrastructure/driver/DriverRegistry.ets` | Sole application composition root for concrete factories |
 | `infrastructure/rpc/RpcMessages.ets` | Versioned flat requests/responses/events |
-| `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, execution streams, ACK, cancellation, typed errors |
+| `infrastructure/rpc/EngineWorkerPort.ets` | Nominal adapter for API-24 Worker messaging and lifecycle callbacks |
+| `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, timers, terminal Worker cleanup, execution streams, ACK, cancellation, typed errors |
 | `infrastructure/rpc/ResultCodec.ets` | Tagged SQL value encode/decode |
 
 ### 20.3 Application state/services (`entry`)

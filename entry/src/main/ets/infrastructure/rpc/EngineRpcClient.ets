@@ -1,4 +1,4 @@
-import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
+import { MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { fileShare } from '@kit.CoreFileKit';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, SslMode,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
@@ -7,6 +7,22 @@ import { decodeMetadataColumns, decodeMetadataObjects, decodeMetadataSchemas } f
   '../metadata/MetadataRpcCodec';
 import { PendingRpcRegistry, PendingRpcRequest } from './PendingRpcRegistry';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
+import { EngineWorkerPort, ThreadEngineWorkerPort } from './EngineWorkerPort';
+
+export interface EngineRpcTimerPort {
+  schedule(handler: () => void, timeoutMs: number): number;
+  cancel(timerId: number): void;
+}
+
+class SystemEngineRpcTimerPort implements EngineRpcTimerPort {
+  schedule(handler: () => void, timeoutMs: number): number {
+    return setTimeout(handler, timeoutMs);
+  }
+
+  cancel(timerId: number): void {
+    clearTimeout(timerId);
+  }
+}
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
 export class TestResult {
@@ -54,7 +70,8 @@ export class StatementExecutionHandle {
  * maps the raw RpcResponse to its own typed result.
  */
 export class EngineRpcClient implements MetadataCatalogSource {
-  private w: worker.ThreadWorker;
+  private w: EngineWorkerPort;
+  private timers: EngineRpcTimerPort;
   private pending: PendingRpcRegistry = new PendingRpcRegistry();
   private nextId: number = 1;
   private terminated: boolean = false;
@@ -64,10 +81,13 @@ export class EngineRpcClient implements MetadataCatalogSource {
     return this.pending.size;
   }
 
-  constructor(logDir: string, logLevel: number, failureListener: (message: string) => void) {
+  constructor(logDir: string, logLevel: number, failureListener: (message: string) => void,
+    workerPort: EngineWorkerPort = new ThreadEngineWorkerPort('entry/ets/workers/engine.worker.ets'),
+    timerPort: EngineRpcTimerPort = new SystemEngineRpcTimerPort()) {
     this.failureListener = failureListener;
-    this.w = new worker.ThreadWorker('entry/ets/workers/engine.worker.ets');
-    this.w.onmessage = (e: MessageEvents): void => {
+    this.w = workerPort;
+    this.timers = timerPort;
+    this.w.setMessageHandler((e: MessageEvents): void => {
       const event = e.data as RpcEvent;
       if (event.messageType === 'event') {
         this.receiveEvent(event);
@@ -76,11 +96,11 @@ export class EngineRpcClient implements MetadataCatalogSource {
       const resp = e.data as RpcResponse;
       const p = this.pending.take(resp.id);
       if (p !== null) {
-        if (p.timerId !== 0) clearTimeout(p.timerId);
+        if (p.timerId !== 0) this.timers.cancel(p.timerId);
         if (resp.version !== RPC_PROTOCOL_VERSION) {
           const error = new Error('Unsupported RPC response version: ' + resp.version);
           p.reject(error);
-          this.failWorker(error);
+          this.failWorker(error, 'response-version');
           return;
         }
         const dur = Date.now() - p.started;
@@ -91,19 +111,28 @@ export class EngineRpcClient implements MetadataCatalogSource {
       } else {
         Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
       }
-    };
-    this.w.onerror = (e: ErrorEvent): void => {
-      this.failWorker(new Error('Worker error: ' + e.message));
-    };
-    this.w.onmessageerror = (e: MessageEvents): void => {
-      this.failWorker(new Error('Worker message deserialization error.'));
-    };
+    });
+    this.w.setErrorHandler((e: ErrorEvent): void => {
+      this.failWorker(new Error('Engine Worker failed.'), 'error', -1, e as Object);
+    });
+    this.w.setMessageErrorHandler((e: MessageEvents): void => {
+      this.failWorker(new Error('Engine Worker message deserialization error.'), 'messageerror');
+    });
+    this.w.setExitHandler((code: number): void => {
+      this.failWorker(new Error('Engine Worker exited.'), 'exit', code);
+    });
     // Push logging config to the worker thread (fire-and-forget; no response expected).
     const init = new RpcRequest();
     init.op = 'init';
     init.logDir = logDir;
     init.logLevel = logLevel;
-    this.w.postMessage(init);
+    try {
+      this.w.postMessage(init);
+    } catch (cause) {
+      const error = new Error('Engine Worker post failed.');
+      this.failWorker(error, 'post', -1, cause as Object);
+      throw error;
+    }
   }
 
   testConnection(cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -287,7 +316,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   terminate(): void {
-    this.failWorker(new Error('Engine Worker terminated.'));
+    this.failWorker(new Error('Engine Worker terminated.'), 'terminate');
   }
 
   private fillConn(req: RpcRequest, cfg: ConnectionConfig, password: string): void {
@@ -342,7 +371,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const started = Date.now();
     return new Promise<RpcResponse>(
       (resolve: (r: RpcResponse) => void, reject: (e: Object) => void): void => {
-        const timerId = timeoutMs > 0 ? setTimeout((): void => {
+        const timerId = timeoutMs > 0 ? this.timers.schedule((): void => {
           this.timeoutRequest(id);
         }, timeoutMs) : 0;
         this.pending.add(new PendingRpcRequest(id, req.op, resolve, reject, started,
@@ -350,7 +379,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
         try {
           this.w.postMessage(req);
         } catch (error) {
-          this.failWorker(error as Error);
+          this.failWorker(new Error('Engine Worker post failed.'), 'post', -1, error as Object);
         }
       });
   }
@@ -374,7 +403,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     try {
       this.w.postMessage(ack);
     } catch (error) {
-      this.failWorker(error as Error);
+      this.failWorker(new Error('Engine Worker post failed.'), 'post', -1, error as Object);
     }
   }
 
@@ -386,7 +415,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     }
     if (event.version !== RPC_PROTOCOL_VERSION) {
       const error = new Error('Unsupported RPC event version: ' + event.version);
-      this.failWorker(error);
+      this.failWorker(error, 'event-version');
       return;
     }
     if (pending.onEvent !== undefined) {
@@ -396,15 +425,18 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   private rejectAll(err: Object): void {
     for (const p of this.pending.drain()) {
-      if (p.timerId !== 0) clearTimeout(p.timerId);
+      if (p.timerId !== 0) this.timers.cancel(p.timerId);
       p.reject(err);
     }
   }
 
-  private failWorker(error: Error): void {
+  private failWorker(error: Error, signal: string, exitCode: number = -1, cause?: Object): void {
     if (this.terminated) return;
     this.terminated = true;
-    Logger.e(LogTag.Rpc, 'terminal worker failure error=' + Logger.errorToken(error));
+    let diagnostic = 'terminal worker failure signal=' + signal;
+    if (exitCode >= 0) diagnostic = diagnostic + ' exitCode=' + exitCode;
+    if (cause !== undefined) diagnostic = diagnostic + ' cause=' + Logger.errorToken(cause);
+    Logger.e(LogTag.Rpc, diagnostic + ' error=' + Logger.errorToken(error));
     try {
       this.w.terminate();
     } catch (terminateError) {

@@ -229,9 +229,13 @@ protocol desynchronisation hard to diagnose from a device log.
 log; the SQL text is not.
 
 <a id="g5"></a>
-**G5 — Worker `onexit` handler.**
-`EngineRpcClient.ets:66-106` installs `onerror` and `onmessageerror` only. If the worker exits
-abruptly, in-flight RPC promises never settle and the UI hangs on that operation.
+**G5 — Worker `onexit` target-device evidence.**
+`EngineRpcClient.ets` now installs the API-24 `(code: number) => void` exit callback through
+`EngineWorkerPort.ets` and routes every terminal signal through one cleanup path. Deterministic
+tests cover abrupt exit, timer cleanup, repeated terminal signals, completed-response races,
+post-failure requests, posting failure, and failure-listener isolation. Closure remains blocked on
+an approved test-only Worker fault injection and an approved API-24 target-device run confirming
+one visible recovery notification, no hanging request, retained UI-owned state, and no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**
@@ -483,7 +487,8 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    against target hardware and keep a sanitized, repeatable server matrix.
 2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
-3. **[G5](#g5) worker `onexit`** — small change, removes a class of UI hangs.
+3. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
+   target hardware with a test-only fault injection.
 4. **[O2](#o2) index / FK metadata** — prerequisite for both [O1](#o1) and table editing.
 5. **[S2](#s2) read-only decision + [S3](#s3) device evidence** — remove dormant surface without
    a use case and make target-device claims reproducible.
