@@ -41,6 +41,11 @@ export function executionOutcomeErrorKind(errorKind: string): string {
   return sessionInvalidatedByExecutionError(errorKind) ? 'unknownOutcome' : errorKind;
 }
 
+export function executionTransportFailureKind(workerAvailable: boolean,
+  requestWasPosted: boolean): string {
+  return !workerAvailable && requestWasPosted ? 'unknownOutcome' : 'protocol';
+}
+
 export enum SchemaChangeAction {
   Ignore = 'ignore',
   RebindOffline = 'rebindOffline',

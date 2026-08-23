@@ -1418,16 +1418,26 @@ struct Index {
             profileId, sessionId, runId, statementId, sql, options, onEvent);
         },
         closeEditorSession: (profileId: string, sessionId: string): Promise<void> => {
-          return this.engineClientInstance().closeEditorSession(profileId, sessionId);
+          const client = this.engineClient;
+          if (client === null) return Promise.resolve();
+          return client.guardLifecycle(client.closeEditorSession(profileId, sessionId));
         },
         forceDisconnectEditorSession: (profileId: string, sessionId: string,
           statementId: string): Promise<void> => {
-          return this.engineClientInstance().forceDisconnectEditorSession(
-            profileId, sessionId, statementId);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.forceDisconnectEditorSession(
+            profileId, sessionId, statementId));
         },
         cancelStatement: (profileId: string, sessionId: string,
           statementId: string): Promise<void> => {
-          return this.engineClientInstance().cancelStatement(profileId, sessionId, statementId);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.cancelStatement(profileId, sessionId, statementId));
         },
         setSessionAutocommit: (profileId: string, sessionId: string,
           enabled: boolean): Promise<DatabaseSessionStatus> => {

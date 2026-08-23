@@ -242,6 +242,30 @@ export default function engineRpcLifecycleTest(): void {
       expect(worker.terminationCount()).assertEqual(1);
     });
 
+    it('routesChunkAcknowledgementPostingFailureThroughTerminalCleanup', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      expect(execution.requestWasPosted).assertTrue();
+      worker.failNextPost();
+
+      execution.acknowledge(1);
+
+      expect(await rejected).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.postedCount()).assertEqual(2);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
     it('rejectsAGuardedUiResultWhenExitFollowsItsResponse', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
@@ -303,6 +327,23 @@ export default function engineRpcLifecycleTest(): void {
 
       expect(await operation).assertTrue();
       expect(worker.postedCount()).assertEqual(1);
+    });
+
+    it('returnsTheTerminalErrorWhenTheClientTerminatedDuringPost', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      worker.failNextPost();
+      const operation = client.listDatabases('profile');
+      let message = '';
+
+      try {
+        await client.guardLifecycle(operation);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+
+      expect(message).assertEqual('Engine Worker disconnected; reconnect to continue.');
+      expect(worker.terminationCount()).assertEqual(1);
     });
 
     it('rejectsEveryPendingRequestForAnUnsupportedResponseVersion', 0, async () => {

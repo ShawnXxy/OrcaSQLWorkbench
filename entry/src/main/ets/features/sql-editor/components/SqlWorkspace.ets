@@ -38,8 +38,8 @@ import { queryTabStatusDescription, queryTabStatusMarker } from '../services/Que
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
-  schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
-  transactionCommandEnabled } from
+  executionTransportFailureKind, schemaOptionIndex, SchemaChangeAction,
+  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
 import { beginStatementCancellation, recoverFailedStatementCancellation,
@@ -1772,7 +1772,8 @@ export struct SqlWorkspace {
   private forceDisconnect(): void {
     const context = this.executionContext();
     const statementId = context.coordinator.activeStatementId;
-    if (!context.forceDisconnectAvailable || statementId.length === 0) return;
+    const execution = context.activeExecution;
+    if (!context.forceDisconnectAvailable || statementId.length === 0 || execution === null) return;
     context.coordinator.requestStop(statementId);
     context.forceDisconnectAvailable = false;
     this.showForceDisconnectConfirm = false;
@@ -1782,6 +1783,7 @@ export struct SqlWorkspace {
     this.syncActiveContextUi(context);
     this.forceDisconnectEditorSession(context.profileId, this.sessionId(context.tabId), statementId).then(
       (): void => {
+        if (context.activeExecution !== execution) return;
         this.failActiveStatement(context, 'unknownOutcome',
           'Editor session force-disconnected; statement outcome is unknown.');
         this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Disconnected, '',
@@ -1792,6 +1794,7 @@ export struct SqlWorkspace {
         if (this.isActiveContext(context)) this.applyActiveTab(this.workspaceModel.tabById(context.tabId)!);
       },
       (error: Object): void => {
+        if (context.activeExecution !== execution) return;
         context.cancelling = false;
         this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
         this.setContextStatus(context, (error as Error).message);
@@ -2363,8 +2366,13 @@ export struct SqlWorkspace {
     context.cancelling = false;
     context.forceDisconnectAvailable = false;
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
-    this.failActiveStatement(context, 'protocol', message);
-    this.failRun(context, message);
+    const errorKind = executionTransportFailureKind(
+      execution.workerAvailable, execution.requestWasPosted);
+    const failureMessage = errorKind === 'unknownOutcome' ?
+      'Statement outcome is unknown. ' + message : message;
+    this.failActiveStatement(context, errorKind, failureMessage);
+    this.failRun(context, failureMessage, errorKind === 'unknownOutcome' ?
+      SqlAnnouncementKind.UnknownOutcome : SqlAnnouncementKind.Failed);
   }
 
   private failActiveStatement(context: WorkspaceExecutionContext,

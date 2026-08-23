@@ -46,14 +46,17 @@ export class StatementExecutionHandle {
   readonly finalResponse: Promise<RpcResponse>;
   private acknowledgeChunk: (sequence: number) => void;
   private workerAvailableCheck: () => boolean;
+  private requestWasPostedCheck: () => boolean;
   private active: boolean = true;
 
   constructor(requestId: number, finalResponse: Promise<RpcResponse>, acknowledgeChunk: (sequence: number) => void,
-    workerAvailableCheck: () => boolean = (): boolean => true) {
+    workerAvailableCheck: () => boolean = (): boolean => true,
+    requestWasPostedCheck: () => boolean = (): boolean => true) {
     this.requestId = requestId;
     this.finalResponse = finalResponse;
     this.acknowledgeChunk = acknowledgeChunk;
     this.workerAvailableCheck = workerAvailableCheck;
+    this.requestWasPostedCheck = requestWasPostedCheck;
     finalResponse.then(
       (response: RpcResponse): void => { this.active = false; },
       (error: Object): void => { this.active = false; }
@@ -62,6 +65,10 @@ export class StatementExecutionHandle {
 
   get workerAvailable(): boolean {
     return this.workerAvailableCheck();
+  }
+
+  get requestWasPosted(): boolean {
+    return this.requestWasPostedCheck();
   }
 
   acknowledge(sequence: number): void {
@@ -149,6 +156,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   guardLifecycle<T>(operation: Promise<T>): Promise<T> {
     if (this.terminated) {
+      // The terminal rejection is authoritative; still observe the already-started operation.
+      operation.catch((error: Object): void => {});
       return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
     }
     const guardId = this.nextLifecycleGuardId;
@@ -237,10 +246,13 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.maxResultSets = options.maxResultSets;
     req.maxDrainBytes = options.maxDrainBytes;
     req.maxDrainTimeMs = options.maxDrainTimeMs;
-    const finalResponse = this.send(req, onEvent, 0);
+    let requestWasPosted = false;
+    const finalResponse = this.send(req, onEvent, 0, (): void => {
+      requestWasPosted = true;
+    });
     return new StatementExecutionHandle(req.id, finalResponse, (sequence: number): void => {
       this.acknowledgeStatementChunk(req, sequence);
-    }, (): boolean => !this.terminated);
+    }, (): boolean => !this.terminated, (): boolean => requestWasPosted);
   }
 
   listDatabases(connId: string): Promise<string[]> {
@@ -406,7 +418,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   private send(req: RpcRequest, onEvent?: (event: RpcEvent) => void,
-    timeoutMs: number = 0): Promise<RpcResponse> {
+    timeoutMs: number = 0, onPosted?: () => void): Promise<RpcResponse> {
     if (this.terminated) return Promise.reject(new Error('Engine Worker is terminated.'));
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
       return Promise.reject(new Error('RPC timeout must be a non-negative integer.'));
@@ -425,6 +437,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
           timerId, onEvent));
         try {
           this.w.postMessage(req);
+          if (onPosted !== undefined) onPosted();
         } catch (error) {
           this.failWorker(new Error('Engine Worker post failed.'), 'post', -1, error as Object);
         }

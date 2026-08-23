@@ -1,8 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
-  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
-  schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
-  transactionCommandEnabled } from
+  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
+  executionTransportFailureKind, schemaChangeAction, schemaOptionIndex, SchemaChangeAction,
+  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
 
 export default function sessionControlPolicyTest() {
@@ -51,6 +51,12 @@ export default function sessionControlPolicyTest() {
       expect(executionOutcomeErrorKind('validation')).assertEqual('validation');
       expect(executionOutcomeErrorKind('cancelled')).assertEqual('cancelled');
       expect(executionOutcomeErrorKind('timeout')).assertEqual('timeout');
+    });
+
+    it('marksOnlyPostedWorkerLossAsAnUnknownOutcome', 0, () => {
+      expect(executionTransportFailureKind(false, true)).assertEqual('unknownOutcome');
+      expect(executionTransportFailureKind(false, false)).assertEqual('protocol');
+      expect(executionTransportFailureKind(true, true)).assertEqual('protocol');
     });
 
     it('choosesSafeSchemaChangeContinuation', 0, () => {
