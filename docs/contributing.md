@@ -153,8 +153,8 @@ not lint warnings:
 | Prototype assignment, `globalThis` | Module-scope values |
 | Dynamic `require`, runtime npm resolution | Static `import` |
 
-There is also no `net`, `tls`, `crypto`, `stream`, or `Buffer`. Use `@ohos.net.socket`,
-`@kit.CryptoArchitectureKit`, and `@ohos.buffer`. See
+There is also no Node.js `net`, `tls`, `crypto`, `stream`, or `Buffer`. Use `@ohos.net.socket`,
+`@kit.CryptoArchitectureKit`, and `buffer` from `@kit.ArkTS`. See
 [`architecture.md` §3.1](architecture.md#3-connecting-to-mysql-from-harmonyos).
 
 ### Threading
