@@ -239,9 +239,10 @@ suppression, ACK posting failure, unknown post-dispatch outcomes, local teardown
 editor-operation rejection without Worker recreation, incompatible/malformed message rejection, and
 malformed-envelope cleanup, response-operation correlation, lifecycle-guarded connection/metadata
 preflight, stream-event correlation, Worker-disconnect accessibility announcements, local profile
-teardown, and failure-listener isolation. Closure remains blocked on an approved test-only Worker
-fault injection and an approved API-24 target-device run confirming one visible recovery
-notification, no hanging request, retained UI-owned state, and no SQL replay.
+teardown, full response/event context correlation, terminal-cause-preserving accessibility, and
+failure-listener isolation. Closure remains blocked on an approved test-only Worker fault injection
+and an approved API-24 target-device run confirming one visible recovery notification, no hanging
+request, retained UI-owned state, and no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**

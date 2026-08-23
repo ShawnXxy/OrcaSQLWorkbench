@@ -96,6 +96,10 @@ export class SqlExecutionCoordinator {
     return this.failures;
   }
 
+  get hasRemainingStatements(): boolean {
+    return this.nextStatementIndex < this.statements.length;
+  }
+
   start(statements: EditorExecutionStatement[],
     errorPolicy: ScriptErrorPolicy = ScriptErrorPolicy.StopOnError): ExecutionDispatch {
     if (this.isActive) throw new Error('An execution run is already active.');

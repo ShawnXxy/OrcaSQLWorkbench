@@ -3,10 +3,8 @@ import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
   executionTransportFailureKind, schemaChangeAction, schemaOptionIndex, SchemaChangeAction,
   sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
-  workerDisconnectCausedStop } from
+  workerDisconnectSuppressedContinuation } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
-import { ExecutionAdvanceKind } from
-  '../../../main/ets/features/sql-editor/services/SqlExecutionCoordinator';
 
 export default function sessionControlPolicyTest() {
   describe('SessionControlPolicy', () => {
@@ -62,11 +60,11 @@ export default function sessionControlPolicyTest() {
       expect(executionTransportFailureKind(true, true)).assertEqual('protocol');
     });
 
-    it('attributesStoppedRunsToWorkerLossOnlyWithoutPriorStopIntent', 0, () => {
-      expect(workerDisconnectCausedStop(false, false, ExecutionAdvanceKind.Stopped)).assertTrue();
-      expect(workerDisconnectCausedStop(false, true, ExecutionAdvanceKind.Stopped)).assertFalse();
-      expect(workerDisconnectCausedStop(true, false, ExecutionAdvanceKind.Stopped)).assertFalse();
-      expect(workerDisconnectCausedStop(false, false, ExecutionAdvanceKind.Completed)).assertFalse();
+    it('attributesSuppressedContinuationOnlyToWorkerLossWithoutPriorStopIntent', 0, () => {
+      expect(workerDisconnectSuppressedContinuation(false, false, true)).assertTrue();
+      expect(workerDisconnectSuppressedContinuation(false, true, true)).assertFalse();
+      expect(workerDisconnectSuppressedContinuation(true, false, true)).assertFalse();
+      expect(workerDisconnectSuppressedContinuation(false, false, false)).assertFalse();
     });
 
     it('choosesSafeSchemaChangeContinuation', 0, () => {

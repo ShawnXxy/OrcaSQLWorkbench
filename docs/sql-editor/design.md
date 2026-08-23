@@ -1145,9 +1145,11 @@ a replacement Worker. Profile disconnect/delete remains local when the engine is
 metadata promises use the originating lifecycle guard. Protocol-version and envelope validation
 precede request lookup, so incompatible or malformed messages enter terminal cleanup. Valid late
 or unknown request identities are ignored, while a response for a known identity must match its
-pending operation and a known stream event must target an `executeStatement` listener. When Worker
-loss suppresses remaining statements after a completed statement, the UI publishes a dedicated
-accessibility announcement. Recovery creates fresh sessions only through a later connection action.
+pending operation and profile/session/run/statement context; stream events must also target an
+`executeStatement` listener. When Worker loss suppresses statements that otherwise would have
+continued, the UI publishes a dedicated accessibility announcement without overriding explicit
+stop, timeout, or Stop-on-error outcomes. Recovery creates fresh sessions only through a later
+connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by

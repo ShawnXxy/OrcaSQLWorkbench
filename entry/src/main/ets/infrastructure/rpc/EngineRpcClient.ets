@@ -138,9 +138,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
         Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
         return;
       }
-      if (pending.op !== resp.op) {
-        this.failWorker(new Error('Engine Worker response operation mismatch.'),
-          'response-operation');
+      if (!pending.matchesResponse(resp)) {
+        this.failWorker(new Error('Engine Worker response context mismatch.'),
+          'response-correlation');
         return;
       }
       const p = this.pending.take(resp.id);
@@ -458,7 +458,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
           this.timeoutRequest(id);
         }, timeoutMs) : 0;
         this.pending.add(new PendingRpcRequest(id, req.op, resolve, reject, started,
-          timerId, onEvent));
+          timerId, onEvent, req));
         try {
           this.w.postMessage(req);
           if (onPosted !== undefined) onPosted();
@@ -503,9 +503,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
       Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
       return;
     }
-    if (pending.op !== event.op || pending.onEvent === undefined) {
-      this.failWorker(new Error('Engine Worker event operation mismatch.'),
-        'event-operation');
+    if (!pending.matchesEvent(event) || pending.onEvent === undefined) {
+      this.failWorker(new Error('Engine Worker event context mismatch.'),
+        'event-correlation');
       return;
     }
     pending.onEvent(event);

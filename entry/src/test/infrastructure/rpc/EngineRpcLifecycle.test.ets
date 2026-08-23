@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
-import { RPC_PROTOCOL_VERSION, RpcEvent, RpcResponse } from
+import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
   '../../../main/ets/infrastructure/rpc/RpcMessages';
 import { EngineRpcClient, EngineRpcTimerPort } from
   '../../../main/ets/infrastructure/rpc/EngineRpcClient';
@@ -202,9 +202,7 @@ export default function engineRpcLifecycleTest(): void {
           return -1;
         }
       );
-      const response = new RpcResponse();
-      response.id = worker.postedRequest(1).id;
-      response.op = 'listDatabases';
+      const response = responseFor(worker.postedRequest(1));
       response.ok = true;
       response.dataJson = '[]';
 
@@ -225,9 +223,7 @@ export default function engineRpcLifecycleTest(): void {
       const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
       const execution = client.executeStatement('profile', 'session', 'run', 'statement',
         'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
-      const response = new RpcResponse();
-      response.id = execution.requestId;
-      response.op = 'executeStatement';
+      const response = responseFor(worker.postedRequest(1));
       response.ok = true;
 
       worker.emitMessage(response);
@@ -287,9 +283,7 @@ export default function engineRpcLifecycleTest(): void {
         (value: string[]): boolean => false,
         (error: Object): boolean => true
       );
-      const response = new RpcResponse();
-      response.id = worker.postedRequest(1).id;
-      response.op = 'listDatabases';
+      const response = responseFor(worker.postedRequest(1));
       response.ok = true;
       response.dataJson = '[]';
 
@@ -382,10 +376,8 @@ export default function engineRpcLifecycleTest(): void {
           return true;
         }
       );
-      const response = new RpcResponse();
-      response.id = worker.postedRequest(1).id;
+      const response = responseFor(worker.postedRequest(1));
       response.version = RPC_PROTOCOL_VERSION + 1;
-      response.op = 'listDatabases';
 
       worker.emitMessage(response);
       worker.emitExit(1);
@@ -412,8 +404,7 @@ export default function engineRpcLifecycleTest(): void {
         (value: string[]): boolean => false,
         (error: Object): boolean => true
       );
-      const response = new RpcResponse();
-      response.id = worker.postedRequest(1).id;
+      const response = responseFor(worker.postedRequest(1));
       response.op = 'commit';
 
       worker.emitMessage(response);
@@ -421,6 +412,29 @@ export default function engineRpcLifecycleTest(): void {
       expect(await operation).assertTrue();
       expect(client.pendingRequestCount).assertEqual(0);
       expect(timers.activeCount()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('rejectsPendingWorkWhenTheResponseContextDoesNotMatch', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      const response = responseFor(worker.postedRequest(1));
+      response.profileId = 'other-profile';
+      response.ok = true;
+      response.dataJson = '[]';
+
+      worker.emitMessage(response);
+
+      expect(await operation).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);
       expect(failureNotifications).assertEqual(1);
     });
@@ -650,6 +664,41 @@ export default function engineRpcLifecycleTest(): void {
       expect(failureNotifications).assertEqual(1);
     });
 
+    it('rejectsAStreamEventWithMismatchedExecutionContext', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      let streamEvents = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {
+          streamEvents++;
+        });
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = new RpcEvent();
+      event.requestId = execution.requestId;
+      event.op = 'executeStatement';
+      event.event = 'progress';
+      event.profileId = 'other-profile';
+      event.sessionId = 'session';
+      event.sessionKind = 'editor';
+      event.runId = 'run';
+      event.statementId = 'statement';
+
+      worker.emitMessage(event);
+      const terminationsAfterEvent = worker.terminationCount();
+      worker.emitExit(1);
+
+      expect(await rejected).assertTrue();
+      expect(terminationsAfterEvent).assertEqual(1);
+      expect(streamEvents).assertEqual(0);
+      expect(failureNotifications).assertEqual(1);
+    });
+
     it('ignoresAValidLateEventWithAnUnknownIdentity', 0, () => {
       const worker = new FakeEngineWorkerPort();
       let failureNotifications = 0;
@@ -750,4 +799,16 @@ export default function engineRpcLifecycleTest(): void {
       expect(worker.postedCount()).assertEqual(0);
     });
   });
+}
+
+function responseFor(request: RpcRequest): RpcResponse {
+  const response = new RpcResponse();
+  response.id = request.id;
+  response.op = request.op;
+  response.profileId = request.profileId;
+  response.sessionId = request.sessionId;
+  response.sessionKind = request.sessionKind;
+  response.runId = request.runId;
+  response.statementId = request.statementId;
+  return response;
 }

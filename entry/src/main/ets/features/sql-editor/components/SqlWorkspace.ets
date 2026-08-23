@@ -40,7 +40,7 @@ import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
   executionTransportFailureKind, schemaOptionIndex, SchemaChangeAction,
   sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
-  workerDisconnectCausedStop } from
+  workerDisconnectSuppressedContinuation } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
 import { beginStatementCancellation, recoverFailedStatementCancellation,
@@ -2285,14 +2285,15 @@ export struct SqlWorkspace {
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
         const stopWasRequested =
           context.coordinator.state === ExecutionCoordinatorState.CancelRequested;
+        const hadRemainingStatements = context.coordinator.hasRemainingStatements;
         const advance = context.coordinator.completeSuccess(
           response.statementId, execution.workerAvailable);
         if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
           this.executeDispatch(context, advance.dispatch!);
         } else if (advance.kind === ExecutionAdvanceKind.Statement) {
           this.stopRunForWorkerDisconnect(context, response.runId);
-        } else if (workerDisconnectCausedStop(
-          execution.workerAvailable, stopWasRequested, advance.kind)) {
+        } else if (workerDisconnectSuppressedContinuation(
+          execution.workerAvailable, stopWasRequested, hadRemainingStatements)) {
           this.stopRunForWorkerDisconnect(context, response.runId);
         } else {
           this.finishCoordinatedRun(context, advance);
@@ -2317,6 +2318,11 @@ export struct SqlWorkspace {
       this.bumpResultRevision(context);
       this.recordHistory(context, this.historyOutcome(outcomeErrorKind), response.errorCode,
         response.errorSqlState, executionTimeMs);
+      const stopWasRequested =
+        context.coordinator.state === ExecutionCoordinatorState.CancelRequested;
+      const hadRemainingStatements = context.coordinator.hasRemainingStatements;
+      const wouldContinue = context.scriptErrorPolicy === ScriptErrorPolicy.ContinueAfterError &&
+        response.errorKind === 'server' && hadRemainingStatements;
       const advance = context.coordinator.completeFailure(response.statementId,
         response.errorKind === 'server', execution.workerAvailable);
       if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
@@ -2324,6 +2330,11 @@ export struct SqlWorkspace {
         this.executeDispatch(context, advance.dispatch!);
       } else if (advance.kind === ExecutionAdvanceKind.Statement) {
         this.failRun(context, 'Engine Worker disconnected · remaining statements were not executed');
+      } else if (workerDisconnectSuppressedContinuation(
+        execution.workerAvailable, stopWasRequested, wouldContinue)) {
+        this.failRun(context,
+          'Engine Worker disconnected · remaining statements were not executed',
+          SqlAnnouncementKind.WorkerDisconnected);
       } else {
         let announcement = SqlAnnouncementKind.Failed;
         if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
