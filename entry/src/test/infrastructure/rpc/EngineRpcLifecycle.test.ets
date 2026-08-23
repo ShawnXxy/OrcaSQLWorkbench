@@ -387,6 +387,24 @@ export default function engineRpcLifecycleTest(): void {
       expect(failureNotifications).assertEqual(1);
     });
 
+    it('terminatesForAnUnsupportedResponseVersionWithoutAPendingRequest', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const response = new RpcResponse();
+      response.id = 999;
+      response.version = RPC_PROTOCOL_VERSION + 1;
+      response.op = 'late';
+
+      worker.emitMessage(response);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
     it('rejectsActiveWorkForAnUnsupportedEventVersionAndIgnoresLateEvents', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const timers = new FakeRpcTimerPort();
@@ -421,6 +439,24 @@ export default function engineRpcLifecycleTest(): void {
       expect(client.pendingRequestCount).assertEqual(0);
       expect(timers.activeCount()).assertEqual(0);
       expect(timers.fireAll()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAnUnsupportedEventVersionWithoutAPendingRequest', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const event = new RpcEvent();
+      event.version = RPC_PROTOCOL_VERSION + 1;
+      event.requestId = 999;
+      event.event = 'late';
+
+      worker.emitMessage(event);
+
+      expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);
       expect(failureNotifications).assertEqual(1);
     });

@@ -114,15 +114,14 @@ export class EngineRpcClient implements MetadataCatalogSource {
         return;
       }
       const resp = e.data as RpcResponse;
+      if (resp.version !== RPC_PROTOCOL_VERSION) {
+        this.failWorker(new Error('Unsupported RPC response version: ' + resp.version),
+          'response-version');
+        return;
+      }
       const p = this.pending.take(resp.id);
       if (p !== null) {
         if (p.timerId !== 0) this.timers.cancel(p.timerId);
-        if (resp.version !== RPC_PROTOCOL_VERSION) {
-          const error = new Error('Unsupported RPC response version: ' + resp.version);
-          p.reject(error);
-          this.failWorker(error, 'response-version');
-          return;
-        }
         const dur = Date.now() - p.started;
         Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
           'ms dataLen=' + resp.dataJson.length +
@@ -469,14 +468,14 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   private receiveEvent(event: RpcEvent): void {
+    if (event.version !== RPC_PROTOCOL_VERSION) {
+      this.failWorker(new Error('Unsupported RPC event version: ' + event.version),
+        'event-version');
+      return;
+    }
     const pending = this.pending.get(event.requestId);
     if (pending === null) {
       Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
-      return;
-    }
-    if (event.version !== RPC_PROTOCOL_VERSION) {
-      const error = new Error('Unsupported RPC event version: ' + event.version);
-      this.failWorker(error, 'event-version');
       return;
     }
     if (pending.onEvent !== undefined) {

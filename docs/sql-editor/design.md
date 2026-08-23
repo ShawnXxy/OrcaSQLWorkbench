@@ -1140,7 +1140,10 @@ immediately on terminal failure, and retain the client that originated multi-ste
 They also observe operations that failed while entering the terminal state, so the original
 rejection is not orphaned. Post-dispatch Worker loss records an unknown statement outcome, and
 late force-disconnect failures cannot restore a cleared run. Local tab teardown skips Worker RPC
-after invalidation. Recovery creates fresh sessions only through a later connection action.
+after invalidation, and editor session, command, and metadata operations reject instead of creating
+a replacement Worker.
+Protocol-version validation precedes request lookup, so incompatible late or unknown messages also
+terminate the Worker. Recovery creates fresh sessions only through a later connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by

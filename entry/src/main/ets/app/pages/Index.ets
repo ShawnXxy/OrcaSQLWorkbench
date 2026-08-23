@@ -154,6 +154,9 @@ struct Index {
 
   private openSqlEditorSession(profile: ConnectionProfile,
     sessionId: string, tabId: string, schema: string): Promise<TestResult> {
+    if (this.engineFailureVisible) {
+      return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+    }
     const client = this.engineClientInstance();
     const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
       return client.openEditorSession(profile.id, sessionId, tabId,
@@ -1413,8 +1416,10 @@ struct Index {
         },
         executeStatement: (profileId: string, sessionId: string, runId: string,
           statementId: string, sql: string, options: QueryOptions,
-          onEvent: (event: RpcEvent) => void): StatementExecutionHandle => {
-          return this.engineClientInstance().executeStatement(
+          onEvent: (event: RpcEvent) => void): StatementExecutionHandle | null => {
+          const client = this.engineClient;
+          if (client === null) return null;
+          return client.executeStatement(
             profileId, sessionId, runId, statementId, sql, options, onEvent);
         },
         closeEditorSession: (profileId: string, sessionId: string): Promise<void> => {
@@ -1441,30 +1446,49 @@ struct Index {
         },
         setSessionAutocommit: (profileId: string, sessionId: string,
           enabled: boolean): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClientInstance();
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
           return client.guardLifecycle(client.setAutocommit(profileId, sessionId, enabled));
         },
         commitSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClientInstance();
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
           return client.guardLifecycle(client.commit(profileId, sessionId));
         },
         rollbackSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClientInstance();
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
           return client.guardLifecycle(client.rollback(profileId, sessionId));
         },
         changeSessionSchema: (profileId: string, sessionId: string,
           schema: string): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClientInstance();
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
           return client.guardLifecycle(client.changeSchema(profileId, sessionId, schema));
         },
         loadSchemas: (profileId: string): Promise<string[]> => {
+          if (this.engineClient === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
           return this.metadataCatalogInstance().listSchemas(profileId);
         },
         loadCompletionMetadata: (profileId: string, schema: string,
           objectName: string): Promise<string> => {
+          if (this.engineClient === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
           return this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName);
         },
         invalidateMetadata: (profileId: string): void => {
+          if (this.engineClient === null) return;
           this.metadataCatalogInstance().invalidateProfile(profileId);
         },
         onActiveProfileChanged: (profileId: string): void => {
