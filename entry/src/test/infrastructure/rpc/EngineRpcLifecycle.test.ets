@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { RpcResponse } from '../../../main/ets/infrastructure/rpc/RpcMessages';
+import { QueryOptions } from '@arkdb/mysql';
+import { RPC_PROTOCOL_VERSION, RpcEvent, RpcResponse } from
+  '../../../main/ets/infrastructure/rpc/RpcMessages';
 import { EngineRpcClient, EngineRpcTimerPort } from
   '../../../main/ets/infrastructure/rpc/EngineRpcClient';
 import { FakeEngineWorkerPort } from './FakeEngineWorkerPort';
@@ -202,6 +204,85 @@ export default function engineRpcLifecycleTest(): void {
       expect(worker.terminationCount()).assertEqual(1);
       expect(client.pendingRequestCount).assertEqual(0);
       expect(timers.activeCount()).assertEqual(0);
+    });
+
+    it('rejectsEveryPendingRequestForAnUnsupportedResponseVersion', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      let rejections = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const first = client.listDatabases('profile-a').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => {
+          rejections++;
+          return true;
+        }
+      );
+      const second = client.listDatabases('profile-b').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => {
+          rejections++;
+          return true;
+        }
+      );
+      const response = new RpcResponse();
+      response.id = worker.postedRequest(1).id;
+      response.version = RPC_PROTOCOL_VERSION + 1;
+      response.op = 'listDatabases';
+
+      worker.emitMessage(response);
+      worker.emitExit(1);
+
+      const rejected = await Promise.all([first, second]);
+      expect(rejected[0]).assertTrue();
+      expect(rejected[1]).assertTrue();
+      expect(rejections).assertEqual(2);
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(timers.fireAll()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('rejectsActiveWorkForAnUnsupportedEventVersionAndIgnoresLateEvents', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      let streamEvents = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {
+          streamEvents++;
+        });
+      const finiteRequest = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      const executionRejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = new RpcEvent();
+      event.version = RPC_PROTOCOL_VERSION + 1;
+      event.requestId = execution.requestId;
+      event.event = 'rowChunk';
+
+      worker.emitMessage(event);
+      worker.emitMessage(event);
+
+      expect(await executionRejected).assertTrue();
+      expect(await finiteRequest).assertTrue();
+      expect(streamEvents).assertEqual(0);
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(timers.fireAll()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
     });
 
     it('isolatesFailureListenerErrorsFromPendingCleanup', 0, async () => {
