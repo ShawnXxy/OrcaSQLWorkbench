@@ -401,6 +401,49 @@ export default function engineRpcLifecycleTest(): void {
       expect(failureNotifications).assertEqual(1);
     });
 
+    it('rejectsPendingWorkWhenTheResponseOperationDoesNotMatch', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker, timers);
+      const operation = client.listDatabases('profile').then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      const response = new RpcResponse();
+      response.id = worker.postedRequest(1).id;
+      response.op = 'commit';
+
+      worker.emitMessage(response);
+
+      expect(await operation).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('ignoresAValidLateResponseWithAnUnknownIdentity', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const response = new RpcResponse();
+      response.id = 999;
+      response.op = 'listDatabases';
+      response.ok = true;
+      response.dataJson = '[]';
+
+      worker.emitMessage(response);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(0);
+      expect(failureNotifications).assertEqual(0);
+    });
+
     it('terminatesForAnUnsupportedResponseVersionWithoutAPendingRequest', 0, () => {
       const worker = new FakeEngineWorkerPort();
       let failureNotifications = 0;

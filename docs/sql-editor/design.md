@@ -1144,8 +1144,8 @@ after invalidation, and editor session, command, and metadata operations reject 
 a replacement Worker. Profile disconnect/delete remains local when the engine is unavailable, and
 metadata promises use the originating lifecycle guard. Protocol-version and envelope validation
 precede request lookup, so incompatible or malformed messages enter terminal cleanup. Valid late
-or unknown request identities are ignored. Recovery creates fresh sessions only through a later
-connection action.
+or unknown request identities are ignored, while a response for a known identity must match its
+pending operation. Recovery creates fresh sessions only through a later connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by

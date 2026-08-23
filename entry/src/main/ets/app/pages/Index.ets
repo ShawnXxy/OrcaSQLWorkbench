@@ -517,13 +517,13 @@ struct Index {
           ' error=' + Logger.errorToken(e));
         return '';
       });
-    pwdPromise
-      .then((pwd: string): Promise<TestResult> => {
-        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
-          throw new Error('Connection request superseded.');
-        }
-        return client.guardLifecycle(client.openSession(profile.id, configFromProfile(profile), pwd));
-      })
+    const connection = pwdPromise.then((pwd: string): Promise<TestResult> => {
+      if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
+        throw new Error('Connection request superseded.');
+      }
+      return client.openSession(profile.id, configFromProfile(profile), pwd);
+    });
+    client.guardLifecycle(connection)
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
         Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId +

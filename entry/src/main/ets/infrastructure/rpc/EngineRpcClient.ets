@@ -133,17 +133,28 @@ export class EngineRpcClient implements MetadataCatalogSource {
           'response-version');
         return;
       }
-      const p = this.pending.take(resp.id);
-      if (p !== null) {
-        if (p.timerId !== 0) this.timers.cancel(p.timerId);
-        const dur = Date.now() - p.started;
-        Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
-          'ms dataLen=' + resp.dataJson.length +
-          (resp.ok ? '' : ' kind=' + resp.errorKind + ' code=' + resp.errorCode));
-        p.resolve(resp);
-      } else {
+      const pending = this.pending.get(resp.id);
+      if (pending === null) {
         Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
+        return;
       }
+      if (pending.op !== resp.op) {
+        this.failWorker(new Error('Engine Worker response operation mismatch.'),
+          'response-operation');
+        return;
+      }
+      const p = this.pending.take(resp.id);
+      if (p === null) {
+        this.failWorker(new Error('Engine Worker response correlation failed.'),
+          'response-correlation');
+        return;
+      }
+      if (p.timerId !== 0) this.timers.cancel(p.timerId);
+      const dur = Date.now() - p.started;
+      Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
+        'ms dataLen=' + resp.dataJson.length +
+        (resp.ok ? '' : ' kind=' + resp.errorKind + ' code=' + resp.errorCode));
+      p.resolve(resp);
     });
     this.w.setErrorHandler((e: ErrorEvent): void => {
       this.failWorker(new Error('Engine Worker failed.'), 'error', -1, e as Object);
