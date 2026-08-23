@@ -205,7 +205,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an
    unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or
    malformed protocol messages terminate the Worker. Valid late/unknown request identities are
-   ignored, while known responses must match the pending operation.
+   ignored, while known responses and stream events must match their pending operation. Suppressed
+   script continuation publishes a Worker-disconnected accessibility announcement.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 

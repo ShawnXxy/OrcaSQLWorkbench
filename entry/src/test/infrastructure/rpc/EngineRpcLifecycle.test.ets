@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { QueryOptions } from '@arkdb/mysql';
+import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcResponse } from
   '../../../main/ets/infrastructure/rpc/RpcMessages';
 import { EngineRpcClient, EngineRpcTimerPort } from
@@ -625,6 +625,47 @@ export default function engineRpcLifecycleTest(): void {
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);
       expect(failureNotifications).assertEqual(1);
+    });
+
+    it('rejectsANonStreamingRequestTargetedByAStreamEvent', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const operation = client.commit('profile', 'session').then(
+        (status: DatabaseSessionStatus): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = new RpcEvent();
+      event.requestId = worker.postedRequest(1).id;
+      event.op = 'executeStatement';
+      event.event = 'progress';
+
+      worker.emitMessage(event);
+
+      expect(await operation).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('ignoresAValidLateEventWithAnUnknownIdentity', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const event = new RpcEvent();
+      event.requestId = 999;
+      event.op = 'executeStatement';
+      event.event = 'progress';
+
+      worker.emitMessage(event);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(0);
+      expect(failureNotifications).assertEqual(0);
     });
 
     it('isolatesFailureListenerErrorsFromPendingCleanup', 0, async () => {

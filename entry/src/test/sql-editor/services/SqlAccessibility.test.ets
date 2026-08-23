@@ -15,6 +15,8 @@ export default function sqlAccessibilityTest() {
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.Failed)).assertEqual('Query failed');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.UnknownOutcome))
         .assertEqual('Query outcome unknown');
+      expect(sqlAccessibilityMessage(SqlAnnouncementKind.WorkerDisconnected))
+        .assertEqual('Query stopped because the database engine disconnected');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.Cancelled)).assertEqual('Query cancelled');
       expect(sqlAccessibilityMessage(SqlAnnouncementKind.TimedOut)).assertEqual('Query timed out');
     });

@@ -39,13 +39,14 @@ import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
   executionTransportFailureKind, schemaOptionIndex, SchemaChangeAction,
-  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled } from
+  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
+  workerDisconnectCausedStop } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
 import { beginStatementCancellation, recoverFailedStatementCancellation,
   requestStatementCancellation } from '../services/CancellationPolicy';
-import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionDispatch, ScriptErrorPolicy,
-  SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
+import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionCoordinatorState, ExecutionDispatch,
+  ScriptErrorPolicy, SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
 import { WorkspaceExecutionContext, WorkspaceExecutionRegistry } from
   '../services/WorkspaceExecutionRegistry';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
@@ -2282,22 +2283,19 @@ export struct SqlWorkspace {
           this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
         }
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
+        const stopWasRequested =
+          context.coordinator.state === ExecutionCoordinatorState.CancelRequested;
         const advance = context.coordinator.completeSuccess(
           response.statementId, execution.workerAvailable);
         if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
           this.executeDispatch(context, advance.dispatch!);
         } else if (advance.kind === ExecutionAdvanceKind.Statement) {
-          context.results.stopRun(response.runId, QueryExecutionState.Cancelled);
-          this.bumpResultRevision(context);
-          this.clearRun(context);
-          this.setContextStatus(context,
-            'Engine Worker disconnected · remaining statements were not executed');
+          this.stopRunForWorkerDisconnect(context, response.runId);
+        } else if (workerDisconnectCausedStop(
+          execution.workerAvailable, stopWasRequested, advance.kind)) {
+          this.stopRunForWorkerDisconnect(context, response.runId);
         } else {
           this.finishCoordinatedRun(context, advance);
-          if (!execution.workerAvailable && advance.kind === ExecutionAdvanceKind.Stopped) {
-            this.setContextStatus(context,
-              'Engine Worker disconnected · remaining statements were not executed');
-          }
         }
       } catch (error) {
         this.failActiveStatement(context, 'protocol', (error as Error).message);
@@ -2347,6 +2345,15 @@ export struct SqlWorkspace {
       }
     }
     this.syncActiveContextUi(context);
+  }
+
+  private stopRunForWorkerDisconnect(context: WorkspaceExecutionContext, runId: string): void {
+    context.results.stopRun(runId, QueryExecutionState.Cancelled);
+    this.bumpResultRevision(context);
+    this.clearRun(context);
+    this.setContextStatus(context,
+      'Engine Worker disconnected · remaining statements were not executed');
+    this.announceContext(context, SqlAnnouncementKind.WorkerDisconnected);
   }
 
   private invalidateMetadataAfterSuccess(profileId: string, sql: string): void {

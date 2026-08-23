@@ -1,3 +1,5 @@
+import { ExecutionAdvanceKind } from './SqlExecutionCoordinator';
+
 export enum AutocommitChangeAction {
   Ignore = 'ignore',
   Apply = 'apply',
@@ -44,6 +46,11 @@ export function executionOutcomeErrorKind(errorKind: string): string {
 export function executionTransportFailureKind(workerAvailable: boolean,
   requestWasPosted: boolean): string {
   return !workerAvailable && requestWasPosted ? 'unknownOutcome' : 'protocol';
+}
+
+export function workerDisconnectCausedStop(workerAvailable: boolean,
+  stopWasRequested: boolean, advanceKind: ExecutionAdvanceKind): boolean {
+  return !workerAvailable && !stopWasRequested && advanceKind === ExecutionAdvanceKind.Stopped;
 }
 
 export enum SchemaChangeAction {

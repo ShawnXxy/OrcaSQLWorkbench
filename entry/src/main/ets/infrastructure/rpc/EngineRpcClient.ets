@@ -503,9 +503,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
       Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
       return;
     }
-    if (pending.onEvent !== undefined) {
-      pending.onEvent(event);
+    if (pending.op !== event.op || pending.onEvent === undefined) {
+      this.failWorker(new Error('Engine Worker event operation mismatch.'),
+        'event-operation');
+      return;
     }
+    pending.onEvent(event);
   }
 
   private rejectAll(err: Object): void {

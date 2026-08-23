@@ -2,8 +2,11 @@ import { describe, it, expect } from '@ohos/hypium';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
   executionTransportFailureKind, schemaChangeAction, schemaOptionIndex, SchemaChangeAction,
-  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled } from
+  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
+  workerDisconnectCausedStop } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
+import { ExecutionAdvanceKind } from
+  '../../../main/ets/features/sql-editor/services/SqlExecutionCoordinator';
 
 export default function sessionControlPolicyTest() {
   describe('SessionControlPolicy', () => {
@@ -57,6 +60,13 @@ export default function sessionControlPolicyTest() {
       expect(executionTransportFailureKind(false, true)).assertEqual('unknownOutcome');
       expect(executionTransportFailureKind(false, false)).assertEqual('protocol');
       expect(executionTransportFailureKind(true, true)).assertEqual('protocol');
+    });
+
+    it('attributesStoppedRunsToWorkerLossOnlyWithoutPriorStopIntent', 0, () => {
+      expect(workerDisconnectCausedStop(false, false, ExecutionAdvanceKind.Stopped)).assertTrue();
+      expect(workerDisconnectCausedStop(false, true, ExecutionAdvanceKind.Stopped)).assertFalse();
+      expect(workerDisconnectCausedStop(true, false, ExecutionAdvanceKind.Stopped)).assertFalse();
+      expect(workerDisconnectCausedStop(false, false, ExecutionAdvanceKind.Completed)).assertFalse();
     });
 
     it('choosesSafeSchemaChangeContinuation', 0, () => {
