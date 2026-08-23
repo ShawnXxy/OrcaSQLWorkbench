@@ -597,7 +597,7 @@ export function toTestResult(r: RpcResponse): TestResult {
 function validRpcResponse(response: RpcResponse): boolean {
   return response.messageType === 'response' &&
     Number.isSafeInteger(response.version) &&
-    Number.isSafeInteger(response.id) && response.id >= 0 &&
+    Number.isSafeInteger(response.id) && response.id > 0 &&
     typeof response.op === 'string' && response.op.length > 0 &&
     typeof response.ok === 'boolean' &&
     typeof response.profileId === 'string' &&
@@ -627,8 +627,8 @@ function validRpcEvent(event: RpcEvent): boolean {
   return event.messageType === 'event' &&
     Number.isSafeInteger(event.version) &&
     Number.isSafeInteger(event.requestId) && event.requestId > 0 &&
-    typeof event.op === 'string' &&
-    typeof event.event === 'string' && event.event.length > 0 &&
+  event.op === 'executeStatement' &&
+    validRpcEventName(event.event) &&
     typeof event.profileId === 'string' &&
     typeof event.sessionId === 'string' &&
     typeof event.sessionKind === 'string' &&
@@ -640,6 +640,11 @@ function validRpcEvent(event: RpcEvent): boolean {
     Number.isSafeInteger(event.rowOffset) && event.rowOffset >= 0 &&
     Number.isSafeInteger(event.encodedBytes) && event.encodedBytes >= 0 &&
     typeof event.dataJson === 'string';
+}
+
+function validRpcEventName(event: string): boolean {
+  return event === 'resultStart' || event === 'rowChunk' ||
+    event === 'resultEnd' || event === 'progress';
 }
 
 function kindFromString(s: string): OrcaSqlErrorKind {

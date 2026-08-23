@@ -419,6 +419,23 @@ export default function engineRpcLifecycleTest(): void {
       expect(failureNotifications).assertEqual(1);
     });
 
+    it('terminatesForAResponseWithTheReservedZeroIdentity', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const response = new RpcResponse();
+      response.id = 0;
+      response.op = 'listDatabases';
+
+      worker.emitMessage(response);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
     it('rejectsActiveWorkForAnUnsupportedEventVersionAndIgnoresLateEvents', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const timers = new FakeRpcTimerPort();
@@ -442,6 +459,7 @@ export default function engineRpcLifecycleTest(): void {
       const event = new RpcEvent();
       event.version = RPC_PROTOCOL_VERSION + 1;
       event.requestId = execution.requestId;
+      event.op = 'executeStatement';
       event.event = 'rowChunk';
 
       worker.emitMessage(event);
@@ -466,7 +484,8 @@ export default function engineRpcLifecycleTest(): void {
       const event = new RpcEvent();
       event.version = RPC_PROTOCOL_VERSION + 1;
       event.requestId = 999;
-      event.event = 'late';
+      event.op = 'executeStatement';
+      event.event = 'progress';
 
       worker.emitMessage(event);
 
@@ -506,6 +525,59 @@ export default function engineRpcLifecycleTest(): void {
       }, worker);
 
       worker.emitMessage(new MalformedRpcEvent());
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAnEventWithoutAnOperation', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const event = new RpcEvent();
+      event.requestId = 999;
+      event.event = 'progress';
+
+      worker.emitMessage(event);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAnEventFromANonStreamingOperation', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const event = new RpcEvent();
+      event.requestId = 999;
+      event.op = 'listDatabases';
+      event.event = 'progress';
+
+      worker.emitMessage(event);
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAnUnknownEventName', 0, () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const event = new RpcEvent();
+      event.requestId = 999;
+      event.op = 'executeStatement';
+      event.event = 'future';
+
+      worker.emitMessage(event);
 
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);
