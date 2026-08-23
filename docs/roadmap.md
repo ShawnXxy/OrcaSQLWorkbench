@@ -233,9 +233,11 @@ log; the SQL text is not.
 `EngineRpcClient.ets` now installs the API-24 `(code: number) => void` exit callback through
 `EngineWorkerPort.ets` and routes every terminal signal through one cleanup path. Deterministic
 tests cover abrupt exit, timer cleanup, repeated terminal signals, completed-response races,
-post-failure requests, posting failure, and failure-listener isolation. Closure remains blocked on
-an approved test-only Worker fault injection and an approved API-24 target-device run confirming
-one visible recovery notification, no hanging request, retained UI-owned state, and no SQL replay.
+post-failure requests, posting failure, protocol-version failures, late acknowledgement suppression,
+stale UI-result rejection, script-continuation suppression, and failure-listener isolation. Closure
+remains blocked on an approved test-only Worker fault injection and an approved API-24 target-device
+run confirming one visible recovery notification, no hanging request, retained UI-owned state, and
+no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**

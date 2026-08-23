@@ -206,6 +206,61 @@ export default function engineRpcLifecycleTest(): void {
       expect(timers.activeCount()).assertEqual(0);
     });
 
+    it('marksACompletedExecutionHandleUnavailableAfterExit', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const response = new RpcResponse();
+      response.id = execution.requestId;
+      response.op = 'executeStatement';
+      response.ok = true;
+
+      worker.emitMessage(response);
+      worker.emitExit(1);
+
+      expect((await execution.finalResponse).ok).assertTrue();
+      expect(execution.workerAvailable).assertFalse();
+    });
+
+    it('doesNotPostAnImmediateChunkAcknowledgementAfterExit', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      expect(worker.postedCount()).assertEqual(2);
+
+      worker.emitExit(1);
+      execution.acknowledge(1);
+
+      expect(await rejected).assertTrue();
+      expect(worker.postedCount()).assertEqual(2);
+      expect(worker.terminationCount()).assertEqual(1);
+    });
+
+    it('rejectsAGuardedUiResultWhenExitFollowsItsResponse', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const operation = client.guardLifecycle(client.listDatabases('profile')).then(
+        (value: string[]): boolean => false,
+        (error: Object): boolean => true
+      );
+      const response = new RpcResponse();
+      response.id = worker.postedRequest(1).id;
+      response.op = 'listDatabases';
+      response.ok = true;
+      response.dataJson = '[]';
+
+      worker.emitMessage(response);
+      worker.emitExit(1);
+
+      expect(await operation).assertTrue();
+    });
+
     it('rejectsEveryPendingRequestForAnUnsupportedResponseVersion', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const timers = new FakeRpcTimerPort();
@@ -346,20 +401,22 @@ export default function engineRpcLifecycleTest(): void {
       expect(timers.activeCount()).assertEqual(0);
     });
 
-    it('routesInitializationPostingFailureThroughCleanupAndFailsConstruction', 0, () => {
+    it('surfacesInitializationPostingFailureAsARejectedOperation', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       worker.failNextPost();
       let failureNotifications = 0;
-      let constructionFailed = false;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      expect(failureNotifications).assertEqual(0);
+      let rejected = false;
       try {
-        new EngineRpcClient('', 0, (message: string): void => {
-          failureNotifications++;
-        }, worker);
+        await client.listDatabases('profile');
       } catch (error) {
-        constructionFailed = true;
+        rejected = true;
       }
 
-      expect(constructionFailed).assertTrue();
+      expect(rejected).assertTrue();
       expect(failureNotifications).assertEqual(1);
       expect(worker.terminationCount()).assertEqual(1);
       expect(worker.postedCount()).assertEqual(0);

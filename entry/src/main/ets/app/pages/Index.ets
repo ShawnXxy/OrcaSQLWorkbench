@@ -145,7 +145,8 @@ struct Index {
   }
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
-    return this.engineClientInstance().testConnection(cfg, password).then((result: TestResult): TestResult => {
+    const client = this.engineClientInstance();
+    return client.guardLifecycle(client.testConnection(cfg, password)).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
     });
@@ -154,8 +155,9 @@ struct Index {
   private openSqlEditorSession(profile: ConnectionProfile,
     sessionId: string, tabId: string, schema: string): Promise<TestResult> {
     return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
-      return this.engineClientInstance().openEditorSession(
-        profile.id, sessionId, tabId, configFromProfile(profile, schema), password);
+      const client = this.engineClientInstance();
+      return client.guardLifecycle(client.openEditorSession(
+        profile.id, sessionId, tabId, configFromProfile(profile, schema), password));
     }).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
@@ -516,7 +518,7 @@ struct Index {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
           throw new Error('Connection request superseded.');
         }
-        return client.openSession(profile.id, configFromProfile(profile), pwd);
+        return client.guardLifecycle(client.openSession(profile.id, configFromProfile(profile), pwd));
       })
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
@@ -1426,17 +1428,21 @@ struct Index {
         },
         setSessionAutocommit: (profileId: string, sessionId: string,
           enabled: boolean): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().setAutocommit(profileId, sessionId, enabled);
+          const client = this.engineClientInstance();
+          return client.guardLifecycle(client.setAutocommit(profileId, sessionId, enabled));
         },
         commitSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().commit(profileId, sessionId);
+          const client = this.engineClientInstance();
+          return client.guardLifecycle(client.commit(profileId, sessionId));
         },
         rollbackSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().rollback(profileId, sessionId);
+          const client = this.engineClientInstance();
+          return client.guardLifecycle(client.rollback(profileId, sessionId));
         },
         changeSessionSchema: (profileId: string, sessionId: string,
           schema: string): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().changeSchema(profileId, sessionId, schema);
+          const client = this.engineClientInstance();
+          return client.guardLifecycle(client.changeSchema(profileId, sessionId, schema));
         },
         loadSchemas: (profileId: string): Promise<string[]> => {
           return this.metadataCatalogInstance().listSchemas(profileId);

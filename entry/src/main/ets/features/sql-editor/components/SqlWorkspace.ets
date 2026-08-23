@@ -1937,7 +1937,7 @@ export struct SqlWorkspace {
     this.setContextStatus(context, this.statementProgress(context, 'Running'));
     this.syncActiveContextUi(context);
     execution.finalResponse.then(
-      (response: RpcResponse): void => { this.finishExecution(context, execution!.requestId, response); },
+      (response: RpcResponse): void => { this.finishExecution(context, execution!, response); },
       (error: Object): void => {
         this.failExecution(context, execution!.requestId, (error as Error).message);
       }
@@ -2259,8 +2259,8 @@ export struct SqlWorkspace {
   }
 
   private finishExecution(context: WorkspaceExecutionContext,
-    requestId: number, response: RpcResponse): void {
-    if (context.activeExecution === null || context.activeExecution.requestId !== requestId) {
+    execution: StatementExecutionHandle, response: RpcResponse): void {
+    if (context.activeExecution !== execution) {
       return;
     }
     context.activeExecution = null;
@@ -2268,28 +2268,41 @@ export struct SqlWorkspace {
     context.forceDisconnectAvailable = false;
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
     const invalidatesSession = !response.ok && sessionInvalidatedByExecutionError(response.errorKind);
-    if (!invalidatesSession) this.applyResponseStatus(context, response);
+    if (!invalidatesSession && execution.workerAvailable) this.applyResponseStatus(context, response);
     if (response.ok) {
       try {
         const summary = decodeExecutionSummary(response.dataJson);
         context.results.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision(context);
         const completedStatement = context.coordinator.activeStatement;
-        if (completedStatement !== null) {
+        if (completedStatement !== null && execution.workerAvailable) {
           this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
         }
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
-        const advance = context.coordinator.completeSuccess(response.statementId);
-        if (advance.kind === ExecutionAdvanceKind.Statement) {
+        const advance = context.coordinator.completeSuccess(
+          response.statementId, execution.workerAvailable);
+        if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
           this.executeDispatch(context, advance.dispatch!);
+        } else if (advance.kind === ExecutionAdvanceKind.Statement) {
+          context.results.stopRun(response.runId, QueryExecutionState.Cancelled);
+          this.bumpResultRevision(context);
+          this.clearRun(context);
+          this.setContextStatus(context,
+            'Engine Worker disconnected · remaining statements were not executed');
         } else {
           this.finishCoordinatedRun(context, advance);
+          if (!execution.workerAvailable && advance.kind === ExecutionAdvanceKind.Stopped) {
+            this.setContextStatus(context,
+              'Engine Worker disconnected · remaining statements were not executed');
+          }
         }
       } catch (error) {
         this.failActiveStatement(context, 'protocol', (error as Error).message);
         this.failRun(context, 'Result protocol error; closing editor session');
-        this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
-          .catch((closeError: Object): void => {});
+        if (execution.workerAvailable) {
+          this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
+            .catch((closeError: Object): void => {});
+        }
       }
     } else {
       const executionTimeMs = this.activeStatementElapsed(context);
@@ -2304,10 +2317,12 @@ export struct SqlWorkspace {
       this.recordHistory(context, this.historyOutcome(outcomeErrorKind), response.errorCode,
         response.errorSqlState, executionTimeMs);
       const advance = context.coordinator.completeFailure(response.statementId,
-        response.errorKind === 'server');
-      if (advance.kind === ExecutionAdvanceKind.Statement) {
+        response.errorKind === 'server', execution.workerAvailable);
+      if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
         this.setContextStatus(context, 'Statement failed · continuing script');
         this.executeDispatch(context, advance.dispatch!);
+      } else if (advance.kind === ExecutionAdvanceKind.Statement) {
+        this.failRun(context, 'Engine Worker disconnected · remaining statements were not executed');
       } else {
         let announcement = SqlAnnouncementKind.Failed;
         if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
@@ -2322,8 +2337,10 @@ export struct SqlWorkspace {
         if (this.isActiveContext(context)) {
           this.applyActiveTab(this.workspaceModel.tabById(context.tabId)!);
         }
-        this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
-          .catch((closeError: Object): void => {});
+        if (execution.workerAvailable) {
+          this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
+            .catch((closeError: Object): void => {});
+        }
       }
     }
     this.syncActiveContextUi(context);

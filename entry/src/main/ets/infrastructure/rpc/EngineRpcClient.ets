@@ -45,20 +45,27 @@ export class StatementExecutionHandle {
   readonly requestId: number;
   readonly finalResponse: Promise<RpcResponse>;
   private acknowledgeChunk: (sequence: number) => void;
+  private workerAvailableCheck: () => boolean;
   private active: boolean = true;
 
-  constructor(requestId: number, finalResponse: Promise<RpcResponse>, acknowledgeChunk: (sequence: number) => void) {
+  constructor(requestId: number, finalResponse: Promise<RpcResponse>, acknowledgeChunk: (sequence: number) => void,
+    workerAvailableCheck: () => boolean = (): boolean => true) {
     this.requestId = requestId;
     this.finalResponse = finalResponse;
     this.acknowledgeChunk = acknowledgeChunk;
+    this.workerAvailableCheck = workerAvailableCheck;
     finalResponse.then(
       (response: RpcResponse): void => { this.active = false; },
       (error: Object): void => { this.active = false; }
     );
   }
 
+  get workerAvailable(): boolean {
+    return this.workerAvailableCheck();
+  }
+
   acknowledge(sequence: number): void {
-    if (this.active && Number.isSafeInteger(sequence) && sequence >= 0) {
+    if (this.active && this.workerAvailable && Number.isSafeInteger(sequence) && sequence >= 0) {
       this.acknowledgeChunk(sequence);
     }
   }
@@ -79,6 +86,10 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   get pendingRequestCount(): number {
     return this.pending.size;
+  }
+
+  get isTerminated(): boolean {
+    return this.terminated;
   }
 
   constructor(logDir: string, logLevel: number, failureListener: (message: string) => void,
@@ -130,9 +141,17 @@ export class EngineRpcClient implements MetadataCatalogSource {
       this.w.postMessage(init);
     } catch (cause) {
       const error = new Error('Engine Worker post failed.');
-      this.failWorker(error, 'post', -1, cause as Object);
-      throw error;
+      this.failWorker(error, 'post', -1, cause as Object, true);
     }
+  }
+
+  guardLifecycle<T>(operation: Promise<T>): Promise<T> {
+    return operation.then((value: T): T => {
+      if (this.terminated) {
+        throw new Error('Engine Worker disconnected; reconnect to continue.');
+      }
+      return value;
+    });
   }
 
   testConnection(cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -193,7 +212,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const finalResponse = this.send(req, onEvent, 0);
     return new StatementExecutionHandle(req.id, finalResponse, (sequence: number): void => {
       this.acknowledgeStatementChunk(req, sequence);
-    });
+    }, (): boolean => !this.terminated);
   }
 
   listDatabases(connId: string): Promise<string[]> {
@@ -391,6 +410,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   private acknowledgeStatementChunk(execution: RpcRequest, sequence: number): void {
+    if (this.terminated) return;
     const ack = new RpcRequest();
     ack.op = 'chunkAck';
     ack.profileId = execution.profileId;
@@ -430,7 +450,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
     }
   }
 
-  private failWorker(error: Error, signal: string, exitCode: number = -1, cause?: Object): void {
+  private failWorker(error: Error, signal: string, exitCode: number = -1, cause?: Object,
+    deferFailureListener: boolean = false): void {
     if (this.terminated) return;
     this.terminated = true;
     let diagnostic = 'terminal worker failure signal=' + signal;
@@ -444,6 +465,16 @@ export class EngineRpcClient implements MetadataCatalogSource {
         Logger.errorToken(terminateError as Object));
     }
     this.rejectAll(error);
+    if (deferFailureListener) {
+      Promise.resolve<Error>(error).then((deferredError: Error): void => {
+        this.notifyFailure(deferredError);
+      });
+      return;
+    }
+    this.notifyFailure(error);
+  }
+
+  private notifyFailure(error: Error): void {
     try {
       this.failureListener(error.message);
     } catch (listenerError) {
