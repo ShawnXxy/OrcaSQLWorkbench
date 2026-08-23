@@ -508,6 +508,11 @@ export class EngineRpcClient implements MetadataCatalogSource {
         'event-correlation');
       return;
     }
+    if (!pending.acceptEventSequence(event)) {
+      this.failWorker(new Error('Engine Worker row chunk sequence mismatch.'),
+        'event-sequence');
+      return;
+    }
     pending.onEvent(event);
   }
 
@@ -648,8 +653,8 @@ function validRpcEvent(event: RpcEvent): boolean {
     typeof event.sessionKind === 'string' &&
     typeof event.runId === 'string' &&
     typeof event.statementId === 'string' &&
-    typeof event.resultSetId === 'string' &&
-    Number.isSafeInteger(event.sequence) && event.sequence >= 0 &&
+    validRpcEventResultIdentity(event) &&
+    validRpcEventSequence(event) &&
     Number.isSafeInteger(event.resultIndex) && event.resultIndex >= 0 &&
     Number.isSafeInteger(event.rowOffset) && event.rowOffset >= 0 &&
     Number.isSafeInteger(event.encodedBytes) && event.encodedBytes >= 0 &&
@@ -659,6 +664,16 @@ function validRpcEvent(event: RpcEvent): boolean {
 function validRpcEventName(event: string): boolean {
   return event === 'resultStart' || event === 'rowChunk' ||
     event === 'resultEnd' || event === 'progress';
+}
+
+function validRpcEventResultIdentity(event: RpcEvent): boolean {
+  return typeof event.resultSetId === 'string' &&
+    (event.event === 'progress' || event.resultSetId.length > 0);
+}
+
+function validRpcEventSequence(event: RpcEvent): boolean {
+  return Number.isSafeInteger(event.sequence) &&
+    (event.event === 'rowChunk' ? event.sequence > 0 : event.sequence >= 0);
 }
 
 function kindFromString(s: string): OrcaSqlErrorKind {

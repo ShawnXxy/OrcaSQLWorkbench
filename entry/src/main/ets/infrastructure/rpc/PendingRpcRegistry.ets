@@ -13,6 +13,7 @@ export class PendingRpcRequest {
   sessionKind: string = '';
   runId: string = '';
   statementId: string = '';
+  private nextRowChunkSequence: number = 1;
 
   constructor(id: number, op: string, resolve: (response: RpcResponse) => void,
     reject: (error: Object) => void, started: number, timerId: number,
@@ -49,6 +50,13 @@ export class PendingRpcRequest {
       event.sessionKind === this.sessionKind &&
       event.runId === this.runId &&
       event.statementId === this.statementId;
+  }
+
+  acceptEventSequence(event: RpcEvent): boolean {
+    if (event.event !== 'rowChunk') return true;
+    if (event.sequence !== this.nextRowChunkSequence) return false;
+    this.nextRowChunkSequence++;
+    return true;
   }
 }
 

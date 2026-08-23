@@ -518,6 +518,8 @@ export default function engineRpcLifecycleTest(): void {
       event.requestId = execution.requestId;
       event.op = 'executeStatement';
       event.event = 'rowChunk';
+      event.resultSetId = 'result';
+      event.sequence = 1;
 
       worker.emitMessage(event);
       worker.emitMessage(event);
@@ -636,6 +638,76 @@ export default function engineRpcLifecycleTest(): void {
 
       worker.emitMessage(event);
 
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAResultEventWithoutAResultIdentity', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = eventFor(worker.postedRequest(1), 'resultStart');
+
+      worker.emitMessage(event);
+
+      expect(await rejected).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForARowChunkWithTheReservedZeroSequence', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = eventFor(worker.postedRequest(1), 'rowChunk');
+      event.resultSetId = 'result';
+      event.sequence = 0;
+
+      worker.emitMessage(event);
+
+      expect(await rejected).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesWhenTheFirstRowChunkDoesNotStartAtSequenceOne', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = eventFor(worker.postedRequest(1), 'rowChunk');
+      event.resultSetId = 'result';
+      event.sequence = 2;
+
+      worker.emitMessage(event);
+
+      expect(await rejected).assertTrue();
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);
       expect(failureNotifications).assertEqual(1);
@@ -811,4 +883,17 @@ function responseFor(request: RpcRequest): RpcResponse {
   response.runId = request.runId;
   response.statementId = request.statementId;
   return response;
+}
+
+function eventFor(request: RpcRequest, eventName: string): RpcEvent {
+  const event = new RpcEvent();
+  event.requestId = request.id;
+  event.op = request.op;
+  event.event = eventName;
+  event.profileId = request.profileId;
+  event.sessionId = request.sessionId;
+  event.sessionKind = request.sessionKind;
+  event.runId = request.runId;
+  event.statementId = request.statementId;
+  return event;
 }

@@ -234,15 +234,14 @@ log; the SQL text is not.
 `EngineWorkerPort.ets` and routes every terminal signal through one cleanup path. Deterministic
 tests cover abrupt exit, timer cleanup, repeated terminal signals, completed-response races,
 post-failure requests, posting failure, protocol-version failures, late acknowledgement suppression,
-stale UI-result rejection, preflight rejection, originating-client retention, script-continuation
-suppression, ACK posting failure, unknown post-dispatch outcomes, local teardown after invalidation,
-editor-operation rejection without Worker recreation, incompatible/malformed message rejection, and
-malformed-envelope cleanup, response-operation correlation, lifecycle-guarded connection/metadata
-preflight, stream-event correlation, Worker-disconnect accessibility announcements, local profile
-teardown, full response/event context correlation, terminal-cause-preserving accessibility, and
-failure-listener isolation. Closure remains blocked on an approved test-only Worker fault injection
-and an approved API-24 target-device run confirming one visible recovery notification, no hanging
-request, retained UI-owned state, and no SQL replay.
+preflight rejection, ACK posting failure, unknown post-dispatch outcomes, incompatible/malformed
+message cleanup, full response/event context correlation, strict result-event identity/sequence
+validation, script-continuation policy, interruption-intent classification, accessibility message
+selection, and failure-listener isolation. Application wiring also keeps local/profile teardown and
+editor/metadata commands from creating a replacement Worker before reconnect.
+Closure remains blocked on an approved test-only Worker fault injection and an approved API-24
+target-device run confirming one visible recovery notification, no hanging request, retained
+UI-owned state, and no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**

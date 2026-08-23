@@ -1,9 +1,9 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
-  executionTransportFailureKind, schemaChangeAction, schemaOptionIndex, SchemaChangeAction,
-  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
-  workerDisconnectSuppressedContinuation } from
+  executionTerminalFailureKind, executionTransportFailureKind, schemaChangeAction,
+  schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  transactionCommandEnabled, workerDisconnectSuppressedContinuation } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
 
 export default function sessionControlPolicyTest() {
@@ -58,6 +58,19 @@ export default function sessionControlPolicyTest() {
       expect(executionTransportFailureKind(false, true)).assertEqual('unknownOutcome');
       expect(executionTransportFailureKind(false, false)).assertEqual('protocol');
       expect(executionTransportFailureKind(true, true)).assertEqual('protocol');
+    });
+
+    it('preservesStopAndTimeoutIntentAcrossWorkerFailure', 0, () => {
+      expect(executionTerminalFailureKind(true, true, false, false, true))
+        .assertEqual('timeout');
+      expect(executionTerminalFailureKind(true, false, false, false, true))
+        .assertEqual('cancelled');
+      expect(executionTerminalFailureKind(true, false, true, false, true))
+        .assertEqual('unknownOutcome');
+      expect(executionTerminalFailureKind(false, false, false, false, true))
+        .assertEqual('unknownOutcome');
+      expect(executionTerminalFailureKind(false, false, false, false, false))
+        .assertEqual('protocol');
     });
 
     it('attributesSuppressedContinuationOnlyToWorkerLossWithoutPriorStopIntent', 0, () => {

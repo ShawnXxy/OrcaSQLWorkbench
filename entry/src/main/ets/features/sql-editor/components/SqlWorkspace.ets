@@ -38,7 +38,7 @@ import { queryTabStatusDescription, queryTabStatusMarker } from '../services/Que
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
-  executionTransportFailureKind, schemaOptionIndex, SchemaChangeAction,
+  executionTerminalFailureKind, schemaOptionIndex, SchemaChangeAction,
   sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
   workerDisconnectSuppressedContinuation } from
   '../services/SessionControlPolicy';
@@ -1777,6 +1777,7 @@ export struct SqlWorkspace {
     if (!context.forceDisconnectAvailable || statementId.length === 0 || execution === null) return;
     context.coordinator.requestStop(statementId);
     context.forceDisconnectAvailable = false;
+    context.forceDisconnectPending = true;
     this.showForceDisconnectConfirm = false;
     context.cancelling = true;
     this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
@@ -1796,7 +1797,11 @@ export struct SqlWorkspace {
       },
       (error: Object): void => {
         if (context.activeExecution !== execution) return;
+        if (!context.coordinator.restoreAfterStopFailure(statementId)) return;
         context.cancelling = false;
+        context.forceDisconnectPending = false;
+        context.forceDisconnectAvailable = true;
+        if (this.isActiveContext(context)) this.showForceDisconnectConfirm = true;
         this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
         this.setContextStatus(context, (error as Error).message);
         this.syncActiveContextUi(context);
@@ -2384,13 +2389,25 @@ export struct SqlWorkspace {
     context.cancelling = false;
     context.forceDisconnectAvailable = false;
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
-    const errorKind = executionTransportFailureKind(
+    const stopWasRequested =
+      context.coordinator.state === ExecutionCoordinatorState.CancelRequested;
+    const errorKind = executionTerminalFailureKind(stopWasRequested,
+      context.timeoutStopRequested, context.forceDisconnectPending,
       execution.workerAvailable, execution.requestWasPosted);
-    const failureMessage = errorKind === 'unknownOutcome' ?
-      'Statement outcome is unknown. ' + message : message;
+    let failureMessage = message;
+    if (errorKind === 'unknownOutcome') {
+      failureMessage = 'Statement outcome is unknown. ' + message;
+    } else if (errorKind === 'timeout') {
+      failureMessage = 'Statement timed out.';
+    } else if (errorKind === 'cancelled') {
+      failureMessage = 'Statement cancelled.';
+    }
     this.failActiveStatement(context, errorKind, failureMessage);
-    this.failRun(context, failureMessage, errorKind === 'unknownOutcome' ?
-      SqlAnnouncementKind.UnknownOutcome : SqlAnnouncementKind.Failed);
+    let announcement = SqlAnnouncementKind.Failed;
+    if (errorKind === 'unknownOutcome') announcement = SqlAnnouncementKind.UnknownOutcome;
+    if (errorKind === 'timeout') announcement = SqlAnnouncementKind.TimedOut;
+    if (errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
+    this.failRun(context, failureMessage, announcement);
   }
 
   private failActiveStatement(context: WorkspaceExecutionContext,
@@ -2751,6 +2768,7 @@ export struct SqlWorkspace {
     context.cancelling = false;
     context.timeoutStopRequested = false;
     context.forceDisconnectAvailable = false;
+    context.forceDisconnectPending = false;
     context.statementTimeoutMs = 0;
     context.maxRows = 0;
     context.scriptErrorPolicy = ScriptErrorPolicy.StopOnError;

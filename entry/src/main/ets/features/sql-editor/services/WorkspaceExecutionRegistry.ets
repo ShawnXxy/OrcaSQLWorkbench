@@ -20,6 +20,7 @@ export class WorkspaceExecutionContext {
   cancelling: boolean = false;
   timeoutStopRequested: boolean = false;
   forceDisconnectAvailable: boolean = false;
+  forceDisconnectPending: boolean = false;
   statementTimeoutMs: number = 0;
   maxRows: number = 0;
   scriptErrorPolicy: ScriptErrorPolicy = ScriptErrorPolicy.StopOnError;

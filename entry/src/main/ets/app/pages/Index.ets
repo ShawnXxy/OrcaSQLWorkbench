@@ -1482,7 +1482,7 @@ struct Index {
         },
         loadSchemas: (profileId: string): Promise<string[]> => {
           const client = this.engineClient;
-          if (client === null) {
+          if (client === null || client.isTerminated) {
             return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
           }
           return client.guardLifecycle(this.metadataCatalogInstance().listSchemas(profileId));
@@ -1490,14 +1490,14 @@ struct Index {
         loadCompletionMetadata: (profileId: string, schema: string,
           objectName: string): Promise<string> => {
           const client = this.engineClient;
-          if (client === null) {
+          if (client === null || client.isTerminated) {
             return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
           }
           return client.guardLifecycle(
             this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName));
         },
         invalidateMetadata: (profileId: string): void => {
-          if (this.engineClient === null) return;
+          if (this.engineClient === null || this.engineClient.isTerminated) return;
           this.metadataCatalogInstance().invalidateProfile(profileId);
         },
         onActiveProfileChanged: (profileId: string): void => {

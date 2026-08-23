@@ -46,6 +46,15 @@ export function executionTransportFailureKind(workerAvailable: boolean,
   return !workerAvailable && requestWasPosted ? 'unknownOutcome' : 'protocol';
 }
 
+export function executionTerminalFailureKind(stopWasRequested: boolean,
+  timedOut: boolean, forceDisconnectPending: boolean, workerAvailable: boolean,
+  requestWasPosted: boolean): string {
+  if (stopWasRequested && !forceDisconnectPending) {
+    return timedOut ? 'timeout' : 'cancelled';
+  }
+  return executionTransportFailureKind(workerAvailable, requestWasPosted);
+}
+
 export function workerDisconnectSuppressedContinuation(workerAvailable: boolean,
   stopWasRequested: boolean, wouldContinue: boolean): boolean {
   return !workerAvailable && !stopWasRequested && wouldContinue;
