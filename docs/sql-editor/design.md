@@ -1125,6 +1125,8 @@ After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses
 conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is
 never replayed, and the user must explicitly run a later command to open a fresh session. Repeatable
 target-device evidence for the write-outcome scenario is tracked by [roadmap S3](../roadmap.md#s3).
+An explicit Stop or timeout remains the run outcome when a concrete server/cancel/timeout response
+arrives first; fatal transport responses still retain `unknownOutcome`.
 
 The implemented Worker surface leaves an already-mounted workspace visible, resets every runtime, preserves durable documents and decoded results, and shows a persistent generic reconnect band until a fresh Worker operation succeeds. Failure elsewhere in the shell does not navigate into a hidden workspace. The implemented Web surface covers local resource-load, render-exit, bridge, and renderer-hang failures without implying database failure; it flushes the latest scheduled native snapshot, keeps the Web host mounted, and offers explicit API-24 `refresh(true)` recovery. Page epochs suppress stale command failures, and the overlay clears only after a uniquely addressed `activateTab` acknowledgement from the reloaded bridge (or renderer responsiveness returns without an explicit reload).
 

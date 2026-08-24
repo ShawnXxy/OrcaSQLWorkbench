@@ -40,7 +40,8 @@ import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
   executionTerminalFailureKind, schemaOptionIndex, SchemaChangeAction,
-  sessionInvalidatedByExecutionError, stopAction, StopAction, transactionCommandEnabled,
+  sessionInvalidatedByExecutionError, stopAction, StopAction,
+  stoppedResponsePreservesStopIntent, transactionCommandEnabled,
   workerDisconnectSuppressedContinuation } from
   '../services/SessionControlPolicy';
 import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
@@ -2394,6 +2395,9 @@ export struct SqlWorkspace {
         this.executeDispatch(context, advance.dispatch!);
       } else if (advance.kind === ExecutionAdvanceKind.Statement) {
         this.failRun(context, 'Engine Worker disconnected · remaining statements were not executed');
+      } else if (advance.kind === ExecutionAdvanceKind.Stopped &&
+        stoppedResponsePreservesStopIntent(outcomeErrorKind)) {
+        this.finishCoordinatedRun(context, advance);
       } else {
         let announcement = SqlAnnouncementKind.Failed;
         if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;

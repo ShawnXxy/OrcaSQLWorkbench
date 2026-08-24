@@ -55,6 +55,10 @@ export function executionTerminalFailureKind(stopWasRequested: boolean,
   return executionTransportFailureKind(workerAvailable, requestWasPosted);
 }
 
+export function stoppedResponsePreservesStopIntent(outcomeErrorKind: string): boolean {
+  return outcomeErrorKind !== 'unknownOutcome';
+}
+
 export function workerDisconnectSuppressedContinuation(workerAvailable: boolean,
   stopWasRequested: boolean, wouldContinue: boolean): boolean {
   return !workerAvailable && !stopWasRequested && wouldContinue;

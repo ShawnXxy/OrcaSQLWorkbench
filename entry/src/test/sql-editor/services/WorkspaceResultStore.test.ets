@@ -431,6 +431,16 @@ export default function workspaceResultStoreTest() {
       expect(store.activeRun()!.statements[0].state).assertEqual('succeeded');
     });
 
+    it('marksStoppedRunCancelledWithoutRewritingFailedStatement', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run');
+      store.beginStatement('run', 'failed-before-stop', 0, 1, 1);
+      store.failStatement('run', 'failed-before-stop', 'server', 1064, '42000', 'Syntax error');
+      store.stopRun('run');
+      expect(store.activeRun()!.state).assertEqual('cancelled');
+      expect(store.activeRun()!.statements[0].state).assertEqual('failed');
+    });
+
     it('marksWorkerInterruptedRunWithoutRewritingSuccessfulStatement', 0, () => {
       const store = new WorkspaceResultStore(1024);
       store.beginRun('run');

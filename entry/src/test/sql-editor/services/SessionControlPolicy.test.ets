@@ -3,7 +3,8 @@ import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
   executionTerminalFailureKind, executionTransportFailureKind, schemaChangeAction,
   schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
-  transactionCommandEnabled, workerDisconnectSuppressedContinuation } from
+  stoppedResponsePreservesStopIntent, transactionCommandEnabled,
+  workerDisconnectSuppressedContinuation } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
 
 export default function sessionControlPolicyTest() {
@@ -71,6 +72,13 @@ export default function sessionControlPolicyTest() {
         .assertEqual('unknownOutcome');
       expect(executionTerminalFailureKind(false, false, false, false, false))
         .assertEqual('protocol');
+    });
+
+    it('preservesStopIntentOnlyWhenTheResponseOutcomeIsKnown', 0, () => {
+      expect(stoppedResponsePreservesStopIntent('server')).assertTrue();
+      expect(stoppedResponsePreservesStopIntent('cancelled')).assertTrue();
+      expect(stoppedResponsePreservesStopIntent('timeout')).assertTrue();
+      expect(stoppedResponsePreservesStopIntent('unknownOutcome')).assertFalse();
     });
 
     it('attributesSuppressedContinuationOnlyToWorkerLossWithoutPriorStopIntent', 0, () => {
