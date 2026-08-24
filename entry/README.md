@@ -210,7 +210,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    Worker-suppressed continuation records an interrupted run and publishes a dedicated status and
    accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error
    outcomes. Force-disconnect completion is scoped to its originating session generation, and the
-   tab rejects new runs and session commands until that request settles.
+   tab rejects new runs and session commands until that request settles. Profile teardown also waits
+   for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 

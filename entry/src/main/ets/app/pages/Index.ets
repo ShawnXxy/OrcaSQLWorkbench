@@ -93,6 +93,7 @@ struct Index {
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
   private profileContextEpoch: number = 0;
+  private editDialogEpoch: number = 0;
   /** Live browser-session identity per profile id; never persisted, cleared on teardown. */
   private browserIdentity: Map<string, LiveServerVersion> = new Map<string, LiveServerVersion>();
 
@@ -479,6 +480,7 @@ struct Index {
 
   // Connect button / connection expand: open a session then load databases.
   private connectProfile(p: ConnectionProfile): void {
+    if (this.profileActionBlockedByForceDisconnect(p.id, 'connecting this profile')) return;
     const node = findNode(this.forest, p.id);
     if (node === null) {
       return;
@@ -521,7 +523,16 @@ struct Index {
       if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
         throw new Error('Connection request superseded.');
       }
-      return client.openSession(profile.id, configFromProfile(profile), pwd);
+      if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+        cancelConnectionLoad(node);
+        node.error = 'Wait for the pending force disconnect before connecting.';
+        this.refreshRows();
+        throw new Error(node.error);
+      }
+      return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
+        return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
+          !this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id);
+      });
     });
     client.guardLifecycle(connection)
       .then((res: TestResult): void => {
@@ -616,6 +627,8 @@ struct Index {
 
   private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): void {
     if (this.profileContextAction !== ProfileContextAction.None) return;
+    if (this.profileActionBlockedByForceDisconnect(p.id, action === ProfileContextAction.Delete ?
+      'deleting this connection' : 'disconnecting this profile')) return;
     const decision = this.workspaceModel.profileDisconnectDecision(p.id);
     if (decision === WorkspaceCloseDecision.ResolveTransaction) {
       this.profileContextEpoch++;
@@ -686,6 +699,10 @@ struct Index {
       this.profileContextError = 'The selected connection no longer exists.';
       return;
     }
+    if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+      this.profileContextError = 'Wait for the pending force disconnect before continuing.';
+      return;
+    }
     const decision = this.workspaceModel.profileDisconnectDecision(profile.id);
     if (decision !== WorkspaceCloseDecision.Close) {
       this.profileContextError = this.workspaceChangeBlockedMessage('continuing', decision);
@@ -712,6 +729,12 @@ struct Index {
     this.profileContextProfileName = '';
     this.profileContextPending = false;
     this.profileContextError = '';
+  }
+
+  private profileActionBlockedByForceDisconnect(profileId: string, action: string): boolean {
+    if (!this.executionRegistry.hasPendingForceDisconnectForProfile(profileId)) return false;
+    this.showWorkspaceChangeBlocked(action, WorkspaceCloseDecision.WaitForCommand);
+    return true;
   }
 
   private editorSessionId(profileId: string, tabId: string): string {
@@ -904,7 +927,7 @@ struct Index {
   }
 
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): void {
+  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): boolean {
     const ctx = getContext(this) as common.Context;
     const profile = this.deriveProfile(cfg);
     const next: ConnectionProfile[] = [];
@@ -923,6 +946,8 @@ struct Index {
     if (!replaced) {
       next.push(profile);
     }
+    if (repointed &&
+      this.profileActionBlockedByForceDisconnect(profile.id, 'saving endpoint changes')) return false;
     // An edited endpoint must never be shown beside the previous server's version.
     if (repointed) this.performDisconnectProfile(profile);
     this.connections = next;
@@ -945,6 +970,7 @@ struct Index {
       this.selectedId = profile.id;
       this.selectedKey = profile.id;
     }
+    return true;
   }
 
   // Confirm before deleting (destructive: also removes the saved password).
@@ -1004,7 +1030,8 @@ struct Index {
       startAtForm: this.dialogStartAtForm,
       editTarget: this.dialogEditTarget,
       initialPassword: this.dialogInitialPassword,
-      onSaved: (cfg: ConnectionConfig, password: string, connect: boolean): void => this.saveConn(cfg, password, connect),
+      onSaved: (cfg: ConnectionConfig, password: string,
+        connect: boolean): boolean => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
     }),
@@ -1030,6 +1057,7 @@ struct Index {
 
   // New connection -> open the engine picker (defaults to MySQL).
   private openNewDialog(): void {
+    this.editDialogEpoch++;
     this.dialogDriverId = 'mysql';
     this.dialogStartAtForm = false;
     this.dialogEditTarget = null;
@@ -1039,18 +1067,30 @@ struct Index {
 
   // Edit -> load the saved password, then open the pre-filled settings form.
   private openEditDialog(p: ConnectionProfile): void {
+    this.editDialogEpoch++;
+    const editEpoch = this.editDialogEpoch;
+    if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
     this.dialogDriverId = p.driverId;
     this.dialogStartAtForm = true;
     this.dialogEditTarget = p;
     this.dialogInitialPassword = '';
     SecretStore.getPassword(p.id)
       .then((pwd: string): void => {
+        if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
+        if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         this.dialogInitialPassword = pwd;
         this.dialogController.open();
       })
       .catch((e: Object): void => {
+        if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
+        if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         this.dialogController.open();
       });
+  }
+
+  private editDialogRequestCurrent(editEpoch: number, profileId: string): boolean {
+    return editEpoch === this.editDialogEpoch && this.dialogEditTarget !== null &&
+      this.dialogEditTarget.id === profileId && this.profileById(profileId) !== null;
   }
 
   private currentProfile(): ConnectionProfile | null {

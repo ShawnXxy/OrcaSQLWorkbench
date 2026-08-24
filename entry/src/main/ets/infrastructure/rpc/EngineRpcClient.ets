@@ -224,7 +224,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
     ).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
-  openSession(connId: string, cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  openSession(connId: string, cfg: ConnectionConfig, password: string,
+    canPost?: () => boolean): Promise<TestResult> {
     const req = new RpcRequest();
     req.op = 'connect';
     req.connId = connId;
@@ -232,9 +233,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionId = connId;
     req.sessionKind = 'browser';
     this.fillConn(req, cfg, password);
-    return activateTlsPermissions(cfg).then(
-      (): Promise<RpcResponse> => this.send(req)
-    ).then((r: RpcResponse): TestResult => toTestResult(r));
+    return activateTlsPermissions(cfg).then((): Promise<RpcResponse> => {
+      if (canPost !== undefined && !canPost()) {
+        return Promise.reject(new Error('Connection request superseded.'));
+      }
+      return this.send(req);
+    }).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openEditorSession(profileId: string, sessionId: string, tabId: string,

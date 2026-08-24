@@ -111,11 +111,15 @@ export default function workspaceExecutionRegistryTest() {
     it('tracksPendingForceDisconnectAcrossTabs', 0, () => {
       const registry = new WorkspaceExecutionRegistry((): string => 'unused', (): number => 10);
       const first = registry.getOrCreate('tab-a', 'profile');
-      const second = registry.getOrCreate('tab-b', 'profile');
+      const second = registry.getOrCreate('tab-b', 'other-profile');
       first.forceDisconnectPending = true;
       second.forceDisconnectPending = true;
+      expect(registry.hasPendingForceDisconnectForProfile('profile')).assertTrue();
+      expect(registry.hasPendingForceDisconnectForProfile('unrelated')).assertFalse();
       first.forceDisconnectPending = false;
       expect(registry.hasPendingForceDisconnect()).assertTrue();
+      expect(registry.hasPendingForceDisconnectForProfile('profile')).assertFalse();
+      expect(registry.hasPendingForceDisconnectForProfile('other-profile')).assertTrue();
       second.forceDisconnectPending = false;
       expect(registry.hasPendingForceDisconnect()).assertFalse();
     });

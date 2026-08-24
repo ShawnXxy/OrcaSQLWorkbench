@@ -108,6 +108,14 @@ export class WorkspaceExecutionRegistry {
     return pending;
   }
 
+  hasPendingForceDisconnectForProfile(profileId: string): boolean {
+    let pending = false;
+    this.contexts.forEach((context: WorkspaceExecutionContext): void => {
+      if (context.profileId === profileId && context.forceDisconnectPending) pending = true;
+    });
+    return pending;
+  }
+
   remove(tabId: string): void {
     const context = this.contexts.get(tabId);
     if (context !== undefined && context.coordinator.isActive) {

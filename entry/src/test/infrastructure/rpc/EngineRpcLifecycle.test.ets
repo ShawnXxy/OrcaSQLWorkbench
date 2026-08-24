@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
   '../../../main/ets/infrastructure/rpc/RpcMessages';
-import { EngineRpcClient, EngineRpcTimerPort } from
+import { EngineRpcClient, EngineRpcTimerPort, TestResult } from
   '../../../main/ets/infrastructure/rpc/EngineRpcClient';
 import { FakeEngineWorkerPort } from './FakeEngineWorkerPort';
 
@@ -959,6 +959,21 @@ export default function engineRpcLifecycleTest(): void {
       expect(failureNotifications).assertEqual(1);
       expect(worker.terminationCount()).assertEqual(1);
       expect(worker.postedCount()).assertEqual(0);
+    });
+
+    it('doesNotPostASupersededBrowserOpenAfterPreflight', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const rejected = client.openSession('profile', new ConnectionConfig(), '',
+        (): boolean => false).then(
+        (result: TestResult): boolean => false,
+        (error: Object): boolean => true
+      );
+
+      expect(await rejected).assertTrue();
+      expect(worker.postedCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(0);
     });
   });
 }

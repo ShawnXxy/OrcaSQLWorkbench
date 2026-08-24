@@ -37,7 +37,7 @@ export function resultPaneNoResultMessage(runState: QueryExecutionState,
     return 'Waiting for a result set';
   }
   if (state === QueryExecutionState.UnknownOutcome) {
-    return 'Statement outcome unknown after force disconnect';
+    return errorMessage.length > 0 ? errorMessage : 'Statement outcome is unknown';
   }
   if (state === QueryExecutionState.Cancelled) return 'Statement cancelled';
   if (state === QueryExecutionState.TimedOut) return 'Statement timed out';

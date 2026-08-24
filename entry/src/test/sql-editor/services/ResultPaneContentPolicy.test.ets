@@ -33,5 +33,14 @@ export default function resultPaneContentPolicyTest() {
       expect(resultPaneNoResultState(QueryExecutionState.Interrupted,
         QueryExecutionState.Failed)).assertEqual(QueryExecutionState.Failed);
     });
+
+    it('preservesTheCauseOfAnUnknownStatementOutcome', 0, () => {
+      expect(resultPaneNoResultMessage(QueryExecutionState.UnknownOutcome,
+        QueryExecutionState.UnknownOutcome,
+        'Statement outcome is unknown. Engine Worker disconnected.')).assertEqual(
+        'Statement outcome is unknown. Engine Worker disconnected.');
+      expect(resultPaneNoResultMessage(QueryExecutionState.UnknownOutcome,
+        QueryExecutionState.UnknownOutcome, '')).assertEqual('Statement outcome is unknown');
+    });
   });
 }
