@@ -35,6 +35,30 @@ export class WorkspaceExecutionContext {
     this.coordinator = new SqlExecutionCoordinator(idFactory, clock);
     this.results = new WorkspaceResultStore();
   }
+
+  get executionStartBlocked(): boolean {
+    return this.coordinator.isActive || this.activeExecution !== null ||
+      this.sessionOpening !== null || this.forceDisconnectPending;
+  }
+
+  clearRunState(): void {
+    const forceDisconnectPending = this.forceDisconnectPending;
+    this.coordinator.abort();
+    this.activeExecution = null;
+    this.pendingChunkEvent = null;
+    this.pendingChunkExecution = null;
+    this.retentionBlocked = false;
+    this.retentionStopRequested = false;
+    this.retentionStopState = QueryExecutionState.Pending;
+    this.cancelling = forceDisconnectPending;
+    this.timeoutStopRequested = false;
+    this.forceDisconnectAvailable = false;
+    this.forceDisconnectPending = forceDisconnectPending;
+    this.statementTimeoutMs = 0;
+    this.maxRows = 0;
+    this.scriptErrorPolicy = ScriptErrorPolicy.StopOnError;
+    this.runDocumentVersion = 0;
+  }
 }
 
 export class WorkspaceExecutionRegistry {
@@ -74,6 +98,14 @@ export class WorkspaceExecutionRegistry {
       if (context.profileId === profileId) matches.push(context);
     });
     return matches;
+  }
+
+  hasPendingForceDisconnect(): boolean {
+    let pending = false;
+    this.contexts.forEach((context: WorkspaceExecutionContext): void => {
+      if (context.forceDisconnectPending) pending = true;
+    });
+    return pending;
   }
 
   remove(tabId: string): void {

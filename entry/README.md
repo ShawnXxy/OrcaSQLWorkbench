@@ -209,7 +209,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    execution context. Result events validate result-set identity and contiguous chunk sequences.
    Worker-suppressed continuation records an interrupted run and publishes a dedicated status and
    accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error
-   outcomes. Force-disconnect completion is scoped to its originating session generation.
+   outcomes. Force-disconnect completion is scoped to its originating session generation, and the
+   tab rejects new runs and session commands until that request settles.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 

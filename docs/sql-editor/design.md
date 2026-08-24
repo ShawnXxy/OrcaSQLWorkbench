@@ -1153,8 +1153,10 @@ catalog. When Worker loss suppresses statements that otherwise would have contin
 `Interrupted` and the UI publishes a dedicated status/accessibility outcome without overriding
 explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. A successful force disconnect
 still invalidates its originating session when statement completion wins the race, but cannot
-invalidate a replacement session generation. Recovery creates fresh sessions only through a later
-connection action.
+invalidate a replacement session generation. The tab remains execution-blocked until the pending
+force-disconnect request settles, even when the original statement settles first; schema,
+transaction, autocommit, connection-change, and tab-close actions cannot race that teardown.
+Recovery creates fresh sessions only through a later connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
