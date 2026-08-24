@@ -508,9 +508,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
         'event-correlation');
       return;
     }
-    if (!pending.acceptEventSequence(event)) {
-      this.failWorker(new Error('Engine Worker row chunk sequence mismatch.'),
-        'event-sequence');
+    if (!pending.acceptEventLifecycle(event)) {
+      this.failWorker(new Error('Engine Worker result event lifecycle mismatch.'),
+        'event-lifecycle');
       return;
     }
     pending.onEvent(event);

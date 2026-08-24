@@ -14,6 +14,9 @@ export class PendingRpcRequest {
   runId: string = '';
   statementId: string = '';
   private nextRowChunkSequence: number = 1;
+  private nextResultIndex: number = 0;
+  private activeResultIndex: number = -1;
+  private activeResultSetId: string = '';
 
   constructor(id: number, op: string, resolve: (response: RpcResponse) => void,
     reject: (error: Object) => void, started: number, timerId: number,
@@ -40,7 +43,8 @@ export class PendingRpcRequest {
       response.sessionId === this.sessionId &&
       response.sessionKind === this.sessionKind &&
       response.runId === this.runId &&
-      response.statementId === this.statementId;
+      response.statementId === this.statementId &&
+      (this.op !== 'executeStatement' || this.activeResultSetId.length === 0 || !response.ok);
   }
 
   matchesEvent(event: RpcEvent): boolean {
@@ -52,11 +56,32 @@ export class PendingRpcRequest {
       event.statementId === this.statementId;
   }
 
-  acceptEventSequence(event: RpcEvent): boolean {
-    if (event.event !== 'rowChunk') return true;
-    if (event.sequence !== this.nextRowChunkSequence) return false;
-    this.nextRowChunkSequence++;
-    return true;
+  acceptEventLifecycle(event: RpcEvent): boolean {
+    if (event.event === 'progress') return true;
+    if (event.event === 'resultStart') {
+      if (this.activeResultSetId.length > 0 || event.resultIndex !== this.nextResultIndex) {
+        return false;
+      }
+      this.activeResultSetId = event.resultSetId;
+      this.activeResultIndex = event.resultIndex;
+      return true;
+    }
+    if (event.resultSetId !== this.activeResultSetId ||
+      event.resultIndex !== this.activeResultIndex) {
+      return false;
+    }
+    if (event.event === 'rowChunk') {
+      if (event.sequence !== this.nextRowChunkSequence) return false;
+      this.nextRowChunkSequence++;
+      return true;
+    }
+    if (event.event === 'resultEnd') {
+      this.activeResultSetId = '';
+      this.activeResultIndex = -1;
+      this.nextResultIndex++;
+      return true;
+    }
+    return false;
   }
 }
 

@@ -21,7 +21,11 @@ export function failureMessageForAttention(messages: QueryMessage[],
   acknowledgedRunId: string): QueryMessage | null {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
-    if (message.kind !== QueryMessageKind.Statement || !messageIsFailure(message)) continue;
+    const interruptedRun = message.kind === QueryMessageKind.Run &&
+      message.state === QueryExecutionState.Interrupted;
+    const failedStatement = message.kind === QueryMessageKind.Statement &&
+      messageIsFailure(message);
+    if (!interruptedRun && !failedStatement) continue;
     return message.runId === acknowledgedRunId ? null : message;
   }
   return null;

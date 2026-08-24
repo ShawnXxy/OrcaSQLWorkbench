@@ -1147,11 +1147,14 @@ precede request lookup, so incompatible or malformed messages enter terminal cle
 or unknown request identities are ignored, while a response for a known identity must match its
 pending operation and profile/session/run/statement context; stream events must also target an
 `executeStatement` listener. Result events require a result-set identity, and row chunks start at
-sequence 1 and remain strictly contiguous. Metadata handlers reject terminated captured clients
-before resolving a catalog. When Worker loss suppresses statements that otherwise would have
-continued, the UI publishes a dedicated accessibility announcement without overriding explicit
-stop, timeout, force-disconnect, or Stop-on-error outcomes. Recovery creates fresh sessions only
-through a later connection action.
+sequence 1 and remain strictly contiguous. Result sets start and end in ordinal order before the
+final response is accepted. Metadata handlers reject terminated captured clients before resolving a
+catalog. When Worker loss suppresses statements that otherwise would have continued, the run is
+`Interrupted` and the UI publishes a dedicated status/accessibility outcome without overriding
+explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. A successful force disconnect
+still invalidates its originating session when statement completion wins the race, but cannot
+invalidate a replacement session generation. Recovery creates fresh sessions only through a later
+connection action.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by

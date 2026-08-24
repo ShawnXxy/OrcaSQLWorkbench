@@ -10,6 +10,7 @@ export class WorkspaceExecutionContext {
   readonly coordinator: SqlExecutionCoordinator;
   readonly results: WorkspaceResultStore;
   sessionOpening: Promise<TestResult> | null = null;
+  sessionGeneration: number = 0;
   activeExecution: StatementExecutionHandle | null = null;
   pendingChunkEvent: RpcEvent | null = null;
   pendingChunkExecution: StatementExecutionHandle | null = null;

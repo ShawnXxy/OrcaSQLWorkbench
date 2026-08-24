@@ -1,7 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { QueryExecutionState } from
   '../../../main/ets/features/sql-editor/model/QueryExecution';
-import { queryTabStatusDescription, queryTabStatusMarker } from
+import { queryTabStatusDescription, queryTabStatusMarker, queryTabStatusTone,
+  QueryTabStatusTone } from
   '../../../main/ets/features/sql-editor/services/QueryTabStatus';
 import { WorkspaceExecutionState } from
   '../../../main/ets/features/sql-editor/services/WorkspaceViewModel';
@@ -25,6 +26,8 @@ export default function queryTabStatusTest() {
         .assertEqual('TIME');
       expect(queryTabStatusMarker(WorkspaceExecutionState.Idle, QueryExecutionState.UnknownOutcome))
         .assertEqual('?');
+      expect(queryTabStatusMarker(WorkspaceExecutionState.Idle, QueryExecutionState.Interrupted))
+        .assertEqual('INT');
       expect(queryTabStatusMarker(WorkspaceExecutionState.Idle, QueryExecutionState.Pending))
         .assertEqual('');
     });
@@ -38,7 +41,15 @@ export default function queryTabStatusTest() {
       expect(queryTabStatusDescription('CXL')).assertEqual('last query cancelled');
       expect(queryTabStatusDescription('TIME')).assertEqual('last query timed out');
       expect(queryTabStatusDescription('?')).assertEqual('last query outcome unknown');
+      expect(queryTabStatusDescription('INT')).assertEqual('last script interrupted');
       expect(queryTabStatusDescription('')).assertEqual('');
+    });
+
+    it('usesWarningToneForInterruptedRuns', 0, () => {
+      expect(queryTabStatusTone('OK')).assertEqual(QueryTabStatusTone.Success);
+      expect(queryTabStatusTone('ERR')).assertEqual(QueryTabStatusTone.Error);
+      expect(queryTabStatusTone('INT')).assertEqual(QueryTabStatusTone.Warning);
+      expect(queryTabStatusTone('RUN')).assertEqual(QueryTabStatusTone.Muted);
     });
   });
 }

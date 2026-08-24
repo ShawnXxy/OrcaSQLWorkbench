@@ -701,6 +701,9 @@ export default function engineRpcLifecycleTest(): void {
         (response: RpcResponse): boolean => false,
         (error: Object): boolean => true
       );
+      const start = eventFor(worker.postedRequest(1), 'resultStart');
+      start.resultSetId = 'result';
+      worker.emitMessage(start);
       const event = eventFor(worker.postedRequest(1), 'rowChunk');
       event.resultSetId = 'result';
       event.sequence = 2;
@@ -711,6 +714,93 @@ export default function engineRpcLifecycleTest(): void {
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.terminationCount()).assertEqual(1);
       expect(failureNotifications).assertEqual(1);
+    });
+
+    it('terminatesForAResultStartWithAnOutOfOrderResultIndex', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const event = eventFor(worker.postedRequest(1), 'resultStart');
+      event.resultSetId = 'statement:1';
+      event.resultIndex = 1;
+
+      worker.emitMessage(event);
+
+      expect(await rejected).assertTrue();
+      expect(worker.terminationCount()).assertEqual(1);
+    });
+
+    it('terminatesForARowChunkFromAnUnknownResultSet', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let streamEvents = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {
+          streamEvents++;
+        });
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const start = eventFor(worker.postedRequest(1), 'resultStart');
+      start.resultSetId = 'statement:0';
+      worker.emitMessage(start);
+      const chunk = eventFor(worker.postedRequest(1), 'rowChunk');
+      chunk.resultSetId = 'other:0';
+      chunk.sequence = 1;
+
+      worker.emitMessage(chunk);
+
+      expect(await rejected).assertTrue();
+      expect(streamEvents).assertEqual(1);
+      expect(worker.terminationCount()).assertEqual(1);
+    });
+
+    it('terminatesWhenTheFinalResponseArrivesBeforeResultEnd', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const start = eventFor(worker.postedRequest(1), 'resultStart');
+      start.resultSetId = 'statement:0';
+      worker.emitMessage(start);
+      const response = responseFor(worker.postedRequest(1));
+      response.ok = true;
+
+      worker.emitMessage(response);
+
+      expect(await rejected).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(1);
+    });
+
+    it('acceptsAnErrorResponseBeforeResultEnd', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {});
+      const start = eventFor(worker.postedRequest(1), 'resultStart');
+      start.resultSetId = 'statement:0';
+      worker.emitMessage(start);
+      const response = responseFor(worker.postedRequest(1));
+      response.ok = false;
+      response.errorKind = 'server';
+      response.errorMessage = 'Streaming failed';
+
+      worker.emitMessage(response);
+
+      expect((await execution.finalResponse).errorKind).assertEqual('server');
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(0);
     });
 
     it('rejectsANonStreamingRequestTargetedByAStreamEvent', 0, async () => {

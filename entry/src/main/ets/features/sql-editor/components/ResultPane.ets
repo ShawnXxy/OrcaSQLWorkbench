@@ -9,7 +9,8 @@ import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
 import { QueryExecutionState, QueryMessage, QueryMessageKind, ResultSetState,
   RunResultState, StatementResultState } from '../model/QueryExecution';
 import { ResultCsvOptions } from '../services/ResultExportModel';
-import { resultPaneContentMode, ResultPaneContentMode } from
+import { resultPaneContentMode, ResultPaneContentMode, resultPaneNoResultMessage,
+  resultPaneNoResultState } from
   '../services/ResultPaneContentPolicy';
 import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COLUMN_WIDTH,
   formatSqlValue, formatSqlValuePreview, nextSortDirection, resizedResultColumnWidth,
@@ -230,6 +231,7 @@ export struct ResultPane {
     if (message.state === QueryExecutionState.Cancelled) return 'Cancelled';
     if (message.state === QueryExecutionState.TimedOut) return 'Timed out';
     if (message.state === QueryExecutionState.UnknownOutcome) return 'Outcome unknown';
+    if (message.state === QueryExecutionState.Interrupted) return 'Interrupted';
     if (message.state === QueryExecutionState.RetentionBlocked) return 'Memory blocked';
     return 'Pending';
   }
@@ -239,6 +241,7 @@ export struct ResultPane {
     if (message.state === QueryExecutionState.Failed ||
       message.state === QueryExecutionState.UnknownOutcome) return AppColors.err;
     if (message.state === QueryExecutionState.TimedOut || message.truncated ||
+      message.state === QueryExecutionState.Interrupted ||
       message.warningCount > 0) return AppColors.warn;
     return AppColors.muted;
   }
@@ -327,15 +330,20 @@ export struct ResultPane {
   }
 
   private noResultMessage(): string {
+    const run = this.activeRun();
     const statement = this.latestStatement();
-    if (statement === null || statement.state === QueryExecutionState.Running) return 'Waiting for a result set';
-    if (statement.state === QueryExecutionState.UnknownOutcome) return 'Statement outcome unknown after force disconnect';
-    if (statement.state === QueryExecutionState.Cancelled) return 'Statement cancelled';
-    if (statement.state === QueryExecutionState.TimedOut) return 'Statement timed out';
-    if (statement.state === QueryExecutionState.Failed) {
-      return statement.errorMessage.length > 0 ? statement.errorMessage : 'Statement failed';
-    }
-    return 'Statement completed without a result set';
+    return resultPaneNoResultMessage(
+      run === null ? QueryExecutionState.Pending : run.state,
+      statement === null ? null : statement.state,
+      statement === null ? '' : statement.errorMessage);
+  }
+
+  private noResultState(): QueryExecutionState {
+    const run = this.activeRun();
+    const statement = this.latestStatement();
+    return resultPaneNoResultState(
+      run === null ? QueryExecutionState.Pending : run.state,
+      statement === null ? null : statement.state);
   }
 
   private selectResult(resultSetId: string): void {
@@ -1693,9 +1701,9 @@ export struct ResultPane {
         Column() {
           Text(this.noResultMessage())
             .fontSize(AppFonts.sm)
-            .fontColor(this.latestStatement() !== null &&
-              (this.latestStatement()!.state === QueryExecutionState.Failed ||
-                this.latestStatement()!.state === QueryExecutionState.UnknownOutcome) ? AppColors.err : AppColors.muted)
+            .fontColor(this.noResultState() === QueryExecutionState.Failed ||
+              this.noResultState() === QueryExecutionState.UnknownOutcome ? AppColors.err :
+              this.noResultState() === QueryExecutionState.Interrupted ? AppColors.warn : AppColors.muted)
         }
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)

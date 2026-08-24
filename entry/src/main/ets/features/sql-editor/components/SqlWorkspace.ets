@@ -34,7 +34,8 @@ import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
 import { requestRetentionStop } from '../services/RetentionPressurePolicy';
 import { serverDiagnosticsJson } from '../services/ServerDiagnostics';
 import { announceSqlAccessibility, SqlAnnouncementKind } from '../services/SqlAccessibility';
-import { queryTabStatusDescription, queryTabStatusMarker } from '../services/QueryTabStatus';
+import { queryTabStatusDescription, queryTabStatusMarker, queryTabStatusTone,
+  QueryTabStatusTone } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
@@ -1286,11 +1287,10 @@ export struct SqlWorkspace {
 
   private tabStatusColor(tab: EditorTab, marker: string): string {
     if (tab.id === this.tabId()) return AppColors.panel;
-    if (marker === 'OK') return AppColors.ok;
-    if (marker === 'ERR') return AppColors.err;
-    if (marker === 'CXL' || marker === 'TIME' || marker === '?' || marker === 'STOP') {
-      return AppColors.warn;
-    }
+    const tone = queryTabStatusTone(marker);
+    if (tone === QueryTabStatusTone.Success) return AppColors.ok;
+    if (tone === QueryTabStatusTone.Error) return AppColors.err;
+    if (tone === QueryTabStatusTone.Warning) return AppColors.warn;
     return AppColors.muted;
   }
 
@@ -1386,6 +1386,7 @@ export struct SqlWorkspace {
   }
 
   private applySessionOpen(context: WorkspaceExecutionContext, result: TestResult): void {
+    context.sessionGeneration++;
     this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Ready,
       this.sessionId(context.tabId), result.supportsTransactions, result.autocommit,
       result.inTransaction, result.supportsGracefulCancel, result.tlsActive,
@@ -1775,6 +1776,7 @@ export struct SqlWorkspace {
     const statementId = context.coordinator.activeStatementId;
     const execution = context.activeExecution;
     if (!context.forceDisconnectAvailable || statementId.length === 0 || execution === null) return;
+    const sessionGeneration = context.sessionGeneration;
     context.coordinator.requestStop(statementId);
     context.forceDisconnectAvailable = false;
     context.forceDisconnectPending = true;
@@ -1785,14 +1787,24 @@ export struct SqlWorkspace {
     this.syncActiveContextUi(context);
     this.forceDisconnectEditorSession(context.profileId, this.sessionId(context.tabId), statementId).then(
       (): void => {
-        if (context.activeExecution !== execution) return;
-        this.failActiveStatement(context, 'unknownOutcome',
-          'Editor session force-disconnected; statement outcome is unknown.');
+        if (this.executionRegistry.existing(context.tabId) !== context ||
+          context.sessionGeneration !== sessionGeneration) return;
+        const executionStillActive = context.activeExecution === execution;
+        if (executionStillActive) {
+          this.failActiveStatement(context, 'unknownOutcome',
+            'Editor session force-disconnected; statement outcome is unknown.');
+        }
         this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Disconnected, '',
           false, true, false, false, false);
-        this.clearRun(context);
+        if (executionStillActive) this.clearRun(context);
         context.cancelling = false;
-        this.setContextStatus(context, 'Force disconnected · statement outcome unknown');
+        context.forceDisconnectPending = false;
+        if (executionStillActive) {
+          this.setContextStatus(context, 'Force disconnected · statement outcome unknown');
+          this.announceContext(context, SqlAnnouncementKind.UnknownOutcome);
+        } else {
+          this.setContextStatus(context, 'Statement completed · editor session force-disconnected');
+        }
         if (this.isActiveContext(context)) this.applyActiveTab(this.workspaceModel.tabById(context.tabId)!);
       },
       (error: Object): void => {
@@ -2330,16 +2342,14 @@ export struct SqlWorkspace {
         response.errorKind === 'server' && hadRemainingStatements;
       const advance = context.coordinator.completeFailure(response.statementId,
         response.errorKind === 'server', execution.workerAvailable);
-      if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
+      if (workerDisconnectSuppressedContinuation(
+        execution.workerAvailable, stopWasRequested, wouldContinue)) {
+        this.stopRunForWorkerDisconnect(context, response.runId);
+      } else if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
         this.setContextStatus(context, 'Statement failed · continuing script');
         this.executeDispatch(context, advance.dispatch!);
       } else if (advance.kind === ExecutionAdvanceKind.Statement) {
         this.failRun(context, 'Engine Worker disconnected · remaining statements were not executed');
-      } else if (workerDisconnectSuppressedContinuation(
-        execution.workerAvailable, stopWasRequested, wouldContinue)) {
-        this.failRun(context,
-          'Engine Worker disconnected · remaining statements were not executed',
-          SqlAnnouncementKind.WorkerDisconnected);
       } else {
         let announcement = SqlAnnouncementKind.Failed;
         if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
@@ -2364,7 +2374,7 @@ export struct SqlWorkspace {
   }
 
   private stopRunForWorkerDisconnect(context: WorkspaceExecutionContext, runId: string): void {
-    context.results.stopRun(runId, QueryExecutionState.Cancelled);
+    context.results.stopRun(runId, QueryExecutionState.Interrupted);
     this.bumpResultRevision(context);
     this.clearRun(context);
     this.setContextStatus(context,

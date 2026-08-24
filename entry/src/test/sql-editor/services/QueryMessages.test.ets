@@ -88,6 +88,21 @@ export default function queryMessagesTest() {
       expect(failureMessageForAttention(messages, 'run-1')!.statementId).assertEqual('third');
       expect(failureMessageForAttention(buildQueryMessages([firstRun]), 'run-1') === null).assertTrue();
     });
+
+    it('requestsAttentionForAnInterruptedRunWithSuccessfulStatements', 0, () => {
+      const run = new RunResultState();
+      run.runId = 'interrupted-run';
+      run.state = QueryExecutionState.Interrupted;
+      run.statements = [statement('completed', 0, QueryExecutionState.Succeeded, 10, 0, 8)];
+      const messages = buildQueryMessages([run]);
+
+      const attention = failureMessageForAttention(messages, '');
+
+      expect(attention !== null).assertTrue();
+      expect(attention!.kind).assertEqual(QueryMessageKind.Run);
+      expect(attention!.runId).assertEqual('interrupted-run');
+      expect(failureMessageForAttention(messages, 'interrupted-run') === null).assertTrue();
+    });
   });
 }
 
