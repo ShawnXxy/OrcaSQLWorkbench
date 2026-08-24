@@ -494,6 +494,14 @@ struct Index {
     if (profile === null) {
       return;
     }
+    if (node.connState !== 'connected' &&
+      this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+      cancelConnectionLoad(node);
+      node.expanded = false;
+      node.error = 'Wait for the pending force disconnect before connecting.';
+      this.refreshRows();
+      return;
+    }
     if (node.connState === 'connected') {
       this.activeConnId = node.connId;
       this.shellPage = ShellPage.Workspace;
