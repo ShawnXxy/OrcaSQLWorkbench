@@ -2102,9 +2102,8 @@ export struct SqlWorkspace {
       this.syncActiveContextUi(context);
     } catch (error) {
       this.failActiveStatement(context, 'protocol', (error as Error).message);
-      this.failRun(context, 'Result protocol error; closing editor session');
-      this.closeEditorSession(context.profileId, this.sessionId(context.tabId))
-        .catch((closeError: Object): void => {});
+      this.failRun(context, 'Result protocol error; engine stopped');
+      throw error as Error;
     }
   }
 

@@ -761,6 +761,37 @@ export default function engineRpcLifecycleTest(): void {
       expect(worker.terminationCount()).assertEqual(1);
     });
 
+    it('terminatesWhenTheStreamConsumerRejectsARowChunkPayload', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      let failureNotifications = 0;
+      const client = new EngineRpcClient('', 0, (message: string): void => {
+        failureNotifications++;
+      }, worker);
+      const execution = client.executeStatement('profile', 'session', 'run', 'statement',
+        'SELECT 1', new QueryOptions(), (event: RpcEvent): void => {
+          if (event.event === 'rowChunk') throw new Error('Invalid row-chunk payload.');
+        });
+      const rejected = execution.finalResponse.then(
+        (response: RpcResponse): boolean => false,
+        (error: Object): boolean => true
+      );
+      const start = eventFor(worker.postedRequest(1), 'resultStart');
+      start.resultSetId = 'statement:0';
+      worker.emitMessage(start);
+      const chunk = eventFor(worker.postedRequest(1), 'rowChunk');
+      chunk.resultSetId = 'statement:0';
+      chunk.sequence = 1;
+      chunk.dataJson = '{malformed';
+
+      worker.emitMessage(chunk);
+
+      expect(await rejected).assertTrue();
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.postedCount()).assertEqual(2);
+      expect(worker.terminationCount()).assertEqual(1);
+      expect(failureNotifications).assertEqual(1);
+    });
+
     it('terminatesWhenTheFinalResponseArrivesBeforeResultEnd', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);

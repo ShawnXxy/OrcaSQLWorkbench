@@ -206,7 +206,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or
    malformed protocol messages terminate the Worker. Valid late/unknown request identities are
    ignored, while known responses and stream events must match their pending operation and full
-   execution context. Result events validate result-set identity and contiguous chunk sequences.
+   execution context. Result events validate result-set identity and contiguous chunk sequences;
+   payload-decoding failures terminate and settle the stream instead of waiting for an ACK.
    Worker-suppressed continuation records an interrupted run and publishes a dedicated status and
    accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error
    outcomes. Force-disconnect completion is scoped to its originating session generation, and the

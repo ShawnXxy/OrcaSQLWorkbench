@@ -517,7 +517,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
         'event-lifecycle');
       return;
     }
-    pending.onEvent(event);
+    try {
+      pending.onEvent(event);
+    } catch (error) {
+      this.failWorker(new Error('Engine Worker event consumer failed.'),
+        'event-consumer', -1, error as Object);
+    }
   }
 
   private rejectAll(err: Object): void {

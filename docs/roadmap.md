@@ -236,8 +236,9 @@ tests cover abrupt exit, timer cleanup, repeated terminal signals, completed-res
 post-failure requests, posting failure, protocol-version failures, late acknowledgement suppression,
 preflight rejection, ACK posting failure, unknown post-dispatch outcomes, incompatible/malformed
 message cleanup, full response/event context correlation, strict result-event identity/sequence
-validation, script-continuation policy, interruption-intent classification, accessibility message
-selection, and failure-listener isolation. Application wiring also keeps local/profile teardown and
+validation, event-consumer payload failure, script-continuation policy, interruption-intent
+classification, accessibility message selection, and failure-listener isolation. Application wiring
+also keeps local/profile teardown and
 editor/metadata commands from creating a replacement Worker before reconnect.
 Closure remains blocked on an approved test-only Worker fault injection and an approved API-24
 target-device run confirming one visible recovery notification, no hanging request, retained
