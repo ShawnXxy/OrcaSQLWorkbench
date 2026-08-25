@@ -934,7 +934,6 @@ struct Index {
     let loading = false;
     for (const group of table.children) {
       if (group.kind !== TreeKind.TableDetailGroup) continue;
-      group.loadVersion++;
       group.loading = false;
       group.metadataLoading = false;
       group.loaded = false;
