@@ -9,6 +9,7 @@ import { ConnectionState, ServerInfo } from '../../../main/ets/core/model/Server
 import { DbObjectKind } from '../../../main/ets/core/metadata/Metadata';
 import { MySqlMetadataProvider } from '../../../main/ets/mysql/metadata/MySqlMetadataProvider';
 import { mysqlMetadataLiteral } from '../../../main/ets/mysql/metadata/MySqlMetadataSql';
+import { utf8Encode } from '../../../main/ets/mysql/protocol/Charsets';
 
 class MetadataConnection implements DbConnection {
   readonly serverInfo: ServerInfo = new ServerInfo();
@@ -163,6 +164,33 @@ export default function mySqlMetadataProviderTest() {
       expect(foreignKeys[1].columns[1].localName).assertEqual('product_id');
       expect(foreignKeys[1].columns[1].referencedName).assertEqual('id');
       expect(foreignKeys[1].columns[1].ordinal).assertEqual(2);
+    });
+
+    it('decodesBinaryMetadataTextAsUtf8', 0, async () => {
+      const connection = new MetadataConnection();
+      const provider = new MySqlMetadataProvider(connection);
+      const context = new DatabaseContext();
+      context.schema = 'sales';
+      connection.result.rows = [
+        [utf8Encode('PRIMARY'), 0, 1, utf8Encode('编号')]
+      ];
+
+      const indexes = await provider.listIndexes(context, 'orders');
+
+      expect(indexes[0].name).assertEqual('PRIMARY');
+      expect(indexes[0].columns[0].name).assertEqual('编号');
+
+      connection.result.rows = [
+        [utf8Encode('fk_customer'), 1, utf8Encode('customer_id'), utf8Encode('crm'),
+          utf8Encode('customers'), utf8Encode('id')]
+      ];
+      const foreignKeys = await provider.listForeignKeys(context, 'orders');
+
+      expect(foreignKeys[0].name).assertEqual('fk_customer');
+      expect(foreignKeys[0].referencedSchema).assertEqual('crm');
+      expect(foreignKeys[0].referencedTable).assertEqual('customers');
+      expect(foreignKeys[0].columns[0].localName).assertEqual('customer_id');
+      expect(foreignKeys[0].columns[0].referencedName).assertEqual('id');
     });
 
     it('rejectsNullableIndexColumnsAsProtocolMetadataErrors', 0, async () => {

@@ -5,6 +5,7 @@ import { CatalogInfo, SchemaInfo, DbObjectKind, DbObjectInfo, ColumnInfo, Foreig
 import { MetadataProvider } from '../../core/metadata/MetadataProvider';
 import { OrcaSqlError } from '../../core/model/OrcaSqlError';
 import { SqlValue } from '../../core/model/QueryResult';
+import { utf8Decode } from '../protocol/Charsets';
 import { mysqlMetadataLiteral } from './MySqlMetadataSql';
 
 const SYSTEM_SCHEMAS: string[] = ['information_schema', 'mysql', 'performance_schema', 'sys'];
@@ -198,7 +199,10 @@ function isSystemSchema(name: string): boolean {
 }
 
 function valueAsString(value: SqlValue): string {
-  return value === null ? '' : (typeof value === 'string' ? value : String(value));
+  if (value === null) return '';
+  if (typeof value === 'string') return value;
+  if (value instanceof Uint8Array) return utf8Decode(value);
+  return String(value);
 }
 
 function valueAsNumber(value: SqlValue): number {
@@ -212,10 +216,18 @@ function valueAsNumber(value: SqlValue): number {
 }
 
 function requiredMetadataString(value: SqlValue, field: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
+  let decoded = '';
+  if (typeof value === 'string') {
+    decoded = value;
+  } else if (value instanceof Uint8Array) {
+    decoded = utf8Decode(value);
+  } else {
     throw OrcaSqlError.protocol('Invalid ' + field + ' in metadata response.');
   }
-  return value;
+  if (decoded.length === 0) {
+    throw OrcaSqlError.protocol('Invalid ' + field + ' in metadata response.');
+  }
+  return decoded;
 }
 
 function requiredPositiveInteger(value: SqlValue, field: string): number {
