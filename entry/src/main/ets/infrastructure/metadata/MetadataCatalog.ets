@@ -3,7 +3,6 @@ import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataInde
 
 export const COMPLETION_METADATA_VERSION: number = 1;
 const DEFAULT_TTL_MS: number = 60 * 1000;
-const KEY_SEPARATOR: string = '\u0000';
 
 export interface MetadataClock {
   now(): number;
@@ -99,7 +98,7 @@ export class MetadataCatalog {
     }
     this.schemaCache.delete(key);
     const generation = this.generation(profileId);
-    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pendingKey = generationKey(key, generation);
     const pending = this.pendingSchemas.get(pendingKey);
     if (pending !== undefined) {
       return pending;
@@ -129,7 +128,7 @@ export class MetadataCatalog {
     }
     this.objectCache.delete(key);
     const generation = this.generation(profileId);
-    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pendingKey = generationKey(key, generation);
     const pending = this.pendingObjects.get(pendingKey);
     if (pending !== undefined) {
       return pending;
@@ -159,7 +158,7 @@ export class MetadataCatalog {
     }
     this.columnCache.delete(key);
     const generation = this.generation(profileId);
-    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pendingKey = generationKey(key, generation);
     const pending = this.pendingColumns.get(pendingKey);
     if (pending !== undefined) {
       return pending;
@@ -189,7 +188,7 @@ export class MetadataCatalog {
     }
     this.indexCache.delete(key);
     const generation = this.generation(profileId);
-    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pendingKey = generationKey(key, generation);
     const pending = this.pendingIndexes.get(pendingKey);
     if (pending !== undefined) {
       return pending;
@@ -219,7 +218,7 @@ export class MetadataCatalog {
     }
     this.foreignKeyCache.delete(key);
     const generation = this.generation(profileId);
-    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pendingKey = generationKey(key, generation);
     const pending = this.pendingForeignKeys.get(pendingKey);
     if (pending !== undefined) {
       return pending;
@@ -336,19 +335,31 @@ function containsObject(tables: MetadataObject[], views: MetadataObject[], objec
 }
 
 function profilePrefix(profileId: string): string {
-  return profileId + KEY_SEPARATOR;
+  return cachePath([profileId]);
 }
 
 function profileSchemaPrefix(profileId: string, schema: string): string {
-  return profilePrefix(profileId) + schema + KEY_SEPARATOR;
+  return cachePath([profileId, schema]);
 }
 
 function objectKey(profileId: string, schema: string, objectType: string): string {
-  return profileSchemaPrefix(profileId, schema) + objectType;
+  return cachePath([profileId, schema, objectType]);
 }
 
 function columnKey(profileId: string, schema: string, objectName: string): string {
-  return profileSchemaPrefix(profileId, schema) + objectName;
+  return cachePath([profileId, schema, objectName]);
+}
+
+function generationKey(key: string, generation: number): string {
+  return cachePath([key, String(generation)]);
+}
+
+function cachePath(segments: string[]): string {
+  let key = '';
+  for (const segment of segments) {
+    key += String(segment.length) + ':' + segment;
+  }
+  return key;
 }
 
 function deleteMatching<T>(cache: Map<string, T>, prefix: string): void {

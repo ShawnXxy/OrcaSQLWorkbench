@@ -37,6 +37,7 @@ class FakeMetadataSource implements MetadataCatalogSource {
   foreignKeyCalls: number = 0;
   failNextIndex: boolean = false;
   deferredIndexes: DeferredIndexes | null = null;
+  scopeIndexNames: boolean = false;
 
   async listDatabases(profileId: string): Promise<string[]> {
     this.schemaCalls++;
@@ -73,7 +74,7 @@ class FakeMetadataSource implements MetadataCatalogSource {
     if (this.deferredIndexes !== null) {
       return await this.deferredIndexes.promise;
     }
-    return [metadataIndex('PRIMARY')];
+    return [metadataIndex(this.scopeIndexNames ? schema + '|' + objectName : 'PRIMARY')];
   }
 
   async listForeignKeys(profileId: string, schema: string,
@@ -209,6 +210,26 @@ export default function metadataCatalogTest() {
       }
       expect(rejected).assertTrue();
       await catalog.listIndexes('profile', 'app', 'users');
+      expect(source.indexCalls).assertEqual(4);
+    });
+
+    it('keepsNulContainingTableScopesDistinctDuringCachingAndInvalidation', 0, async () => {
+      const source = new FakeMetadataSource();
+      source.scopeIndexNames = true;
+      const catalog = new MetadataCatalog(source);
+
+      const first = await catalog.listIndexes('profile', 'a\u0000b', 'c');
+      const second = await catalog.listIndexes('profile', 'a', 'b\u0000c');
+      expect(source.indexCalls).assertEqual(2);
+      expect(first[0].name).assertEqual('a\u0000b|c');
+      expect(second[0].name).assertEqual('a|b\u0000c');
+
+      await catalog.listIndexes('profile', 'a\u0000b', 'other');
+      expect(source.indexCalls).assertEqual(3);
+      catalog.invalidateSchema('profile', 'a');
+      await catalog.listIndexes('profile', 'a\u0000b', 'other');
+      expect(source.indexCalls).assertEqual(3);
+      await catalog.listIndexes('profile', 'a', 'b\u0000c');
       expect(source.indexCalls).assertEqual(4);
     });
 

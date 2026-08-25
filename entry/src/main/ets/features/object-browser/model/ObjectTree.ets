@@ -419,7 +419,6 @@ function cancelStaleLoad(node: TreeNode, profileId: string, schema: string, obje
   const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema) &&
     (objectName.length === 0 || node.objectName === objectName);
   if (matches && ownsRefresh(node) && node.metadataLoading && node.stale) {
-    node.loadVersion++;
     node.loading = false;
     node.metadataLoading = false;
     changed = true;

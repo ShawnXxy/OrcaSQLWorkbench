@@ -149,8 +149,9 @@ editor's completion engine — and neither should trigger a duplicate round-trip
 | Concern | Mechanism |
 |---|---|
 | **TTL** | Entries expire after **60 s**; an expired read re-fetches transparently |
-| **In-flight de-duplication** | `pendingSchemas` / `pendingObjects` / `pendingColumns` maps hold the *promise*, so N concurrent callers share one RPC |
+| **In-flight de-duplication** | Per-type pending maps hold the *promise*, so concurrent callers for one exact scope share one RPC |
 | **Separate caches** | `schemas`, `objects`, `columns`, `indexes`, and `foreignKeys` are cached independently |
+| **Cache keys** | Profile/schema/table/type segments are length-prefixed, so control characters cannot collide or widen prefix invalidation |
 | **Generation counters** | Every profile carries a generation number; profile, schema, and table invalidation prevent late responses from repopulating invalidated entries |
 | **Invalidation listener** | An `invalidationListener` callback lets the tree react (mark nodes stale, cancel doomed loads) when something else invalidates the catalog |
 | **Completion snapshot** | `completionSnapshot()` / `completionSnapshotJson()` project the caches into the shape the CodeMirror completion source consumes ([../sql-editor/design.md](../sql-editor/design.md)) |

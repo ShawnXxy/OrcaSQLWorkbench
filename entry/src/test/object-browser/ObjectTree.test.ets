@@ -203,7 +203,7 @@ export default function objectTreeTest() {
       orders.objectName = 'orders';
       const ordersGroup = tableDetailGroupNodes('profile', 'sales', 'orders')[1];
       ordersGroup.expanded = true;
-      beginNodeLoad(ordersGroup);
+      const loadVersion = beginNodeLoad(ordersGroup);
       orders.children = [ordersGroup];
       const customers = node('customers', TreeKind.Table, 'profile', 'sales', true);
       customers.objectName = 'customers';
@@ -214,7 +214,8 @@ export default function objectTreeTest() {
       expect(markTableStale([orders, customers], 'profile', 'sales', 'orders')).assertTrue();
       expect(cancelStaleLoads([orders, customers], 'profile', 'sales', 'orders')).assertTrue();
       expect(ordersGroup.loading).assertFalse();
-      expect(isCurrentNodeLoad([orders, customers], ordersGroup, ordersGroup.loadVersion - 1)).assertFalse();
+      expect(ordersGroup.loadVersion).assertEqual(loadVersion);
+      expect(isCurrentNodeLoad([orders, customers], ordersGroup, loadVersion)).assertFalse();
       expect(customerGroup.stale).assertFalse();
     });
   });
