@@ -5,12 +5,14 @@
 | **Module** | `object-browser` — the schema/object navigator that populates after a successful login |
 | **Code** | `entry/` (HAP) — UI + view-model + Worker ops, plus the neutral metadata layer added to `orcasql_core` (`core/metadata/Metadata.ets`, `core/metadata/MetadataProvider.ets`, `mysql/metadata/MySqlMetadataProvider.ets`) |
 | **Companion docs** | [../roadmap.md](../roadmap.md#42-object-browser) (remaining work) · [../connector/design.md](../connector/design.md) (engine it drives) · [../ui/design.md](../ui/design.md) (shell host) · [../ui/mockup.html](../ui/mockup.html) (visual reference) · [../architecture.md](../architecture.md) (system context) |
-| **Status** | Built and in use — connection → databases → object groups → leaves, with a caching metadata catalog |
-| **Last updated** | 2026-08-07 |
+| **Status** | Built and in use — connection → databases → object groups → objects → lazy table columns, indexes, and foreign keys, with a caching metadata catalog |
+| **Last updated** | 2026-08-25 |
 
 After a connection authenticates, the left navigator turns it into an **expandable tree** — Connection → Databases → object groups → leaf objects — lazily loaded from server metadata. This is the **Object Browser**, the visible surface of **Milestone 1** ([../roadmap.md](../roadmap.md#21-m1--connect-and-browse)). It reuses the Worker RPC bridge and neutral `MetadataProvider`; the registered MySQL provider owns its `SHOW …` / `information_schema` statements while the Worker remains database-neutral.
 
-> **Scope of this iteration.** Databases and their **Tables · Views · Routines · Triggers · Events**. Per-table detail (columns, indexes, foreign keys) and data preview are not built — see [roadmap O1–O2](../roadmap.md#42-object-browser).
+> **Evidence boundary.** Deterministic provider, RPC, cache, and tree tests cover table-detail behavior.
+> Live MySQL/MariaDB and SQL-mode verification remains [roadmap O1–O2](../roadmap.md#42-object-browser).
+> Table data editing remains outside this feature.
 
 ---
 
@@ -39,6 +41,9 @@ In MySQL a **database and a schema are synonyms**; `SHOW DATABASES` enumerates t
 🐬 Connection                      (open │ closed │ connecting │ error)
 ├─ 🗄 <user database>              (schema)
 │   ├─ 📋 Tables        → ▦ table
+│   │                     ├─ ▤ Columns      → ▫ column
+│   │                     ├─ ⌗ Indexes      → ⌗ index
+│   │                     └─ ⇢ Foreign Keys → ⇢ foreign key
 │   ├─ 👁 Views         → ◳ view
 │   ├─ ⚙ Routines       → ⚙ procedure │ ƒ function
 │   ├─ ⚡ Triggers       → ⚡ trigger
@@ -56,7 +61,8 @@ export enum TreeKind {
   SystemGroup,    // "System Databases" folder under a connection
   Database,       // a schema (user or system)
   ObjectGroup,    // Tables | Views | Routines | Triggers | Events
-  Table, View, Routine, Trigger, Event   // leaves
+  Table, View, Routine, Trigger, Event,
+  TableDetailGroup, Column, Index, ForeignKey
 }
 
 export class TreeNode {
@@ -67,6 +73,7 @@ export class TreeNode {
   connId: string = '';              // owning connection (session key)
   schema: string = '';              // owning database (for groups/leaves)
   group: string = '';               // ObjectGroup discriminator: tables|views|routines|triggers|events
+  objectName: string = '';          // owning table for table-detail groups/leaves
   sub: string = '';                 // leaf subtype, e.g. PROCEDURE|FUNCTION for a Routine
   expandable: boolean = false;
   expanded: boolean = false;
@@ -90,7 +97,10 @@ emitted onto `TreeRow` (§7), so the same node can be rendered at any depth with
 Connection state is likewise a **field on the connection node**, not a parallel map:
 `connStateOf(id)` (`Index.ets`) resolves it by finding the node in the forest.
 
-**Stable keys.** `key` is the `::`-joined path (`connId :: schema :: group :: name`). It drives `ForEach` diffing and lets a UI callback map a clicked row back to its node. The five object-group nodes are **static** (created when a database expands; they hold no data until themselves expanded), so the only network round-trips are: connect, `SHOW DATABASES`, and one query per object group the user opens.
+**Stable keys.** Child keys use a shared encoded-segment path builder, so metadata names containing
+path delimiters cannot collide with another object or a static detail group. The key drives
+`ForEach` diffing and maps callbacks back to canonical nodes. Database object groups and table
+detail groups are static; network work starts only when a metadata group is expanded.
 
 ---
 
@@ -101,30 +111,33 @@ Each expandable node fetches its children **on first expand** and caches them (`
 | Group | Statement (`MySqlMetadataProvider`; `<db>` = escaped schema) | Name (col 0) | Leaf subtype |
 |---|---|---|---|
 | Databases | `SHOW DATABASES` | `Database` | — |
-| Tables | `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '<db>' AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME` | `TABLE_NAME` | — |
-| Views | `SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = '<db>' ORDER BY TABLE_NAME` | `TABLE_NAME` | — |
-| Routines | `SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = '<db>' ORDER BY ROUTINE_NAME` | `ROUTINE_NAME` | `ROUTINE_TYPE` (PROCEDURE \| FUNCTION) |
-| Triggers | `SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = '<db>' ORDER BY TRIGGER_NAME` | `TRIGGER_NAME` | — |
-| Events | `SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA = '<db>' ORDER BY EVENT_NAME` | `EVENT_NAME` | — |
-| Columns | `SELECT COLUMN_NAME, DATA_TYPE, ORDINAL_POSITION, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '<db>' AND TABLE_NAME = '<obj>' ORDER BY ORDINAL_POSITION` | `COLUMN_NAME` | — |
+| Tables | `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = <schema literal> AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME` | `TABLE_NAME` | — |
+| Views | `SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = <schema literal> ORDER BY TABLE_NAME` | `TABLE_NAME` | — |
+| Routines | `SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = <schema literal> ORDER BY ROUTINE_NAME` | `ROUTINE_NAME` | `ROUTINE_TYPE` (PROCEDURE \| FUNCTION) |
+| Triggers | `SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = <schema literal> ORDER BY TRIGGER_NAME` | `TRIGGER_NAME` | — |
+| Events | `SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA = <schema literal> ORDER BY EVENT_NAME` | `EVENT_NAME` | — |
+| Columns | `SELECT COLUMN_NAME, DATA_TYPE, ORDINAL_POSITION, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = <schema literal> AND TABLE_NAME = <table literal> ORDER BY ORDINAL_POSITION` | `COLUMN_NAME` | — |
+| Indexes | `SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = <schema literal> AND TABLE_NAME = <table literal> ORDER BY INDEX_NAME, SEQ_IN_INDEX` | grouped by `INDEX_NAME` | `SEQ_IN_INDEX` order |
+| Foreign keys | `SELECT CONSTRAINT_NAME, ORDINAL_POSITION, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = <schema literal> AND TABLE_NAME = <table literal> AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION` | grouped by `CONSTRAINT_NAME` | `ORDINAL_POSITION` order |
 
 `listCatalogs()` delegates to `listSchemas('')` and re-labels the result, because MySQL has no
 catalog level distinct from the schema level.
 
-The **Columns** row is the odd one out: `listColumns` is implemented end-to-end
-(`MySqlMetadataProvider` → Worker `listColumns` → `EngineRpcClient` → `MetadataCatalog`) but is
-**not wired into the tree** — leaf nodes are created non-expandable, and the only consumer is
-the SQL editor's completion snapshot (§3.5). Surfacing it in the navigator is
-[roadmap O1](../roadmap.md#o1).
+`listColumns`, `listIndexes`, and `listForeignKeys` run through the same neutral provider → Worker
+→ `EngineRpcClient` → `MetadataCatalog` path. A table first expands into three static groups; each
+group starts its own bounded metadata request only when expanded.
 
-> **Escaping.** Every provider statement above interpolates a *string literal*, escaped by
-> `escapeString` (`MySqlMetadataProvider.ets`); none interpolates an identifier. App-generated
-> object actions quote qualified identifiers through
-> `features/sql-editor/services/ObjectBrowserSql.ets`.
+> **Scoped literals.** `mysqlMetadataLiteral()` UTF-8 encodes the schema/table value and emits only
+> `CONVERT(X'<uppercase hex>' USING utf8mb4)`. Raw names never enter provider SQL. Repository tests
+> cover quotes, backslashes, NUL, CR/LF, and utf8mb4 input; live default-mode and
+> `NO_BACKSLASH_ESCAPES` verification remains [O2](../roadmap.md#o2). Object actions quote qualified
+> identifiers through `features/sql-editor/services/ObjectBrowserSql.ets`.
 
 > **Why `information_schema` (not `SHOW …`)?** Uniform `SELECT`s keep the object name at **column 0** for every group and dodge `SHOW TABLES`' dynamic `Tables_in_<db>` column name and `SHOW EVENTS`' name-in-column-1 quirk. **Routines** combine stored procedures and functions in one node (the roadmap taxonomy), each leaf tagged by `ROUTINE_TYPE`; they can later split into two folders with no model change. (`SHOW FULL TABLES … Table_type` is the documented alternative for Tables vs Views.)
 
-`MySqlMetadataProvider` maps result rows to neutral `MetadataObject` values (`core/metadata/Metadata.ets`); the Worker reduces those to a small JSON payload — `{ name, sub? }[]`. The view-model turns that into leaf `TreeNode`s.
+`MySqlMetadataProvider` maps result rows to neutral metadata classes. The Worker encodes only bounded
+primitive DTO fields; the UI strictly decodes collection size, identifier length, parent-column count,
+boolean fields, and strictly increasing ordinals before building tree nodes.
 
 ### 3.5 `MetadataCatalog` — the cache that sits in front of every fetch
 
@@ -137,13 +150,13 @@ editor's completion engine — and neither should trigger a duplicate round-trip
 |---|---|
 | **TTL** | Entries expire after **60 s**; an expired read re-fetches transparently |
 | **In-flight de-duplication** | `pendingSchemas` / `pendingObjects` / `pendingColumns` maps hold the *promise*, so N concurrent callers share one RPC |
-| **Separate caches** | `schemas`, `objects`, and `columns` are cached independently — expanding *Tables* does not evict a cached schema list |
-| **Generation counters** | Every profile carries a generation number; `invalidateProfile` / `invalidateSchema` bump it, which makes every in-flight or cached entry for that scope stale without needing to walk the tree |
+| **Separate caches** | `schemas`, `objects`, `columns`, `indexes`, and `foreignKeys` are cached independently |
+| **Generation counters** | Every profile carries a generation number; profile, schema, and table invalidation prevent late responses from repopulating invalidated entries |
 | **Invalidation listener** | An `invalidationListener` callback lets the tree react (mark nodes stale, cancel doomed loads) when something else invalidates the catalog |
 | **Completion snapshot** | `completionSnapshot()` / `completionSnapshotJson()` project the caches into the shape the CodeMirror completion source consumes ([../sql-editor/design.md](../sql-editor/design.md)) |
 
-Staleness is applied to the tree by `markProfileStale` / `markSchemaStale`, followed by
-`cancelStaleLoads`. Two guards stop a late reply from clobbering fresh state: `loadVersion`
+Staleness is applied to the tree by `markProfileStale`, `markSchemaStale`, or `markTableStale`,
+followed by `cancelStaleLoads`. Two guards stop a late reply from clobbering fresh state: `loadVersion`
 (bumped per node on each expand) and `connectionVersion` (bumped per session on
 connect/disconnect). A reply whose captured version no longer matches the node is dropped.
 
@@ -216,7 +229,8 @@ Object Browser uses — treat `RpcMessages.ets` as the authority.
 export class RpcRequest {
   id: number = 0;
   op: string = 'test';               // 'test' | 'connect' | 'listDatabases' | 'listObjects'
-                                     // | 'listColumns' | 'disconnect' | … (editor ops)
+                                     // | 'listColumns' | 'listIndexes' | 'listForeignKeys'
+                                     // | 'disconnect' | … (editor ops)
   connId: string = '';               // session key ('' for a transient test)
   // connect/test config:
   host: string = ''; port: number = 3306; user: string = ''; password: string = '';
@@ -225,7 +239,7 @@ export class RpcRequest {
   // metadata ops:
   schema: string = '';               // target database
   objectType: string = '';           // tables | views | routines | triggers | events
-  objectName: string = '';           // table/view name for listColumns
+  objectName: string = '';           // table name for table-detail operations
 }
 
 @Sendable
@@ -241,7 +255,7 @@ export class RpcResponse {
   supportsTransactions: boolean = false; supportsMultipleResults: boolean = false;
   supportsStreamingResults: boolean = false;
   // list ops:
-  dataJson: string = '';             // JSON of string[] (databases) or {name,sub?}[] (objects)
+  dataJson: string = '';             // versioned, bounded metadata JSON
   // error:
   errorKind: string = ''; errorCode: number = 0; errorSqlState: string = ''; errorMessage: string = '';
 }
@@ -253,15 +267,9 @@ export class RpcResponse {
 
 ## 6. Security — identifier & string escaping (OWASP A03 Injection)
 
-Database, routine, and object names **come back from the server** and are then **interpolated into follow-up statements** (`… WHERE ROUTINE_SCHEMA = '<db>'`). A malicious or compromised server could return a crafted name that breaks out of the quoting. [../architecture.md](../architecture.md#5-security) mandates escaping for app-generated statements, so each concrete metadata provider owns its dialect-specific escaping helper:
-
-```typescript
-// o'brien   →  'o\'brien'    (string literal, backslash + quote escaped)
-private escapeString(s: string): string { … }   // MySqlMetadataProvider
-```
-
-Every implemented MySQL metadata query addresses the schema and object as a **string literal**
-inside `information_schema … WHERE … = '<db>'`, so the provider needs only string escaping.
+Database and object names come from the server and feed later metadata queries. The concrete provider
+converts each scoped value into a bounded UTF-8 hex literal, so quote and backslash interpretation
+cannot change the statement shape. No schema, table, constraint, index, or column name is logged.
 Navigator actions that generate executable SQL use the dialect-aware identifier quoting in
 `ObjectBrowserSql.ets`.
 
@@ -294,7 +302,8 @@ which is why the same node can be rendered at any nesting level without mutation
 and error rows are ordinary `TreeRow`s flagged with `isPlaceholder` / `isError` rather than a
 separate row type.
 
-- `entry/.../features/object-browser/model/ObjectTree.ets` owns `TreeKind`, `TreeNode`, `TreeRow`, the builders (`buildConnectionNodes`, `buildDatabaseChildren` with system grouping, `objectGroupNodes(connId, schema)`, `leafNodes(connId, schema, group, rows)`), and `flatten()`.
+- `entry/.../features/object-browser/model/ObjectTree.ets` owns `TreeKind`, `TreeNode`, `TreeRow`,
+  database/object builders, table-detail group and leaf builders, staleness guards, and `flatten()`.
 - `Index` holds `@State visibleRows: TreeRow[]`. Connection state is **not** a separate map — it is `TreeNode.connState` on the connection root, read back through the `connStateOf(connId)` helper. Mutations update the forest, then `this.visibleRows = flatten(forest)`.
 - Catalog invalidation marks loaded connection/database/object-group nodes stale while preserving children and expansion. The flat row projects that state as a compact indicator; explicit refresh or the next expansion reloads the owning node. Invalidation during an in-flight load remains visible after the response so old data cannot silently appear current.
 - Schema/object requests carry a per-node `loadVersion`. Scoped invalidation logically cancels matching loads, stops the spinner, and allows a new request immediately. Since the Worker metadata RPC has no abort operation, the source operation may complete, but callbacks apply only when version, loading state, and exact node identity still match the canonical forest.
@@ -318,13 +327,13 @@ The existing flat [`SideNav`](../ui/design.md#1-layout-pc2in1-first) (a selectab
 - **Caret** appears for `expandable` rows; click toggles `expanded` (lazy-loading children on first open). A **spinner** replaces the caret while `loading`.
 - **Single-click** selects the node (a *connection* shows its detail pane; a database/group toggles expand; a *leaf* is a no-op for now). **Double-click a connection** connects it. A *connected* connection toggles its subtree on single-click.
 - **Inline states:** a `loading` group shows a muted "Loading…" child; an `error` node shows a red child row with the message and a **Retry**.
-- **Glyphs:** 🐬 connection · 🗄 database · 📁 System Databases · 📋 Tables · 👁 Views · ⚙ Routines · ⚡ Triggers · ⏰ Events · leaves ▦ table / ◳ view / ⚙ procedure / ƒ function / ⚡ trigger / ⏰ event.
+- **Glyphs:** 🐬 connection · 🗄 database · 📁 System Databases · 📋 Tables · 👁 Views · ⚙ Routines · ⚡ Triggers · ⏰ Events · ▦ table · ▤ Columns · ⌗ Indexes · ⇢ Foreign Keys.
 - **Action menu.** The trailing button is `⋮` (U+22EE) and is **always rendered** whenever `actionMenu(row)` returns at least one entry — it is not hover-gated. Hover-only affordances are a poor fit for a form factor that may be driven by touch.
 
 A connection row reflects state: **greyed** when disconnected, normal when connected, a spinner while connecting, and a small ⚠ when errored.
 
-`ObjectBrowserActions.ets` is the single source of the menu contents. Today it offers exactly
-one entry — **Refresh** — for connection, database, and object-group rows. **Disconnect is not
+`ObjectBrowserActions.ets` is the single source of menu contents. Table-detail groups offer
+**Refresh**; column, index, and foreign-key leaves expose no SQL/edit action. **Disconnect is not
 in the menu**; it lives on the connection detail pane and on the workspace header, both routed
 through `disconnectProfile` in `Index.ets`. Adding it to the row menu is
 [roadmap O4](../roadmap.md#o4).
@@ -359,8 +368,9 @@ On **connect success**: set `connected`, run `listDatabases`, split user vs syst
 | Session missing in Worker (recreated) | List op returns `ok:false`; UI marks the connection disconnected and prompts reconnect. |
 | Mid-session drop (server closed) | The expanding node shows an inline error; the connection flips to `error`/`disconnected`. |
 | Empty group (no tables/views/…) | Group expands to a single muted "(empty)" row; `loaded` stays true. |
+| Empty table detail group | Columns, Indexes, or Foreign Keys expands to a single muted "(empty)" row. |
 | Permission denied on a schema | The group/database shows the server's `ERR` message inline; siblings are unaffected. |
-| Name with backtick/quote | Neutralized by `escapeString` (§6) — no statement breakout. |
+| Name with quote, backslash, control byte, or utf8mb4 text | Encoded as a bounded provider-owned hex literal; live server-mode evidence remains O2. |
 | Huge schema (10k+ objects) | Lazy loading already avoids up-front cost; switching the row renderer to `LazyForEach` is the next step ([roadmap L16](../roadmap.md#l16)). |
 
 ---

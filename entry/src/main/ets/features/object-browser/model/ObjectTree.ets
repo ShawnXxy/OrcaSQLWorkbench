@@ -4,7 +4,8 @@
  * ArkUI imports here — pure view-model, independently checkable.
  */
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
-import { MetadataObject } from '../../../infrastructure/metadata/MetadataModels';
+import { MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
+  '../../../infrastructure/metadata/MetadataModels';
 
 export enum TreeKind {
   Connection,
@@ -15,7 +16,11 @@ export enum TreeKind {
   View,
   Routine,
   Trigger,
-  Event
+  Event,
+  TableDetailGroup,
+  Column,
+  Index,
+  ForeignKey
 }
 
 /** The five object-group folders under a database, in display order. */
@@ -32,6 +37,7 @@ export class TreeNode {
   connId: string = '';
   schema: string = '';
   group: string = '';
+  objectName: string = '';
   sub: string = '';
   expandable: boolean = false;
   expanded: boolean = false;
@@ -56,6 +62,7 @@ export class TreeRow {
   connId: string = '';
   schema: string = '';
   group: string = '';
+  objectName: string = '';
   sub: string = '';
   connState: string = '';
   expandable: boolean = false;
@@ -168,7 +175,7 @@ export function connectionNode(profile: ConnectionProfile): TreeNode {
 
 function databaseNode(connId: string, name: string): TreeNode {
   const n = new TreeNode();
-  n.key = connId + '::' + name;
+  n.key = treePathKey([connId, 'database', name]);
   n.kind = TreeKind.Database;
   n.label = name;
   n.glyph = '🗄';
@@ -196,7 +203,7 @@ export function buildDatabaseChildren(connId: string, names: string[]): TreeNode
   }
   if (system.length > 0) {
     const sys = new TreeNode();
-    sys.key = connId + '::__system';
+    sys.key = treePathKey([connId, 'systemDatabases']);
     sys.kind = TreeKind.SystemGroup;
     sys.label = 'System Databases';
     sys.glyph = '📁';
@@ -214,7 +221,7 @@ export function objectGroupNodes(connId: string, schema: string): TreeNode[] {
   const out: TreeNode[] = [];
   for (const g of OBJECT_GROUPS) {
     const n = new TreeNode();
-    n.key = connId + '::' + schema + '::' + g;
+    n.key = objectGroupNodeKey(connId, schema, g);
     n.kind = TreeKind.ObjectGroup;
     n.label = groupLabel(g);
     n.glyph = groupGlyph(g);
@@ -233,7 +240,7 @@ export function leafNodes(connId: string, schema: string, group: string, rows: M
   const out: TreeNode[] = [];
   for (const r of rows) {
     const n = new TreeNode();
-    n.key = connId + '::' + schema + '::' + group + '::' + r.name;
+    n.key = objectLeafNodeKey(connId, schema, group, r.name);
     n.kind = kind;
     n.label = r.name;
     n.sub = r.sub;
@@ -241,7 +248,87 @@ export function leafNodes(connId: string, schema: string, group: string, rows: M
     n.connId = connId;
     n.schema = schema;
     n.group = group;
+    n.objectName = r.name;
+    n.expandable = kind === TreeKind.Table;
     out.push(n);
+  }
+  return out;
+}
+
+export function tableDetailGroupNodes(connId: string, schema: string, objectName: string): TreeNode[] {
+  const groups: string[] = ['columns', 'indexes', 'foreignKeys'];
+  const out: TreeNode[] = [];
+  for (const group of groups) {
+    const node = new TreeNode();
+    node.key = tableDetailGroupNodeKey(connId, schema, objectName, group);
+    node.kind = TreeKind.TableDetailGroup;
+    node.label = tableDetailLabel(group);
+    node.glyph = tableDetailGlyph(group);
+    node.connId = connId;
+    node.schema = schema;
+    node.group = group;
+    node.objectName = objectName;
+    node.expandable = true;
+    out.push(node);
+  }
+  return out;
+}
+
+export function columnNodes(connId: string, schema: string, objectName: string,
+  columns: MetadataColumn[]): TreeNode[] {
+  const out: TreeNode[] = [];
+  for (const column of columns) {
+    const node = new TreeNode();
+    node.key = tableDetailLeafNodeKey(connId, schema, objectName, 'columns', column.name);
+    node.kind = TreeKind.Column;
+    node.label = column.name + ' : ' + column.nativeTypeName + (column.nullable ? '' : ' · NOT NULL');
+    node.glyph = '▫';
+    node.connId = connId;
+    node.schema = schema;
+    node.group = 'columns';
+    node.objectName = objectName;
+    node.sub = column.nativeTypeName;
+    out.push(node);
+  }
+  return out;
+}
+
+export function indexNodes(connId: string, schema: string, objectName: string,
+  indexes: MetadataIndex[]): TreeNode[] {
+  const out: TreeNode[] = [];
+  for (const index of indexes) {
+    const node = new TreeNode();
+    node.key = tableDetailLeafNodeKey(connId, schema, objectName, 'indexes', index.name);
+    node.kind = TreeKind.Index;
+    node.label = index.name + ' (' + indexColumnNames(index) + ')' +
+      (index.primary ? '' : (index.unique ? ' · UNIQUE' : ''));
+    node.glyph = '⌗';
+    node.connId = connId;
+    node.schema = schema;
+    node.group = 'indexes';
+    node.objectName = objectName;
+    node.sub = index.primary ? 'PRIMARY' : (index.unique ? 'UNIQUE' : '');
+    out.push(node);
+  }
+  return out;
+}
+
+export function foreignKeyNodes(connId: string, schema: string, objectName: string,
+  foreignKeys: MetadataForeignKey[]): TreeNode[] {
+  const out: TreeNode[] = [];
+  for (const foreignKey of foreignKeys) {
+    const node = new TreeNode();
+    node.key = tableDetailLeafNodeKey(connId, schema, objectName, 'foreignKeys', foreignKey.name);
+    node.kind = TreeKind.ForeignKey;
+    node.label = foreignKey.name + ' (' + foreignKeyLocalNames(foreignKey) + ') → ' +
+      foreignKey.referencedSchema + '.' + foreignKey.referencedTable +
+      ' (' + foreignKeyReferencedNames(foreignKey) + ')';
+    node.glyph = '⇢';
+    node.connId = connId;
+    node.schema = schema;
+    node.group = 'foreignKeys';
+    node.objectName = objectName;
+    out.push(node);
   }
   return out;
 }
@@ -273,6 +360,15 @@ export function markSchemaStale(forest: TreeNode[], profileId: string, schema: s
   return changed;
 }
 
+export function markTableStale(forest: TreeNode[], profileId: string, schema: string,
+  objectName: string): boolean {
+  let changed = false;
+  for (const node of forest) {
+    if (markTableDetailStale(node, profileId, schema, objectName)) changed = true;
+  }
+  return changed;
+}
+
 export function beginNodeLoad(node: TreeNode): number {
   node.loadVersion++;
   node.loading = true;
@@ -294,10 +390,11 @@ export function cancelConnectionLoad(node: TreeNode): void {
   if (!node.metadataLoading) node.loading = false;
 }
 
-export function cancelStaleLoads(forest: TreeNode[], profileId: string, schema: string): boolean {
+export function cancelStaleLoads(forest: TreeNode[], profileId: string, schema: string,
+  objectName: string = ''): boolean {
   let changed = false;
   for (const node of forest) {
-    if (cancelStaleLoad(node, profileId, schema)) changed = true;
+    if (cancelStaleLoad(node, profileId, schema, objectName)) changed = true;
   }
   return changed;
 }
@@ -317,9 +414,10 @@ export function isAttachedNode(forest: TreeNode[], node: TreeNode): boolean {
   return findNode(forest, node.key) === node;
 }
 
-function cancelStaleLoad(node: TreeNode, profileId: string, schema: string): boolean {
+function cancelStaleLoad(node: TreeNode, profileId: string, schema: string, objectName: string): boolean {
   let changed = false;
-  const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema);
+  const matches = node.connId === profileId && (schema.length === 0 || node.schema === schema) &&
+    (objectName.length === 0 || node.objectName === objectName);
   if (matches && ownsRefresh(node) && node.metadataLoading && node.stale) {
     node.loadVersion++;
     node.loading = false;
@@ -327,7 +425,7 @@ function cancelStaleLoad(node: TreeNode, profileId: string, schema: string): boo
     changed = true;
   }
   for (const child of node.children) {
-    if (cancelStaleLoad(child, profileId, schema)) changed = true;
+    if (cancelStaleLoad(child, profileId, schema, objectName)) changed = true;
   }
   return changed;
 }
@@ -345,9 +443,24 @@ function markStale(node: TreeNode, profileId: string, schema: string): boolean {
   return changed;
 }
 
+function markTableDetailStale(node: TreeNode, profileId: string, schema: string,
+  objectName: string): boolean {
+  let changed = false;
+  const matches = node.connId === profileId && node.schema === schema &&
+    node.objectName === objectName && node.kind === TreeKind.TableDetailGroup;
+  if (matches && (node.loaded || node.metadataLoading) && !node.stale) {
+    node.stale = true;
+    changed = true;
+  }
+  for (const child of node.children) {
+    if (markTableDetailStale(child, profileId, schema, objectName)) changed = true;
+  }
+  return changed;
+}
+
 function ownsRefresh(node: TreeNode): boolean {
   return node.kind === TreeKind.Connection || node.kind === TreeKind.Database ||
-    node.kind === TreeKind.ObjectGroup;
+    node.kind === TreeKind.ObjectGroup || node.kind === TreeKind.TableDetailGroup;
 }
 
 function findIn(node: TreeNode, key: string): TreeNode | null {
@@ -382,6 +495,7 @@ function appendNode(node: TreeNode, depth: number, out: TreeRow[]): void {
   row.connId = node.connId;
   row.schema = node.schema;
   row.group = node.group;
+  row.objectName = node.objectName;
   row.sub = node.sub;
   row.connState = node.connState;
   row.expandable = node.expandable;
@@ -395,11 +509,11 @@ function appendNode(node: TreeNode, depth: number, out: TreeRow[]): void {
   }
 
   if (node.error.length > 0) {
-    pushPlaceholder(out, node.key + '::__error', depth + 1, node.error, true);
+    pushPlaceholder(out, treePathKey([node.key, 'placeholder', 'error']), depth + 1, node.error, true);
   } else if (node.loading && node.children.length === 0) {
-    pushPlaceholder(out, node.key + '::__loading', depth + 1, 'Loading…', false);
+    pushPlaceholder(out, treePathKey([node.key, 'placeholder', 'loading']), depth + 1, 'Loading…', false);
   } else if (node.loaded && node.children.length === 0) {
-    pushPlaceholder(out, node.key + '::__empty', depth + 1, '(empty)', false);
+    pushPlaceholder(out, treePathKey([node.key, 'placeholder', 'empty']), depth + 1, '(empty)', false);
   } else {
     for (const c of node.children) {
       appendNode(c, depth + 1, out);
@@ -415,4 +529,70 @@ function pushPlaceholder(out: TreeRow[], key: string, depth: number, message: st
   row.isError = isError;
   row.message = message;
   out.push(row);
+}
+
+export function objectGroupNodeKey(connId: string, schema: string, group: string): string {
+  return treePathKey([connId, 'schema', schema, 'group', group]);
+}
+
+export function tableObjectNodeKey(connId: string, schema: string, objectName: string): string {
+  return objectLeafNodeKey(connId, schema, 'tables', objectName);
+}
+
+export function tableDetailGroupNodeKey(connId: string, schema: string,
+  objectName: string, group: string): string {
+  return treePathKey([connId, 'schema', schema, 'group', 'tables', 'object', objectName, 'detail', group]);
+}
+
+function objectLeafNodeKey(connId: string, schema: string, group: string, objectName: string): string {
+  return treePathKey([connId, 'schema', schema, 'group', group, 'object', objectName]);
+}
+
+function tableDetailLeafNodeKey(connId: string, schema: string, objectName: string,
+  group: string, name: string): string {
+  return treePathKey(
+    [connId, 'schema', schema, 'group', 'tables', 'object', objectName, 'detail', group, 'leaf', name]);
+}
+
+function treePathKey(segments: string[]): string {
+  return 'tree:' + JSON.stringify(segments);
+}
+
+function tableDetailLabel(group: string): string {
+  if (group === 'columns') return 'Columns';
+  if (group === 'indexes') return 'Indexes';
+  return 'Foreign Keys';
+}
+
+function tableDetailGlyph(group: string): string {
+  if (group === 'columns') return '▤';
+  if (group === 'indexes') return '⌗';
+  return '⇢';
+}
+
+function indexColumnNames(index: MetadataIndex): string {
+  let names = '';
+  for (const column of index.columns) {
+    if (names.length > 0) names += ', ';
+    names += column.name;
+  }
+  return names;
+}
+
+function foreignKeyLocalNames(foreignKey: MetadataForeignKey): string {
+  let names = '';
+  for (const column of foreignKey.columns) {
+    if (names.length > 0) names += ', ';
+    names += column.localName;
+  }
+  return names;
+}
+
+function foreignKeyReferencedNames(foreignKey: MetadataForeignKey): string {
+  let names = '';
+  for (const column of foreignKey.columns) {
+    if (names.length > 0) names += ', ';
+    names += column.referencedName;
+  }
+  return names;
 }

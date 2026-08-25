@@ -17,7 +17,8 @@ export { DatabaseSessionStatus, MAX_QUERY_DRAIN_TIME_MS, MAX_STATEMENT_TIMEOUT_M
 	estimateSqlRowsBytes } from './src/main/ets/core/model/QueryStream';
 export type { QueryResultSink } from './src/main/ets/core/model/QueryStream';
 export { DriverCapabilities } from './src/main/ets/core/driver/DriverCapabilities';
-export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo } from './src/main/ets/core/metadata/Metadata';
+export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo, IndexColumnInfo, IndexInfo,
+  ForeignKeyColumnInfo, ForeignKeyInfo } from './src/main/ets/core/metadata/Metadata';
 export type { DbConnection } from './src/main/ets/core/connection/DbConnection';
 export type { DbDriverFactory } from './src/main/ets/core/driver/DbDriverFactory';
 export type { DbExecutionController } from './src/main/ets/core/execution/DbExecutionController';

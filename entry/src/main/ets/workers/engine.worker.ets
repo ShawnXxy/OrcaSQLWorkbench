@@ -6,6 +6,8 @@ import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, Or
   DriverCapabilities } from '@arkdb/mysql';
 import type { DbConnection, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from '../infrastructure/rpc/RpcMessages';
+import { encodeMetadataForeignKeys, encodeMetadataIndexes } from
+  '../infrastructure/metadata/MetadataRpcCodec';
 import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
 import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
 import { SessionRegistry } from './SessionRegistry';
@@ -186,6 +188,10 @@ workerPort.onmessage = (e: MessageEvents): void => {
     handleListObjects(req);
   } else if (req.op === 'listColumns') {
     handleListColumns(req);
+  } else if (req.op === 'listIndexes') {
+    handleListIndexes(req);
+  } else if (req.op === 'listForeignKeys') {
+    handleListForeignKeys(req);
   } else if (req.op === 'disconnect') {
     handleDisconnect(req);
   } else if (req.op === 'test') {
@@ -730,6 +736,36 @@ async function handleListColumns(req: RpcRequest): Promise<void> {
     }
     resp.ok = true;
     resp.dataJson = JSON.stringify(rows);
+  } catch (err) {
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleListIndexes(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const context = new DatabaseContext();
+    context.schema = req.schema;
+    const indexes = await sessions.withMetadata(sessionIdFor(req),
+      async (metadata: MetadataProvider) => await metadata.listIndexes(context, req.objectName));
+    resp.ok = true;
+    resp.dataJson = encodeMetadataIndexes(indexes);
+  } catch (err) {
+    applyError(resp, err);
+  }
+  workerPort.postMessage(resp);
+}
+
+async function handleListForeignKeys(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const context = new DatabaseContext();
+    context.schema = req.schema;
+    const foreignKeys = await sessions.withMetadata(sessionIdFor(req),
+      async (metadata: MetadataProvider) => await metadata.listForeignKeys(context, req.objectName));
+    resp.ok = true;
+    resp.dataJson = encodeMetadataForeignKeys(foreignKeys);
   } catch (err) {
     applyError(resp, err);
   }

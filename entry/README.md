@@ -80,9 +80,9 @@ intentionally excluded.
 
 | File | Purpose |
 |---|---|
-| `src/main/ets/features/object-browser/components/SideNav.ets` | Renders the flattened navigator tree, loading/error rows, selection, and row actions. |
-| `src/main/ets/features/object-browser/model/ObjectBrowserActions.ets` | Computes the actions allowed for each navigator row kind. |
-| `src/main/ets/features/object-browser/model/ObjectTree.ets` | Owns tree nodes, builders, lazy-load guards, staleness tracking, and flattening. |
+| `src/main/ets/features/object-browser/components/SideNav.ets` | Renders the flattened navigator tree, table-detail rows, loading/error states, selection, accessibility text, and row actions. |
+| `src/main/ets/features/object-browser/model/ObjectBrowserActions.ets` | Restricts SQL, copy, and refresh actions by navigator row kind. |
+| `src/main/ets/features/object-browser/model/ObjectTree.ets` | Owns tree nodes, object/table-detail builders, lazy-load guards, targeted staleness tracking, and flattening. |
 
 ### SQL editor components and dialog
 
@@ -148,9 +148,9 @@ intentionally excluded.
 |---|---|
 | `src/main/ets/infrastructure/clipboard/ClipboardService.ets` | Pasteboard adapter for copying SQL and qualified object names. |
 | `src/main/ets/infrastructure/driver/DriverRegistry.ets` | Sole application composition root that selects concrete driver factories. |
-| `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Shared cached metadata facade with de-duplication, generation invalidation, and completion snapshots. |
-| `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Application metadata DTOs and the catalog-source contract. |
-| `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Decodes worker metadata JSON into typed catalog objects. |
+| `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Caches schema, object, column, index, and foreign-key metadata with per-key de-duplication and generation-guarded invalidation. |
+| `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Primitive application DTOs for object and table metadata plus the catalog-source contract. |
+| `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Encodes and strictly decodes bounded Worker metadata JSON. |
 | `src/main/ets/infrastructure/rpc/EngineWorkerPort.ets` | Nominal adapter for Worker messaging and lifecycle callbacks. |
 | `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client with bounded pending-request and terminal-signal cleanup. |
 | `src/main/ets/infrastructure/rpc/PendingRpcRegistry.ets` | Tracks and settles in-flight RPC requests by request id. |
@@ -194,7 +194,8 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    through one idempotent cleanup path.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
 5. Browser, editor, and capability-gated control sessions run through independent promise queues in `SessionRegistry`.
-6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
+6. Metadata requests use the driver's `MetadataProvider`; tables expand lazily into Columns,
+   Indexes, and Foreign Keys, and MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
 	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
 8. The active tab combines in-memory retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized and exportable; only documents and private history persist across restarts.

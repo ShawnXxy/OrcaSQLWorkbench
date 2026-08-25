@@ -1,4 +1,5 @@
-import { MetadataCatalogSource, MetadataColumn, MetadataObject } from './MetadataModels';
+import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
+  './MetadataModels';
 
 export const COMPLETION_METADATA_VERSION: number = 1;
 const DEFAULT_TTL_MS: number = 60 * 1000;
@@ -8,7 +9,8 @@ export interface MetadataClock {
   now(): number;
 }
 
-export type MetadataInvalidationListener = (profileId: string, generation: number, schema: string) => void;
+export type MetadataInvalidationListener =
+  (profileId: string, generation: number, schema: string, objectName: string) => void;
 
 export function metadataRefreshToken(profileId: string, generation: number): string {
   if (profileId.length === 0 || !Number.isSafeInteger(generation) || generation < 1) {
@@ -63,11 +65,15 @@ export class MetadataCatalog {
   private schemaCache: Map<string, CacheEntry<string[]>> = new Map();
   private objectCache: Map<string, CacheEntry<MetadataObject[]>> = new Map();
   private columnCache: Map<string, CacheEntry<MetadataColumn[]>> = new Map();
+  private indexCache: Map<string, CacheEntry<MetadataIndex[]>> = new Map();
+  private foreignKeyCache: Map<string, CacheEntry<MetadataForeignKey[]>> = new Map();
   private pendingSchemas: Map<string, Promise<string[]>> = new Map();
   private pendingObjects: Map<string, Promise<MetadataObject[]>> = new Map();
   private pendingColumns: Map<string, Promise<MetadataColumn[]>> = new Map();
+  private pendingIndexes: Map<string, Promise<MetadataIndex[]>> = new Map();
+  private pendingForeignKeys: Map<string, Promise<MetadataForeignKey[]>> = new Map();
   private invalidationListener: MetadataInvalidationListener =
-    (profileId: string, generation: number, schema: string): void => {};
+    (profileId: string, generation: number, schema: string, objectName: string): void => {};
 
   constructor(source: MetadataCatalogSource, ttlMs: number = DEFAULT_TTL_MS,
     clock: MetadataClock = new SystemMetadataClock()) {
@@ -175,6 +181,66 @@ export class MetadataCatalog {
     return loading;
   }
 
+  listIndexes(profileId: string, schema: string, objectName: string): Promise<MetadataIndex[]> {
+    const key = columnKey(profileId, schema, objectName);
+    const cached = this.indexCache.get(key);
+    if (cached !== undefined && cached.expiresAt > this.clock.now()) {
+      return Promise.resolve(cached.value);
+    }
+    this.indexCache.delete(key);
+    const generation = this.generation(profileId);
+    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pending = this.pendingIndexes.get(pendingKey);
+    if (pending !== undefined) {
+      return pending;
+    }
+    const loading = this.source.listIndexes(profileId, schema, objectName).then(
+      (indexes: MetadataIndex[]): MetadataIndex[] => {
+        this.pendingIndexes.delete(pendingKey);
+        if (this.generation(profileId) === generation) {
+          this.indexCache.set(key, new CacheEntry(indexes, this.clock.now() + this.ttlMs));
+        }
+        return indexes;
+      },
+      (error: Object): MetadataIndex[] => {
+        this.pendingIndexes.delete(pendingKey);
+        throw error as Error;
+      }
+    );
+    this.pendingIndexes.set(pendingKey, loading);
+    return loading;
+  }
+
+  listForeignKeys(profileId: string, schema: string, objectName: string): Promise<MetadataForeignKey[]> {
+    const key = columnKey(profileId, schema, objectName);
+    const cached = this.foreignKeyCache.get(key);
+    if (cached !== undefined && cached.expiresAt > this.clock.now()) {
+      return Promise.resolve(cached.value);
+    }
+    this.foreignKeyCache.delete(key);
+    const generation = this.generation(profileId);
+    const pendingKey = key + KEY_SEPARATOR + generation;
+    const pending = this.pendingForeignKeys.get(pendingKey);
+    if (pending !== undefined) {
+      return pending;
+    }
+    const loading = this.source.listForeignKeys(profileId, schema, objectName).then(
+      (foreignKeys: MetadataForeignKey[]): MetadataForeignKey[] => {
+        this.pendingForeignKeys.delete(pendingKey);
+        if (this.generation(profileId) === generation) {
+          this.foreignKeyCache.set(key, new CacheEntry(foreignKeys, this.clock.now() + this.ttlMs));
+        }
+        return foreignKeys;
+      },
+      (error: Object): MetadataForeignKey[] => {
+        this.pendingForeignKeys.delete(pendingKey);
+        throw error as Error;
+      }
+    );
+    this.pendingForeignKeys.set(pendingKey, loading);
+    return loading;
+  }
+
   async completionSnapshot(profileId: string, schema: string,
     requestedObject: string = ''): Promise<CompletionMetadataSnapshot> {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -207,28 +273,38 @@ export class MetadataCatalog {
   }
 
   invalidateColumns(profileId: string, schema: string, objectName: string): void {
-    this.bumpGeneration(profileId, schema);
+    this.invalidateTable(profileId, schema, objectName);
+  }
+
+  invalidateTable(profileId: string, schema: string, objectName: string): void {
+    this.bumpGeneration(profileId, schema, objectName);
     this.columnCache.delete(columnKey(profileId, schema, objectName));
+    this.indexCache.delete(columnKey(profileId, schema, objectName));
+    this.foreignKeyCache.delete(columnKey(profileId, schema, objectName));
   }
 
   invalidateSchema(profileId: string, schema: string): void {
-    this.bumpGeneration(profileId, schema);
+    this.bumpGeneration(profileId, schema, '');
     deleteMatching(this.objectCache, profileSchemaPrefix(profileId, schema));
     deleteMatching(this.columnCache, profileSchemaPrefix(profileId, schema));
+    deleteMatching(this.indexCache, profileSchemaPrefix(profileId, schema));
+    deleteMatching(this.foreignKeyCache, profileSchemaPrefix(profileId, schema));
   }
 
   invalidateProfile(profileId: string): void {
-    this.bumpGeneration(profileId, '');
+    this.bumpGeneration(profileId, '', '');
     const prefix = profilePrefix(profileId);
     this.schemaCache.delete(profileId);
     deleteMatching(this.objectCache, prefix);
     deleteMatching(this.columnCache, prefix);
+    deleteMatching(this.indexCache, prefix);
+    deleteMatching(this.foreignKeyCache, prefix);
   }
 
-  private bumpGeneration(profileId: string, schema: string): void {
+  private bumpGeneration(profileId: string, schema: string, objectName: string): void {
     const generation = this.generation(profileId) + 1;
     this.generations.set(profileId, generation);
-    this.invalidationListener(profileId, generation, schema);
+    this.invalidationListener(profileId, generation, schema, objectName);
   }
 }
 

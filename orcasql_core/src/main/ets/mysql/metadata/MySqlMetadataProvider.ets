@@ -1,9 +1,11 @@
 import { DbConnection } from '../../core/connection/DbConnection';
 import { DatabaseContext } from '../../core/model/DatabaseContext';
-import { CatalogInfo, SchemaInfo, DbObjectKind, DbObjectInfo, ColumnInfo } from '../../core/metadata/Metadata';
+import { CatalogInfo, SchemaInfo, DbObjectKind, DbObjectInfo, ColumnInfo, ForeignKeyColumnInfo,
+  ForeignKeyInfo, IndexColumnInfo, IndexInfo } from '../../core/metadata/Metadata';
 import { MetadataProvider } from '../../core/metadata/MetadataProvider';
 import { OrcaSqlError } from '../../core/model/OrcaSqlError';
 import { SqlValue } from '../../core/model/QueryResult';
+import { mysqlMetadataLiteral } from './MySqlMetadataSql';
 
 const SYSTEM_SCHEMAS: string[] = ['information_schema', 'mysql', 'performance_schema', 'sys'];
 
@@ -55,8 +57,8 @@ export class MySqlMetadataProvider implements MetadataProvider {
   }
 
   async listColumns(context: DatabaseContext, objectName: string): Promise<ColumnInfo[]> {
-    const schema = escapeString(context.schema);
-    const table = escapeString(objectName);
+    const schema = mysqlMetadataLiteral(context.schema);
+    const table = mysqlMetadataLiteral(objectName);
     const sql = 'SELECT COLUMN_NAME, DATA_TYPE, ORDINAL_POSITION, IS_NULLABLE ' +
       'FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ' + schema +
       ' AND TABLE_NAME = ' + table + ' ORDER BY ORDINAL_POSITION';
@@ -74,10 +76,94 @@ export class MySqlMetadataProvider implements MetadataProvider {
     }
     return columns;
   }
+
+  async listIndexes(context: DatabaseContext, objectName: string): Promise<IndexInfo[]> {
+    const schema = mysqlMetadataLiteral(context.schema);
+    const table = mysqlMetadataLiteral(objectName);
+    const sql = 'SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME ' +
+      'FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ' + schema +
+      ' AND TABLE_NAME = ' + table + ' ORDER BY INDEX_NAME, SEQ_IN_INDEX';
+    const result = await this.connection.query(sql);
+    const indexes: IndexInfo[] = [];
+    let current: IndexInfo | null = null;
+    for (const row of result.rows) {
+      if (row.length < 4) {
+        throw OrcaSqlError.protocol('Index metadata row is incomplete.');
+      }
+      const name = requiredMetadataString(row[0], 'index name');
+      const unique = requiredZeroOne(row[1], 'index uniqueness') === 0;
+      const ordinal = requiredPositiveInteger(row[2], 'index column ordinal');
+      const columnName = requiredMetadataString(row[3], 'index column name');
+      if (current === null || current.name !== name) {
+        current = new IndexInfo();
+        current.context = context.clone();
+        current.objectName = objectName;
+        current.name = name;
+        current.unique = unique;
+        current.primary = name === 'PRIMARY';
+        indexes.push(current);
+      } else if (current.unique !== unique) {
+        throw OrcaSqlError.protocol('Index metadata has inconsistent uniqueness.');
+      }
+      if (current.columns.length > 0 &&
+        current.columns[current.columns.length - 1].ordinal >= ordinal) {
+        throw OrcaSqlError.protocol('Index column ordinals are not strictly increasing.');
+      }
+      const column = new IndexColumnInfo();
+      column.name = columnName;
+      column.ordinal = ordinal;
+      current.columns.push(column);
+    }
+    return indexes;
+  }
+
+  async listForeignKeys(context: DatabaseContext, objectName: string): Promise<ForeignKeyInfo[]> {
+    const schema = mysqlMetadataLiteral(context.schema);
+    const table = mysqlMetadataLiteral(objectName);
+    const sql = 'SELECT CONSTRAINT_NAME, ORDINAL_POSITION, COLUMN_NAME, REFERENCED_TABLE_SCHEMA, ' +
+      'REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE ' +
+      'WHERE TABLE_SCHEMA = ' + schema + ' AND TABLE_NAME = ' + table +
+      ' AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION';
+    const result = await this.connection.query(sql);
+    const foreignKeys: ForeignKeyInfo[] = [];
+    let current: ForeignKeyInfo | null = null;
+    for (const row of result.rows) {
+      if (row.length < 6) {
+        throw OrcaSqlError.protocol('Foreign-key metadata row is incomplete.');
+      }
+      const name = requiredMetadataString(row[0], 'foreign-key name');
+      const ordinal = requiredPositiveInteger(row[1], 'foreign-key column ordinal');
+      const localName = requiredMetadataString(row[2], 'foreign-key column name');
+      const referencedSchema = requiredMetadataString(row[3], 'referenced schema name');
+      const referencedTable = requiredMetadataString(row[4], 'referenced table name');
+      const referencedName = requiredMetadataString(row[5], 'referenced column name');
+      if (current === null || current.name !== name) {
+        current = new ForeignKeyInfo();
+        current.context = context.clone();
+        current.objectName = objectName;
+        current.name = name;
+        current.referencedSchema = referencedSchema;
+        current.referencedTable = referencedTable;
+        foreignKeys.push(current);
+      } else if (current.referencedSchema !== referencedSchema || current.referencedTable !== referencedTable) {
+        throw OrcaSqlError.protocol('Foreign-key metadata has inconsistent referenced table.');
+      }
+      if (current.columns.length > 0 &&
+        current.columns[current.columns.length - 1].ordinal >= ordinal) {
+        throw OrcaSqlError.protocol('Foreign-key column ordinals are not strictly increasing.');
+      }
+      const column = new ForeignKeyColumnInfo();
+      column.localName = localName;
+      column.referencedName = referencedName;
+      column.ordinal = ordinal;
+      current.columns.push(column);
+    }
+    return foreignKeys;
+  }
 }
 
 function objectQuery(kind: DbObjectKind, schema: string): string {
-  const escapedSchema = escapeString(schema);
+  const escapedSchema = mysqlMetadataLiteral(schema);
   if (kind === DbObjectKind.Table) {
     return 'SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ' + escapedSchema +
       " AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME";
@@ -99,10 +185,6 @@ function objectQuery(kind: DbObjectKind, schema: string): string {
       ' ORDER BY EVENT_NAME';
   }
   throw OrcaSqlError.validation('Unsupported metadata object kind: ' + String(kind));
-}
-
-function escapeString(value: string): string {
-  return "'" + value.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 }
 
 function isSystemSchema(name: string): boolean {
@@ -127,4 +209,46 @@ function valueAsNumber(value: SqlValue): number {
     return value;
   }
   return Number(valueAsString(value));
+}
+
+function requiredMetadataString(value: SqlValue, field: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw OrcaSqlError.protocol('Invalid ' + field + ' in metadata response.');
+  }
+  return value;
+}
+
+function requiredPositiveInteger(value: SqlValue, field: string): number {
+  const parsed = metadataInteger(value, field);
+  if (parsed < 1) {
+    throw OrcaSqlError.protocol('Invalid ' + field + ' in metadata response.');
+  }
+  return parsed;
+}
+
+function requiredZeroOne(value: SqlValue, field: string): number {
+  const parsed = metadataInteger(value, field);
+  if (parsed !== 0 && parsed !== 1) {
+    throw OrcaSqlError.protocol('Invalid ' + field + ' in metadata response.');
+  }
+  return parsed;
+}
+
+function metadataInteger(value: SqlValue, field: string): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    return value;
+  }
+  if (typeof value === 'bigint') {
+    const converted = Number(value);
+    if (Number.isSafeInteger(converted)) {
+      return converted;
+    }
+  }
+  if (typeof value === 'string' && value.length > 0) {
+    const converted = Number(value);
+    if (Number.isSafeInteger(converted) && String(converted) === value) {
+      return converted;
+    }
+  }
+  throw OrcaSqlError.protocol('Invalid ' + field + ' in metadata response.');
 }

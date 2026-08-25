@@ -1,7 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { ConnectionState, DatabaseContext, DatabaseSessionStatus, QueryExecutionSummary,
-  QueryOptions, QueryResult, ServerInfo } from '@arkdb/mysql';
-import type { DbConnection, QueryResultSink } from '@arkdb/mysql';
+import { CatalogInfo, ColumnInfo, ConnectionState, DatabaseContext, DatabaseSessionStatus, DbObjectInfo,
+  DbObjectKind, ForeignKeyInfo, IndexInfo, QueryExecutionSummary, QueryOptions, QueryResult, SchemaInfo,
+  ServerInfo } from '@arkdb/mysql';
+import type { DbConnection, MetadataProvider, QueryResultSink } from '@arkdb/mysql';
 import { SessionRegistry } from '../../main/ets/workers/SessionRegistry';
 
 class Deferred {
@@ -65,6 +66,32 @@ class FakeConnection implements DbConnection {
   }
 }
 
+class FakeMetadataProvider implements MetadataProvider {
+  async listCatalogs(): Promise<CatalogInfo[]> {
+    return [];
+  }
+
+  async listSchemas(catalog: string): Promise<SchemaInfo[]> {
+    return [];
+  }
+
+  async listObjects(context: DatabaseContext, kind: DbObjectKind): Promise<DbObjectInfo[]> {
+    return [];
+  }
+
+  async listColumns(context: DatabaseContext, objectName: string): Promise<ColumnInfo[]> {
+    return [];
+  }
+
+  async listIndexes(context: DatabaseContext, objectName: string): Promise<IndexInfo[]> {
+    return [];
+  }
+
+  async listForeignKeys(context: DatabaseContext, objectName: string): Promise<ForeignKeyInfo[]> {
+    return [];
+  }
+}
+
 export default function sessionRegistryTest() {
   describe('SessionRegistry', () => {
     it('serializesOneSessionAndAllowsDifferentSessionsToProgress', 0, async () => {
@@ -97,6 +124,40 @@ export default function sessionRegistryTest() {
       expect(events.indexOf('a2-dequeued') > events.indexOf('a1-end')).assertTrue();
       expect(events.indexOf('a2') > events.indexOf('a2-dequeued')).assertTrue();
       expect(events.indexOf('a2') > events.indexOf('a1-end')).assertTrue();
+    });
+
+    it('serializesMetadataOnlyOnBrowserSessions', 0, async () => {
+      const registry = new SessionRegistry();
+      const provider = new FakeMetadataProvider();
+      await registry.openBrowser('browser', 'profile', new FakeConnection('13'), provider);
+      await registry.openEditor('editor', 'profile', new FakeConnection('14'));
+      const started = new Deferred();
+      const gate = new Deferred();
+      const events: string[] = [];
+
+      const first = registry.withMetadata('browser', async (metadata: MetadataProvider): Promise<void> => {
+        events.push('first-start');
+        started.resolve();
+        await gate.promise;
+        events.push('first-end');
+      });
+      const second = registry.withMetadata('browser', async (metadata: MetadataProvider): Promise<void> => {
+        events.push('second');
+      });
+      await started.promise;
+      expect(events.indexOf('second')).assertEqual(-1);
+      gate.resolve();
+      await first;
+      await second;
+      expect(events.indexOf('second') > events.indexOf('first-end')).assertTrue();
+
+      let rejected = false;
+      try {
+        await registry.withMetadata('editor', async (metadata: MetadataProvider): Promise<void> => {});
+      } catch (error) {
+        rejected = true;
+      }
+      expect(rejected).assertTrue();
     });
 
     it('forceClosesEditorOutsideItsBusyQueue', 0, async () => {

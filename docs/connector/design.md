@@ -6,7 +6,7 @@
 | **Code** | `orcasql_core/` (HAR, UI-free), published as `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
 | **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, cancellation, and deterministic packet/auth regression suites are implemented. Upstream test provenance is pinned in [protocol-test-provenance.md](./protocol-test-provenance.md). The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
-| **Last updated** | 2026-08-23 |
+| **Last updated** | 2026-08-25 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
@@ -264,6 +264,18 @@ keeps the barrel small and prevents consumers from binding to MySQL types.
 
 Application/Worker code uses the neutral interfaces; only `DriverRegistry` selects a concrete
 factory. Metadata SQL and identifier escaping live in the concrete provider, not in the Worker.
+
+`MetadataProvider` also exposes `listIndexes(context, objectName)` and
+`listForeignKeys(context, objectName)`. The public barrel exports only the neutral `IndexInfo`,
+`IndexColumnInfo`, `ForeignKeyInfo`, and `ForeignKeyColumnInfo` models; `MySqlMetadataProvider`
+remains internal. MySQL table-detail queries preserve server ordinal order and reject nullable or
+malformed required fields as protocol errors.
+
+All scoped metadata queries use `mysqlMetadataLiteral()`, which emits a bounded
+`CONVERT(X'<uppercase UTF-8 hex>' USING utf8mb4)` expression. This removes dependence on backslash
+escape interpretation and keeps raw schema/table names out of generated SQL. Deterministic tests
+cover special characters; live default-mode and `NO_BACKSLASH_ESCAPES` evidence remains
+[roadmap O2](../roadmap.md#o2).
 
 This public barrel (`orcasql_core/Index.ets`) **is the package's entire contract** — consumers
 (the app today, any other HarmonyOS project later) import only from the package name
