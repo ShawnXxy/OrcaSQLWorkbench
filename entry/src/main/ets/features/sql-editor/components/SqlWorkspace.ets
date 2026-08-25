@@ -1691,8 +1691,8 @@ export struct SqlWorkspace {
     if (this.profileOperationActive || this.showConnectionResolution || this.showSchemaResolution ||
       this.showAutocommitResolution || this.connectionById(profileId) === null) return;
     const context = this.executionRegistry.existing(this.tabId());
-    if (context !== null && context.forceDisconnectPending) {
-      this.editorStatus = 'Wait for force disconnect to finish';
+    if (context !== null && context.executionStartBlocked) {
+      this.editorStatus = 'Wait for the active editor operation before changing connection';
       return;
     }
     const action = connectionChangeAction(this.sessionConnected, this.running,
@@ -1768,6 +1768,11 @@ export struct SqlWorkspace {
   private finishConnectionBinding(profileId: string, status: string): void {
     const tabId = this.tabId();
     const oldContext = this.executionRegistry.existing(tabId);
+    if (oldContext !== null && oldContext.executionStartBlocked) {
+      this.setWorkspaceCommandPending(false, oldContext);
+      this.editorStatus = 'Wait for the active editor operation before changing connection';
+      return;
+    }
     try {
       this.workspaceModel.setCommandPending(tabId, false);
       this.workspaceModel.setSessionState(tabId, WorkspaceSessionState.Disconnected, '',

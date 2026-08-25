@@ -1163,7 +1163,9 @@ force-disconnect request settles, even when the original statement settles first
 transaction, autocommit, connection-change, and tab-close actions cannot race that teardown.
 Profile disconnect/delete is also blocked when any tab for that profile has a pending force
 disconnect; endpoint edits and reconnects use the same profile-scoped gate. Recovery creates fresh
-sessions only through a later connection action.
+sessions only through a later connection action. Tab close and connection rebinding also check the
+execution context directly before removing it, so a runtime reset cannot expose partially settled
+Worker cleanup.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
