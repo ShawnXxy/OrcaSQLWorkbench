@@ -1,4 +1,4 @@
-import { worker, MessageEvents, ErrorEvent } from '@kit.ArkTS';
+import { MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { fileShare } from '@kit.CoreFileKit';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, SslMode,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
@@ -7,6 +7,22 @@ import { decodeMetadataColumns, decodeMetadataObjects, decodeMetadataSchemas } f
   '../metadata/MetadataRpcCodec';
 import { PendingRpcRegistry, PendingRpcRequest } from './PendingRpcRegistry';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
+import { EngineWorkerPort, ThreadEngineWorkerPort } from './EngineWorkerPort';
+
+export interface EngineRpcTimerPort {
+  schedule(handler: () => void, timeoutMs: number): number;
+  cancel(timerId: number): void;
+}
+
+class SystemEngineRpcTimerPort implements EngineRpcTimerPort {
+  schedule(handler: () => void, timeoutMs: number): number {
+    return setTimeout(handler, timeoutMs);
+  }
+
+  cancel(timerId: number): void {
+    clearTimeout(timerId);
+  }
+}
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
 export class TestResult {
@@ -29,20 +45,34 @@ export class StatementExecutionHandle {
   readonly requestId: number;
   readonly finalResponse: Promise<RpcResponse>;
   private acknowledgeChunk: (sequence: number) => void;
+  private workerAvailableCheck: () => boolean;
+  private requestWasPostedCheck: () => boolean;
   private active: boolean = true;
 
-  constructor(requestId: number, finalResponse: Promise<RpcResponse>, acknowledgeChunk: (sequence: number) => void) {
+  constructor(requestId: number, finalResponse: Promise<RpcResponse>, acknowledgeChunk: (sequence: number) => void,
+    workerAvailableCheck: () => boolean = (): boolean => true,
+    requestWasPostedCheck: () => boolean = (): boolean => true) {
     this.requestId = requestId;
     this.finalResponse = finalResponse;
     this.acknowledgeChunk = acknowledgeChunk;
+    this.workerAvailableCheck = workerAvailableCheck;
+    this.requestWasPostedCheck = requestWasPostedCheck;
     finalResponse.then(
       (response: RpcResponse): void => { this.active = false; },
       (error: Object): void => { this.active = false; }
     );
   }
 
+  get workerAvailable(): boolean {
+    return this.workerAvailableCheck();
+  }
+
+  get requestWasPosted(): boolean {
+    return this.requestWasPostedCheck();
+  }
+
   acknowledge(sequence: number): void {
-    if (this.active && Number.isSafeInteger(sequence) && sequence >= 0) {
+    if (this.active && this.workerAvailable && Number.isSafeInteger(sequence) && sequence >= 0) {
       this.acknowledgeChunk(sequence);
     }
   }
@@ -54,9 +84,12 @@ export class StatementExecutionHandle {
  * maps the raw RpcResponse to its own typed result.
  */
 export class EngineRpcClient implements MetadataCatalogSource {
-  private w: worker.ThreadWorker;
+  private w: EngineWorkerPort;
+  private timers: EngineRpcTimerPort;
   private pending: PendingRpcRegistry = new PendingRpcRegistry();
+  private lifecycleGuards: Map<number, (error: Object) => void> = new Map();
   private nextId: number = 1;
+  private nextLifecycleGuardId: number = 1;
   private terminated: boolean = false;
   private failureListener: (message: string) => void;
 
@@ -64,46 +97,122 @@ export class EngineRpcClient implements MetadataCatalogSource {
     return this.pending.size;
   }
 
-  constructor(logDir: string, logLevel: number, failureListener: (message: string) => void) {
+  get isTerminated(): boolean {
+    return this.terminated;
+  }
+
+  constructor(logDir: string, logLevel: number, failureListener: (message: string) => void,
+    workerPort: EngineWorkerPort = new ThreadEngineWorkerPort('entry/ets/workers/engine.worker.ets'),
+    timerPort: EngineRpcTimerPort = new SystemEngineRpcTimerPort()) {
     this.failureListener = failureListener;
-    this.w = new worker.ThreadWorker('entry/ets/workers/engine.worker.ets');
-    this.w.onmessage = (e: MessageEvents): void => {
-      const event = e.data as RpcEvent;
-      if (event.messageType === 'event') {
+    this.w = workerPort;
+    this.timers = timerPort;
+    this.w.setMessageHandler((e: MessageEvents): void => {
+      const payload = e.data as Object;
+      if (payload === null || typeof payload !== 'object') {
+        this.failWorker(new Error('Malformed Engine Worker message.'), 'malformed-message');
+        return;
+      }
+      const message = e.data as RpcResponse;
+      if (message.messageType === 'event') {
+        const event = e.data as RpcEvent;
+        if (!validRpcEvent(event)) {
+          this.failWorker(new Error('Malformed Engine Worker event.'), 'malformed-message');
+          return;
+        }
         this.receiveEvent(event);
         return;
       }
       const resp = e.data as RpcResponse;
-      const p = this.pending.take(resp.id);
-      if (p !== null) {
-        if (p.timerId !== 0) clearTimeout(p.timerId);
-        if (resp.version !== RPC_PROTOCOL_VERSION) {
-          const error = new Error('Unsupported RPC response version: ' + resp.version);
-          p.reject(error);
-          this.failWorker(error);
-          return;
-        }
-        const dur = Date.now() - p.started;
-        Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
-          'ms dataLen=' + resp.dataJson.length +
-          (resp.ok ? '' : ' kind=' + resp.errorKind + ' code=' + resp.errorCode));
-        p.resolve(resp);
-      } else {
-        Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
+      if (!validRpcResponse(resp)) {
+        this.failWorker(new Error('Malformed Engine Worker response.'), 'malformed-message');
+        return;
       }
-    };
-    this.w.onerror = (e: ErrorEvent): void => {
-      this.failWorker(new Error('Worker error: ' + e.message));
-    };
-    this.w.onmessageerror = (e: MessageEvents): void => {
-      this.failWorker(new Error('Worker message deserialization error.'));
-    };
+      if (resp.version !== RPC_PROTOCOL_VERSION) {
+        this.failWorker(new Error('Unsupported RPC response version: ' + resp.version),
+          'response-version');
+        return;
+      }
+      const pending = this.pending.get(resp.id);
+      if (pending === null) {
+        Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
+        return;
+      }
+      if (!pending.matchesResponse(resp)) {
+        this.failWorker(new Error('Engine Worker response context mismatch.'),
+          'response-correlation');
+        return;
+      }
+      const p = this.pending.take(resp.id);
+      if (p === null) {
+        this.failWorker(new Error('Engine Worker response correlation failed.'),
+          'response-correlation');
+        return;
+      }
+      if (p.timerId !== 0) this.timers.cancel(p.timerId);
+      const dur = Date.now() - p.started;
+      Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
+        'ms dataLen=' + resp.dataJson.length +
+        (resp.ok ? '' : ' kind=' + resp.errorKind + ' code=' + resp.errorCode));
+      p.resolve(resp);
+    });
+    this.w.setErrorHandler((e: ErrorEvent): void => {
+      this.failWorker(new Error('Engine Worker failed.'), 'error', -1, e as Object);
+    });
+    this.w.setMessageErrorHandler((e: MessageEvents): void => {
+      this.failWorker(new Error('Engine Worker message deserialization error.'), 'messageerror');
+    });
+    this.w.setExitHandler((code: number): void => {
+      this.failWorker(new Error('Engine Worker exited.'), 'exit', code);
+    });
     // Push logging config to the worker thread (fire-and-forget; no response expected).
     const init = new RpcRequest();
     init.op = 'init';
     init.logDir = logDir;
     init.logLevel = logLevel;
-    this.w.postMessage(init);
+    try {
+      this.w.postMessage(init);
+    } catch (cause) {
+      const error = new Error('Engine Worker post failed.');
+      this.failWorker(error, 'post', -1, cause as Object, true);
+    }
+  }
+
+  guardLifecycle<T>(operation: Promise<T>): Promise<T> {
+    if (this.terminated) {
+      // The terminal rejection is authoritative; still observe the already-started operation.
+      operation.catch((error: Object): void => {});
+      return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+    }
+    const guardId = this.nextLifecycleGuardId;
+    this.nextLifecycleGuardId++;
+    return new Promise<T>((resolve: (value: T) => void, reject: (error: Object) => void): void => {
+      let settled = false;
+      this.lifecycleGuards.set(guardId, (error: Object): void => {
+        if (settled) return;
+        settled = true;
+        this.lifecycleGuards.delete(guardId);
+        reject(error);
+      });
+      operation.then(
+        (value: T): void => {
+          if (settled) return;
+          settled = true;
+          this.lifecycleGuards.delete(guardId);
+          if (this.terminated) {
+            reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          } else {
+            resolve(value);
+          }
+        },
+        (error: Object): void => {
+          if (settled) return;
+          settled = true;
+          this.lifecycleGuards.delete(guardId);
+          reject(error);
+        }
+      );
+    });
   }
 
   testConnection(cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -115,7 +224,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
     ).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
-  openSession(connId: string, cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  openSession(connId: string, cfg: ConnectionConfig, password: string,
+    canPost?: () => boolean): Promise<TestResult> {
     const req = new RpcRequest();
     req.op = 'connect';
     req.connId = connId;
@@ -123,9 +233,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionId = connId;
     req.sessionKind = 'browser';
     this.fillConn(req, cfg, password);
-    return activateTlsPermissions(cfg).then(
-      (): Promise<RpcResponse> => this.send(req)
-    ).then((r: RpcResponse): TestResult => toTestResult(r));
+    return activateTlsPermissions(cfg).then((): Promise<RpcResponse> => {
+      if (canPost !== undefined && !canPost()) {
+        return Promise.reject(new Error('Connection request superseded.'));
+      }
+      return this.send(req);
+    }).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openEditorSession(profileId: string, sessionId: string, tabId: string,
@@ -161,10 +274,13 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.maxResultSets = options.maxResultSets;
     req.maxDrainBytes = options.maxDrainBytes;
     req.maxDrainTimeMs = options.maxDrainTimeMs;
-    const finalResponse = this.send(req, onEvent, 0);
+    let requestWasPosted = false;
+    const finalResponse = this.send(req, onEvent, 0, (): void => {
+      requestWasPosted = true;
+    });
     return new StatementExecutionHandle(req.id, finalResponse, (sequence: number): void => {
       this.acknowledgeStatementChunk(req, sequence);
-    });
+    }, (): boolean => !this.terminated, (): boolean => requestWasPosted);
   }
 
   listDatabases(connId: string): Promise<string[]> {
@@ -287,7 +403,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   terminate(): void {
-    this.failWorker(new Error('Engine Worker terminated.'));
+    this.failWorker(new Error('Engine Worker terminated.'), 'terminate');
   }
 
   private fillConn(req: RpcRequest, cfg: ConnectionConfig, password: string): void {
@@ -330,7 +446,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   private send(req: RpcRequest, onEvent?: (event: RpcEvent) => void,
-    timeoutMs: number = 0): Promise<RpcResponse> {
+    timeoutMs: number = 0, onPosted?: () => void): Promise<RpcResponse> {
     if (this.terminated) return Promise.reject(new Error('Engine Worker is terminated.'));
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
       return Promise.reject(new Error('RPC timeout must be a non-negative integer.'));
@@ -342,15 +458,16 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const started = Date.now();
     return new Promise<RpcResponse>(
       (resolve: (r: RpcResponse) => void, reject: (e: Object) => void): void => {
-        const timerId = timeoutMs > 0 ? setTimeout((): void => {
+        const timerId = timeoutMs > 0 ? this.timers.schedule((): void => {
           this.timeoutRequest(id);
         }, timeoutMs) : 0;
         this.pending.add(new PendingRpcRequest(id, req.op, resolve, reject, started,
-          timerId, onEvent));
+          timerId, onEvent, req));
         try {
           this.w.postMessage(req);
+          if (onPosted !== undefined) onPosted();
         } catch (error) {
-          this.failWorker(error as Error);
+          this.failWorker(new Error('Engine Worker post failed.'), 'post', -1, error as Object);
         }
       });
   }
@@ -362,6 +479,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   private acknowledgeStatementChunk(execution: RpcRequest, sequence: number): void {
+    if (this.terminated) return;
     const ack = new RpcRequest();
     ack.op = 'chunkAck';
     ack.profileId = execution.profileId;
@@ -374,37 +492,63 @@ export class EngineRpcClient implements MetadataCatalogSource {
     try {
       this.w.postMessage(ack);
     } catch (error) {
-      this.failWorker(error as Error);
+      this.failWorker(new Error('Engine Worker post failed.'), 'post', -1, error as Object);
     }
   }
 
   private receiveEvent(event: RpcEvent): void {
+    if (event.version !== RPC_PROTOCOL_VERSION) {
+      this.failWorker(new Error('Unsupported RPC event version: ' + event.version),
+        'event-version');
+      return;
+    }
     const pending = this.pending.get(event.requestId);
     if (pending === null) {
       Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
       return;
     }
-    if (event.version !== RPC_PROTOCOL_VERSION) {
-      const error = new Error('Unsupported RPC event version: ' + event.version);
-      this.failWorker(error);
+    if (!pending.matchesEvent(event) || pending.onEvent === undefined) {
+      this.failWorker(new Error('Engine Worker event context mismatch.'),
+        'event-correlation');
       return;
     }
-    if (pending.onEvent !== undefined) {
+    if (!pending.acceptEventLifecycle(event)) {
+      this.failWorker(new Error('Engine Worker result event lifecycle mismatch.'),
+        'event-lifecycle');
+      return;
+    }
+    try {
       pending.onEvent(event);
+    } catch (error) {
+      this.failWorker(new Error('Engine Worker event consumer failed.'),
+        'event-consumer', -1, error as Object);
     }
   }
 
   private rejectAll(err: Object): void {
     for (const p of this.pending.drain()) {
-      if (p.timerId !== 0) clearTimeout(p.timerId);
+      if (p.timerId !== 0) this.timers.cancel(p.timerId);
       p.reject(err);
     }
   }
 
-  private failWorker(error: Error): void {
+  private rejectLifecycleGuards(error: Object): void {
+    const guards: ((error: Object) => void)[] = [];
+    this.lifecycleGuards.forEach((reject: (error: Object) => void): void => {
+      guards.push(reject);
+    });
+    this.lifecycleGuards.clear();
+    for (const reject of guards) reject(error);
+  }
+
+  private failWorker(error: Error, signal: string, exitCode: number = -1, cause?: Object,
+    deferFailureListener: boolean = false): void {
     if (this.terminated) return;
     this.terminated = true;
-    Logger.e(LogTag.Rpc, 'terminal worker failure error=' + Logger.errorToken(error));
+    let diagnostic = 'terminal worker failure signal=' + signal;
+    if (exitCode >= 0) diagnostic = diagnostic + ' exitCode=' + exitCode;
+    if (cause !== undefined) diagnostic = diagnostic + ' cause=' + Logger.errorToken(cause);
+    Logger.e(LogTag.Rpc, diagnostic + ' error=' + Logger.errorToken(error));
     try {
       this.w.terminate();
     } catch (terminateError) {
@@ -412,6 +556,17 @@ export class EngineRpcClient implements MetadataCatalogSource {
         Logger.errorToken(terminateError as Object));
     }
     this.rejectAll(error);
+    this.rejectLifecycleGuards(error);
+    if (deferFailureListener) {
+      Promise.resolve<Error>(error).then((deferredError: Error): void => {
+        this.notifyFailure(deferredError);
+      });
+      return;
+    }
+    this.notifyFailure(error);
+  }
+
+  private notifyFailure(error: Error): void {
     try {
       this.failureListener(error.message);
     } catch (listenerError) {
@@ -465,6 +620,69 @@ export function toTestResult(r: RpcResponse): TestResult {
   out.inTransaction = r.inTransaction;
   out.errorMessage = r.errorMessage;
   return out;
+}
+
+function validRpcResponse(response: RpcResponse): boolean {
+  return response.messageType === 'response' &&
+    Number.isSafeInteger(response.version) &&
+    Number.isSafeInteger(response.id) && response.id > 0 &&
+    typeof response.op === 'string' && response.op.length > 0 &&
+    typeof response.ok === 'boolean' &&
+    typeof response.profileId === 'string' &&
+    typeof response.sessionId === 'string' &&
+    typeof response.sessionKind === 'string' &&
+    typeof response.runId === 'string' &&
+    typeof response.statementId === 'string' &&
+    typeof response.autocommit === 'boolean' &&
+    typeof response.inTransaction === 'boolean' &&
+    typeof response.supportsTransactions === 'boolean' &&
+    typeof response.supportsStreamingResults === 'boolean' &&
+    typeof response.supportsMultipleResults === 'boolean' &&
+    typeof response.supportsGracefulCancel === 'boolean' &&
+    typeof response.supportsExplain === 'boolean' &&
+    typeof response.serverProduct === 'string' &&
+    typeof response.serverVersion === 'string' &&
+    typeof response.serverFamily === 'string' &&
+    typeof response.tlsActive === 'boolean' &&
+    typeof response.dataJson === 'string' &&
+    typeof response.errorKind === 'string' &&
+    Number.isSafeInteger(response.errorCode) &&
+    typeof response.errorSqlState === 'string' &&
+    typeof response.errorMessage === 'string';
+}
+
+function validRpcEvent(event: RpcEvent): boolean {
+  return event.messageType === 'event' &&
+    Number.isSafeInteger(event.version) &&
+    Number.isSafeInteger(event.requestId) && event.requestId > 0 &&
+  event.op === 'executeStatement' &&
+    validRpcEventName(event.event) &&
+    typeof event.profileId === 'string' &&
+    typeof event.sessionId === 'string' &&
+    typeof event.sessionKind === 'string' &&
+    typeof event.runId === 'string' &&
+    typeof event.statementId === 'string' &&
+    validRpcEventResultIdentity(event) &&
+    validRpcEventSequence(event) &&
+    Number.isSafeInteger(event.resultIndex) && event.resultIndex >= 0 &&
+    Number.isSafeInteger(event.rowOffset) && event.rowOffset >= 0 &&
+    Number.isSafeInteger(event.encodedBytes) && event.encodedBytes >= 0 &&
+    typeof event.dataJson === 'string';
+}
+
+function validRpcEventName(event: string): boolean {
+  return event === 'resultStart' || event === 'rowChunk' ||
+    event === 'resultEnd' || event === 'progress';
+}
+
+function validRpcEventResultIdentity(event: RpcEvent): boolean {
+  return typeof event.resultSetId === 'string' &&
+    (event.event === 'progress' || event.resultSetId.length > 0);
+}
+
+function validRpcEventSequence(event: RpcEvent): boolean {
+  return Number.isSafeInteger(event.sequence) &&
+    (event.event === 'rowChunk' ? event.sequence > 0 : event.sequence >= 0);
 }
 
 function kindFromString(s: string): OrcaSqlErrorKind {

@@ -1,4 +1,4 @@
-import { RpcEvent, RpcResponse } from './RpcMessages';
+import { RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
 
 export class PendingRpcRequest {
   id: number;
@@ -8,10 +8,19 @@ export class PendingRpcRequest {
   onEvent?: (event: RpcEvent) => void;
   started: number;
   timerId: number;
+  profileId: string = '';
+  sessionId: string = '';
+  sessionKind: string = '';
+  runId: string = '';
+  statementId: string = '';
+  private nextRowChunkSequence: number = 1;
+  private nextResultIndex: number = 0;
+  private activeResultIndex: number = -1;
+  private activeResultSetId: string = '';
 
   constructor(id: number, op: string, resolve: (response: RpcResponse) => void,
     reject: (error: Object) => void, started: number, timerId: number,
-    onEvent?: (event: RpcEvent) => void) {
+    onEvent?: (event: RpcEvent) => void, request?: RpcRequest) {
     this.id = id;
     this.op = op;
     this.resolve = resolve;
@@ -19,6 +28,60 @@ export class PendingRpcRequest {
     this.started = started;
     this.timerId = timerId;
     this.onEvent = onEvent;
+    if (request !== undefined) {
+      this.profileId = request.profileId;
+      this.sessionId = request.sessionId;
+      this.sessionKind = request.sessionKind;
+      this.runId = request.runId;
+      this.statementId = request.statementId;
+    }
+  }
+
+  matchesResponse(response: RpcResponse): boolean {
+    return response.op === this.op &&
+      response.profileId === this.profileId &&
+      response.sessionId === this.sessionId &&
+      response.sessionKind === this.sessionKind &&
+      response.runId === this.runId &&
+      response.statementId === this.statementId &&
+      (this.op !== 'executeStatement' || this.activeResultSetId.length === 0 || !response.ok);
+  }
+
+  matchesEvent(event: RpcEvent): boolean {
+    return event.op === this.op &&
+      event.profileId === this.profileId &&
+      event.sessionId === this.sessionId &&
+      event.sessionKind === this.sessionKind &&
+      event.runId === this.runId &&
+      event.statementId === this.statementId;
+  }
+
+  acceptEventLifecycle(event: RpcEvent): boolean {
+    if (event.event === 'progress') return true;
+    if (event.event === 'resultStart') {
+      if (this.activeResultSetId.length > 0 || event.resultIndex !== this.nextResultIndex) {
+        return false;
+      }
+      this.activeResultSetId = event.resultSetId;
+      this.activeResultIndex = event.resultIndex;
+      return true;
+    }
+    if (event.resultSetId !== this.activeResultSetId ||
+      event.resultIndex !== this.activeResultIndex) {
+      return false;
+    }
+    if (event.event === 'rowChunk') {
+      if (event.sequence !== this.nextRowChunkSequence) return false;
+      this.nextRowChunkSequence++;
+      return true;
+    }
+    if (event.event === 'resultEnd') {
+      this.activeResultSetId = '';
+      this.activeResultIndex = -1;
+      this.nextResultIndex++;
+      return true;
+    }
+    return false;
   }
 }
 

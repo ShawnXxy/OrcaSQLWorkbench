@@ -57,6 +57,15 @@ export default function sqlExecutionCoordinatorTest() {
       expectRejected((): void => { coordinator.completeSuccess('stale'); });
     });
 
+    it('preservesStopIntentWhenTheStatementReturnsAServerError', 0, () => {
+      const ids = new TestIds(['run', 'statement-1']);
+      const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);
+      const first = coordinator.start([statement(0, 'SELECT SLEEP(10)')]);
+      expect(coordinator.requestStop(first.statementId)).assertTrue();
+      expect(coordinator.completeFailure(first.statementId, true).kind)
+        .assertEqual(ExecutionAdvanceKind.Stopped);
+    });
+
     it('continuesScriptAfterStopRequestFails', 0, () => {
       const ids = new TestIds(['run', 'statement-1', 'statement-2']);
       const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);
@@ -70,6 +79,43 @@ export default function sqlExecutionCoordinatorTest() {
       expect(next.dispatch!.statementId).assertEqual('statement-2');
       expect(next.dispatch!.statement.sql).assertEqual('SELECT 2');
       expect(coordinator.restoreAfterStopFailure(first.statementId)).assertFalse();
+    });
+
+    it('stopsBeforeTheNextStatementWhenTheWorkerIsUnavailable', 0, () => {
+      const ids = new TestIds(['run', 'statement-1']);
+      const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);
+      const first = coordinator.start([statement(0, 'SELECT 1'), statement(1, 'SELECT 2')]);
+
+      const advance = coordinator.completeSuccess(first.statementId, false);
+
+      expect(advance.kind).assertEqual(ExecutionAdvanceKind.Stopped);
+      expect(advance.dispatch === null).assertTrue();
+      expect(coordinator.isActive).assertFalse();
+    });
+
+    it('doesNotContinueAfterAnErrorWhenTheWorkerIsUnavailable', 0, () => {
+      const ids = new TestIds(['run', 'statement-1']);
+      const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);
+      const first = coordinator.start([statement(0, 'bad'), statement(1, 'SELECT 2')],
+        ScriptErrorPolicy.ContinueAfterError);
+
+      const advance = coordinator.completeFailure(first.statementId, true, false);
+
+      expect(advance.kind).assertEqual(ExecutionAdvanceKind.Failed);
+      expect(advance.dispatch === null).assertTrue();
+      expect(coordinator.isActive).assertFalse();
+    });
+
+    it('keepsTheFinalContinuableErrorCompletedWhenTheWorkerIsUnavailable', 0, () => {
+      const ids = new TestIds(['run', 'statement-1']);
+      const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);
+      const first = coordinator.start([statement(0, 'bad')], ScriptErrorPolicy.ContinueAfterError);
+
+      const advance = coordinator.completeFailure(first.statementId, true, false);
+
+      expect(advance.kind).assertEqual(ExecutionAdvanceKind.CompletedWithErrors);
+      expect(advance.dispatch === null).assertTrue();
+      expect(coordinator.isActive).assertFalse();
     });
 
     it('copiesStatementsAndRejectsConcurrentRuns', 0, () => {

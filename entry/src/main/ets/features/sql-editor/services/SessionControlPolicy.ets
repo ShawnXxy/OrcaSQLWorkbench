@@ -32,6 +32,11 @@ export function stopAction(running: boolean, cancelling: boolean, statementId: s
   return supportsGracefulCancel ? StopAction.GracefulCancel : StopAction.ConfirmForceDisconnect;
 }
 
+export function closeBlockedByPendingExecutionCleanup(runtimeIdle: boolean,
+  executionContextBusy: boolean): boolean {
+  return runtimeIdle && executionContextBusy;
+}
+
 export function sessionInvalidatedByExecutionError(errorKind: string): boolean {
   return errorKind === 'network' || errorKind === 'tls' || errorKind === 'auth' ||
     errorKind === 'protocol';
@@ -39,6 +44,29 @@ export function sessionInvalidatedByExecutionError(errorKind: string): boolean {
 
 export function executionOutcomeErrorKind(errorKind: string): string {
   return sessionInvalidatedByExecutionError(errorKind) ? 'unknownOutcome' : errorKind;
+}
+
+export function executionTransportFailureKind(workerAvailable: boolean,
+  requestWasPosted: boolean): string {
+  return !workerAvailable && requestWasPosted ? 'unknownOutcome' : 'protocol';
+}
+
+export function executionTerminalFailureKind(stopWasRequested: boolean,
+  timedOut: boolean, forceDisconnectPending: boolean, workerAvailable: boolean,
+  requestWasPosted: boolean): string {
+  if (stopWasRequested && !forceDisconnectPending) {
+    return timedOut ? 'timeout' : 'cancelled';
+  }
+  return executionTransportFailureKind(workerAvailable, requestWasPosted);
+}
+
+export function stoppedResponsePreservesStopIntent(outcomeErrorKind: string): boolean {
+  return outcomeErrorKind !== 'unknownOutcome';
+}
+
+export function workerDisconnectSuppressedContinuation(workerAvailable: boolean,
+  stopWasRequested: boolean, wouldContinue: boolean): boolean {
+  return !workerAvailable && !stopWasRequested && wouldContinue;
 }
 
 export enum SchemaChangeAction {

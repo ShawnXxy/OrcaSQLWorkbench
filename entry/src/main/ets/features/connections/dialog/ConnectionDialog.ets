@@ -44,8 +44,8 @@ function optionalText(value: string): string | undefined {
 export struct ConnectionDialog {
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => void =
-    (cfg: ConnectionConfig, password: string, connect: boolean): void => {};
+  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => boolean =
+    (cfg: ConnectionConfig, password: string, connect: boolean): boolean => true;
   onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
     (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
@@ -194,8 +194,7 @@ export struct ConnectionDialog {
   private saveConnection(connect: boolean): void {
     const config = this.buildConfig();
     if (!this.validateConfig(config)) return;
-    this.onSaved(config, this.password, connect);
-    this.controller.close();
+    if (this.onSaved(config, this.password, connect)) this.controller.close();
   }
 
   private validateConfig(config: ConnectionConfig): boolean {

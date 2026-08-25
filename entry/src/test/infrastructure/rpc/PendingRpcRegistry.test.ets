@@ -31,6 +31,8 @@ export default function pendingRpcRegistryTest() {
       expect(drained.length).assertEqual(1);
       expect(drained[0].op).assertEqual('commit');
       expect(registry.size).assertEqual(0);
+      expect(registry.drain().length).assertEqual(0);
+      expect(drained.length).assertEqual(1);
     });
 
     it('rejectsDuplicatePendingIds', 0, () => {

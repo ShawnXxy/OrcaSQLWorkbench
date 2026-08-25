@@ -96,6 +96,10 @@ export class SqlExecutionCoordinator {
     return this.failures;
   }
 
+  get hasRemainingStatements(): boolean {
+    return this.nextStatementIndex < this.statements.length;
+  }
+
   start(statements: EditorExecutionStatement[],
     errorPolicy: ScriptErrorPolicy = ScriptErrorPolicy.StopOnError): ExecutionDispatch {
     if (this.isActive) throw new Error('An execution run is already active.');
@@ -132,10 +136,14 @@ export class SqlExecutionCoordinator {
     return true;
   }
 
-  completeSuccess(statementId: string): ExecutionAdvance {
+  completeSuccess(statementId: string, allowNextStatement: boolean = true): ExecutionAdvance {
     this.requireActive(statementId);
     this.currentDispatch = null;
     if (this.coordinatorState === ExecutionCoordinatorState.CancelRequested) {
+      this.coordinatorState = ExecutionCoordinatorState.Stopped;
+      return advance(ExecutionAdvanceKind.Stopped);
+    }
+    if (!allowNextStatement && this.nextStatementIndex < this.statements.length) {
       this.coordinatorState = ExecutionCoordinatorState.Stopped;
       return advance(ExecutionAdvanceKind.Stopped);
     }
@@ -147,7 +155,8 @@ export class SqlExecutionCoordinator {
       ExecutionAdvanceKind.CompletedWithErrors : ExecutionAdvanceKind.Completed);
   }
 
-  completeFailure(statementId: string, continuable: boolean): ExecutionAdvance {
+  completeFailure(statementId: string, continuable: boolean,
+    allowNextStatement: boolean = true): ExecutionAdvance {
     this.requireActive(statementId);
     this.failures++;
     this.currentDispatch = null;
@@ -155,13 +164,13 @@ export class SqlExecutionCoordinator {
       this.coordinatorState = ExecutionCoordinatorState.Stopped;
       return advance(ExecutionAdvanceKind.Stopped);
     }
-    if (this.errorPolicy === ScriptErrorPolicy.ContinueAfterError && continuable &&
-      this.nextStatementIndex < this.statements.length) {
-      return statementAdvance(this.startNextStatement());
-    }
     if (this.errorPolicy === ScriptErrorPolicy.ContinueAfterError && continuable) {
-      this.coordinatorState = ExecutionCoordinatorState.Completed;
-      return advance(ExecutionAdvanceKind.CompletedWithErrors);
+      if (this.nextStatementIndex < this.statements.length) {
+        if (allowNextStatement) return statementAdvance(this.startNextStatement());
+      } else {
+        this.coordinatorState = ExecutionCoordinatorState.Completed;
+        return advance(ExecutionAdvanceKind.CompletedWithErrors);
+      }
     }
     this.coordinatorState = ExecutionCoordinatorState.Failed;
     return advance(ExecutionAdvanceKind.Failed);

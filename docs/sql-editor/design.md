@@ -5,8 +5,8 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-08-07 |
-| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. Backup migration remains [S1](../roadmap.md#s1); repeatable target-device evidence is [S3](../roadmap.md#s3). |
+| **Last updated** | 2026-08-23 |
+| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. Backup migration remains [S1](../roadmap.md#s1); Worker-exit target-device evidence remains [G5](../roadmap.md#g5), and the broader editor evidence matrix remains [S3](../roadmap.md#s3). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -745,7 +745,10 @@ Session-open responses also carry a versioned, non-sensitive capability snapshot
 6. `progress: complete` — final monotonic queue/first-response/fetch/total timing snapshot.
 7. One final response — success, error, cancel, timeout, and engine execution summary where available.
 
-Listeners and pending promises must be removed on completion, tab close, session close, timeout, Worker error, and `EngineRpcClient.terminate()`. Late events are ignored safely.
+Listeners and pending promises are removed on completion, tab close, session close, timeout,
+Worker exit/error/message-deserialization failure, posting failure, and
+`EngineRpcClient.terminate()`. Terminal Worker signals share one cleanup path, and late events are
+ignored safely.
 
 ### 10.3 Typed JSON codec
 
@@ -1122,8 +1125,47 @@ After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses
 conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is
 never replayed, and the user must explicitly run a later command to open a fresh session. Repeatable
 target-device evidence for the write-outcome scenario is tracked by [roadmap S3](../roadmap.md#s3).
+An explicit Stop or timeout remains the run outcome when a concrete server/cancel/timeout response
+arrives first; fatal transport responses still retain `unknownOutcome`.
 
 The implemented Worker surface leaves an already-mounted workspace visible, resets every runtime, preserves durable documents and decoded results, and shows a persistent generic reconnect band until a fresh Worker operation succeeds. Failure elsewhere in the shell does not navigate into a hidden workspace. The implemented Web surface covers local resource-load, render-exit, bridge, and renderer-hang failures without implying database failure; it flushes the latest scheduled native snapshot, keeps the Web host mounted, and offers explicit API-24 `refresh(true)` recovery. Page epochs suppress stale command failures, and the overlay clears only after a uniquely addressed `activateTab` acknowledgement from the reloaded bridge (or renderer responsiveness returns without an explicit reload).
+
+`EngineRpcClient` installs the API-24 `ThreadWorker.onexit` callback through
+`EngineWorkerPort`. An exit drains and rejects every pending request, cancels its timer, terminates
+the Worker once, and invokes `Index.handleEngineFailure()` once. That handler clears live session
+identity and marks workspace runtimes disconnected while durable documents and already decoded
+results remain UI-owned. A completed response remains completed, but its handle becomes unavailable:
+late chunk acknowledgements are suppressed, state-changing UI continuations are rejected, and a
+multi-statement run does not dispatch its next statement. The failed client does not post later
+requests or replay SQL. Lifecycle guards cover secret/TLS preflight as well as posted RPCs, settle
+immediately on terminal failure, and retain the client that originated multi-step operations.
+They also observe operations that failed while entering the terminal state, so the original
+rejection is not orphaned. Post-dispatch Worker loss records an unknown statement outcome, and
+late force-disconnect failures cannot restore a cleared run. Local tab teardown skips Worker RPC
+after invalidation, and editor session, command, and metadata operations reject instead of creating
+a replacement Worker. Profile disconnect/delete remains local when the engine is unavailable, and
+metadata promises use the originating lifecycle guard. Protocol-version and envelope validation
+precede request lookup, so incompatible or malformed messages enter terminal cleanup. Valid late
+or unknown request identities are ignored, while a response for a known identity must match its
+pending operation and profile/session/run/statement context; stream events must also target an
+`executeStatement` listener. Result events require a result-set identity, and row chunks start at
+sequence 1 and remain strictly contiguous. Result sets start and end in ordinal order before the
+final response is accepted. Payload-decoding failures from a known stream event enter terminal
+Worker cleanup before an ACK can leave the execute request blocked and retain an unknown
+post-dispatch statement outcome. Metadata handlers reject
+terminated captured clients before resolving a catalog. When Worker loss suppresses statements that
+otherwise would have continued, the run is
+`Interrupted` and the UI publishes a dedicated status/accessibility outcome without overriding
+explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. A successful force disconnect
+still invalidates its originating session when statement completion wins the race, but cannot
+invalidate a replacement session generation. The tab remains execution-blocked until the pending
+force-disconnect request settles, even when the original statement settles first; schema,
+transaction, autocommit, connection-change, and tab-close actions cannot race that teardown.
+Profile disconnect/delete is also blocked when any tab for that profile has a pending force
+disconnect; endpoint edits and reconnects use the same profile-scoped gate. Recovery creates fresh
+sessions only through a later connection action. Tab close and connection rebinding also check the
+execution context directly before removing it, so a runtime reset cannot expose partially settled
+Worker cleanup.
 
 On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
 open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
@@ -1241,7 +1283,8 @@ No raw SQL or result data is logged.
 | `workers/engine.worker.ets` | Neutral RPC dispatch/session host and stream event emission |
 | `infrastructure/driver/DriverRegistry.ets` | Sole application composition root for concrete factories |
 | `infrastructure/rpc/RpcMessages.ets` | Versioned flat requests/responses/events |
-| `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, execution streams, ACK, cancellation, typed errors |
+| `infrastructure/rpc/EngineWorkerPort.ets` | Nominal adapter for API-24 Worker messaging and lifecycle callbacks |
+| `infrastructure/rpc/EngineRpcClient.ets` | Pending requests, timers, terminal Worker cleanup, execution streams, ACK, cancellation, typed errors |
 | `infrastructure/rpc/ResultCodec.ets` | Tagged SQL value encode/decode |
 
 ### 20.3 Application state/services (`entry`)

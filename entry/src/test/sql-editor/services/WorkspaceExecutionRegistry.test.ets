@@ -82,6 +82,48 @@ export default function workspaceExecutionRegistryTest() {
       expect(second.resultRevision).assertEqual(0);
     });
 
+    it('keepsExecutionBlockedWhileForceDisconnectOutlivesTheRun', 0, () => {
+      const ids = new TestIds(['run', 'statement']);
+      const registry = new WorkspaceExecutionRegistry((): string => ids.next(), (): number => 10);
+      const context = registry.getOrCreate('tab', 'profile');
+      context.coordinator.start([statement('SELECT 1')]);
+      context.activeExecution = new StatementExecutionHandle(7, Promise.resolve(new RpcResponse()),
+        (sequence: number): void => {});
+      context.cancelling = true;
+      context.forceDisconnectPending = true;
+      context.status = 'Stopped after current statement';
+
+      context.clearRunState();
+
+      expect(context.coordinator.isActive).assertFalse();
+      expect(context.activeExecution === null).assertTrue();
+      expect(context.forceDisconnectPending).assertTrue();
+      expect(context.cancelling).assertTrue();
+      expect(context.executionStartBlocked).assertTrue();
+      expect(registry.hasPendingForceDisconnect()).assertTrue();
+      expect(context.status).assertEqual('Stopped after current statement');
+      context.forceDisconnectPending = false;
+      context.cancelling = false;
+      expect(context.executionStartBlocked).assertFalse();
+      expect(registry.hasPendingForceDisconnect()).assertFalse();
+    });
+
+    it('tracksPendingForceDisconnectAcrossTabs', 0, () => {
+      const registry = new WorkspaceExecutionRegistry((): string => 'unused', (): number => 10);
+      const first = registry.getOrCreate('tab-a', 'profile');
+      const second = registry.getOrCreate('tab-b', 'other-profile');
+      first.forceDisconnectPending = true;
+      second.forceDisconnectPending = true;
+      expect(registry.hasPendingForceDisconnectForProfile('profile')).assertTrue();
+      expect(registry.hasPendingForceDisconnectForProfile('unrelated')).assertFalse();
+      first.forceDisconnectPending = false;
+      expect(registry.hasPendingForceDisconnect()).assertTrue();
+      expect(registry.hasPendingForceDisconnectForProfile('profile')).assertFalse();
+      expect(registry.hasPendingForceDisconnectForProfile('other-profile')).assertTrue();
+      second.forceDisconnectPending = false;
+      expect(registry.hasPendingForceDisconnect()).assertFalse();
+    });
+
     it('removesOnlyIdleContexts', 0, () => {
       const ids = new TestIds(['run', 'statement']);
       const registry = new WorkspaceExecutionRegistry((): string => ids.next(), (): number => 10);

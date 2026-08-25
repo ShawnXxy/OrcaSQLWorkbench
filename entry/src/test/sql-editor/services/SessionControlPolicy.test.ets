@@ -1,8 +1,11 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
-  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
+import { autocommitChangeAction, AutocommitChangeAction,
+  closeBlockedByPendingExecutionCleanup, connectionChangeAction,
+  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
+  executionTerminalFailureKind, executionTransportFailureKind, schemaChangeAction,
   schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
-  transactionCommandEnabled } from
+  stoppedResponsePreservesStopIntent, transactionCommandEnabled,
+  workerDisconnectSuppressedContinuation } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
 
 export default function sessionControlPolicyTest() {
@@ -30,6 +33,12 @@ export default function sessionControlPolicyTest() {
       expect(stopAction(true, true, 'statement', false)).assertEqual(StopAction.Ignore);
     });
 
+    it('blocksCloseOnlyForIdleRuntimeWithPendingExecutionCleanup', 0, () => {
+      expect(closeBlockedByPendingExecutionCleanup(true, true)).assertTrue();
+      expect(closeBlockedByPendingExecutionCleanup(false, true)).assertFalse();
+      expect(closeBlockedByPendingExecutionCleanup(true, false)).assertFalse();
+    });
+
     it('invalidatesOnlyFatalExecutionSessions', 0, () => {
       expect(sessionInvalidatedByExecutionError('network')).assertTrue();
       expect(sessionInvalidatedByExecutionError('tls')).assertTrue();
@@ -51,6 +60,39 @@ export default function sessionControlPolicyTest() {
       expect(executionOutcomeErrorKind('validation')).assertEqual('validation');
       expect(executionOutcomeErrorKind('cancelled')).assertEqual('cancelled');
       expect(executionOutcomeErrorKind('timeout')).assertEqual('timeout');
+    });
+
+    it('marksOnlyPostedWorkerLossAsAnUnknownOutcome', 0, () => {
+      expect(executionTransportFailureKind(false, true)).assertEqual('unknownOutcome');
+      expect(executionTransportFailureKind(false, false)).assertEqual('protocol');
+      expect(executionTransportFailureKind(true, true)).assertEqual('protocol');
+    });
+
+    it('preservesStopAndTimeoutIntentAcrossWorkerFailure', 0, () => {
+      expect(executionTerminalFailureKind(true, true, false, false, true))
+        .assertEqual('timeout');
+      expect(executionTerminalFailureKind(true, false, false, false, true))
+        .assertEqual('cancelled');
+      expect(executionTerminalFailureKind(true, false, true, false, true))
+        .assertEqual('unknownOutcome');
+      expect(executionTerminalFailureKind(false, false, false, false, true))
+        .assertEqual('unknownOutcome');
+      expect(executionTerminalFailureKind(false, false, false, false, false))
+        .assertEqual('protocol');
+    });
+
+    it('preservesStopIntentOnlyWhenTheResponseOutcomeIsKnown', 0, () => {
+      expect(stoppedResponsePreservesStopIntent('server')).assertTrue();
+      expect(stoppedResponsePreservesStopIntent('cancelled')).assertTrue();
+      expect(stoppedResponsePreservesStopIntent('timeout')).assertTrue();
+      expect(stoppedResponsePreservesStopIntent('unknownOutcome')).assertFalse();
+    });
+
+    it('attributesSuppressedContinuationOnlyToWorkerLossWithoutPriorStopIntent', 0, () => {
+      expect(workerDisconnectSuppressedContinuation(false, false, true)).assertTrue();
+      expect(workerDisconnectSuppressedContinuation(false, true, true)).assertFalse();
+      expect(workerDisconnectSuppressedContinuation(true, false, true)).assertFalse();
+      expect(workerDisconnectSuppressedContinuation(false, false, false)).assertFalse();
     });
 
     it('choosesSafeSchemaChangeContinuation', 0, () => {

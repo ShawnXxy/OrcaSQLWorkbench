@@ -93,6 +93,7 @@ struct Index {
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
   private profileContextEpoch: number = 0;
+  private editDialogEpoch: number = 0;
   /** Live browser-session identity per profile id; never persisted, cleared on teardown. */
   private browserIdentity: Map<string, LiveServerVersion> = new Map<string, LiveServerVersion>();
 
@@ -145,7 +146,8 @@ struct Index {
   }
 
   private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
-    return this.engineClientInstance().testConnection(cfg, password).then((result: TestResult): TestResult => {
+    const client = this.engineClientInstance();
+    return client.guardLifecycle(client.testConnection(cfg, password)).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
     });
@@ -153,10 +155,15 @@ struct Index {
 
   private openSqlEditorSession(profile: ConnectionProfile,
     sessionId: string, tabId: string, schema: string): Promise<TestResult> {
-    return SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
-      return this.engineClientInstance().openEditorSession(
-        profile.id, sessionId, tabId, configFromProfile(profile, schema), password);
-    }).then((result: TestResult): TestResult => {
+    if (this.engineFailureVisible) {
+      return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+    }
+    const client = this.engineClientInstance();
+    const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
+      return client.openEditorSession(profile.id, sessionId, tabId,
+        configFromProfile(profile, schema), password);
+    });
+    return client.guardLifecycle(operation).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
     });
@@ -473,6 +480,7 @@ struct Index {
 
   // Connect button / connection expand: open a session then load databases.
   private connectProfile(p: ConnectionProfile): void {
+    if (this.profileActionBlockedByForceDisconnect(p.id, 'connecting this profile')) return;
     const node = findNode(this.forest, p.id);
     if (node === null) {
       return;
@@ -484,6 +492,14 @@ struct Index {
   private connectAndLoad(node: TreeNode): void {
     const profile = this.profileById(node.connId);
     if (profile === null) {
+      return;
+    }
+    if (node.connState !== 'connected' &&
+      this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+      cancelConnectionLoad(node);
+      node.expanded = false;
+      node.error = 'Wait for the pending force disconnect before connecting.';
+      this.refreshRows();
       return;
     }
     if (node.connState === 'connected') {
@@ -511,13 +527,22 @@ struct Index {
           ' error=' + Logger.errorToken(e));
         return '';
       });
-    pwdPromise
-      .then((pwd: string): Promise<TestResult> => {
-        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
-          throw new Error('Connection request superseded.');
-        }
-        return client.openSession(profile.id, configFromProfile(profile), pwd);
-      })
+    const connection = pwdPromise.then((pwd: string): Promise<TestResult> => {
+      if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
+        throw new Error('Connection request superseded.');
+      }
+      if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+        cancelConnectionLoad(node);
+        node.error = 'Wait for the pending force disconnect before connecting.';
+        this.refreshRows();
+        throw new Error(node.error);
+      }
+      return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
+        return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
+          !this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id);
+      });
+    });
+    client.guardLifecycle(connection)
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
         Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId +
@@ -610,6 +635,8 @@ struct Index {
 
   private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): void {
     if (this.profileContextAction !== ProfileContextAction.None) return;
+    if (this.profileActionBlockedByForceDisconnect(p.id, action === ProfileContextAction.Delete ?
+      'deleting this connection' : 'disconnecting this profile')) return;
     const decision = this.workspaceModel.profileDisconnectDecision(p.id);
     if (decision === WorkspaceCloseDecision.ResolveTransaction) {
       this.profileContextEpoch++;
@@ -642,13 +669,15 @@ struct Index {
       return;
     }
     const epoch = this.profileContextEpoch;
+    const client = this.engineClientInstance();
     this.profileContextPending = true;
     this.profileContextError = '';
     resolveProfileTransactions(tabIds,
       (tabId: string): Promise<DatabaseSessionStatus> => {
         const sessionId = this.editorSessionId(profileId, tabId);
-        return commit ? this.engineClientInstance().commit(profileId, sessionId) :
-          this.engineClientInstance().rollback(profileId, sessionId);
+        const operation = commit ? client.commit(profileId, sessionId) :
+          client.rollback(profileId, sessionId);
+        return client.guardLifecycle(operation);
       },
       (tabId: string, status: DatabaseSessionStatus): void => {
         if (epoch !== this.profileContextEpoch) return;
@@ -676,6 +705,10 @@ struct Index {
     const profile = this.profileById(this.profileContextProfileId);
     if (profile === null) {
       this.profileContextError = 'The selected connection no longer exists.';
+      return;
+    }
+    if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+      this.profileContextError = 'Wait for the pending force disconnect before continuing.';
       return;
     }
     const decision = this.workspaceModel.profileDisconnectDecision(profile.id);
@@ -706,6 +739,12 @@ struct Index {
     this.profileContextError = '';
   }
 
+  private profileActionBlockedByForceDisconnect(profileId: string, action: string): boolean {
+    if (!this.executionRegistry.hasPendingForceDisconnectForProfile(profileId)) return false;
+    this.showWorkspaceChangeBlocked(action, WorkspaceCloseDecision.WaitForCommand);
+    return true;
+  }
+
   private editorSessionId(profileId: string, tabId: string): string {
     return 'editor:' + profileId + ':' + tabId;
   }
@@ -714,13 +753,16 @@ struct Index {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.browserIdentity.delete(p.id);
-    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
-        ' error=' + Logger.errorToken(e));
-    });
+    const client = this.engineClient;
+    if (client !== null) {
+      client.guardLifecycle(client.closeSession(p.id)).catch((e: Object): void => {
+        Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
+          ' error=' + Logger.errorToken(e));
+      });
+    }
     this.workspaceModel.markProfileDisconnected(p.id);
     this.workspaceRuntimeRevision++;
-    this.metadataCatalogInstance().invalidateProfile(p.id);
+    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
     if (node !== null) {
       node.connState = 'disconnected';
       node.loaded = false;
@@ -893,7 +935,7 @@ struct Index {
   }
 
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): void {
+  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): boolean {
     const ctx = getContext(this) as common.Context;
     const profile = this.deriveProfile(cfg);
     const next: ConnectionProfile[] = [];
@@ -912,6 +954,8 @@ struct Index {
     if (!replaced) {
       next.push(profile);
     }
+    if (repointed &&
+      this.profileActionBlockedByForceDisconnect(profile.id, 'saving endpoint changes')) return false;
     // An edited endpoint must never be shown beside the previous server's version.
     if (repointed) this.performDisconnectProfile(profile);
     this.connections = next;
@@ -934,6 +978,7 @@ struct Index {
       this.selectedId = profile.id;
       this.selectedKey = profile.id;
     }
+    return true;
   }
 
   // Confirm before deleting (destructive: also removes the saved password).
@@ -965,13 +1010,16 @@ struct Index {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
     this.browserIdentity.delete(p.id);
-    this.engineClientInstance().closeSession(p.id).catch((e: Object): void => {
-      Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
-        ' error=' + Logger.errorToken(e));
-    });
+    const client = this.engineClient;
+    if (client !== null) {
+      client.guardLifecycle(client.closeSession(p.id)).catch((e: Object): void => {
+        Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
+          ' error=' + Logger.errorToken(e));
+      });
+    }
     this.workspaceModel.markProfileDisconnected(p.id);
     this.workspaceRuntimeRevision++;
-    this.metadataCatalogInstance().invalidateProfile(p.id);
+    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
     this.connections = next;
     ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
@@ -990,7 +1038,8 @@ struct Index {
       startAtForm: this.dialogStartAtForm,
       editTarget: this.dialogEditTarget,
       initialPassword: this.dialogInitialPassword,
-      onSaved: (cfg: ConnectionConfig, password: string, connect: boolean): void => this.saveConn(cfg, password, connect),
+      onSaved: (cfg: ConnectionConfig, password: string,
+        connect: boolean): boolean => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
     }),
@@ -1016,6 +1065,7 @@ struct Index {
 
   // New connection -> open the engine picker (defaults to MySQL).
   private openNewDialog(): void {
+    this.editDialogEpoch++;
     this.dialogDriverId = 'mysql';
     this.dialogStartAtForm = false;
     this.dialogEditTarget = null;
@@ -1025,18 +1075,30 @@ struct Index {
 
   // Edit -> load the saved password, then open the pre-filled settings form.
   private openEditDialog(p: ConnectionProfile): void {
+    this.editDialogEpoch++;
+    const editEpoch = this.editDialogEpoch;
+    if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
     this.dialogDriverId = p.driverId;
     this.dialogStartAtForm = true;
     this.dialogEditTarget = p;
     this.dialogInitialPassword = '';
     SecretStore.getPassword(p.id)
       .then((pwd: string): void => {
+        if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
+        if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         this.dialogInitialPassword = pwd;
         this.dialogController.open();
       })
       .catch((e: Object): void => {
+        if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
+        if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         this.dialogController.open();
       });
+  }
+
+  private editDialogRequestCurrent(editEpoch: number, profileId: string): boolean {
+    return editEpoch === this.editDialogEpoch && this.dialogEditTarget !== null &&
+      this.dialogEditTarget.id === profileId && this.profileById(profileId) !== null;
   }
 
   private currentProfile(): ConnectionProfile | null {
@@ -1408,44 +1470,82 @@ struct Index {
         },
         executeStatement: (profileId: string, sessionId: string, runId: string,
           statementId: string, sql: string, options: QueryOptions,
-          onEvent: (event: RpcEvent) => void): StatementExecutionHandle => {
-          return this.engineClientInstance().executeStatement(
+          onEvent: (event: RpcEvent) => void): StatementExecutionHandle | null => {
+          const client = this.engineClient;
+          if (client === null) return null;
+          return client.executeStatement(
             profileId, sessionId, runId, statementId, sql, options, onEvent);
         },
         closeEditorSession: (profileId: string, sessionId: string): Promise<void> => {
-          return this.engineClientInstance().closeEditorSession(profileId, sessionId);
+          const client = this.engineClient;
+          if (client === null) return Promise.resolve();
+          return client.guardLifecycle(client.closeEditorSession(profileId, sessionId));
         },
         forceDisconnectEditorSession: (profileId: string, sessionId: string,
           statementId: string): Promise<void> => {
-          return this.engineClientInstance().forceDisconnectEditorSession(
-            profileId, sessionId, statementId);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.forceDisconnectEditorSession(
+            profileId, sessionId, statementId));
         },
         cancelStatement: (profileId: string, sessionId: string,
           statementId: string): Promise<void> => {
-          return this.engineClientInstance().cancelStatement(profileId, sessionId, statementId);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.cancelStatement(profileId, sessionId, statementId));
         },
         setSessionAutocommit: (profileId: string, sessionId: string,
           enabled: boolean): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().setAutocommit(profileId, sessionId, enabled);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.setAutocommit(profileId, sessionId, enabled));
         },
         commitSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().commit(profileId, sessionId);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.commit(profileId, sessionId));
         },
         rollbackSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().rollback(profileId, sessionId);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.rollback(profileId, sessionId));
         },
         changeSessionSchema: (profileId: string, sessionId: string,
           schema: string): Promise<DatabaseSessionStatus> => {
-          return this.engineClientInstance().changeSchema(profileId, sessionId, schema);
+          const client = this.engineClient;
+          if (client === null) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(client.changeSchema(profileId, sessionId, schema));
         },
         loadSchemas: (profileId: string): Promise<string[]> => {
-          return this.metadataCatalogInstance().listSchemas(profileId);
+          const client = this.engineClient;
+          if (client === null || client.isTerminated) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(this.metadataCatalogInstance().listSchemas(profileId));
         },
         loadCompletionMetadata: (profileId: string, schema: string,
           objectName: string): Promise<string> => {
-          return this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName);
+          const client = this.engineClient;
+          if (client === null || client.isTerminated) {
+            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
+          }
+          return client.guardLifecycle(
+            this.metadataCatalogInstance().completionSnapshotJson(profileId, schema, objectName));
         },
         invalidateMetadata: (profileId: string): void => {
+          if (this.engineClient === null || this.engineClient.isTerminated) return;
           this.metadataCatalogInstance().invalidateProfile(profileId);
         },
         onActiveProfileChanged: (profileId: string): void => {

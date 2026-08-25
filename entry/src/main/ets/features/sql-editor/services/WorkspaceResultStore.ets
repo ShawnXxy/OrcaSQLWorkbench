@@ -257,8 +257,9 @@ export class WorkspaceResultStore {
 
   stopRun(runId: string,
     state: QueryExecutionState = QueryExecutionState.Cancelled): void {
-    if (state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut) {
-      throw new Error('A stopped run must be cancelled or timed out.');
+    if (state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut &&
+      state !== QueryExecutionState.Interrupted) {
+      throw new Error('A stopped run must be cancelled, timed out, or interrupted.');
     }
     this.requireRun(runId).state = state;
   }

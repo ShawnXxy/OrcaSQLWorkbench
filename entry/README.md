@@ -151,7 +151,8 @@ intentionally excluded.
 | `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Shared cached metadata facade with de-duplication, generation invalidation, and completion snapshots. |
 | `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Application metadata DTOs and the catalog-source contract. |
 | `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Decodes worker metadata JSON into typed catalog objects. |
-| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client for sessions, metadata, execution streams, and typed errors. |
+| `src/main/ets/infrastructure/rpc/EngineWorkerPort.ets` | Nominal adapter for Worker messaging and lifecycle callbacks. |
+| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client with bounded pending-request and terminal-signal cleanup. |
 | `src/main/ets/infrastructure/rpc/PendingRpcRegistry.ets` | Tracks and settles in-flight RPC requests by request id. |
 | `src/main/ets/infrastructure/rpc/ResultCodec.ets` | Preserves typed SQL values across the JSON RPC boundary. |
 | `src/main/ets/infrastructure/rpc/RpcMessages.ets` | Flat `@Sendable` request, response, and event envelopes. |
@@ -188,13 +189,30 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 
 1. `EntryAbility` initializes logging and loads `app/pages/Index`.
 2. `Index` loads saved connection profiles and renders app shell/features.
-3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`.
+3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error,
+   message-deserialization failure, posting failure, and explicit termination drain pending work
+   through one idempotent cleanup path.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
 5. Browser, editor, and capability-gated control sessions run through independent promise queues in `SessionRegistry`.
 6. Metadata requests use the driver's `MetadataProvider`; MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
 	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
 8. The active tab combines in-memory retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized and exportable; only documents and private history persist across restarts.
+9. A completed response remains available after a later Worker exit, but stale UI state changes,
+   chunk acknowledgements, and remaining script statements are suppressed until explicit reconnect.
+   Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client
+   and reject when that client terminates. Tab teardown does not spawn a replacement Worker, and
+   run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an
+   unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or
+   malformed protocol messages terminate the Worker. Valid late/unknown request identities are
+   ignored, while known responses and stream events must match their pending operation and full
+   execution context. Result events validate result-set identity and contiguous chunk sequences;
+   payload-decoding failures terminate and settle the stream instead of waiting for an ACK.
+   Worker-suppressed continuation records an interrupted run and publishes a dedicated status and
+   accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error
+   outcomes. Force-disconnect completion is scoped to its originating session generation, and the
+   tab rejects new runs and session commands until that request settles. Profile teardown also waits
+   for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 
