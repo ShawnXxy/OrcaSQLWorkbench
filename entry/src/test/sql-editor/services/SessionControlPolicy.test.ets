@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
+import { autocommitChangeAction, AutocommitChangeAction,
+  closeBlockedByPendingExecutionCleanup, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
   executionTerminalFailureKind, executionTransportFailureKind, schemaChangeAction,
   schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
@@ -30,6 +31,12 @@ export default function sessionControlPolicyTest() {
       expect(stopAction(true, false, 'statement', false)).assertEqual(StopAction.ConfirmForceDisconnect);
       expect(stopAction(false, false, 'statement', false)).assertEqual(StopAction.Ignore);
       expect(stopAction(true, true, 'statement', false)).assertEqual(StopAction.Ignore);
+    });
+
+    it('blocksCloseOnlyForIdleRuntimeWithPendingExecutionCleanup', 0, () => {
+      expect(closeBlockedByPendingExecutionCleanup(true, true)).assertTrue();
+      expect(closeBlockedByPendingExecutionCleanup(false, true)).assertFalse();
+      expect(closeBlockedByPendingExecutionCleanup(true, false)).assertFalse();
     });
 
     it('invalidatesOnlyFatalExecutionSessions', 0, () => {

@@ -37,7 +37,8 @@ import { announceSqlAccessibility, SqlAnnouncementKind } from '../services/SqlAc
 import { queryTabStatusDescription, queryTabStatusMarker, queryTabStatusTone,
   QueryTabStatusTone } from '../services/QueryTabStatus';
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
-import { autocommitChangeAction, AutocommitChangeAction, connectionChangeAction,
+import { autocommitChangeAction, AutocommitChangeAction,
+  closeBlockedByPendingExecutionCleanup, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
   executionTerminalFailureKind, schemaOptionIndex, SchemaChangeAction,
   sessionInvalidatedByExecutionError, stopAction, StopAction,
@@ -329,8 +330,9 @@ export struct SqlWorkspace {
       activeExecutionContext.forceDisconnectPending;
     const anyForceDisconnectPending = this.executionRegistry.hasPendingForceDisconnect();
     const contextBusy = this.running || this.sessionCommandPending || this.closePending ||
-      this.profileOperationActive || forceDisconnectPending || this.showConnectionResolution ||
-      this.showSchemaResolution || this.showAutocommitResolution;
+      this.closeResolution !== TabCloseResolution.None || this.profileOperationActive ||
+      forceDisconnectPending || this.showConnectionResolution || this.showSchemaResolution ||
+      this.showAutocommitResolution;
     context.connectionEnabled = this.connectionOptions.length > 1 && !contextBusy;
     const schemaLabels: string[] = [];
     for (const option of this.schemaOptions) schemaLabels.push(option.value as string);
@@ -355,7 +357,8 @@ export struct SqlWorkspace {
     const executionIdle = this.editorExecutionRequestId.length === 0 &&
       !this.sessionCommandPending && !this.profileOperationActive && !this.closePending &&
       !this.showConnectionResolution && !this.showAutocommitResolution &&
-      !this.showSchemaResolution && !forceDisconnectPending;
+      !this.showSchemaResolution && this.closeResolution === TabCloseResolution.None &&
+      !forceDisconnectPending;
     context.canRun = !this.running && executionIdle;
     context.canStop = this.running && this.coordinator().isActive && !this.cancelling;
     context.cancelling = this.cancelling;
@@ -1130,6 +1133,13 @@ export struct SqlWorkspace {
       this.editorStatus = 'Wait for force disconnect to finish';
       return;
     }
+    const closingRuntime = this.workspaceModel.runtime(tabId);
+    if (closingContext !== null && closeBlockedByPendingExecutionCleanup(
+      closingRuntime.executionState === WorkspaceExecutionState.Idle,
+      closingContext.executionStartBlocked)) {
+      this.editorStatus = 'Wait for the active editor operation before closing this tab';
+      return;
+    }
     if (this.showConnectionResolution || this.showSchemaResolution || this.showAutocommitResolution) {
       this.editorStatus = 'Resolve the pending transaction decision before closing a tab';
       return;
@@ -1168,6 +1178,10 @@ export struct SqlWorkspace {
     const tabId = this.closingTabId;
     if (tabId.length === 0 || this.closePending) return;
     const context = this.executionContext(tabId);
+    if (context.executionStartBlocked) {
+      this.editorStatus = 'Stop the running statement before resolving this tab close';
+      return;
+    }
     this.closePending = true;
     this.setWorkspaceCommandPending(true, context);
     const operation = commit ? this.commitSession(context.profileId, this.sessionId(tabId)) :
@@ -1218,6 +1232,11 @@ export struct SqlWorkspace {
     }
     this.closePending = true;
     const context = this.executionContext(tabId);
+    if (context.executionStartBlocked) {
+      this.closePending = false;
+      this.editorStatus = 'Stop the running statement before closing this tab';
+      return;
+    }
     this.closeEditorSession(context.profileId, this.sessionId(tabId)).then(
       (): void => {
         try {
@@ -1228,6 +1247,11 @@ export struct SqlWorkspace {
             this.closePending = false;
             this.closeResolution = TabCloseResolution.Dirty;
             this.editorStatus = 'Session closed · confirm unsaved changes';
+            return;
+          }
+          if (closeBlockedByPendingExecutionCleanup(true, context.executionStartBlocked)) {
+            this.closePending = false;
+            this.editorStatus = 'Wait for the active editor operation before closing this tab';
             return;
           }
           this.workspaceModel.closeTab(tabId, discardDirty);
@@ -1865,7 +1889,8 @@ export struct SqlWorkspace {
   private requestToolbarExecution(mode: string): void {
     const context = this.executionRegistry.existing(this.tabId());
     if (this.running || this.editorExecutionRequestId.length > 0 || this.closePending ||
-      this.profileOperationActive || (context !== null && context.executionStartBlocked) ||
+      this.closeResolution !== TabCloseResolution.None || this.profileOperationActive ||
+      (context !== null && context.executionStartBlocked) ||
       this.sessionCommandPending || this.showConnectionResolution ||
       this.showAutocommitResolution || this.showSchemaResolution) {
       this.editorStatus = 'Resolve the active editor operation before executing';
@@ -1887,6 +1912,10 @@ export struct SqlWorkspace {
     }
     if (this.closePending) {
       this.editorStatus = 'Wait for the tab close operation to finish';
+      return;
+    }
+    if (this.closeResolution !== TabCloseResolution.None) {
+      this.editorStatus = 'Resolve the pending tab close before executing';
       return;
     }
     if (this.profileOperationActive) {
@@ -2102,8 +2131,10 @@ export struct SqlWorkspace {
       }
       this.syncActiveContextUi(context);
     } catch (error) {
-      this.failActiveStatement(context, 'protocol', (error as Error).message);
-      this.failRun(context, 'Result protocol error; engine stopped');
+      const failureMessage =
+        'Statement outcome is unknown. Result protocol validation failed; engine stopped.';
+      this.failActiveStatement(context, 'unknownOutcome', failureMessage);
+      this.failRun(context, failureMessage, SqlAnnouncementKind.UnknownOutcome);
       throw error as Error;
     }
   }

@@ -32,6 +32,11 @@ export function stopAction(running: boolean, cancelling: boolean, statementId: s
   return supportsGracefulCancel ? StopAction.GracefulCancel : StopAction.ConfirmForceDisconnect;
 }
 
+export function closeBlockedByPendingExecutionCleanup(runtimeIdle: boolean,
+  executionContextBusy: boolean): boolean {
+  return runtimeIdle && executionContextBusy;
+}
+
 export function sessionInvalidatedByExecutionError(errorKind: string): boolean {
   return errorKind === 'network' || errorKind === 'tls' || errorKind === 'auth' ||
     errorKind === 'protocol';
