@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "status": "blocked",
+  "reviewedAt": "2026-08-26",
+  "enablement": {
+    "signingVariable": "RELEASE_SIGNING_ENABLED",
+    "appGalleryVariable": "RELEASE_AGC_ENABLED",
+    "enabledValue": "true"
+  },
+  "tagVersionPolicy": {
+    "approved": false,
+    "tagPattern": null,
+    "versionNameMapping": null,
+    "versionCodeMapping": null,
+    "maximumVersionCode": null,
+    "preReleasePolicy": null,
+    "updateCorePackageVersion": null,
+    "references": []
+  },
+  "githubRelease": {
+    "approved": false,
+    "idempotencyRule": null,
+    "references": []
+  },
+  "signing": {
+    "approved": false,
+    "configurationFields": [],
+    "fileTypes": [],
+    "secretNames": [],
+    "encoding": null,
+    "materializationProcedure": null,
+    "cleanupProcedure": null,
+    "verificationCommand": null,
+    "primaryMechanism": null,
+    "fallbackMechanism": null,
+    "fallbackTrigger": null,
+    "references": []
+  },
+  "appGallery": {
+    "approved": false,
+    "applicationId": null,
+    "vendor": null,
+    "destination": null,
+    "acceptedArtifactType": null,
+    "secretNames": [],
+    "clientIdentity": null,
+    "authenticationProcedure": null,
+    "endpoints": [],
+    "artifactSizeLimitBytes": null,
+    "retryableStatuses": [],
+    "maximumRetries": null,
+    "idempotencyRule": null,
+    "successVerification": null,
+    "references": []
+  }
+}

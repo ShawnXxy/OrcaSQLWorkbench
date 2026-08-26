@@ -298,14 +298,17 @@ listener. (The *editor* has its own theme setting; that is separate.)
 ### 4.6 Build & release
 
 [`release/design.md`](release/design.md) documents the current automation. What exists today is
-two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml`. Everything
-below is unbuilt hosted or release automation.
+two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml` — plus the
+toolchain-free blocked-state contract in `tools/check-release-readiness.mjs`. Everything below
+remains unbuilt hosted or release automation.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
 API client, add the corresponding repository secrets, replace the placeholder
-`"vendor": "example"` in `AppScope/app.json5:3`, and set the `RELEASE_SIGNING_ENABLED` /
-`RELEASE_AGC_ENABLED` repository variables.
+`"vendor": "example"` in `AppScope/app.json5:4`, and set the `RELEASE_SIGNING_ENABLED` /
+`RELEASE_AGC_ENABLED` repository variables. The exact missing decisions and non-secret fields are
+recorded in [`release/release-prerequisites.md`](release/release-prerequisites.md); the repository
+guard rejects premature release paths rather than supplying defaults.
 
 <a id="r3"></a>**R3** — Establish an approved noninteractive distribution for the verified
 Command Line Tools `6.1.1.300` / SDK `6.1.1(24)` set. Redistribution permission, the exact archive
@@ -321,6 +324,8 @@ remain blocked in [`release/toolchain-evidence.md`](release/toolchain-evidence.m
 <a id="r11"></a>**R11** — `tools/agc-publish.mjs` — AppGallery Connect upload client.
 <a id="r12"></a>**R12** — AGC upload step, dormant behind `RELEASE_AGC_ENABLED`.
 <a id="r13"></a>**R13** — A regression test proving both gated paths stay dormant when their variables are unset.
+The current readiness regression proves that no credential-bearing path exists while Phase 0 and
+R3-R6 are blocked; it is not evidence for the enabled or disabled behavior of a future workflow.
 Also missing: `CODEOWNERS` and a pull-request template.
 
 ### 4.7 Cross-cutting
@@ -454,7 +459,7 @@ failure behavior, and the SQL-editor web bundle, but a change that breaks the Hv
 caught until someone runs the local full gate. See [R6](#r6).
 
 <a id="l27"></a>
-**L27 — The app version is frozen.** `AppScope/app.json5:5` pins `versionName 1.0.0` /
+**L27 — The app version is frozen.** `AppScope/app.json5:5-6` pins `versionName 1.0.0` /
 `versionCode 1000000`, and nothing derives them from a tag. See [R7](#r7).
 
 <a id="l28"></a>
