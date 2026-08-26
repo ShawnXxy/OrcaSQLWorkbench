@@ -14,13 +14,15 @@ import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, Se
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
 import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
 import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/metadata/MetadataCatalog';
-import { MetadataObject } from '../../infrastructure/metadata/MetadataModels';
+import { MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
+  '../../infrastructure/metadata/MetadataModels';
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancelConnectionLoad,
   cancelStaleLoads, flatten, findNode, connectionNode, buildDatabaseChildren,
-  isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale, markSchemaStale,
-  objectGroupNodes, leafNodes } from
+  columnNodes, foreignKeyNodes, indexNodes, isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale,
+  markSchemaStale, markTableStale, objectGroupNodeKey, objectGroupNodes, leafNodes,
+  tableDetailGroupNodes, tableObjectNodeKey } from
   '../../features/object-browser/model/ObjectTree';
 import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
@@ -134,10 +136,12 @@ struct Index {
     if (this.metadataCatalog === null) {
       this.metadataCatalog = new MetadataCatalog(this.engineClientInstance());
       this.metadataCatalog.setInvalidationListener((profileId: string, generation: number,
-        schema: string): void => {
-        const changed = schema.length > 0 ? markSchemaStale(this.forest, profileId, schema) :
-          markProfileStale(this.forest, profileId);
-        const cancelled = cancelStaleLoads(this.forest, profileId, schema);
+        schema: string, objectName: string): void => {
+        const changed = objectName.length > 0 ?
+          markTableStale(this.forest, profileId, schema, objectName) :
+          (schema.length > 0 ? markSchemaStale(this.forest, profileId, schema) :
+            markProfileStale(this.forest, profileId));
+        const cancelled = cancelStaleLoads(this.forest, profileId, schema, objectName);
         if (changed || cancelled) this.refreshRows();
         this.metadataRefreshToken = metadataRefreshToken(profileId, generation);
       });
@@ -471,6 +475,13 @@ struct Index {
       this.refreshRows();
     } else if (node.kind === TreeKind.ObjectGroup) {
       this.loadLeaves(node);
+    } else if (node.kind === TreeKind.Table) {
+      node.children = tableDetailGroupNodes(node.connId, node.schema, node.objectName);
+      node.loaded = true;
+      node.stale = false;
+      this.refreshRows();
+    } else if (node.kind === TreeKind.TableDetailGroup) {
+      this.loadTableDetails(node);
     } else {
       node.loaded = true;
       node.stale = false;
@@ -627,6 +638,74 @@ struct Index {
         node.error = (e as Error).message;
         this.refreshRows();
       });
+  }
+
+  private loadTableDetails(node: TreeNode): void {
+    const catalog = this.metadataCatalogInstance();
+    const loadVersion = beginNodeLoad(node);
+    const profileId = node.connId;
+    const schema = node.schema;
+    const objectName = node.objectName;
+    const group = node.group;
+    node.error = '';
+    this.refreshRows();
+    if (group === 'columns') {
+      catalog.listColumns(profileId, schema, objectName)
+        .then((columns: MetadataColumn[]): void => {
+          if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
+          node.loading = false;
+          node.metadataLoading = false;
+          node.loaded = true;
+          node.children = columnNodes(profileId, schema, objectName, columns);
+          this.refreshRows();
+        })
+        .catch((error: Object): void => {
+          this.applyTableDetailLoadError(node, loadVersion, error);
+        });
+      return;
+    }
+    if (group === 'indexes') {
+      catalog.listIndexes(profileId, schema, objectName)
+        .then((indexes: MetadataIndex[]): void => {
+          if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
+          node.loading = false;
+          node.metadataLoading = false;
+          node.loaded = true;
+          node.children = indexNodes(profileId, schema, objectName, indexes);
+          this.refreshRows();
+        })
+        .catch((error: Object): void => {
+          this.applyTableDetailLoadError(node, loadVersion, error);
+        });
+      return;
+    }
+    if (group !== 'foreignKeys') {
+      node.loading = false;
+      node.metadataLoading = false;
+      node.error = 'Unsupported table detail group.';
+      this.refreshRows();
+      return;
+    }
+    catalog.listForeignKeys(profileId, schema, objectName)
+      .then((foreignKeys: MetadataForeignKey[]): void => {
+        if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
+        node.loading = false;
+        node.metadataLoading = false;
+        node.loaded = true;
+        node.children = foreignKeyNodes(profileId, schema, objectName, foreignKeys);
+        this.refreshRows();
+      })
+      .catch((error: Object): void => {
+        this.applyTableDetailLoadError(node, loadVersion, error);
+      });
+  }
+
+  private applyTableDetailLoadError(node: TreeNode, loadVersion: number, error: Object): void {
+    if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
+    node.loading = false;
+    node.metadataLoading = false;
+    node.error = (error as Error).message;
+    this.refreshRows();
   }
 
   private disconnectProfile(p: ConnectionProfile): void {
@@ -831,11 +910,42 @@ struct Index {
       node.loaded = true;
       node.stale = false;
       this.refreshRows();
-    } else if (node.kind === TreeKind.Table || node.kind === TreeKind.View ||
-      node.kind === TreeKind.Routine || node.kind === TreeKind.Trigger || node.kind === TreeKind.Event) {
-      const group = findNode(this.forest, node.connId + '::' + node.schema + '::' + node.group);
+    } else if (node.kind === TreeKind.Table || node.kind === TreeKind.TableDetailGroup ||
+      node.kind === TreeKind.Column || node.kind === TreeKind.Index || node.kind === TreeKind.ForeignKey) {
+      this.refreshTableDetails(node);
+    } else if (node.kind === TreeKind.View || node.kind === TreeKind.Routine ||
+      node.kind === TreeKind.Trigger || node.kind === TreeKind.Event) {
+      const group = findNode(this.forest, objectGroupNodeKey(node.connId, node.schema, node.group));
       if (group !== null) this.refreshObjectNode(group);
     }
+  }
+
+  private refreshTableDetails(node: TreeNode): void {
+    const tableKey = node.kind === TreeKind.Table ? node.key :
+      tableObjectNodeKey(node.connId, node.schema, node.objectName);
+    const table = findNode(this.forest, tableKey);
+    if (table === null || table.kind !== TreeKind.Table) return;
+    this.metadataCatalogInstance().invalidateTable(table.connId, table.schema, table.objectName);
+    if (!table.loaded) {
+      table.children = tableDetailGroupNodes(table.connId, table.schema, table.objectName);
+      table.loaded = true;
+    }
+    table.stale = false;
+    let loading = false;
+    for (const group of table.children) {
+      if (group.kind !== TreeKind.TableDetailGroup) continue;
+      group.loading = false;
+      group.metadataLoading = false;
+      group.loaded = false;
+      group.stale = false;
+      group.error = '';
+      group.children = [];
+      if (group.expanded) {
+        loading = true;
+        this.loadTableDetails(group);
+      }
+    }
+    if (!loading) this.refreshRows();
   }
 
   private onObjectBrowserAction(row: TreeRow, action: ObjectBrowserAction): void {

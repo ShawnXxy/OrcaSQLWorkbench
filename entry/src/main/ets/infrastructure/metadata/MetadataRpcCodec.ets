@@ -1,9 +1,13 @@
-import { MetadataColumn, MetadataObject } from './MetadataModels';
+import { ForeignKeyInfo, IndexInfo } from '@arkdb/mysql';
+import { MetadataColumn, MetadataForeignKey, MetadataForeignKeyColumn, MetadataIndex, MetadataIndexColumn,
+  MetadataObject } from './MetadataModels';
 
 const MAX_METADATA_JSON_CHARS: number = 4 * 1024 * 1024;
 const MAX_SCHEMAS: number = 100000;
 const MAX_OBJECTS: number = 100000;
 const MAX_COLUMNS: number = 4096;
+const MAX_TABLE_DETAILS: number = 10000;
+const MAX_DETAIL_COLUMNS: number = 1024;
 const MAX_IDENTIFIER_CHARS: number = 512;
 
 export function decodeMetadataSchemas(json: string): string[] {
@@ -79,6 +83,167 @@ export function decodeMetadataColumns(json: string): MetadataColumn[] {
     previousOrdinal = value.ordinal;
   }
   return columns;
+}
+
+export function decodeMetadataIndexes(json: string): MetadataIndex[] {
+  ensurePayloadSize(json);
+  let parsed: MetadataIndex[];
+  try {
+    parsed = JSON.parse(json) as MetadataIndex[];
+  } catch (error) {
+    throw new Error('Invalid index metadata JSON.');
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_TABLE_DETAILS) {
+    throw new Error('Invalid index metadata payload.');
+  }
+  const indexes: MetadataIndex[] = [];
+  for (const value of parsed) {
+    if (value === null || !validIdentifier(value.name) || typeof value.unique !== 'boolean' ||
+      typeof value.primary !== 'boolean' || (value.primary && !value.unique) || !Array.isArray(value.columns) ||
+      value.columns.length === 0 || value.columns.length > MAX_DETAIL_COLUMNS) {
+      throw new Error('Invalid index metadata value.');
+    }
+    const index = new MetadataIndex();
+    index.name = value.name;
+    index.unique = value.unique;
+    index.primary = value.primary;
+    let previousOrdinal = 0;
+    for (const valueColumn of value.columns) {
+      if (valueColumn === null || !validIdentifier(valueColumn.name) ||
+        !Number.isSafeInteger(valueColumn.ordinal) || valueColumn.ordinal < 1 ||
+        valueColumn.ordinal <= previousOrdinal) {
+        throw new Error('Invalid index column metadata value.');
+      }
+      const column = new MetadataIndexColumn();
+      column.name = valueColumn.name;
+      column.ordinal = valueColumn.ordinal;
+      index.columns.push(column);
+      previousOrdinal = valueColumn.ordinal;
+    }
+    indexes.push(index);
+  }
+  return indexes;
+}
+
+export function decodeMetadataForeignKeys(json: string): MetadataForeignKey[] {
+  ensurePayloadSize(json);
+  let parsed: MetadataForeignKey[];
+  try {
+    parsed = JSON.parse(json) as MetadataForeignKey[];
+  } catch (error) {
+    throw new Error('Invalid foreign-key metadata JSON.');
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_TABLE_DETAILS) {
+    throw new Error('Invalid foreign-key metadata payload.');
+  }
+  const foreignKeys: MetadataForeignKey[] = [];
+  for (const value of parsed) {
+    if (value === null || !validIdentifier(value.name) || !validIdentifier(value.referencedSchema) ||
+      !validIdentifier(value.referencedTable) || !Array.isArray(value.columns) ||
+      value.columns.length === 0 || value.columns.length > MAX_DETAIL_COLUMNS) {
+      throw new Error('Invalid foreign-key metadata value.');
+    }
+    const foreignKey = new MetadataForeignKey();
+    foreignKey.name = value.name;
+    foreignKey.referencedSchema = value.referencedSchema;
+    foreignKey.referencedTable = value.referencedTable;
+    let previousOrdinal = 0;
+    for (const valueColumn of value.columns) {
+      if (valueColumn === null || !validIdentifier(valueColumn.localName) ||
+        !validIdentifier(valueColumn.referencedName) || !Number.isSafeInteger(valueColumn.ordinal) ||
+        valueColumn.ordinal < 1 || valueColumn.ordinal <= previousOrdinal) {
+        throw new Error('Invalid foreign-key column metadata value.');
+      }
+      const column = new MetadataForeignKeyColumn();
+      column.localName = valueColumn.localName;
+      column.referencedName = valueColumn.referencedName;
+      column.ordinal = valueColumn.ordinal;
+      foreignKey.columns.push(column);
+      previousOrdinal = valueColumn.ordinal;
+    }
+    foreignKeys.push(foreignKey);
+  }
+  return foreignKeys;
+}
+
+export function encodeMetadataIndexes(values: IndexInfo[]): string {
+  if (values.length > MAX_TABLE_DETAILS) {
+    throw new Error('Invalid index metadata payload.');
+  }
+  const encodedIndexes: string[] = [];
+  let encodedChars = 2;
+  for (const value of values) {
+    if (value === null || !validIdentifier(value.name) || typeof value.unique !== 'boolean' ||
+      typeof value.primary !== 'boolean' || (value.primary && !value.unique) ||
+      !Array.isArray(value.columns) || value.columns.length === 0 ||
+      value.columns.length > MAX_DETAIL_COLUMNS) {
+      throw new Error('Invalid index metadata value.');
+    }
+    const index = new MetadataIndex();
+    index.name = value.name;
+    index.unique = value.unique;
+    index.primary = value.primary;
+    let previousOrdinal = 0;
+    for (const valueColumn of value.columns) {
+      if (valueColumn === null || !validIdentifier(valueColumn.name) ||
+        !Number.isSafeInteger(valueColumn.ordinal) || valueColumn.ordinal < 1 ||
+        valueColumn.ordinal <= previousOrdinal) {
+        throw new Error('Invalid index column metadata value.');
+      }
+      const column = new MetadataIndexColumn();
+      column.name = valueColumn.name;
+      column.ordinal = valueColumn.ordinal;
+      index.columns.push(column);
+      previousOrdinal = valueColumn.ordinal;
+    }
+    const encoded = JSON.stringify(index);
+    encodedChars += encoded.length + (encodedIndexes.length > 0 ? 1 : 0);
+    if (encodedChars > MAX_METADATA_JSON_CHARS) {
+      throw new Error('Metadata response exceeds the transport budget.');
+    }
+    encodedIndexes.push(encoded);
+  }
+  return '[' + encodedIndexes.join(',') + ']';
+}
+
+export function encodeMetadataForeignKeys(values: ForeignKeyInfo[]): string {
+  if (values.length > MAX_TABLE_DETAILS) {
+    throw new Error('Invalid foreign-key metadata payload.');
+  }
+  const encodedForeignKeys: string[] = [];
+  let encodedChars = 2;
+  for (const value of values) {
+    if (value === null || !validIdentifier(value.name) || !validIdentifier(value.referencedSchema) ||
+      !validIdentifier(value.referencedTable) || !Array.isArray(value.columns) ||
+      value.columns.length === 0 || value.columns.length > MAX_DETAIL_COLUMNS) {
+      throw new Error('Invalid foreign-key metadata value.');
+    }
+    const foreignKey = new MetadataForeignKey();
+    foreignKey.name = value.name;
+    foreignKey.referencedSchema = value.referencedSchema;
+    foreignKey.referencedTable = value.referencedTable;
+    let previousOrdinal = 0;
+    for (const valueColumn of value.columns) {
+      if (valueColumn === null || !validIdentifier(valueColumn.localName) ||
+        !validIdentifier(valueColumn.referencedName) || !Number.isSafeInteger(valueColumn.ordinal) ||
+        valueColumn.ordinal < 1 || valueColumn.ordinal <= previousOrdinal) {
+        throw new Error('Invalid foreign-key column metadata value.');
+      }
+      const column = new MetadataForeignKeyColumn();
+      column.localName = valueColumn.localName;
+      column.referencedName = valueColumn.referencedName;
+      column.ordinal = valueColumn.ordinal;
+      foreignKey.columns.push(column);
+      previousOrdinal = valueColumn.ordinal;
+    }
+    const encoded = JSON.stringify(foreignKey);
+    encodedChars += encoded.length + (encodedForeignKeys.length > 0 ? 1 : 0);
+    if (encodedChars > MAX_METADATA_JSON_CHARS) {
+      throw new Error('Metadata response exceeds the transport budget.');
+    }
+    encodedForeignKeys.push(encoded);
+  }
+  return '[' + encodedForeignKeys.join(',') + ']';
 }
 
 function ensurePayloadSize(json: string): void {

@@ -1,7 +1,10 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { ConnectionConfig, SslMode } from '@arkdb/mysql';
-import { tlsPermissionUris, toTestResult } from '../../../main/ets/infrastructure/rpc/EngineRpcClient';
-import { RpcResponse } from '../../../main/ets/infrastructure/rpc/RpcMessages';
+import { MetadataForeignKey, MetadataIndex } from '../../../main/ets/infrastructure/metadata/MetadataModels';
+import { EngineRpcClient, tlsPermissionUris, toTestResult } from
+  '../../../main/ets/infrastructure/rpc/EngineRpcClient';
+import { RpcRequest, RpcResponse } from '../../../main/ets/infrastructure/rpc/RpcMessages';
+import { FakeEngineWorkerPort } from './FakeEngineWorkerPort';
 
 export default function engineRpcMappingTest() {
   describe('EngineRpcMapping', () => {
@@ -66,5 +69,48 @@ export default function engineRpcMappingTest() {
       config.ssl.mode = SslMode.DISABLED;
       expect(tlsPermissionUris(config).length).assertEqual(0);
     });
+
+    it('mapsTableDetailRequestsAndResponses', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);
+
+      const indexPromise = client.listIndexes('profile', 'sales', 'orders');
+      const indexRequest = worker.postedRequest(1);
+      expect(indexRequest.op).assertEqual('listIndexes');
+      expect(indexRequest.profileId).assertEqual('profile');
+      expect(indexRequest.sessionId).assertEqual('profile');
+      expect(indexRequest.sessionKind).assertEqual('browser');
+      expect(indexRequest.schema).assertEqual('sales');
+      expect(indexRequest.objectName).assertEqual('orders');
+      worker.emitMessage(metadataResponse(indexRequest,
+        '[{"name":"PRIMARY","unique":true,"primary":true,"columns":[{"name":"id","ordinal":1}]}]'));
+      const indexes: MetadataIndex[] = await indexPromise;
+      expect(indexes[0].name).assertEqual('PRIMARY');
+      expect(indexes[0].columns[0].name).assertEqual('id');
+
+      const foreignKeyPromise = client.listForeignKeys('profile', 'sales', 'orders');
+      const foreignKeyRequest = worker.postedRequest(2);
+      expect(foreignKeyRequest.op).assertEqual('listForeignKeys');
+      expect(foreignKeyRequest.schema).assertEqual('sales');
+      expect(foreignKeyRequest.objectName).assertEqual('orders');
+      worker.emitMessage(metadataResponse(foreignKeyRequest,
+        '[{"name":"fk_customer","referencedSchema":"crm","referencedTable":"customers","columns":' +
+        '[{"localName":"customer_id","referencedName":"id","ordinal":1}]}]'));
+      const foreignKeys: MetadataForeignKey[] = await foreignKeyPromise;
+      expect(foreignKeys[0].name).assertEqual('fk_customer');
+      expect(foreignKeys[0].referencedTable).assertEqual('customers');
+    });
   });
+}
+
+function metadataResponse(request: RpcRequest, dataJson: string): RpcResponse {
+  const response = new RpcResponse();
+  response.id = request.id;
+  response.op = request.op;
+  response.ok = true;
+  response.profileId = request.profileId;
+  response.sessionId = request.sessionId;
+  response.sessionKind = request.sessionKind;
+  response.dataJson = dataJson;
+  return response;
 }

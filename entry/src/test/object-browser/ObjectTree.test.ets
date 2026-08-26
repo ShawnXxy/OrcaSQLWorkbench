@@ -1,7 +1,10 @@
 import { describe, it, expect } from '@ohos/hypium';
+import { MetadataColumn, MetadataForeignKey, MetadataForeignKeyColumn, MetadataIndex, MetadataIndexColumn,
+  MetadataObject } from '../../main/ets/infrastructure/metadata/MetadataModels';
 import { beginConnectionLoad, beginNodeLoad, cancelConnectionLoad, cancelStaleLoads,
-  flatten, isAttachedNode, isCurrentConnectionLoad, isCurrentNodeLoad,
-  markProfileStale, markSchemaStale, TreeKind, TreeNode } from
+  buildDatabaseChildren, columnNodes, flatten, foreignKeyNodes, indexNodes, isAttachedNode, isCurrentConnectionLoad,
+  isCurrentNodeLoad, leafNodes, markProfileStale, markSchemaStale, markTableStale,
+  tableDetailGroupNodeKey, tableDetailGroupNodes, TreeKind, TreeNode } from
   '../../main/ets/features/object-browser/model/ObjectTree';
 
 export default function objectTreeTest() {
@@ -92,6 +95,129 @@ export default function objectTreeTest() {
       expect(row.group).assertEqual('tables');
       expect(row.sub).assertEqual('BASE TABLE');
     });
+
+    it('makesOnlyTableObjectLeavesExpandable', 0, () => {
+      const table = leafNodes('profile', 'sales', 'tables', [metadataObject('orders')])[0];
+      const view = leafNodes('profile', 'sales', 'views', [metadataObject('active_orders')])[0];
+
+      expect(table.kind).assertEqual(TreeKind.Table);
+      expect(table.expandable).assertTrue();
+      expect(table.loaded).assertFalse();
+      expect(table.objectName).assertEqual('orders');
+      expect(view.kind).assertEqual(TreeKind.View);
+      expect(view.expandable).assertFalse();
+    });
+
+    it('buildsStableLazyTableDetailGroups', 0, () => {
+      const groups = tableDetailGroupNodes('profile', 'sales', 'orders');
+
+      expect(groups.length).assertEqual(3);
+      expect(groups[0].kind).assertEqual(TreeKind.TableDetailGroup);
+      expect(groups[0].key).assertEqual(
+        tableDetailGroupNodeKey('profile', 'sales', 'orders', 'columns'));
+      expect(groups[0].label).assertEqual('Columns');
+      expect(groups[0].group).assertEqual('columns');
+      expect(groups[1].key).assertEqual(
+        tableDetailGroupNodeKey('profile', 'sales', 'orders', 'indexes'));
+      expect(groups[1].group).assertEqual('indexes');
+      expect(groups[2].key).assertEqual(
+        tableDetailGroupNodeKey('profile', 'sales', 'orders', 'foreignKeys'));
+      expect(groups[2].label).assertEqual('Foreign Keys');
+      expect(groups[2].objectName).assertEqual('orders');
+      expect(groups[2].expandable).assertTrue();
+      expect(groups[2].loaded).assertFalse();
+    });
+
+    it('keepsMetadataKeysUniqueWhenNamesContainPathDelimiters', 0, () => {
+      const collidingTable = leafNodes('profile', 'sales', 'tables',
+        [metadataObject('orders::columns')])[0];
+      const columnsGroup = tableDetailGroupNodes('profile', 'sales', 'orders')[0];
+      const collidingDatabase = buildDatabaseChildren('profile', ['sales::tables::orders'])[0];
+      const ordersTable = leafNodes('profile', 'sales', 'tables', [metadataObject('orders')])[0];
+
+      expect(collidingTable.key === columnsGroup.key).assertFalse();
+      expect(collidingDatabase.key === ordersTable.key).assertFalse();
+      expect(tableDetailGroupNodes('profile', 'sales', 'orders')[0].key)
+        .assertEqual(columnsGroup.key);
+    });
+
+    it('preservesCompositeColumnOrderInDetailLabels', 0, () => {
+      const column = new MetadataColumn();
+      column.name = 'order_no';
+      column.nativeTypeName = 'varchar';
+      column.ordinal = 2;
+      column.nullable = false;
+      const firstIndexColumn = new MetadataIndexColumn();
+      firstIndexColumn.name = 'tenant_id';
+      firstIndexColumn.ordinal = 1;
+      const secondIndexColumn = new MetadataIndexColumn();
+      secondIndexColumn.name = 'order_no';
+      secondIndexColumn.ordinal = 2;
+      const index = new MetadataIndex();
+      index.name = 'ux_order';
+      index.unique = true;
+      index.columns = [firstIndexColumn, secondIndexColumn];
+
+      const firstForeignKeyColumn = new MetadataForeignKeyColumn();
+      firstForeignKeyColumn.localName = 'tenant_id';
+      firstForeignKeyColumn.referencedName = 'tenant_id';
+      firstForeignKeyColumn.ordinal = 1;
+      const secondForeignKeyColumn = new MetadataForeignKeyColumn();
+      secondForeignKeyColumn.localName = 'product_id';
+      secondForeignKeyColumn.referencedName = 'id';
+      secondForeignKeyColumn.ordinal = 2;
+      const foreignKey = new MetadataForeignKey();
+      foreignKey.name = 'fk_product';
+      foreignKey.referencedSchema = 'catalog';
+      foreignKey.referencedTable = 'products';
+      foreignKey.columns = [firstForeignKeyColumn, secondForeignKeyColumn];
+
+      const columns = columnNodes('profile', 'sales', 'orders', [column]);
+      const indexes = indexNodes('profile', 'sales', 'orders', [index]);
+      const foreignKeys = foreignKeyNodes('profile', 'sales', 'orders', [foreignKey]);
+
+      expect(columns[0].label).assertEqual('order_no : varchar · NOT NULL');
+      expect(indexes[0].label).assertEqual('ux_order (tenant_id, order_no) · UNIQUE');
+      expect(foreignKeys[0].label)
+        .assertEqual('fk_product (tenant_id, product_id) → catalog.products (tenant_id, id)');
+    });
+
+    it('flattensTableDetailLoadingErrorAndEmptyStates', 0, () => {
+      const loading = tableDetailGroupNodes('profile', 'sales', 'orders')[0];
+      loading.expanded = true;
+      beginNodeLoad(loading);
+      expect(flatten([loading])[1].message).assertEqual('Loading…');
+
+      loading.loading = false;
+      loading.metadataLoading = false;
+      loading.error = 'permission denied';
+      expect(flatten([loading])[1].isError).assertTrue();
+
+      loading.error = '';
+      loading.loaded = true;
+      expect(flatten([loading])[1].message).assertEqual('(empty)');
+    });
+
+    it('invalidatesOnlyMatchingTableDetailLoads', 0, () => {
+      const orders = node('orders', TreeKind.Table, 'profile', 'sales', true);
+      orders.objectName = 'orders';
+      const ordersGroup = tableDetailGroupNodes('profile', 'sales', 'orders')[1];
+      ordersGroup.expanded = true;
+      const loadVersion = beginNodeLoad(ordersGroup);
+      orders.children = [ordersGroup];
+      const customers = node('customers', TreeKind.Table, 'profile', 'sales', true);
+      customers.objectName = 'customers';
+      const customerGroup = tableDetailGroupNodes('profile', 'sales', 'customers')[1];
+      customerGroup.loaded = true;
+      customers.children = [customerGroup];
+
+      expect(markTableStale([orders, customers], 'profile', 'sales', 'orders')).assertTrue();
+      expect(cancelStaleLoads([orders, customers], 'profile', 'sales', 'orders')).assertTrue();
+      expect(ordersGroup.loading).assertFalse();
+      expect(ordersGroup.loadVersion).assertEqual(loadVersion);
+      expect(isCurrentNodeLoad([orders, customers], ordersGroup, loadVersion)).assertFalse();
+      expect(customerGroup.stale).assertFalse();
+    });
   });
 }
 
@@ -106,4 +232,10 @@ function node(key: string, kind: TreeKind, connId: string,
   value.expanded = true;
   value.loaded = loaded;
   return value;
+}
+
+function metadataObject(name: string): MetadataObject {
+  const object = new MetadataObject();
+  object.name = name;
+  return object;
 }

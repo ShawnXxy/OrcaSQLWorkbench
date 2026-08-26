@@ -2,9 +2,10 @@ import { MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { fileShare } from '@kit.CoreFileKit';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, SslMode,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
-import { MetadataCatalogSource, MetadataColumn, MetadataObject } from '../metadata/MetadataModels';
-import { decodeMetadataColumns, decodeMetadataObjects, decodeMetadataSchemas } from
-  '../metadata/MetadataRpcCodec';
+import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
+  '../metadata/MetadataModels';
+import { decodeMetadataColumns, decodeMetadataForeignKeys, decodeMetadataIndexes, decodeMetadataObjects,
+  decodeMetadataSchemas } from '../metadata/MetadataRpcCodec';
 import { PendingRpcRegistry, PendingRpcRequest } from './PendingRpcRegistry';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
 import { EngineWorkerPort, ThreadEngineWorkerPort } from './EngineWorkerPort';
@@ -329,6 +330,40 @@ export class EngineRpcClient implements MetadataCatalogSource {
         throw rpcError(r, 'Failed to list columns');
       }
       return decodeMetadataColumns(r.dataJson);
+    });
+  }
+
+  listIndexes(connId: string, schema: string, objectName: string): Promise<MetadataIndex[]> {
+    const req = new RpcRequest();
+    req.op = 'listIndexes';
+    req.connId = connId;
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
+    req.schema = schema;
+    req.objectName = objectName;
+    return this.send(req, undefined, 30000).then((r: RpcResponse): MetadataIndex[] => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to list indexes');
+      }
+      return decodeMetadataIndexes(r.dataJson);
+    });
+  }
+
+  listForeignKeys(connId: string, schema: string, objectName: string): Promise<MetadataForeignKey[]> {
+    const req = new RpcRequest();
+    req.op = 'listForeignKeys';
+    req.connId = connId;
+    req.profileId = connId;
+    req.sessionId = connId;
+    req.sessionKind = 'browser';
+    req.schema = schema;
+    req.objectName = objectName;
+    return this.send(req, undefined, 30000).then((r: RpcResponse): MetadataForeignKey[] => {
+      if (!r.ok) {
+        throw rpcError(r, 'Failed to list foreign keys');
+      }
+      return decodeMetadataForeignKeys(r.dataJson);
     });
   }
 

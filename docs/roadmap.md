@@ -196,14 +196,18 @@ persistence.
 
 <a id="o1"></a>
 **O1 — Per-table drill-down.**
-The tree stops at the object leaf. Expanding a table to show its columns, indexes, and foreign
-keys is not implemented in `SideNav.ets` or the metadata provider.
+The deterministic implementation is present: a table expands into lazy Columns, Indexes, and
+Foreign Keys groups, with table-scoped cache invalidation and stale-response guards. Remaining work
+is target-device validation of expand, refresh, collapse, reconnect, endpoint edit, and profile
+deletion while requests are in flight (`Index.ets`, `ObjectTree.ets`).
 
 <a id="o2"></a>
 **O2 — Index and foreign-key metadata.**
-`MySqlMetadataProvider.ets` never queries `information_schema.STATISTICS` or
-`KEY_COLUMN_USAGE`. No layer — provider, RPC, or tree — carries this data. Prerequisite for
-[O1](#o1) and for table editing.
+Neutral models, MySQL `STATISTICS` / `KEY_COLUMN_USAGE` queries, bounded RPC codecs, Worker dispatch,
+and caches are implemented. Remaining work is isolated live evidence for supported MySQL/MariaDB
+versions, restricted-user behavior, quoted/utf8mb4 identifiers, and both default SQL mode and
+`NO_BACKSLASH_ESCAPES` (`MySqlMetadataProvider.ets`, `MySqlMetadataSql.ets`). Table editing remains
+deferred.
 
 <a id="o4"></a>
 **O4 — Disconnect action.**
@@ -388,14 +392,16 @@ budget are not re-fetched, and no other format is offered.
 ### Metadata and navigation
 
 <a id="l13"></a>
-**L13 — No index or foreign-key metadata at any layer.** See [O2](#o2).
+**L13 — Index and foreign-key metadata lacks live compatibility evidence.** Deterministic provider,
+RPC, cache, and tree coverage exists; the server/version/SQL-mode matrix remains [O2](#o2).
 
 <a id="l14"></a>
-**L14 — The tree stops at the object leaf.** See [O1](#o1).
+**L14 — Table drill-down lacks target-device lifecycle evidence.** The lazy tree is implemented;
+in-flight refresh/reconnect/profile-change behavior still requires [O1](#o1) device validation.
 
 <a id="l15"></a>
-**L15 — `listColumns` feeds autocomplete only.** Column metadata is fetched and cached but is
-not rendered anywhere in the UI.
+**L15 — Table-detail compatibility is not yet claimed for live MySQL/MariaDB fixtures.** Columns,
+indexes, and foreign keys render from deterministic fixtures; see [O1](#o1) and [O2](#o2).
 
 <a id="l16"></a>
 **L16 — `SideNav` renders with `ForEach`, not `LazyForEach`.** Acceptable for typical schema
@@ -496,7 +502,8 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    ArkTS compiling on every pull request before the surface grows further.
 3. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
    target hardware with a test-only fault injection.
-4. **[O2](#o2) index / FK metadata** — prerequisite for both [O1](#o1) and table editing.
+4. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and
+   drill-down lifecycle before closing the compatibility limitations.
 5. **[S2](#s2) read-only decision + [S3](#s3) device evidence** — remove dormant surface without
    a use case and make target-device claims reproducible.
 6. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.

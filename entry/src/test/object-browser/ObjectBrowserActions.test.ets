@@ -20,6 +20,11 @@ export default function objectBrowserActionsTest() {
         .assertEqual('insertQualifiedName,copyQualifiedName,refresh');
       expect(actionNames(objectBrowserActions(row(TreeKind.ObjectGroup), true)))
         .assertEqual('refresh');
+      expect(actionNames(objectBrowserActions(row(TreeKind.TableDetailGroup), true)))
+        .assertEqual('refresh');
+      expect(actionNames(objectBrowserActions(row(TreeKind.Column), true))).assertEqual('');
+      expect(actionNames(objectBrowserActions(row(TreeKind.Index), true))).assertEqual('');
+      expect(actionNames(objectBrowserActions(row(TreeKind.ForeignKey), true))).assertEqual('');
       expect(actionNames(objectBrowserActions(row(TreeKind.SystemGroup), true))).assertEqual('');
     });
 
@@ -34,6 +39,7 @@ export default function objectBrowserActionsTest() {
         .assertEqual('SELECT *\nFROM `sales``archive`.`order items`\nLIMIT 100;');
       expectRejected((): void => { selectFirstRowsSql(table, dialect, 0); });
       expectRejected((): void => { selectFirstRowsSql(row(TreeKind.Routine), dialect, 100); });
+      expectRejected((): void => { qualifiedObjectName(row(TreeKind.Column), dialect); });
     });
   });
 }

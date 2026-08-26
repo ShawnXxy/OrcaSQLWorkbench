@@ -41,6 +41,7 @@ from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub release with no c
 import {
   DbConnection, DbDriverFactory, DbExecutionController, DriverCapabilities,
   MetadataProvider, DatabaseContext, DbObjectKind,
+  IndexInfo, IndexColumnInfo, ForeignKeyInfo, ForeignKeyColumnInfo,
   createMySqlConnection, MySqlConnection,
   ConnectionConfig, SslConfig, SslMode,
   ServerInfo, ServerFamily, ConnectionState,
@@ -91,8 +92,10 @@ backpressure; row, decoded-byte, result-count, and synchronization-drain budgets
 
 `MySqlDriverFactory` implements the neutral `DbDriverFactory` contract. It creates connections,
 publishes capability flags, and creates metadata/execution-control adapters. The metadata provider owns
-metadata SQL; `MySqlExecutionController` alone owns fixed `KILL QUERY` construction, so the application
-Worker contains no MySQL SQL. `supportsGracefulCancel` is `true`, so the UI offers cancellation; the
+metadata SQL, including ordered table indexes and foreign keys. Scoped names use bounded UTF-8 hex
+literals instead of SQL-mode-dependent backslash escaping. `MySqlExecutionController` alone owns fixed
+`KILL QUERY` construction, so the application Worker contains no MySQL SQL. `supportsGracefulCancel` is
+`true`, so the UI offers cancellation; the
 live cancel/reuse/race test matrix that would confirm the control-connection path under load is still
 outstanding — see [roadmap C9](../docs/roadmap.md#c9).
 
@@ -121,7 +124,7 @@ core/                              database-neutral, extractable contracts
 ├─ connection/ DbConnection
 ├─ driver/     DbDriverFactory · DriverCapabilities
 ├─ execution/  DbExecutionController
-├─ metadata/   MetadataProvider · catalog/schema/object/column models
+├─ metadata/   MetadataProvider · catalog/schema/object/column/index/foreign-key models
 ├─ model/      ConnectionConfig · DatabaseContext · ServerInfo · QueryResult · errors
 ├─ diagnostics/ Logger + sinks
 └─ transport/  TcpTransport
@@ -129,7 +132,7 @@ core/                              database-neutral, extractable contracts
 mysql/                             MySQL/MariaDB-only implementation
 ├─ MySqlConnection.ets
 ├─ driver/      MySqlDriverFactory
-├─ metadata/    MySqlMetadataProvider
+├─ metadata/    MySqlMetadataProvider · MySqlMetadataSql
 ├─ execution/   MySqlExecutionController
 ├─ auth/        handshake + native/caching_sha2 authentication
 ├─ command/     COM_QUERY + result packets
@@ -164,8 +167,8 @@ intentionally excluded.
 | `src/main/ets/core/driver/DbDriverFactory.ets` | Neutral factory contract for connections, metadata providers, and execution controllers. |
 | `src/main/ets/core/driver/DriverCapabilities.ets` | Driver capability snapshot consumed by the Worker and UI. |
 | `src/main/ets/core/execution/DbExecutionController.ets` | Neutral graceful-cancellation contract over opaque connection handles. |
-| `src/main/ets/core/metadata/Metadata.ets` | Database-neutral catalog, schema, object, and column models. |
-| `src/main/ets/core/metadata/MetadataProvider.ets` | Neutral metadata-query contract implemented by each driver. |
+| `src/main/ets/core/metadata/Metadata.ets` | Database-neutral catalog, schema, object, column, index, and foreign-key models. |
+| `src/main/ets/core/metadata/MetadataProvider.ets` | Neutral metadata-query contract, including table columns, indexes, and foreign keys. |
 | `src/main/ets/core/model/ConnectionConfig.ets` | Universal connection and TLS configuration with validation and cloning. |
 | `src/main/ets/core/model/DatabaseContext.ets` | Catalog/schema context value passed to a connection. |
 | `src/main/ets/core/model/OrcaSqlError.ets` | Typed error categories and construction helpers shared across layers. |
@@ -191,6 +194,7 @@ intentionally excluded.
 | `src/main/ets/mysql/driver/MySqlDriverFactory.ets` | Wires the MySQL connection, metadata, cancellation, and capability implementations. |
 | `src/main/ets/mysql/execution/MySqlExecutionController.ets` | Validates connection handles and performs dedicated `KILL QUERY` cancellation. |
 | `src/main/ets/mysql/metadata/MySqlMetadataProvider.ets` | Owns MySQL metadata SQL and maps rows to neutral metadata models. |
+| `src/main/ets/mysql/metadata/MySqlMetadataSql.ets` | Encodes bounded scoped metadata values as uppercase UTF-8 hex literals. |
 | `src/main/ets/mysql/protocol/Charsets.ets` | UTF-8 encoding and decoding helpers for protocol text. |
 | `src/main/ets/mysql/protocol/Constants.ets` | MySQL capability, command, packet, status, type, flag, and collation constants. |
 | `src/main/ets/mysql/protocol/PacketChannel.ets` | Frames MySQL packets over the transport and reassembles multi-packet payloads. |

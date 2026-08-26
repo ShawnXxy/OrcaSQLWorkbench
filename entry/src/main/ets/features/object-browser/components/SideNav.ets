@@ -44,6 +44,20 @@ export struct SideNav {
     return items;
   }
 
+  private rowAccessibilityText(row: TreeRow): string {
+    let text = row.label;
+    if (row.kind === TreeKind.TableDetailGroup && row.objectName.length > 0) {
+      text = row.label + ' for table ' + row.objectName;
+    } else if (row.kind === TreeKind.Column && row.objectName.length > 0) {
+      text = 'Column ' + row.label + ' in table ' + row.objectName;
+    } else if (row.kind === TreeKind.Index && row.objectName.length > 0) {
+      text = 'Index ' + row.label + ' on table ' + row.objectName;
+    } else if (row.kind === TreeKind.ForeignKey && row.objectName.length > 0) {
+      text = 'Foreign key ' + row.label + ' on table ' + row.objectName;
+    }
+    return text + (row.stale ? ', metadata stale' : '');
+  }
+
   @Builder
   rowItem(row: TreeRow) {
     Row({ space: 6 }) {
@@ -96,7 +110,7 @@ export struct SideNav {
     .padding({ left: 8 + row.depth * 14, right: 8 })
     .borderRadius(6)
     .backgroundColor(this.selectedKey === row.key ? AppColors.select : Color.Transparent)
-    .accessibilityText(row.label + (row.stale ? ', metadata stale' : ''))
+    .accessibilityText(this.rowAccessibilityText(row))
     .onClick((): void => {
       if (row.isPlaceholder) {
         return;

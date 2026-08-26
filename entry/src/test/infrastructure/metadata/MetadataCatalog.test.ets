@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { MetadataCatalog, MetadataClock, metadataRefreshToken,
   metadataRefreshTokenMatchesProfile } from '../../../main/ets/infrastructure/metadata/MetadataCatalog';
-import { MetadataCatalogSource, MetadataColumn, MetadataObject } from
+import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
   '../../../main/ets/infrastructure/metadata/MetadataModels';
 import { mayChangeMetadata } from
   '../../../main/ets/features/sql-editor/services/MetadataInvalidationPolicy';
@@ -14,10 +14,30 @@ class FakeClock implements MetadataClock {
   }
 }
 
+class DeferredIndexes {
+  readonly promise: Promise<MetadataIndex[]>;
+  private complete: (value: MetadataIndex[]) => void = (value: MetadataIndex[]): void => {};
+
+  constructor() {
+    this.promise = new Promise<MetadataIndex[]>((resolve: (value: MetadataIndex[]) => void): void => {
+      this.complete = resolve;
+    });
+  }
+
+  resolve(value: MetadataIndex[]): void {
+    this.complete(value);
+  }
+}
+
 class FakeMetadataSource implements MetadataCatalogSource {
   schemaCalls: number = 0;
   objectCalls: number = 0;
   columnCalls: number = 0;
+  indexCalls: number = 0;
+  foreignKeyCalls: number = 0;
+  failNextIndex: boolean = false;
+  deferredIndexes: DeferredIndexes | null = null;
+  scopeIndexNames: boolean = false;
 
   async listDatabases(profileId: string): Promise<string[]> {
     this.schemaCalls++;
@@ -43,6 +63,24 @@ class FakeMetadataSource implements MetadataCatalogSource {
     name.nativeTypeName = 'varchar';
     name.ordinal = 2;
     return [id, name];
+  }
+
+  async listIndexes(profileId: string, schema: string, objectName: string): Promise<MetadataIndex[]> {
+    this.indexCalls++;
+    if (this.failNextIndex) {
+      this.failNextIndex = false;
+      throw new Error('index load failed');
+    }
+    if (this.deferredIndexes !== null) {
+      return await this.deferredIndexes.promise;
+    }
+    return [metadataIndex(this.scopeIndexNames ? schema + '|' + objectName : 'PRIMARY')];
+  }
+
+  async listForeignKeys(profileId: string, schema: string,
+    objectName: string): Promise<MetadataForeignKey[]> {
+    this.foreignKeyCalls++;
+    return [metadataForeignKey('fk_customer')];
   }
 }
 
@@ -95,16 +133,119 @@ export default function metadataCatalogTest() {
       expect(source.schemaCalls).assertEqual(3);
     });
 
+    it('deduplicatesAndExpiresTableDetailsByMetadataType', 0, async () => {
+      const source = new FakeMetadataSource();
+      const clock = new FakeClock();
+      const catalog = new MetadataCatalog(source, 100, clock);
+
+      const indexes = await Promise.all([
+        catalog.listIndexes('profile', 'app', 'users'),
+        catalog.listIndexes('profile', 'app', 'users')
+      ]);
+      const foreignKeys = await Promise.all([
+        catalog.listForeignKeys('profile', 'app', 'users'),
+        catalog.listForeignKeys('profile', 'app', 'users')
+      ]);
+
+      expect(source.indexCalls).assertEqual(1);
+      expect(source.foreignKeyCalls).assertEqual(1);
+      expect(indexes[0][0].name).assertEqual('PRIMARY');
+      expect(foreignKeys[0][0].name).assertEqual('fk_customer');
+      clock.value = 1200;
+      await catalog.listIndexes('profile', 'app', 'users');
+      await catalog.listForeignKeys('profile', 'app', 'users');
+      expect(source.indexCalls).assertEqual(2);
+      expect(source.foreignKeyCalls).assertEqual(2);
+    });
+
+    it('invalidatesAllDetailsForOneTableAndBroaderScopes', 0, async () => {
+      const source = new FakeMetadataSource();
+      const catalog = new MetadataCatalog(source);
+      await catalog.listColumns('profile', 'app', 'users');
+      await catalog.listIndexes('profile', 'app', 'users');
+      await catalog.listForeignKeys('profile', 'app', 'users');
+
+      catalog.invalidateTable('profile', 'app', 'users');
+      await catalog.listColumns('profile', 'app', 'users');
+      await catalog.listIndexes('profile', 'app', 'users');
+      await catalog.listForeignKeys('profile', 'app', 'users');
+      expect(source.columnCalls).assertEqual(2);
+      expect(source.indexCalls).assertEqual(2);
+      expect(source.foreignKeyCalls).assertEqual(2);
+
+      catalog.invalidateSchema('profile', 'app');
+      await catalog.listIndexes('profile', 'app', 'users');
+      await catalog.listForeignKeys('profile', 'app', 'users');
+      expect(source.indexCalls).assertEqual(3);
+      expect(source.foreignKeyCalls).assertEqual(3);
+
+      catalog.invalidateProfile('profile');
+      await catalog.listIndexes('profile', 'app', 'users');
+      await catalog.listForeignKeys('profile', 'app', 'users');
+      expect(source.indexCalls).assertEqual(4);
+      expect(source.foreignKeyCalls).assertEqual(4);
+    });
+
+    it('doesNotCacheLateOrFailedTableDetailLoads', 0, async () => {
+      const source = new FakeMetadataSource();
+      const catalog = new MetadataCatalog(source);
+      const deferred = new DeferredIndexes();
+      source.deferredIndexes = deferred;
+      const pending = catalog.listIndexes('profile', 'app', 'users');
+      catalog.invalidateTable('profile', 'app', 'users');
+      deferred.resolve([metadataIndex('idx_late')]);
+      await pending;
+      source.deferredIndexes = null;
+      const fresh = await catalog.listIndexes('profile', 'app', 'users');
+      expect(source.indexCalls).assertEqual(2);
+      expect(fresh[0].name).assertEqual('PRIMARY');
+
+      catalog.invalidateTable('profile', 'app', 'users');
+      source.failNextIndex = true;
+      let rejected = false;
+      try {
+        await catalog.listIndexes('profile', 'app', 'users');
+      } catch (error) {
+        rejected = true;
+      }
+      expect(rejected).assertTrue();
+      await catalog.listIndexes('profile', 'app', 'users');
+      expect(source.indexCalls).assertEqual(4);
+    });
+
+    it('keepsNulContainingTableScopesDistinctDuringCachingAndInvalidation', 0, async () => {
+      const source = new FakeMetadataSource();
+      source.scopeIndexNames = true;
+      const catalog = new MetadataCatalog(source);
+
+      const first = await catalog.listIndexes('profile', 'a\u0000b', 'c');
+      const second = await catalog.listIndexes('profile', 'a', 'b\u0000c');
+      expect(source.indexCalls).assertEqual(2);
+      expect(first[0].name).assertEqual('a\u0000b|c');
+      expect(second[0].name).assertEqual('a|b\u0000c');
+
+      await catalog.listIndexes('profile', 'a\u0000b', 'other');
+      expect(source.indexCalls).assertEqual(3);
+      catalog.invalidateSchema('profile', 'a');
+      await catalog.listIndexes('profile', 'a\u0000b', 'other');
+      expect(source.indexCalls).assertEqual(3);
+      await catalog.listIndexes('profile', 'a', 'b\u0000c');
+      expect(source.indexCalls).assertEqual(4);
+    });
+
     it('notifiesMountedConsumersAfterInvalidation', 0, () => {
       const catalog = new MetadataCatalog(new FakeMetadataSource());
       let invalidatedProfile = '';
       let invalidatedGeneration = 0;
       let invalidatedSchema = '';
+      let invalidatedObject = '';
       let notificationCount = 0;
-      catalog.setInvalidationListener((profileId: string, generation: number, schema: string): void => {
+      catalog.setInvalidationListener((profileId: string, generation: number, schema: string,
+        objectName: string): void => {
         invalidatedProfile = profileId;
         invalidatedGeneration = generation;
         invalidatedSchema = schema;
+        invalidatedObject = objectName;
         notificationCount++;
       });
 
@@ -113,11 +254,13 @@ export default function metadataCatalogTest() {
       expect(invalidatedProfile).assertEqual('profile');
       expect(invalidatedGeneration).assertEqual(2);
       expect(invalidatedSchema).assertEqual('app');
-      catalog.invalidateColumns('profile', 'app', 'users');
+      catalog.invalidateTable('profile', 'app', 'users');
       expect(invalidatedGeneration).assertEqual(3);
+      expect(invalidatedObject).assertEqual('users');
       catalog.invalidateProfile('profile');
       expect(invalidatedGeneration).assertEqual(4);
       expect(invalidatedSchema).assertEqual('');
+      expect(invalidatedObject).assertEqual('');
       expect(notificationCount).assertEqual(3);
     });
 
@@ -142,4 +285,20 @@ export default function metadataCatalogTest() {
       expect(mayChangeMetadata(' \n\t')).assertFalse();
     });
   });
+}
+
+function metadataIndex(name: string): MetadataIndex {
+  const index = new MetadataIndex();
+  index.name = name;
+  index.unique = name === 'PRIMARY';
+  index.primary = name === 'PRIMARY';
+  return index;
+}
+
+function metadataForeignKey(name: string): MetadataForeignKey {
+  const foreignKey = new MetadataForeignKey();
+  foreignKey.name = name;
+  foreignKey.referencedSchema = 'app';
+  foreignKey.referencedTable = 'customers';
+  return foreignKey;
 }

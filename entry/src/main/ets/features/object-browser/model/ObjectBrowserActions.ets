@@ -12,6 +12,10 @@ export function objectBrowserActions(row: TreeRow, canInsert: boolean): ObjectBr
   const actions: ObjectBrowserAction[] = [];
   if (row.kind === TreeKind.Connection) return [ObjectBrowserAction.Refresh];
   if (row.kind === TreeKind.SystemGroup) return actions;
+  if (row.kind === TreeKind.TableDetailGroup) return [ObjectBrowserAction.Refresh];
+  if (row.kind === TreeKind.Column || row.kind === TreeKind.Index || row.kind === TreeKind.ForeignKey) {
+    return actions;
+  }
   if (row.kind === TreeKind.Database) actions.push(ObjectBrowserAction.NewQuery);
   if (row.kind === TreeKind.Table || row.kind === TreeKind.View) {
     actions.push(ObjectBrowserAction.SelectFirstRows);

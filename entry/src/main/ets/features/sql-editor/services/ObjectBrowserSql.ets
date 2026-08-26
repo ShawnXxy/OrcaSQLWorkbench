@@ -6,7 +6,9 @@ export function qualifiedObjectName(row: TreeRow, dialect: SqlDialectProfile): s
     return quoteIdentifier(row.schema.length > 0 ? row.schema : row.label, dialect);
   }
   if (row.schema.length === 0 || row.label.length === 0 || row.kind === TreeKind.Connection ||
-    row.kind === TreeKind.SystemGroup || row.kind === TreeKind.ObjectGroup) {
+    row.kind === TreeKind.SystemGroup || row.kind === TreeKind.ObjectGroup ||
+    row.kind === TreeKind.TableDetailGroup || row.kind === TreeKind.Column ||
+    row.kind === TreeKind.Index || row.kind === TreeKind.ForeignKey) {
     throw new Error('The selected navigator row has no qualified SQL name.');
   }
   return quoteIdentifier(row.schema, dialect) + '.' + quoteIdentifier(row.label, dialect);
