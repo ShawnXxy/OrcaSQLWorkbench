@@ -12,12 +12,12 @@ import { completionNamespace, completionRequestAt, CompletionMetadataSnapshot,
   mergeCompletionMetadata, parseCompletionMetadata } from './completion-metadata';
 import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement,
   SqlKeywordCase } from './formatting';
-import { editorKeymap, editorReadOnly, editorTheme } from './editor-preferences';
+import { editorKeymap, editorTheme } from './editor-preferences';
 import { parserHintDiagnosticsFromView } from './parser-hints';
 import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, EditorCommand,
   eventFor, parseEditorCommand,
   executionModePayload, insertTextPayload, keymapPreferencePayload,
-  readOnlyPreferencePayload, revealRangePayload, serverDiagnosticsPayload,
+  revealRangePayload, serverDiagnosticsPayload,
   themePreferencePayload } from './protocol';
 import type { ServerDiagnostic } from './protocol';
 import { MySqlStatementPlanner, planExecution } from './statement-planner';
@@ -45,7 +45,6 @@ const statementPlanner = new MySqlStatementPlanner();
 const dialectCompartment = new Compartment();
 const diagnosticsCompartment = new Compartment();
 const themeCompartment = new Compartment();
-const readOnlyCompartment = new Compartment();
 const keymapCompartment = new Compartment();
 let completionMetadata: CompletionMetadataSnapshot | null = null;
 let formatterKeywordCase: SqlKeywordCase = 'upper';
@@ -65,7 +64,6 @@ const extensions: Extension[] = [
   highlightActiveLine(), highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })), executeKeymap,
   themeCompartment.of(editorTheme('light')),
-  readOnlyCompartment.of(editorReadOnly(false)),
   keymapCompartment.of(editorKeymap('indent')),
   diagnosticsCompartment.of(diagnosticsExtension('', 0, [])),
   EditorView.updateListener.of(update => {
@@ -202,8 +200,6 @@ function handle(command: EditorCommand): void {
     requestExecution(executionModePayload(command, store.activeTabId, store.version(command.tabId)));
   } else if (command.command === 'setTheme') {
     configureTheme(command);
-  } else if (command.command === 'setReadOnly') {
-    configureReadOnly(command);
   } else if (command.command === 'setKeymap') {
     configureKeymap(command);
   } else if (command.command === 'setDiagnostics') {
@@ -212,7 +208,6 @@ function handle(command: EditorCommand): void {
 }
 
 function insertText(command: EditorCommand): void {
-  if (view.state.readOnly) throw new Error('Editor is read-only');
   const text = insertTextPayload(command, store.activeTabId, store.version(command.tabId));
   const selection = view.state.selection.main;
   view.dispatch({
@@ -245,7 +240,6 @@ function formatCommand(command: EditorCommand): void {
   if (store.activeTabId !== command.tabId) throw new Error('Formatting requires the active tab');
   const text = view.state.doc.toString();
   const selection = view.state.selection.main;
-  if (view.state.readOnly) throw new Error('Formatting is unavailable in read-only mode');
   const requestedFrom = optionalNumberPayload(command, 'from');
   const requestedTo = optionalNumberPayload(command, 'to');
   const edit = requestedFrom !== null && requestedTo !== null ?
@@ -258,7 +252,6 @@ function formatCommand(command: EditorCommand): void {
 
 function requestFormatting(): boolean {
   try {
-    if (view.state.readOnly) throw new Error('Formatting is unavailable in read-only mode');
     const selection = view.state.selection.main;
     const edit = formatSelectionOrCurrentStatement(view.state.doc.toString(),
       selection.from, selection.to, selection.head, statementPlanner, formatterKeywordCase);
@@ -408,12 +401,6 @@ function configureTheme(command: EditorCommand): void {
   view.dispatch({ effects: themeCompartment.reconfigure(editorTheme(theme)) });
   document.documentElement.dataset.theme = theme;
   bridge.emit(eventFor(command, 'commandComplete', { theme }));
-}
-
-function configureReadOnly(command: EditorCommand): void {
-  const readOnly = readOnlyPreferencePayload(command, store.activeTabId, store.version(command.tabId));
-  view.dispatch({ effects: readOnlyCompartment.reconfigure(editorReadOnly(readOnly)) });
-  bridge.emit(eventFor(command, 'commandComplete', { readOnly }));
 }
 
 function configureKeymap(command: EditorCommand): void {

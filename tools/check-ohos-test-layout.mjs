@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const configurations = [
+export const TEST_LAYOUT_CONFIGURATIONS = [
   {
     label: 'entry/src/test',
     root: resolve(REPO_ROOT, 'entry', 'src', 'test'),
@@ -22,6 +22,11 @@ const configurations = [
     label: 'orcasql_core/src/test',
     root: resolve(REPO_ROOT, 'orcasql_core', 'src', 'test'),
     allowedAreas: new Set(['core', 'mysql'])
+  },
+  {
+    label: 'entry/src/ohosTest/ets/test',
+    root: resolve(REPO_ROOT, 'entry', 'src', 'ohosTest', 'ets', 'test'),
+    allowedAreas: new Set(['sql-editor'])
   }
 ];
 
@@ -87,7 +92,7 @@ async function loadSources(root) {
 
 async function main() {
   const violations = [];
-  for (const configuration of configurations) {
+  for (const configuration of TEST_LAYOUT_CONFIGURATIONS) {
     const files = await loadSources(configuration.root);
     for (const violation of testLayoutViolations(files, configuration.allowedAreas)) {
       violations.push(configuration.label + '/' + violation);

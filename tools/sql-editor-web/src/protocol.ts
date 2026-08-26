@@ -1,10 +1,10 @@
-export const BRIDGE_VERSION = 2;
+export const BRIDGE_VERSION = 3;
 const MAX_EDITOR_SCROLL_OFFSET = 1_000_000_000;
 
 export type EditorCommandName =
   'activateTab' | 'closeTab' | 'replaceDocument' | 'getSnapshot' |
   'setDialectContext' | 'formatRange' | 'focusEditor' | 'revealRange' | 'insertText' |
-  'requestExecution' | 'setTheme' | 'setReadOnly' | 'setKeymap' | 'setDiagnostics';
+  'requestExecution' | 'setTheme' | 'setKeymap' | 'setDiagnostics';
 
 export interface EditorCommand {
   version: number;
@@ -27,7 +27,7 @@ export interface EditorEvent {
 const COMMAND_NAMES = new Set<EditorCommandName>([
   'activateTab', 'closeTab', 'replaceDocument', 'getSnapshot',
   'setDialectContext', 'formatRange', 'focusEditor', 'revealRange', 'insertText',
-  'requestExecution', 'setTheme', 'setReadOnly', 'setKeymap', 'setDiagnostics'
+  'requestExecution', 'setTheme', 'setKeymap', 'setDiagnostics'
 ]);
 
 export interface EditorRange {
@@ -108,14 +108,6 @@ export function themePreferencePayload(command: EditorCommand, activeTabId: stri
   const theme = command.payload?.theme;
   if (theme !== 'light' && theme !== 'dark') throw new Error('Invalid editor theme');
   return theme;
-}
-
-export function readOnlyPreferencePayload(command: EditorCommand, activeTabId: string,
-  documentVersion: number): boolean {
-  validatePreferenceContext(command, activeTabId, documentVersion);
-  const readOnly = command.payload?.readOnly;
-  if (typeof readOnly !== 'boolean') throw new Error('Invalid read-only state');
-  return readOnly;
 }
 
 export function keymapPreferencePayload(command: EditorCommand, activeTabId: string,

@@ -1,12 +1,11 @@
 import { isValidEditorScrollOffset } from './EditorTab';
 
-export const EDITOR_BRIDGE_VERSION: number = 2;
+export const EDITOR_BRIDGE_VERSION: number = 3;
 
 export class EditorCommandPayload {
   text: string = '';
   mode: string = '';
   theme: string = '';
-  readOnly: boolean = false;
   tabKeyBehavior: string = '';
   diagnosticsJson: string = '';
   from: number = 0;
@@ -212,13 +211,6 @@ export function themeCommand(requestId: string, tabId: string, documentVersion: 
   const command = preferenceCommand(requestId, tabId, documentVersion, 'setTheme');
   if (theme !== 'light' && theme !== 'dark') throw new Error('Invalid editor theme.');
   command.payload.theme = theme;
-  return command;
-}
-
-export function readOnlyCommand(requestId: string, tabId: string, documentVersion: number,
-  readOnly: boolean): EditorCommand {
-  const command = preferenceCommand(requestId, tabId, documentVersion, 'setReadOnly');
-  command.payload.readOnly = readOnly;
   return command;
 }
 

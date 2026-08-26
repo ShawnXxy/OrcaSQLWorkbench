@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | v1 (MySQL / MariaDB engine) and the near-term path beyond it |
 | **Companion docs** | [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-08-22 |
+| **Last updated** | 2026-08-26 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -24,7 +24,7 @@
 |---|---|---|
 | Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Shipping — plain TCP + TLS; the repository evidence contract and checker are stored, and the live TLS matrix remains [C4](#c4) |
 | Object browser | [`object-browser/design.md`](object-browser/design.md) | Shipping — schema/table/view/routine/trigger/event tree |
-| SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation |
+| SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation; S3 physical evidence remains blocked |
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, privacy-safe |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
 | Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
@@ -83,6 +83,11 @@ test ArkTS changed in this campaign.
   private storage that is excluded from cloud backup.
 - Multi-tab editor (10-tab retention budget), CSV/JSON export of loaded rows, and adaptive
   result-pane layout.
+- Legacy read-only settings normalize to `false`, and bridge version 3 no longer accepts the
+  dormant `setReadOnly` command.
+- The S3 evidence schema, checker, blocked tablet/2in1 matrix, and registered device-test source are
+  stored under [`sql-editor/device-evidence/`](sql-editor/device-evidence/README.md) and
+  `entry/src/ohosTest/ets/test/sql-editor/`.
 
 ---
 
@@ -261,19 +266,15 @@ The one remaining item from the editor's integration gate: determine how history
 files under `filesDir/sql-editor-private` behave across device migration, given that
 `backup_config.json` excludes them from cloud backup.
 
-<a id="s2"></a>
-**S2 — Read-only mode: finish or remove.**
-`EditorBridgeMessages.ets:218` and the web bundle still support a `setReadOnly` command, but
-production ArkTS has no sender. `SqlEditorSettings` retains only migration compatibility for the
-removed setting and persists it as `false`. Either add a real per-tab use case or delete the dormant
-bridge surface. See [L18](#l18).
-
 <a id="s3"></a>
-**S3 — Capture repeatable target-device SQL editor evidence.**
-The implementation spans `SqlWorkspace.ets`, `CodeEditorHost.ets`, and `ResultPane.ets`, but the
-repository has no repeatable evidence package for retained-Web recovery, mixed-profile activation,
-large-grid interaction, screen-reader ordering, font scaling, or repeated Worker/Web crash recovery.
-Record the device/OS matrix, steps, and results so these claims are verifiable rather than prose-only.
+**S3 — Complete repeatable target-device SQL editor evidence.**
+The repository now stores the schema, structural/privacy checker, and blocked tablet/2in1 matrix in
+[`sql-editor/device-evidence/`](sql-editor/device-evidence/README.md). Registered `ohosTest` source
+covers retained tab state, app-sandbox workspace recovery, stale snapshot rejection, runtime failure
+projection, and 50,000-row `IDataSource` navigation. No approved physical fixture, exact OS build,
+install/run command, isolated synthetic server fixture, accessibility/font configuration, or
+test-only Worker/Web fault injection is evidenced, so every physical scenario remains blocked and
+no device observation has been recorded.
 
 ### 4.5 UI shell
 
@@ -414,9 +415,6 @@ selectable. `DriverRegistry` contains only the MySQL concrete factory.
 
 ### Editor
 
-<a id="l18"></a>
-**L18 — Read-only mode has dormant bridge support but no product entry point.** See [S2](#s2).
-
 <a id="l19"></a>
 **L19 — No visual EXPLAIN**, despite `supportsExplain = true` on the driver.
 
@@ -504,7 +502,7 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    target hardware with a test-only fault injection.
 4. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and
    drill-down lifecycle before closing the compatibility limitations.
-5. **[S2](#s2) read-only decision + [S3](#s3) device evidence** — remove dormant surface without
-   a use case and make target-device claims reproducible.
+5. **[S3](#s3) SQL editor device evidence** — execute the checked tablet/2in1 matrix once the
+   approved fixtures, accessibility settings, and Worker/Web fault injection exist.
 6. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.
 7. **M4 server metrics** — after M3 closes.

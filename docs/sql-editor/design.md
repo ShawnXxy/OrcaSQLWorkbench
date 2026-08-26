@@ -5,8 +5,8 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-08-23 |
-| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. Backup migration remains [S1](../roadmap.md#s1); Worker-exit target-device evidence remains [G5](../roadmap.md#g5), and the broader editor evidence matrix remains [S3](../roadmap.md#s3). |
+| **Last updated** | 2026-08-26 |
+| **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
@@ -348,10 +348,10 @@ preferences are resent on every tab activation/reload because each retained `Edi
 compartment state. Schema completion receives databases, tables/views, and lazily loaded columns
 from `MetadataCatalog`.
 
-> **Read-only is retired.** A user-facing read-only toggle existed through settings v6. It was
-> removed in v7 — the field is still decoded for migration but is always persisted as `false`.
-> `EditorBridgeMessages.ets` and the web bundle still implement `setReadOnly`, but production ArkTS
-> has no sender, so the compartment remains writable. See [roadmap S2](../roadmap.md#s2).
+> **Read-only is retired.** A user-facing read-only toggle existed through settings v6. Legacy v6
+> and v7 payloads still validate the boolean field so unrelated preferences remain readable, but
+> decoding and encoding normalize it to `false`. Bridge version 3 has no `setReadOnly` command or
+> CodeMirror read-only compartment; the editor remains writable.
 
 ### 6.3 Formatting
 
@@ -397,10 +397,9 @@ Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.p
 | `setKeymap` | Switch Tab between indentation and focus traversal |
 | `focusEditor` | Restore keyboard focus |
 
-`readOnlyCommand` is defined in `EditorBridgeMessages.ets` and handled by the web bundle, but
-production ArkTS does not send it — see the read-only note in §6.2.
-
-Every request/reply carries a request id and document version. Stale replies are discarded.
+Bridge version 3 rejects commands from earlier versions and rejects the removed `setReadOnly`
+command as unsupported. Every request/reply carries a request id and document version. Stale
+replies are discarded.
 
 ### 6.5 Web security
 
@@ -1255,6 +1254,19 @@ Use existing `LogTag.Query`, `LogTag.Rpc`, `LogTag.Worker`, `LogTag.Store`, and 
 - history/workspace flush success/failure.
 
 No raw SQL or result data is logged.
+
+### 19.3 Target-device evidence
+
+[`device-evidence/`](device-evidence/README.md) defines the six-scenario tablet and 2in1 matrix and
+the `npm run check:editor-evidence` structural/privacy gate. The checked matrix currently contains
+blocked rows only; no physical-device observation or artifact is recorded.
+
+Registered source under `entry/src/ohosTest/ets/test/sql-editor/` exercises retained tab state,
+app-sandbox workspace recovery with a fresh `EditorWorkspaceStore`, stale document snapshot
+rejection, runtime failure projection, and 50,000-row navigation through the persistent ArkUI
+`IDataSource`. These suites do not establish screen-reader ordering, font-scale layout,
+physical-device performance, Web renderer recovery, or Worker-exit behavior. Those claims require
+the approved fixtures and fault injection listed in the evidence contract.
 
 ---
 

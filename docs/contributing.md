@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-08-23 |
+| **Last updated** | 2026-08-26 |
 
 ---
 
@@ -73,6 +73,7 @@ npm run build:entry
 | `npm run check` | **The full local gate.** Runs the Node gate, both builds, and both Hypium suites. | Yes |
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
+| `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
@@ -81,6 +82,7 @@ npm run build:entry
 | `npm --prefix tools/sql-editor-web run check` | Asserts the committed bundle matches its source | No |
 | `npm run build:core` | Builds the `orcasql_core` HAR through the shared Hvigor wrapper | Yes |
 | `npm run build:entry` | Builds the `entry` HAP through the shared Hvigor wrapper | Yes |
+| `npm run build:ohos-test` | Compiles and packages the registered `entry/src/ohosTest/` target-test HAP without installing or running it | Yes |
 | `npm run test:ohos` | Runs the ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | Yes |
 
 ### Test source sets
@@ -89,12 +91,25 @@ npm run build:entry
 |---|---|---|
 | `entry/src/test/` | Deterministic application, RPC, Worker, editor, and persistence unit tests | `npm run test:ohos:entry` |
 | `orcasql_core/src/test/` | Deterministic connector, transport, protocol, and value unit tests | `npm run test:ohos:core` |
-| `entry/src/ohosTest/` | Target-device application and platform integration tests | Separate device job when S3 lands |
+| `entry/src/ohosTest/` | Target-device application and platform integration tests | `npm run build:ohos-test` compiles only |
 | Live-server matrix | MySQL/MariaDB, TLS, cancellation races, and session reuse | C4, C5, C9, and C10 evidence workflow |
 
 Unit suites use static `List.test.ets` registries. `npm run check:ohos-tests` fails when a
 suite is outside its owning area or cannot be reached from the module root registry. Test source
 is compiled only by test targets and is not part of the production HAP or HAR.
+
+The `entry/src/ohosTest/ets/test/sql-editor/` registry contains target-device source for retained
+tab state, app-sandbox workspace recovery through a fresh store, stale snapshot rejection and
+runtime failure projection, and 50,000-row navigation through the ArkUI `IDataSource`. The
+test HAP compiles with `npm run build:ohos-test`. The repository does not yet define an approved
+command that installs and runs it on physical hardware. Do not substitute
+`npm run test:ohos:entry`; that command runs `entry/src/test/`, not `entry/src/ohosTest/`.
+
+Physical SQL-editor evidence requires the approved device, OS build, production HAP revision,
+isolated synthetic fixtures, accessibility configuration, font scale values, and test-only
+Worker/Web fault injection recorded in
+[`sql-editor/device-evidence/README.md`](sql-editor/device-evidence/README.md). Until those inputs
+exist, keep the matrix rows blocked and do not record device observations.
 
 `check:connector-evidence` is the repository-side guard for
 [`docs/connector/evidence/README.md`](connector/evidence/README.md). It verifies the stored

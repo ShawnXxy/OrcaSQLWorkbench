@@ -6,10 +6,10 @@ import { history, undo, undoDepth } from '@codemirror/commands';
 import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
   parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
-import { editorKeymap, editorReadOnly, editorTheme } from '../src/editor-preferences';
+import { editorKeymap, editorTheme } from '../src/editor-preferences';
 import { parserHintDiagnostics, parserHintDiagnosticsFromView } from '../src/parser-hints';
 import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, executionModePayload, insertTextPayload,
-  keymapPreferencePayload, parseEditorCommand, readOnlyPreferencePayload,
+  keymapPreferencePayload, parseEditorCommand,
   revealRangePayload, serverDiagnosticsPayload, themePreferencePayload } from '../src/protocol';
 import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
@@ -111,9 +111,12 @@ test('rejects stale document replacement', () => {
 });
 
 test('validates structured bridge commands', () => {
+  assert.equal(BRIDGE_VERSION, 3);
   const command = parseEditorCommand({ version: BRIDGE_VERSION, requestId: 'r1', command: 'activateTab', tabId: 'tab', documentVersion: 0, payload: { text: 'SELECT 1;' } });
   assert.equal(command.command, 'activateTab');
-  assert.throws(() => parseEditorCommand({ ...command, version: 99 }), /Unsupported bridge version/);
+  assert.throws(() => parseEditorCommand({ ...command, version: 2 }), /Unsupported bridge version/);
+  assert.throws(() => parseEditorCommand({ ...command, command: 'setReadOnly', payload: { readOnly: true } }),
+    /Unknown editor command/);
   assert.throws(() => parseEditorCommand({ ...command, command: 'runArbitraryCode' }), /Unknown editor command/);
 });
 
@@ -176,19 +179,19 @@ test('validates editor preference commands against active tab and version', () =
   };
   const theme = parseEditorCommand({ ...base, command: 'setTheme', payload: { theme: 'dark' } });
   assert.equal(themePreferencePayload(theme, 'tab', 3), 'dark');
-  const readOnly = parseEditorCommand({ ...base, command: 'setReadOnly', payload: { readOnly: true } });
-  assert.equal(readOnlyPreferencePayload(readOnly, 'tab', 3), true);
   const keymap = parseEditorCommand({ ...base, command: 'setKeymap', payload: { tabKeyBehavior: 'focus' } });
   assert.equal(keymapPreferencePayload(keymap, 'tab', 3), 'focus');
   assert.throws(() => themePreferencePayload(theme, 'other', 3), /active tab/);
   assert.throws(() => keymapPreferencePayload({ ...keymap, payload: { tabKeyBehavior: 'vim' } }, 'tab', 3), /Tab key/);
 });
 
-test('builds theme read-only and Tab-key compartments', () => {
+test('builds theme and Tab-key compartments without disabling editing', () => {
   const dark = EditorState.create({ extensions: [editorTheme('dark')] });
   assert.equal(dark.facet(EditorView.darkTheme), true);
-  const locked = EditorState.create({ extensions: [editorReadOnly(true)] });
-  assert.equal(locked.readOnly, true);
+  const writable = EditorState.create({ doc: 'SELECT 1;' });
+  const edited = writable.update({ changes: { from: 7, to: 8, insert: '2' } }).state;
+  assert.equal(writable.readOnly, false);
+  assert.equal(edited.doc.toString(), 'SELECT 2;');
   const indent = EditorState.create({ extensions: [editorKeymap('indent')] });
   const focus = EditorState.create({ extensions: [editorKeymap('focus')] });
   assert.equal(indent.facet(keymap).flat().some(binding => binding.key === 'Tab'), true);

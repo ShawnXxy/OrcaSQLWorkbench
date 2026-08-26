@@ -44,6 +44,13 @@ src/main/
 └─ module.json5                 Ability, device, and permission declarations
 ```
 
+Target-device SQL-editor tests live under `src/ohosTest/ets/test/sql-editor/`. The root and scoped
+`List.test.ets` registries are checked by `npm run check:ohos-tests`. The current suites exercise
+app-sandbox workspace recovery, retained tab and failure-projection state, stale snapshot rejection,
+and the 50,000-row ArkUI data source. `npm run build:ohos-test` compiles the test HAP. No approved
+physical-device install/run command is recorded yet; the blocked execution matrix and prerequisites are in
+[`docs/sql-editor/device-evidence/`](../docs/sql-editor/device-evidence/README.md).
+
 ## Production file map
 
 Paths below are relative to `entry/`. Tests, resources, and generated editor assets are
