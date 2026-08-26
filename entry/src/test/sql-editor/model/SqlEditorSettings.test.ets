@@ -28,7 +28,7 @@ export default function sqlEditorSettingsTest() {
       expect(limits.maxBytes).assertEqual(DEFAULT_HISTORY_MAX_BYTES);
     });
 
-    it('roundTripsValidatedHistorySettings', 0, () => {
+    it('normalizesRetiredReadOnlyWithoutChangingOtherSettings', 0, () => {
       const settings = new SqlEditorSettings();
       settings.historyEnabled = false;
       settings.historyMaxAgeDays = 90;
@@ -43,7 +43,7 @@ export default function sqlEditorSettingsTest() {
       settings.readOnly = true;
       settings.paneOrientation = 'beside';
       settings.besidePaneWidth = 520;
-      const recovered = decodeSqlEditorSettings(encodeSqlEditorSettings(settings));
+      const recovered = decodeSqlEditorSettings(JSON.stringify(settings));
       expect(recovered.historyEnabled).assertFalse();
       expect(recovered.historyMaxAgeDays).assertEqual(90);
       expect(recovered.historyMaxEntries).assertEqual(1000);
@@ -54,9 +54,11 @@ export default function sqlEditorSettingsTest() {
       expect(recovered.narrowPrimaryPane).assertEqual('results');
       expect(recovered.editorTheme).assertEqual('dark');
       expect(recovered.tabKeyBehavior).assertEqual('focus');
-      expect(recovered.readOnly).assertTrue();
+      expect(recovered.readOnly).assertFalse();
       expect(recovered.paneOrientation).assertEqual('beside');
       expect(recovered.besidePaneWidth).assertEqual(520);
+      const encoded = JSON.parse(encodeSqlEditorSettings(recovered)) as SqlEditorSettings;
+      expect(encoded.readOnly).assertFalse();
       expect(historyLimitsFromSettings(recovered).maxAgeMs)
         .assertEqual(90 * 24 * 60 * 60 * 1000);
     });
@@ -151,7 +153,7 @@ export default function sqlEditorSettingsTest() {
         '"tabKeyBehavior":"focus","readOnly":true}');
       expect(recovered.version).assertEqual(7);
       expect(recovered.editorTheme).assertEqual('dark');
-      expect(recovered.readOnly).assertTrue();
+      expect(recovered.readOnly).assertFalse();
       expect(recovered.paneOrientation).assertEqual('below');
       expect(recovered.besidePaneWidth).assertEqual(420);
     });

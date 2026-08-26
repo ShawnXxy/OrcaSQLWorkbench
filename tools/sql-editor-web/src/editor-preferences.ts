@@ -3,7 +3,7 @@ import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/command
 import { foldKeymap } from '@codemirror/language';
 import { lintKeymap } from '@codemirror/lint';
 import { searchKeymap } from '@codemirror/search';
-import { EditorState, Extension } from '@codemirror/state';
+import { Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 
 export type EditorThemePreference = 'light' | 'dark';
@@ -14,10 +14,6 @@ export function editorKeymap(behavior: TabKeyBehavior): Extension {
     ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap];
   if (behavior === 'indent') bindings.push(indentWithTab);
   return keymap.of(bindings);
-}
-
-export function editorReadOnly(readOnly: boolean): Extension {
-  return [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
 }
 
 export function editorTheme(theme: EditorThemePreference): Extension {

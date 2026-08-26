@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-08-23 |
+| **Last updated** | 2026-08-26 |
 | **Status** | Node checks, local ArkTS build/test commands, and automated Copilot review requests exist; hosted ArkTS jobs, signing, and release publishing are not automated |
 
 This document describes only the automation that exists in the repository. The proposed build,
@@ -52,15 +52,17 @@ output normalization, and child exit propagation. `build:core`, `build:entry`, a
 `run-ohos-tests.mjs` all use this wrapper. The executable can come from an explicit `--hvigorw`
 path, `HARMONYOS_HVIGORW`, or `DEVECO_HOME`.
 
-`tools/run-ohos-tests.mjs` runs both modules by default and fails on either a non-zero process exit
+`tools/run-ohos-tests.mjs` runs both unit-test modules by default and fails on either a non-zero process exit
 or an `hvigor ERROR:` line, because Hvigor can print assertion failures while still returning a
 successful exit code. `tools/run-ohos-tests.test.mjs` preserves both failure cases with executable
 fixtures that do not require DevEco Studio, and verifies invocation errors use the same failure
 summary without an uncaught stack.
 
 The repository exposes independent `test:ohos:core` and `test:ohos:entry` commands, and
-`check:ohos-tests` verifies static suite registration without DevEco Studio. `npm run check` is the
-full local gate: the fast Node gate, both builds, then both module suites.
+`check:ohos-tests` verifies static suite registration without DevEco Studio. `build:ohos-test`
+compiles and packages the registered target-test HAP without installing or running it. `npm run
+check` is the full local gate: the fast Node gate, editor evidence validation, HAR/HAP/test-HAP
+builds, then both unit-test module suites.
 
 The verified version set, local command results, and unresolved hosted inputs are recorded in
 [`toolchain-evidence.md`](toolchain-evidence.md). The setup action and hosted workflow remain

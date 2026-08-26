@@ -6,7 +6,7 @@ import { activateTabCommand, closeTabCommand, historyExecutionRequest, insertTex
   '../../../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { requestExecutionCommand } from
   '../../../main/ets/features/sql-editor/model/EditorBridgeMessages';
-import { keymapCommand, readOnlyCommand, themeCommand } from
+import { EDITOR_BRIDGE_VERSION, keymapCommand, themeCommand } from
   '../../../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { diagnosticsCommand } from
   '../../../main/ets/features/sql-editor/model/EditorBridgeMessages';
@@ -139,11 +139,14 @@ export default function editorTabTest() {
       expect(command.payload.mode).assertEqual('script');
     });
 
-    it('buildsAddressedEditorPreferenceCommands', 0, () => {
-      expect(themeCommand('theme-1', 'tab', 10, 'dark').payload.theme).assertEqual('dark');
-      expect(readOnlyCommand('read-1', 'tab', 10, true).payload.readOnly).assertTrue();
-      expect(keymapCommand('keys-1', 'tab', 10, 'focus').payload.tabKeyBehavior)
-        .assertEqual('focus');
+    it('buildsWritableEditorPreferencesAtBridgeVersionThree', 0, () => {
+      const theme = themeCommand('theme-1', 'tab', 10, 'dark');
+      const keymap = keymapCommand('keys-1', 'tab', 10, 'focus');
+      expect(EDITOR_BRIDGE_VERSION).assertEqual(3);
+      expect(theme.version).assertEqual(3);
+      expect(theme.payload.theme).assertEqual('dark');
+      expect(keymap.payload.tabKeyBehavior).assertEqual('focus');
+      expect(JSON.stringify(theme.payload).includes('"readOnly"')).assertFalse();
     });
 
     it('buildsAnAddressedServerDiagnosticsCommand', 0, () => {

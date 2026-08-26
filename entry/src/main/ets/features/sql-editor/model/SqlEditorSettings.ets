@@ -152,7 +152,7 @@ function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
     throw new Error('Invalid SQL editor settings.');
   }
   return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
-    raw.narrowPrimaryPane, raw.editorTheme, raw.tabKeyBehavior, raw.readOnly,
+    raw.narrowPrimaryPane, raw.editorTheme, raw.tabKeyBehavior, false,
     raw.paneOrientation, raw.besidePaneWidth);
 }
 
@@ -206,7 +206,7 @@ function migrateVersionSix(raw: SqlEditorSettings): SqlEditorSettings {
     throw new Error('Invalid SQL editor settings.');
   }
   return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
-    raw.narrowPrimaryPane, raw.editorTheme, raw.tabKeyBehavior, raw.readOnly, 'below', 420);
+    raw.narrowPrimaryPane, raw.editorTheme, raw.tabKeyBehavior, false, 'below', 420);
 }
 
 function copySettings(raw: SqlEditorSettings, keywordCase: string,

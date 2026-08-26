@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { testLayoutViolations } from './check-ohos-test-layout.mjs';
+import { TEST_LAYOUT_CONFIGURATIONS, testLayoutViolations } from './check-ohos-test-layout.mjs';
 
 const areas = new Set(['app', 'workers']);
 
@@ -37,4 +37,19 @@ test('rejects suites under unknown areas', () => {
     ['misc/Sample.test.ets', 'export default function sampleTest() {}']
   ]);
   assert.match(testLayoutViolations(files, areas).join('\n'), /misc.*unknown test area/);
+});
+
+test('checks registration under the SQL editor device-test root', () => {
+  const configuration = TEST_LAYOUT_CONFIGURATIONS.find((value) =>
+    value.label === 'entry/src/ohosTest/ets/test');
+  assert.ok(configuration);
+  assert.deepEqual([...configuration.allowedAreas], ['sql-editor']);
+
+  const files = new Map([
+    ['List.test.ets', "import sqlEditorDeviceTests from './sql-editor/List.test';\nsqlEditorDeviceTests();"],
+    ['sql-editor/List.test.ets', 'export default function sqlEditorDeviceTests() {}'],
+    ['sql-editor/Orphan.test.ets', 'export default function orphanDeviceTest() {}']
+  ]);
+  assert.match(testLayoutViolations(files, configuration.allowedAreas).join('\n'),
+    /Orphan\.test\.ets.*not registered/);
 });
