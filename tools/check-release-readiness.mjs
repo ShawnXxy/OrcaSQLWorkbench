@@ -166,14 +166,14 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
       ['cleanupProcedure', 'non-empty string'],
       ['verificationCommand', 'non-empty string'],
       ['primaryMechanism', 'non-empty string'],
+      ['fallbackMechanism', 'non-empty string'],
+      ['fallbackTrigger', 'non-empty string'],
       ['references', 'non-empty string array']
     ],
     'signing contract',
     violations
   );
-  const fallbackReady = signingReady &&
-    nonEmptyString(signing.fallbackMechanism) &&
-    nonEmptyString(signing.fallbackTrigger);
+  const fallbackReady = signingReady;
 
   const appGallery = objectValue(prerequisites.appGallery);
   const appGalleryReady = approvedSectionReady(

@@ -24,9 +24,18 @@ test('runs the fast CI gate when release evidence changes', async () => {
     'build-profile.json5',
     'docs/release/**'
   ]) {
-    assert.equal(workflow.match(new RegExp(`- '${escapeRegex(path)}'`, 'g'))?.length, 2);
+    assert.equal(workflowPathCount(workflow, path), 2);
   }
   assert.match(workflow, /run: npm run check:sql-editor/);
+});
+
+test('matches equivalent YAML quoting styles for workflow paths', () => {
+  const workflow = [
+    "      - 'docs/release/**'",
+    '      - "docs/release/**"',
+    '      - docs/release/**'
+  ].join('\n');
+  assert.equal(workflowPathCount(workflow, 'docs/release/**'), 3);
 });
 
 test('rejects a release workflow before the hosted toolchain and version policy are approved',
@@ -119,6 +128,34 @@ test('rejects signing configuration and tooling before signing is approved', asy
   assert.equal(result.status, 1);
   assert.match(result.stderr, /signingConfigs must remain empty until signing is approved/);
   assert.match(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
+});
+
+test('rejects an approved signing contract without fallback details', async (t) => {
+  const root = await createBlockedFixture(t);
+  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
+  prerequisites.signing = {
+    approved: true,
+    configurationFields: ['test-only'],
+    fileTypes: ['test-only'],
+    secretNames: ['test-only'],
+    encoding: 'test-only',
+    materializationProcedure: 'test-only',
+    cleanupProcedure: 'test-only',
+    verificationCommand: 'test-only',
+    primaryMechanism: 'test-only',
+    fallbackMechanism: null,
+    fallbackTrigger: null,
+    references: ['test-only']
+  };
+  await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /signing contract: fallbackMechanism must be a non-empty string when approved/);
+  assert.match(result.stderr,
+    /signing contract: fallbackTrigger must be a non-empty string when approved/);
 });
 
 test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {
@@ -357,6 +394,15 @@ function runChecker(root, cwd = root) {
     cwd,
     encoding: 'utf8'
   });
+}
+
+function workflowPathCount(workflow, path) {
+  const escaped = escapeRegex(path);
+  const pattern = new RegExp(
+    `^\\s*-\\s*(?:'${escaped}'|"${escaped}"|${escaped})\\s*$`,
+    'gm'
+  );
+  return workflow.match(pattern)?.length ?? 0;
 }
 
 function escapeRegex(value) {
