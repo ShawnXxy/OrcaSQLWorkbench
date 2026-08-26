@@ -213,6 +213,60 @@ test('does not accept blocked values masked by nested JSON5 properties', async (
     /vendor must remain "example" until the AppGallery owner value is approved/);
 });
 
+test('rejects unsupported toolchain evidence schema versions', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 2, hostedConfigurationReady: false }, null, 2) + '\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /toolchain evidence: schemaVersion must equal 1/);
+});
+
+test('rejects an unterminated JSON5 block comment', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'build-profile.json5',
+    '{ "app": { "signingConfigs": [] } }\n/* unterminated');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /build-profile\.json5: invalid JSON5: unterminated block comment/);
+});
+
+test('rejects unterminated JSON5 strings and trailing escapes', async (t) => {
+  const unterminatedRoot = await createBlockedFixture(t);
+  await writeFixture(unterminatedRoot, 'AppScope/app.json5',
+    '{ "app": { "vendor": "example", "note": "unterminated } }');
+
+  const unterminated = runChecker(unterminatedRoot);
+  assert.equal(unterminated.status, 1);
+  assert.match(unterminated.stderr,
+    /AppScope\/app\.json5: invalid JSON5: unterminated string/);
+
+  const trailingEscapeRoot = await createBlockedFixture(t);
+  await writeFixture(trailingEscapeRoot, 'AppScope/app.json5',
+    '{ "app": { "vendor": "example", "note": "trailing' + '\\');
+
+  const trailingEscape = runChecker(trailingEscapeRoot);
+  assert.equal(trailingEscape.status, 1);
+  assert.match(trailingEscape.stderr,
+    /AppScope\/app\.json5: invalid JSON5: unterminated escape sequence/);
+});
+
+test('rejects unescaped JSON5 line terminators inside strings', async (t) => {
+  for (const terminator of ['\n', '\r', '\u2028', '\u2029']) {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'AppScope/app.json5',
+      `{ "app": { "vendor": "example", "note": "line${terminator}break" } }`);
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /AppScope\/app\.json5: invalid JSON5: unescaped line terminator in string/);
+  }
+});
+
 test('rejects drift from the specified enablement variables and exact enabled value', async (t) => {
   const root = await createBlockedFixture(t);
   const path = join(root, 'docs', 'release', 'release-prerequisites.json');

@@ -100,6 +100,19 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
   if (prerequisites.schemaVersion !== 1) {
     violations.push('release prerequisites: schemaVersion must equal 1');
   }
+  if (toolchain.schemaVersion !== 1) {
+    violations.push('toolchain evidence: schemaVersion must equal 1');
+  }
+  const appProfileValues = parseJson5App(
+    appProfile,
+    'AppScope/app.json5',
+    violations
+  );
+  const buildProfileValues = parseJson5App(
+    buildProfile,
+    'build-profile.json5',
+    violations
+  );
 
   const enablement = objectValue(prerequisites.enablement);
   if (enablement.signingVariable !== EXPECTED_SIGNING_VARIABLE) {
@@ -213,8 +226,9 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
     }
   }
 
-  if (!signingReady) {
-    if (!emptyJson5Array(buildProfile, 'signingConfigs')) {
+  if (!signingReady && buildProfileValues !== null) {
+    if (!Array.isArray(buildProfileValues.signingConfigs) ||
+      buildProfileValues.signingConfigs.length !== 0) {
       violations.push(
         'build-profile.json5 signingConfigs must remain empty until signing is approved');
     }
@@ -251,13 +265,15 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
     }
   }
 
-  const vendor = json5StringField(appProfile, 'vendor');
-  if (!appGalleryReady && vendor !== 'example') {
-    violations.push(
-      'AppScope/app.json5 vendor must remain "example" until the AppGallery owner value is approved');
-  } else if (appGalleryReady && vendor !== appGallery.vendor) {
-    violations.push(
-      'AppScope/app.json5 vendor must match the approved AppGallery owner value');
+  if (appProfileValues !== null) {
+    const vendor = appProfileValues.vendor;
+    if (!appGalleryReady && vendor !== 'example') {
+      violations.push(
+        'AppScope/app.json5 vendor must remain "example" until the AppGallery owner value is approved');
+    } else if (appGalleryReady && vendor !== appGallery.vendor) {
+      violations.push(
+        'AppScope/app.json5 vendor must match the approved AppGallery owner value');
+    }
   }
 
   return violations;
@@ -307,31 +323,25 @@ function objectValue(value) {
     : {};
 }
 
-function emptyJson5Array(content, field) {
-  const value = json5AppField(content, field);
-  return Array.isArray(value) && value.length === 0;
-}
-
-function json5StringField(content, field) {
-  const value = json5AppField(content, field);
-  return typeof value === 'string' ? value : null;
-}
-
-function json5AppField(content, field) {
+function parseJson5App(content, label, violations) {
+  let document;
   try {
     const tokens = json5Tokens(content);
     const state = { index: 0 };
-    const document = parseJson5Value(tokens, state);
+    document = parseJson5Value(tokens, state);
     if (state.index !== tokens.length) {
-      return undefined;
+      throw new Error('unexpected trailing token');
     }
-    if (!plainObject(document) || !plainObject(document.app)) {
-      return undefined;
-    }
-    return document.app[field];
-  } catch {
-    return undefined;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    violations.push(`${label}: invalid JSON5: ${message}`);
+    return null;
   }
+  if (!plainObject(document) || !plainObject(document.app)) {
+    violations.push(`${label}: expected an app object`);
+    return null;
+  }
+  return document.app;
 }
 
 function parseJson5Value(tokens, state) {
@@ -455,6 +465,9 @@ function json5Tokens(content) {
         !(content[index] === '*' && content[index + 1] === '/')) {
         index += 1;
       }
+      if (index >= content.length) {
+        throw new Error('unterminated block comment');
+      }
       index += 2;
       continue;
     }
@@ -504,6 +517,9 @@ function readJson5String(content, start) {
       return { value, nextIndex: index + 1 };
     }
     if (current !== '\\') {
+      if (json5LineTerminator(current)) {
+        throw new Error('unescaped line terminator in string');
+      }
       value += current;
       index += 1;
       continue;
@@ -511,9 +527,17 @@ function readJson5String(content, start) {
 
     index += 1;
     if (index >= content.length) {
-      return { value, nextIndex: index };
+      throw new Error('unterminated escape sequence');
     }
     const escaped = content[index];
+    if (json5LineTerminator(escaped)) {
+      if (escaped === '\r' && content[index + 1] === '\n') {
+        index += 2;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
     const replacements = {
       b: '\b',
       f: '\f',
@@ -526,7 +550,11 @@ function readJson5String(content, start) {
     index += 1;
   }
 
-  return { value, nextIndex: index };
+  throw new Error('unterminated string');
+}
+
+function json5LineTerminator(value) {
+  return value === '\n' || value === '\r' || value === '\u2028' || value === '\u2029';
 }
 
 async function directoryFileNames(path, label, violations) {
