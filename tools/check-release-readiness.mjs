@@ -201,6 +201,8 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
   const hostedToolchainReady = toolchain.hostedConfigurationReady === true;
   const draftReleaseReady =
     hostedToolchainReady && tagVersionReady && githubReleaseReady;
+  const releasePrerequisitesBlocked =
+    !draftReleaseReady || !signingReady || !fallbackReady || !appGalleryReady;
   const releaseWorkflow = join(repositoryRoot, '.github', 'workflows', 'release.yml');
   if (existsSync(releaseWorkflow) && (!hostedToolchainReady || !tagVersionReady)) {
     violations.push(
@@ -211,7 +213,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
       'release.yml requires an approved GitHub Release contract');
   }
 
-  if (!draftReleaseReady) {
+  if (releasePrerequisitesBlocked) {
     const workflowNames = await directoryFileNames(
       join(repositoryRoot, '.github', 'workflows'),
       'workflow directory',
@@ -241,8 +243,6 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
     signingReady,
     tagVersionReady
   };
-  const releasePrerequisitesBlocked =
-    !draftReleaseReady || !signingReady || !fallbackReady || !appGalleryReady;
   const toolPaths = await recursiveFilePaths(
     join(repositoryRoot, 'tools'),
     'tools directory',

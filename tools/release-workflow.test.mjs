@@ -78,6 +78,28 @@ test('rejects a release workflow before the GitHub Release contract is approved'
     /release\.yml requires an approved GitHub Release contract/);
 });
 
+test('allows release.yml when the draft release contract is approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveDraftRelease(root);
+  await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('rejects additional workflows while later release prerequisites remain blocked',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await approveDraftRelease(root);
+    await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
+    await writeFixture(root, '.github/workflows/publish.yml', 'name: publish\n');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /unexpected workflow publish\.yml while release prerequisites are blocked/);
+  });
+
 test('rejects a version tool before the tag and version policy is approved', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, 'tools/set-app-version.mjs', '');
@@ -299,6 +321,29 @@ async function createBlockedFixture(t) {
   await writeFixture(root, 'build-profile.json5',
     '{ "app": { "signingConfigs": [] } }\n');
   return root;
+}
+
+async function approveDraftRelease(root) {
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n');
+  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
+  prerequisites.tagVersionPolicy = {
+    approved: true,
+    tagPattern: '^test-only$',
+    versionNameMapping: 'test-only',
+    versionCodeMapping: 'test-only',
+    maximumVersionCode: 1,
+    preReleasePolicy: 'test-only',
+    updateCorePackageVersion: false,
+    references: ['test-only']
+  };
+  prerequisites.githubRelease = {
+    approved: true,
+    idempotencyRule: 'test-only',
+    references: ['test-only']
+  };
+  await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
 }
 
 async function writeFixture(root, relativePath, content) {
