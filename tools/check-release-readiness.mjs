@@ -370,13 +370,49 @@ function parseJson5Value(tokens, state) {
     if (token.value === 'null') {
       return null;
     }
-    return token.value;
+    const number = parseJson5Number(token.value);
+    if (number.matched) {
+      return number.value;
+    }
+    throw new Error(`unexpected identifier ${token.value}`);
   }
   if (token.type === 'literal') {
-    const number = Number(token.value);
-    return Number.isNaN(number) ? token.value : number;
+    const number = parseJson5Number(token.value);
+    if (number.matched) {
+      return number.value;
+    }
+    throw new Error(`unexpected literal ${token.value}`);
   }
   throw new Error(`unexpected JSON5 token ${token.value}`);
+}
+
+function parseJson5Number(value) {
+  if (/^[+-]?Infinity$/.test(value)) {
+    return {
+      matched: true,
+      value: value.startsWith('-') ? -Infinity : Infinity
+    };
+  }
+  if (/^[+-]?NaN$/.test(value)) {
+    return { matched: true, value: NaN };
+  }
+
+  const hexadecimal = value.match(/^([+-]?)(0[xX][0-9a-fA-F]+)$/);
+  if (hexadecimal !== null) {
+    const magnitude = Number.parseInt(hexadecimal[2].slice(2), 16);
+    return {
+      matched: true,
+      value: hexadecimal[1] === '-' ? -magnitude : magnitude
+    };
+  }
+
+  const decimal =
+    /^[+-]?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+  if (decimal.test(value)) {
+    return { matched: true, value: Number(value) };
+  }
+
+  return { matched: false, value: undefined };
 }
 
 function parseJson5Object(tokens, state) {

@@ -326,6 +326,45 @@ test('rejects unescaped JSON5 line terminators inside strings', async (t) => {
   }
 });
 
+test('rejects unknown bare JSON5 identifier values', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'AppScope/app.json5',
+    '{ app: { vendor: example } }\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /AppScope\/app\.json5: invalid JSON5: unexpected identifier example/);
+});
+
+test('rejects invalid bare JSON5 literals', async (t) => {
+  for (const value of ['@invalid', '0b10', '0o10', '01']) {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'AppScope/app.json5',
+      `{ app: { vendor: 'example', invalid: ${value} } }\n`);
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      new RegExp(`AppScope/app\\.json5: invalid JSON5: unexpected literal ${value}`));
+  }
+});
+
+test('accepts valid JSON5 special numeric values', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'AppScope/app.json5',
+    `{ app: {
+      vendor: 'example',
+      values: [
+        Infinity, +Infinity, -Infinity, NaN, +NaN, -NaN,
+        0, -0, +1, 1.5, .5, 5., 1e2, 1E-2, 0xdecaf, +0Xf, -0xC0FFEE
+      ]
+    } }\n`);
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('rejects drift from the specified enablement variables and exact enabled value', async (t) => {
   const root = await createBlockedFixture(t);
   const path = join(root, 'docs', 'release', 'release-prerequisites.json');
