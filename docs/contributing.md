@@ -74,6 +74,8 @@ npm run build:entry
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
+| `npm run test:release-tools` | Tests the fail-closed Phase 0 release contract and rejects unsupported release, signing, fallback, or AppGallery paths | No |
+| `npm run check:release-readiness` | Validates the current non-secret release prerequisite record against the repository state | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
@@ -119,8 +121,11 @@ replace live compatibility validation. C4, C5, C9, and C10 still require the pro
 API-24 devices against operator-verified isolated synthetic fixtures.
 
 `check:sql-editor` is what CI runs
-([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). **CI does
-not compile ArkTS and does not run the Hypium tests** — that remains
+([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). It
+includes `test:release-tools` and
+`check:release-readiness`, so changes to release evidence, workflows, `AppScope/app.json5`, or
+`build-profile.json5` cannot introduce a release path before its authoritative inputs are recorded.
+**CI does not compile ArkTS and does not run the Hypium tests** — that remains
 [roadmap R3–R6](roadmap.md#r3) and [L26](roadmap.md#l26). Core-only changes do trigger the fast
 Node gate. Until hosted jobs land, run `npm run check` locally before pushing.
 

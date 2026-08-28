@@ -6,7 +6,7 @@
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
 | **Last updated** | 2026-08-26 |
-| **Status** | Node checks, local ArkTS build/test commands, and automated Copilot review requests exist; hosted ArkTS jobs, signing, and release publishing are not automated |
+| **Status** | Node checks, local ArkTS build/test commands, automated Copilot review requests, and a fail-closed release readiness guard exist; hosted ArkTS jobs, signing, and release publishing are not automated |
 
 This document describes only the automation that exists in the repository. The proposed build,
 signing, versioning, GitHub Release, and AppGallery work belongs in
@@ -29,13 +29,15 @@ Two workflows exist:
 test:architecture
   -> check:architecture
   -> Hvigor wrapper and strict Hypium runner tests
+  -> release workflow/readiness tests
   -> check:ohos-tests
   -> tools/sql-editor-web tests
   -> generated CodeMirror bundle consistency check
 ```
 
-It does not invoke Hvigor. Its path filter includes `orcasql_core/**`, so core-only changes run the
-same fast Node gate.
+It does not invoke Hvigor. Its path filter includes `orcasql_core/**`, `docs/release/**`, all
+workflow files, `AppScope/app.json5`, and `build-profile.json5`, so release-sensitive changes run
+the same fast Node gate.
 
 The review-request workflow has `pull-requests: write` permission only. It skips drafts and fork
 pull requests, where the repository token is read-only.
@@ -68,6 +70,15 @@ The verified version set, local command results, and unresolved hosted inputs ar
 [`toolchain-evidence.md`](toolchain-evidence.md). The setup action and hosted workflow remain
 [R3–R6](../roadmap.md#r3).
 
+`tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
+validate [`release-prerequisites.json`](release-prerequisites.json), keep the placeholder vendor and
+empty signing configuration unchanged while ownership/signing inputs are absent, and reject release,
+versioning, signing, fallback, or AppGallery tooling before its prerequisite section is approved.
+While the draft release contract is blocked, any additional workflow must be explicitly added to
+the guard's allowlist. While any release prerequisite remains blocked, new executable `.mjs` files
+under `tools/` must also be classified by the guard. The fast CI workflow runs the contract for
+every guarded path.
+
 CI does not currently:
 
 - compile the `entry` HAP or `orcasql_core` HAR;
@@ -91,6 +102,10 @@ There is no tag-driven release workflow and no published artifact.
 - Root `build-profile.json5` has no signing configuration.
 - No workflow creates a GitHub Release, signs an application package, or uploads to AppGallery.
 
+[`release-prerequisites.md`](release-prerequisites.md) records the unresolved non-secret Phase 0
+inputs. The readiness guard preserves the safe blocked state; it does not complete R7-R13 or prove
+an operational hosted release.
+
 The implementation order, external prerequisites, and unresolved platform questions are maintained
 only in [roadmap §4.6](../roadmap.md#46-build--release) and
 [§5 Build and release](../roadmap.md#build-and-release).
@@ -100,6 +115,8 @@ only in [roadmap §4.6](../roadmap.md#46-build--release) and
 ## 4. Ownership
 
 - Workflow YAML should remain orchestration-only; reusable local behavior belongs in `tools/*.mjs`.
+- Non-secret release inputs and approval state belong in `release-prerequisites.json`; the companion
+  Markdown file explains the missing decisions.
 - Build and test commands are documented once in `docs/contributing.md`.
 - Current automation behavior belongs here.
 - Every unbuilt step, limitation, and sequencing decision belongs in `docs/roadmap.md`.

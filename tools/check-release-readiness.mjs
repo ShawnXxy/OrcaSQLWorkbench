@@ -1,0 +1,698 @@
+#!/usr/bin/env node
+import { existsSync } from 'node:fs';
+import { readFile, readdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
+const EXPECTED_SIGNING_VARIABLE = 'RELEASE_SIGNING_ENABLED';
+const EXPECTED_AGC_VARIABLE = 'RELEASE_AGC_ENABLED';
+const EXPECTED_ENABLED_VALUE = 'true';
+const ALLOWED_BLOCKED_WORKFLOWS = new Set([
+  'copilot-pr-review.yml',
+  'sql-editor-checks.yml'
+]);
+const ALLOWED_BLOCKED_TOOL_PATHS = new Set([
+  'check-architecture.mjs',
+  'check-architecture.test.mjs',
+  'check-connector-evidence.mjs',
+  'check-connector-evidence.test.mjs',
+  'check-editor-device-evidence.mjs',
+  'check-editor-device-evidence.test.mjs',
+  'check-ohos-test-layout.mjs',
+  'check-ohos-test-layout.test.mjs',
+  'check-release-readiness.mjs',
+  'release-workflow.test.mjs',
+  'run-hvigor.mjs',
+  'run-hvigor.test.mjs',
+  'run-ohos-tests.mjs',
+  'run-ohos-tests.test.mjs',
+  'sql-editor-web/scripts/build-lib.mjs',
+  'sql-editor-web/scripts/build.mjs',
+  'sql-editor-web/scripts/check-generated.mjs',
+  'sql-editor-web/scripts/test.mjs'
+]);
+const PLANNED_RELEASE_TOOLS = new Map([
+  ['agc-publish.mjs', {
+    readiness: 'appGalleryReady',
+    message: 'agc-publish.mjs requires an approved AppGallery contract'
+  }],
+  ['agc-publish.test.mjs', {
+    readiness: 'appGalleryReady',
+    message: 'agc-publish.test.mjs requires an approved AppGallery contract'
+  }],
+  ['materialize-signing.mjs', {
+    readiness: 'signingReady',
+    message: 'materialize-signing.mjs requires approved signing inputs'
+  }],
+  ['materialize-signing.test.mjs', {
+    readiness: 'signingReady',
+    message: 'materialize-signing.test.mjs requires approved signing inputs'
+  }],
+  ['run-fallback-signing.mjs', {
+    readiness: 'fallbackReady',
+    message: 'run-fallback-signing.mjs requires an approved signing contract with fallback fields'
+  }],
+  ['run-fallback-signing.test.mjs', {
+    readiness: 'fallbackReady',
+    message:
+      'run-fallback-signing.test.mjs requires an approved signing contract with fallback fields'
+  }],
+  ['set-app-version.mjs', {
+    readiness: 'tagVersionReady',
+    message: 'set-app-version.mjs requires an approved tag/version policy'
+  }],
+  ['set-app-version.test.mjs', {
+    readiness: 'tagVersionReady',
+    message: 'set-app-version.test.mjs requires an approved tag/version policy'
+  }]
+]);
+const IGNORED_TOOL_DIRECTORIES = new Set(['build', 'coverage', 'dist', 'node_modules']);
+
+export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
+  const repositoryRoot = resolve(root);
+  const violations = [];
+  const prerequisites = await readJson(
+    join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
+    'release prerequisites',
+    violations
+  );
+  const toolchain = await readJson(
+    join(repositoryRoot, 'docs', 'release', 'toolchain-evidence.json'),
+    'toolchain evidence',
+    violations
+  );
+  const appProfile = await readText(
+    join(repositoryRoot, 'AppScope', 'app.json5'),
+    'application profile',
+    violations
+  );
+  const buildProfile = await readText(
+    join(repositoryRoot, 'build-profile.json5'),
+    'build profile',
+    violations
+  );
+
+  if (prerequisites === null || toolchain === null ||
+    appProfile === null || buildProfile === null) {
+    return violations;
+  }
+
+  if (prerequisites.schemaVersion !== 1) {
+    violations.push('release prerequisites: schemaVersion must equal 1');
+  }
+  if (toolchain.schemaVersion !== 1) {
+    violations.push('toolchain evidence: schemaVersion must equal 1');
+  }
+  const appProfileValues = parseJson5App(
+    appProfile,
+    'AppScope/app.json5',
+    violations
+  );
+  const buildProfileValues = parseJson5App(
+    buildProfile,
+    'build-profile.json5',
+    violations
+  );
+
+  const enablement = objectValue(prerequisites.enablement);
+  if (enablement.signingVariable !== EXPECTED_SIGNING_VARIABLE) {
+    violations.push(
+      `signing enablement variable must be ${EXPECTED_SIGNING_VARIABLE}`);
+  }
+  if (enablement.appGalleryVariable !== EXPECTED_AGC_VARIABLE) {
+    violations.push(
+      `AppGallery enablement variable must be ${EXPECTED_AGC_VARIABLE}`);
+  }
+  if (enablement.enabledValue !== EXPECTED_ENABLED_VALUE) {
+    violations.push('enabled value must be the exact string "true"');
+  }
+
+  const tagVersionPolicy = objectValue(prerequisites.tagVersionPolicy);
+  const tagVersionReady = approvedSectionReady(
+    tagVersionPolicy,
+    [
+      ['tagPattern', 'non-empty string'],
+      ['versionNameMapping', 'non-empty string'],
+      ['versionCodeMapping', 'non-empty string'],
+      ['maximumVersionCode', 'positive integer'],
+      ['preReleasePolicy', 'non-empty string'],
+      ['updateCorePackageVersion', 'boolean'],
+      ['references', 'non-empty string array']
+    ],
+    'tag/version policy',
+    violations
+  );
+
+  const githubRelease = objectValue(prerequisites.githubRelease);
+  const githubReleaseReady = approvedSectionReady(
+    githubRelease,
+    [
+      ['idempotencyRule', 'non-empty string'],
+      ['references', 'non-empty string array']
+    ],
+    'GitHub Release contract',
+    violations
+  );
+
+  const signing = objectValue(prerequisites.signing);
+  const signingReady = approvedSectionReady(
+    signing,
+    [
+      ['configurationFields', 'non-empty string array'],
+      ['fileTypes', 'non-empty string array'],
+      ['secretNames', 'non-empty string array'],
+      ['encoding', 'non-empty string'],
+      ['materializationProcedure', 'non-empty string'],
+      ['cleanupProcedure', 'non-empty string'],
+      ['verificationCommand', 'non-empty string'],
+      ['primaryMechanism', 'non-empty string'],
+      ['fallbackMechanism', 'non-empty string'],
+      ['fallbackTrigger', 'non-empty string'],
+      ['references', 'non-empty string array']
+    ],
+    'signing contract',
+    violations
+  );
+  const fallbackReady = signingReady;
+
+  const appGallery = objectValue(prerequisites.appGallery);
+  const appGalleryReady = approvedSectionReady(
+    appGallery,
+    [
+      ['applicationId', 'non-empty string'],
+      ['vendor', 'non-empty string'],
+      ['destination', 'non-empty string'],
+      ['acceptedArtifactType', 'non-empty string'],
+      ['secretNames', 'non-empty string array'],
+      ['clientIdentity', 'non-empty string'],
+      ['authenticationProcedure', 'non-empty string'],
+      ['endpoints', 'non-empty string array'],
+      ['artifactSizeLimitBytes', 'positive integer'],
+      ['retryableStatuses', 'non-empty array'],
+      ['maximumRetries', 'positive integer'],
+      ['idempotencyRule', 'non-empty string'],
+      ['successVerification', 'non-empty string'],
+      ['references', 'non-empty string array']
+    ],
+    'AppGallery contract',
+    violations
+  );
+
+  const hostedToolchainReady = toolchain.hostedConfigurationReady === true;
+  const draftReleaseReady =
+    hostedToolchainReady && tagVersionReady && githubReleaseReady;
+  const releasePrerequisitesBlocked =
+    !draftReleaseReady || !signingReady || !fallbackReady || !appGalleryReady;
+  const releaseWorkflow = join(repositoryRoot, '.github', 'workflows', 'release.yml');
+  if (existsSync(releaseWorkflow) && (!hostedToolchainReady || !tagVersionReady)) {
+    violations.push(
+      'release.yml requires hostedConfigurationReady=true and an approved tag/version policy');
+  }
+  if (existsSync(releaseWorkflow) && !githubReleaseReady) {
+    violations.push(
+      'release.yml requires an approved GitHub Release contract');
+  }
+
+  if (releasePrerequisitesBlocked) {
+    const workflowNames = await directoryFileNames(
+      join(repositoryRoot, '.github', 'workflows'),
+      'workflow directory',
+      violations
+    );
+    for (const name of workflowNames) {
+      if (!ALLOWED_BLOCKED_WORKFLOWS.has(name) && name !== 'release.yml' &&
+        /\.ya?ml$/i.test(name)) {
+        violations.push(
+          `unexpected workflow ${name} while release prerequisites are blocked`);
+      }
+    }
+  }
+
+  if (!signingReady && buildProfileValues !== null) {
+    if (!Array.isArray(buildProfileValues.signingConfigs) ||
+      buildProfileValues.signingConfigs.length !== 0) {
+      violations.push(
+        'build-profile.json5 signingConfigs must remain empty until signing is approved');
+    }
+  }
+
+  const readiness = {
+    appGalleryReady,
+    draftReleaseReady,
+    fallbackReady,
+    signingReady,
+    tagVersionReady
+  };
+  const toolPaths = await recursiveFilePaths(
+    join(repositoryRoot, 'tools'),
+    'tools directory',
+    violations
+  );
+  for (const path of toolPaths) {
+    if (!/\.mjs$/i.test(path) || ALLOWED_BLOCKED_TOOL_PATHS.has(path)) {
+      continue;
+    }
+    const planned = PLANNED_RELEASE_TOOLS.get(path);
+    if (planned !== undefined) {
+      if (!readiness[planned.readiness]) {
+        violations.push(planned.message);
+      }
+      continue;
+    }
+    if (releasePrerequisitesBlocked) {
+      violations.push(
+        `unlisted executable tool tools/${path} while release prerequisites are blocked`);
+    }
+  }
+
+  if (appProfileValues !== null) {
+    const vendor = appProfileValues.vendor;
+    if (!appGalleryReady && vendor !== 'example') {
+      violations.push(
+        'AppScope/app.json5 vendor must remain "example" until the AppGallery owner value is approved');
+    } else if (appGalleryReady && vendor !== appGallery.vendor) {
+      violations.push(
+        'AppScope/app.json5 vendor must match the approved AppGallery owner value');
+    }
+  }
+
+  return violations;
+}
+
+function approvedSectionReady(section, requirements, label, violations) {
+  if (section.approved !== true) {
+    return false;
+  }
+
+  let ready = true;
+  for (const [field, type] of requirements) {
+    if (!matchesRequirement(section[field], type)) {
+      violations.push(`${label}: ${field} must be a ${type} when approved`);
+      ready = false;
+    }
+  }
+  return ready;
+}
+
+function matchesRequirement(value, type) {
+  if (type === 'non-empty string') {
+    return nonEmptyString(value);
+  }
+  if (type === 'positive integer') {
+    return Number.isInteger(value) && value > 0;
+  }
+  if (type === 'boolean') {
+    return typeof value === 'boolean';
+  }
+  if (type === 'non-empty array') {
+    return Array.isArray(value) && value.length > 0;
+  }
+  if (type === 'non-empty string array') {
+    return Array.isArray(value) && value.length > 0 && value.every(nonEmptyString);
+  }
+  return false;
+}
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function objectValue(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value
+    : {};
+}
+
+function parseJson5App(content, label, violations) {
+  let document;
+  try {
+    const tokens = json5Tokens(content);
+    const state = { index: 0 };
+    document = parseJson5Value(tokens, state);
+    if (state.index !== tokens.length) {
+      throw new Error('unexpected trailing token');
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    violations.push(`${label}: invalid JSON5: ${message}`);
+    return null;
+  }
+  if (!plainObject(document) || !plainObject(document.app)) {
+    violations.push(`${label}: expected an app object`);
+    return null;
+  }
+  return document.app;
+}
+
+function parseJson5Value(tokens, state) {
+  const token = tokens[state.index];
+  if (token === undefined) {
+    throw new Error('unexpected end of JSON5 input');
+  }
+
+  if (token.type === 'punctuation' && token.value === '{') {
+    return parseJson5Object(tokens, state);
+  }
+  if (token.type === 'punctuation' && token.value === '[') {
+    return parseJson5Array(tokens, state);
+  }
+  state.index += 1;
+  if (token.type === 'string') {
+    return token.value;
+  }
+  if (token.type === 'identifier') {
+    if (token.value === 'true') {
+      return true;
+    }
+    if (token.value === 'false') {
+      return false;
+    }
+    if (token.value === 'null') {
+      return null;
+    }
+    const number = parseJson5Number(token.value);
+    if (number.matched) {
+      return number.value;
+    }
+    throw new Error(`unexpected identifier ${token.value}`);
+  }
+  if (token.type === 'literal') {
+    const number = parseJson5Number(token.value);
+    if (number.matched) {
+      return number.value;
+    }
+    throw new Error(`unexpected literal ${token.value}`);
+  }
+  throw new Error(`unexpected JSON5 token ${token.value}`);
+}
+
+function parseJson5Number(value) {
+  if (/^[+-]?Infinity$/.test(value)) {
+    return {
+      matched: true,
+      value: value.startsWith('-') ? -Infinity : Infinity
+    };
+  }
+  if (/^[+-]?NaN$/.test(value)) {
+    return { matched: true, value: NaN };
+  }
+
+  const hexadecimal = value.match(/^([+-]?)(0[xX][0-9a-fA-F]+)$/);
+  if (hexadecimal !== null) {
+    const magnitude = Number.parseInt(hexadecimal[2].slice(2), 16);
+    return {
+      matched: true,
+      value: hexadecimal[1] === '-' ? -magnitude : magnitude
+    };
+  }
+
+  const decimal =
+    /^[+-]?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+  if (decimal.test(value)) {
+    return { matched: true, value: Number(value) };
+  }
+
+  return { matched: false, value: undefined };
+}
+
+function parseJson5Object(tokens, state) {
+  const result = Object.create(null);
+  state.index += 1;
+
+  while (!tokenIs(tokens[state.index], '}')) {
+    const key = tokens[state.index];
+    if (key === undefined || (key.type !== 'string' && key.type !== 'identifier')) {
+      throw new Error('expected JSON5 object key');
+    }
+    state.index += 1;
+    expectToken(tokens, state, ':');
+    result[key.value] = parseJson5Value(tokens, state);
+
+    if (tokenIs(tokens[state.index], ',')) {
+      state.index += 1;
+      continue;
+    }
+    if (!tokenIs(tokens[state.index], '}')) {
+      throw new Error('expected comma or closing brace');
+    }
+  }
+
+  state.index += 1;
+  return result;
+}
+
+function parseJson5Array(tokens, state) {
+  const result = [];
+  state.index += 1;
+
+  while (!tokenIs(tokens[state.index], ']')) {
+    result.push(parseJson5Value(tokens, state));
+    if (tokenIs(tokens[state.index], ',')) {
+      state.index += 1;
+      continue;
+    }
+    if (!tokenIs(tokens[state.index], ']')) {
+      throw new Error('expected comma or closing bracket');
+    }
+  }
+
+  state.index += 1;
+  return result;
+}
+
+function expectToken(tokens, state, value) {
+  if (!tokenIs(tokens[state.index], value)) {
+    throw new Error(`expected ${value}`);
+  }
+  state.index += 1;
+}
+
+function tokenIs(token, value) {
+  return token?.type === 'punctuation' && token.value === value;
+}
+
+function plainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function json5Tokens(content) {
+  const tokens = [];
+  let index = 0;
+
+  while (index < content.length) {
+    const current = content[index];
+    const next = content[index + 1];
+
+    if (/\s/.test(current)) {
+      index += 1;
+      continue;
+    }
+    if (current === '/' && next === '/') {
+      index += 2;
+      while (index < content.length && content[index] !== '\n' &&
+        content[index] !== '\r') {
+        index += 1;
+      }
+      continue;
+    }
+    if (current === '/' && next === '*') {
+      index += 2;
+      while (index < content.length &&
+        !(content[index] === '*' && content[index + 1] === '/')) {
+        index += 1;
+      }
+      if (index >= content.length) {
+        throw new Error('unterminated block comment');
+      }
+      index += 2;
+      continue;
+    }
+    if (current === '"' || current === "'") {
+      const string = readJson5String(content, index);
+      tokens.push({ type: 'string', value: string.value });
+      index = string.nextIndex;
+      continue;
+    }
+    if ('{}[]:,'.includes(current)) {
+      tokens.push({ type: 'punctuation', value: current });
+      index += 1;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(current)) {
+      const start = index;
+      index += 1;
+      while (index < content.length && /[A-Za-z0-9_$]/.test(content[index])) {
+        index += 1;
+      }
+      tokens.push({ type: 'identifier', value: content.slice(start, index) });
+      continue;
+    }
+
+    const start = index;
+    index += 1;
+    while (index < content.length &&
+      !/[\s{}\[\]:,]/.test(content[index]) &&
+      !(content[index] === '/' &&
+        (content[index + 1] === '/' || content[index + 1] === '*'))) {
+      index += 1;
+    }
+    tokens.push({ type: 'literal', value: content.slice(start, index) });
+  }
+
+  return tokens;
+}
+
+function readJson5String(content, start) {
+  const quote = content[start];
+  let value = '';
+  let index = start + 1;
+
+  while (index < content.length) {
+    const current = content[index];
+    if (current === quote) {
+      return { value, nextIndex: index + 1 };
+    }
+    if (current !== '\\') {
+      if (json5LineTerminator(current)) {
+        throw new Error('unescaped line terminator in string');
+      }
+      value += current;
+      index += 1;
+      continue;
+    }
+
+    index += 1;
+    if (index >= content.length) {
+      throw new Error('unterminated escape sequence');
+    }
+    const escaped = content[index];
+    if (json5LineTerminator(escaped)) {
+      if (escaped === '\r' && content[index + 1] === '\n') {
+        index += 2;
+      } else {
+        index += 1;
+      }
+      continue;
+    }
+    const replacements = {
+      b: '\b',
+      f: '\f',
+      n: '\n',
+      r: '\r',
+      t: '\t',
+      v: '\v'
+    };
+    value += replacements[escaped] ?? escaped;
+    index += 1;
+  }
+
+  throw new Error('unterminated string');
+}
+
+function json5LineTerminator(value) {
+  return value === '\n' || value === '\r' || value === '\u2028' || value === '\u2029';
+}
+
+async function directoryFileNames(path, label, violations) {
+  try {
+    const entries = await readdir(path, { withFileTypes: true });
+    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return [];
+    }
+    violations.push(`${label}: ${error.message}`);
+    return [];
+  }
+}
+
+async function recursiveFilePaths(root, label, violations) {
+  const files = [];
+
+  async function visit(path, prefix) {
+    let entries;
+    try {
+      entries = await readdir(path, { withFileTypes: true });
+    } catch (error) {
+      if (error.code === 'ENOENT' && prefix.length === 0) {
+        return;
+      }
+      violations.push(`${label}: ${error.message}`);
+      return;
+    }
+
+    for (const entry of entries) {
+      const relativePath = prefix.length === 0
+        ? entry.name
+        : `${prefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (!IGNORED_TOOL_DIRECTORIES.has(entry.name)) {
+          await visit(join(path, entry.name), relativePath);
+        }
+      } else {
+        files.push(relativePath);
+      }
+    }
+  }
+
+  await visit(root, '');
+  return files;
+}
+
+async function readJson(path, label, violations) {
+  const content = await readText(path, label, violations);
+  if (content === null) {
+    return null;
+  }
+  try {
+    return JSON.parse(content);
+  } catch {
+    violations.push(`${label}: expected valid JSON`);
+    return null;
+  }
+}
+
+async function readText(path, label, violations) {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    violations.push(`${label}: ${error.message}`);
+    return null;
+  }
+}
+
+function parseRoot(args) {
+  if (args.length === 0) {
+    return DEFAULT_ROOT;
+  }
+  if (args.length === 2 && args[0] === '--root' && nonEmptyString(args[1])) {
+    return args[1];
+  }
+  throw new Error('usage: node tools/check-release-readiness.mjs [--root PATH]');
+}
+
+async function main(args) {
+  let root;
+  try {
+    root = parseRoot(args);
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    return 1;
+  }
+
+  const violations = await releaseReadinessViolations(root);
+  if (violations.length > 0) {
+    process.stderr.write(
+      `Release readiness failed:\n${violations.map((value) => `- ${value}`).join('\n')}\n`);
+    return 1;
+  }
+
+  process.stdout.write('Release automation remains safely blocked.\n');
+  return 0;
+}
+
+if (process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exitCode = await main(process.argv.slice(2));
+}

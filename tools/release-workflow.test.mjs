@@ -1,0 +1,463 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const checkerPath = join(repoRoot, 'tools', 'check-release-readiness.mjs');
+
+test('accepts the repository while unsupported release paths remain absent', () => {
+  const result = runChecker(repoRoot, join(repoRoot, 'docs'));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Release automation remains safely blocked\./);
+});
+
+test('runs the fast CI gate when release evidence changes', async () => {
+  const workflow = await readFile(
+    join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
+  for (const path of [
+    '.github/workflows/**',
+    'AppScope/app.json5',
+    'build-profile.json5',
+    'docs/release/**'
+  ]) {
+    assert.equal(workflowPathCount(workflow, path), 2);
+  }
+  assert.match(workflow, /run: npm run check:sql-editor/);
+});
+
+test('matches equivalent YAML quoting styles for workflow paths', () => {
+  const workflow = [
+    "      - 'docs/release/**'",
+    '      - "docs/release/**"',
+    '      - docs/release/**'
+  ].join('\n');
+  assert.equal(workflowPathCount(workflow, 'docs/release/**'), 3);
+});
+
+test('rejects a release workflow before the hosted toolchain and version policy are approved',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /release\.yml requires hostedConfigurationReady=true and an approved tag\/version policy/);
+  });
+
+test('rejects an alternate workflow filename while release prerequisites are blocked',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, '.github/workflows/publish.yml', 'name: publish\n');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /unexpected workflow publish\.yml while release prerequisites are blocked/);
+  });
+
+test('rejects a release workflow before the GitHub Release contract is approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  const toolchainPath = join(root, 'docs', 'release', 'toolchain-evidence.json');
+  await writeFile(toolchainPath,
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n',
+    'utf8');
+  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
+  prerequisites.tagVersionPolicy = {
+    approved: true,
+    tagPattern: '^test-only$',
+    versionNameMapping: 'test-only',
+    versionCodeMapping: 'test-only',
+    maximumVersionCode: 1,
+    preReleasePolicy: 'test-only',
+    updateCorePackageVersion: false,
+    references: ['test-only']
+  };
+  await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+  await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /release\.yml requires an approved GitHub Release contract/);
+});
+
+test('allows release.yml when the draft release contract is approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveDraftRelease(root);
+  await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('rejects additional workflows while later release prerequisites remain blocked',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await approveDraftRelease(root);
+    await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
+    await writeFixture(root, '.github/workflows/publish.yml', 'name: publish\n');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /unexpected workflow publish\.yml while release prerequisites are blocked/);
+  });
+
+test('rejects a version tool before the tag and version policy is approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'tools/set-app-version.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /set-app-version\.mjs requires an approved tag\/version policy/);
+});
+
+test('rejects signing configuration and tooling before signing is approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'build-profile.json5',
+    '{ "app": { "signingConfigs": [{ "name": "configured" }] } }\n');
+  await writeFixture(root, 'tools/materialize-signing.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /signingConfigs must remain empty until signing is approved/);
+  assert.match(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
+});
+
+test('rejects an approved signing contract without fallback details', async (t) => {
+  const root = await createBlockedFixture(t);
+  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
+  prerequisites.signing = {
+    approved: true,
+    configurationFields: ['test-only'],
+    fileTypes: ['test-only'],
+    secretNames: ['test-only'],
+    encoding: 'test-only',
+    materializationProcedure: 'test-only',
+    cleanupProcedure: 'test-only',
+    verificationCommand: 'test-only',
+    primaryMechanism: 'test-only',
+    fallbackMechanism: null,
+    fallbackTrigger: null,
+    references: ['test-only']
+  };
+  await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /signing contract: fallbackMechanism must be a non-empty string when approved/);
+  assert.match(result.stderr,
+    /signing contract: fallbackTrigger must be a non-empty string when approved/);
+});
+
+test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
+  await writeFixture(root, 'tools/run-fallback-signing.test.mjs', '');
+  await writeFixture(root, 'tools/agc-publish.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
+  assert.match(result.stderr,
+    /run-fallback-signing\.test\.mjs requires an approved signing contract with fallback fields/);
+  assert.match(result.stderr, /agc-publish\.mjs requires an approved AppGallery contract/);
+});
+
+test('rejects alternate release tool filenames while their prerequisites are blocked',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'tools/publish-helper.mjs', '');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /unlisted executable tool tools\/publish-helper\.mjs while release prerequisites are blocked/);
+  });
+
+test('rejects unlisted top-level and nested executable tools while release is blocked',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'tools/deploy.mjs', '');
+    await writeFixture(root, 'tools/release/upload.mjs', '');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /unlisted executable tool tools\/deploy\.mjs while release prerequisites are blocked/);
+    assert.match(result.stderr,
+      /unlisted executable tool tools\/release\/upload\.mjs while release prerequisites are blocked/);
+  });
+
+test('rejects executable tools under temporary-looking directories', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'tools/.tmp-release/upload.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /unlisted executable tool tools\/\.tmp-release\/upload\.mjs while release prerequisites are blocked/);
+});
+
+test('rejects replacing the placeholder vendor before AppGallery ownership is approved',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'AppScope/app.json5',
+      '{ "app": { "vendor": "unapproved-owner" } }\n');
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /vendor must remain "example" until the AppGallery owner value is approved/);
+  });
+
+test('does not accept blocked values that appear only in JSON5 comments', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'build-profile.json5', `{
+    "app": {
+      // "signingConfigs": []
+      "signingConfigs": [{ "name": "configured" }]
+    }
+  }\n`);
+  await writeFixture(root, 'AppScope/app.json5', `{
+    "app": {
+      /* "vendor": "example" */
+      "vendor": "unapproved-owner"
+    }
+  }\n`);
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /signingConfigs must remain empty until signing is approved/);
+  assert.match(result.stderr,
+    /vendor must remain "example" until the AppGallery owner value is approved/);
+});
+
+test('does not accept blocked values spoofed inside JSON5 strings', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'build-profile.json5', `{
+    "app": {
+      "signingConfigs": [{ "name": "configured" }],
+      "note": '"signingConfigs": []'
+    }
+  }\n`);
+  await writeFixture(root, 'AppScope/app.json5', `{
+    "app": {
+      "vendor": "unapproved-owner",
+      "note": '"vendor": "example"'
+    }
+  }\n`);
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /signingConfigs must remain empty until signing is approved/);
+  assert.match(result.stderr,
+    /vendor must remain "example" until the AppGallery owner value is approved/);
+});
+
+test('does not accept blocked values masked by nested JSON5 properties', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'build-profile.json5', `{
+    "app": {
+      "signingConfigs": [{ "name": "configured" }],
+      "nested": { "signingConfigs": [] }
+    }
+  }\n`);
+  await writeFixture(root, 'AppScope/app.json5', `{
+    "app": {
+      "vendor": "unapproved-owner",
+      "nested": { "vendor": "example" }
+    }
+  }\n`);
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /signingConfigs must remain empty until signing is approved/);
+  assert.match(result.stderr,
+    /vendor must remain "example" until the AppGallery owner value is approved/);
+});
+
+test('rejects unsupported toolchain evidence schema versions', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 2, hostedConfigurationReady: false }, null, 2) + '\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /toolchain evidence: schemaVersion must equal 1/);
+});
+
+test('rejects an unterminated JSON5 block comment', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'build-profile.json5',
+    '{ "app": { "signingConfigs": [] } }\n/* unterminated');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /build-profile\.json5: invalid JSON5: unterminated block comment/);
+});
+
+test('rejects unterminated JSON5 strings and trailing escapes', async (t) => {
+  const unterminatedRoot = await createBlockedFixture(t);
+  await writeFixture(unterminatedRoot, 'AppScope/app.json5',
+    '{ "app": { "vendor": "example", "note": "unterminated } }');
+
+  const unterminated = runChecker(unterminatedRoot);
+  assert.equal(unterminated.status, 1);
+  assert.match(unterminated.stderr,
+    /AppScope\/app\.json5: invalid JSON5: unterminated string/);
+
+  const trailingEscapeRoot = await createBlockedFixture(t);
+  await writeFixture(trailingEscapeRoot, 'AppScope/app.json5',
+    '{ "app": { "vendor": "example", "note": "trailing' + '\\');
+
+  const trailingEscape = runChecker(trailingEscapeRoot);
+  assert.equal(trailingEscape.status, 1);
+  assert.match(trailingEscape.stderr,
+    /AppScope\/app\.json5: invalid JSON5: unterminated escape sequence/);
+});
+
+test('rejects unescaped JSON5 line terminators inside strings', async (t) => {
+  for (const terminator of ['\n', '\r', '\u2028', '\u2029']) {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'AppScope/app.json5',
+      `{ "app": { "vendor": "example", "note": "line${terminator}break" } }`);
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      /AppScope\/app\.json5: invalid JSON5: unescaped line terminator in string/);
+  }
+});
+
+test('rejects unknown bare JSON5 identifier values', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'AppScope/app.json5',
+    '{ app: { vendor: example } }\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /AppScope\/app\.json5: invalid JSON5: unexpected identifier example/);
+});
+
+test('rejects invalid bare JSON5 literals', async (t) => {
+  for (const value of ['@invalid', '0b10', '0o10', '01']) {
+    const root = await createBlockedFixture(t);
+    await writeFixture(root, 'AppScope/app.json5',
+      `{ app: { vendor: 'example', invalid: ${value} } }\n`);
+
+    const result = runChecker(root);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr,
+      new RegExp(`AppScope/app\\.json5: invalid JSON5: unexpected literal ${value}`));
+  }
+});
+
+test('accepts valid JSON5 special numeric values', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'AppScope/app.json5',
+    `{ app: {
+      vendor: 'example',
+      values: [
+        Infinity, +Infinity, -Infinity, NaN, +NaN, -NaN,
+        0, -0, +1, 1.5, .5, 5., 1e2, 1E-2, 0xdecaf, +0Xf, -0xC0FFEE
+      ]
+    } }\n`);
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('rejects drift from the specified enablement variables and exact enabled value', async (t) => {
+  const root = await createBlockedFixture(t);
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.enablement = {
+    signingVariable: 'SIGNING_ENABLED',
+    appGalleryVariable: 'AGC_ENABLED',
+    enabledValue: '1'
+  };
+  await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /signing enablement variable must be RELEASE_SIGNING_ENABLED/);
+  assert.match(result.stderr, /AppGallery enablement variable must be RELEASE_AGC_ENABLED/);
+  assert.match(result.stderr, /enabled value must be the exact string "true"/);
+});
+
+async function createBlockedFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'orcasql-release-readiness-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }, null, 2) + '\n');
+  const prerequisites = await readFile(
+    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8');
+  await writeFixture(root, 'docs/release/release-prerequisites.json', prerequisites);
+  await writeFixture(root, 'AppScope/app.json5',
+    '{ "app": { "vendor": "example" } }\n');
+  await writeFixture(root, 'build-profile.json5',
+    '{ "app": { "signingConfigs": [] } }\n');
+  return root;
+}
+
+async function approveDraftRelease(root) {
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n');
+  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
+  prerequisites.tagVersionPolicy = {
+    approved: true,
+    tagPattern: '^test-only$',
+    versionNameMapping: 'test-only',
+    versionCodeMapping: 'test-only',
+    maximumVersionCode: 1,
+    preReleasePolicy: 'test-only',
+    updateCorePackageVersion: false,
+    references: ['test-only']
+  };
+  prerequisites.githubRelease = {
+    approved: true,
+    idempotencyRule: 'test-only',
+    references: ['test-only']
+  };
+  await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+}
+
+async function writeFixture(root, relativePath, content) {
+  const path = join(root, relativePath);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content, 'utf8');
+}
+
+function runChecker(root, cwd = root) {
+  return spawnSync(process.execPath, [checkerPath, '--root', root], {
+    cwd,
+    encoding: 'utf8'
+  });
+}
+
+function workflowPathCount(workflow, path) {
+  const escaped = escapeRegex(path);
+  const pattern = new RegExp(
+    `^\\s*-\\s*(?:'${escaped}'|"${escaped}"|${escaped})\\s*$`,
+    'gm'
+  );
+  return workflow.match(pattern)?.length ?? 0;
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

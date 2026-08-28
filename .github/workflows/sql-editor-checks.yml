@@ -4,17 +4,25 @@ on:
   pull_request:
     paths:
       - '.github/workflows/sql-editor-checks.yml'
+      - '.github/workflows/**'
+      - 'AppScope/app.json5'
+      - 'build-profile.json5'
       - 'entry/src/main/ets/**'
       - 'entry/src/main/resources/rawfile/editor/**'
       - 'orcasql_core/**'
+      - 'docs/release/**'
       - 'tools/**'
       - 'package.json'
   push:
     paths:
       - '.github/workflows/sql-editor-checks.yml'
+      - '.github/workflows/**'
+      - 'AppScope/app.json5'
+      - 'build-profile.json5'
       - 'entry/src/main/ets/**'
       - 'entry/src/main/resources/rawfile/editor/**'
       - 'orcasql_core/**'
+      - 'docs/release/**'
       - 'tools/**'
       - 'package.json'
 
