@@ -51,11 +51,12 @@ const PLANNED_RELEASE_TOOLS = new Map([
   }],
   ['run-fallback-signing.mjs', {
     readiness: 'fallbackReady',
-    message: 'run-fallback-signing.mjs requires an approved fallback contract'
+    message: 'run-fallback-signing.mjs requires an approved signing contract with fallback fields'
   }],
   ['run-fallback-signing.test.mjs', {
     readiness: 'fallbackReady',
-    message: 'run-fallback-signing.test.mjs requires an approved fallback contract'
+    message:
+      'run-fallback-signing.test.mjs requires an approved signing contract with fallback fields'
   }],
   ['set-app-version.mjs', {
     readiness: 'tagVersionReady',

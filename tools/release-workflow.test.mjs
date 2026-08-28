@@ -161,11 +161,15 @@ test('rejects an approved signing contract without fallback details', async (t) 
 test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
+  await writeFixture(root, 'tools/run-fallback-signing.test.mjs', '');
   await writeFixture(root, 'tools/agc-publish.mjs', '');
 
   const result = runChecker(root);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /run-fallback-signing\.mjs requires an approved fallback contract/);
+  assert.match(result.stderr,
+    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
+  assert.match(result.stderr,
+    /run-fallback-signing\.test\.mjs requires an approved signing contract with fallback fields/);
   assert.match(result.stderr, /agc-publish\.mjs requires an approved AppGallery contract/);
 });
 
