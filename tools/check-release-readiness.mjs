@@ -626,8 +626,7 @@ async function recursiveFilePaths(root, label, violations) {
         ? entry.name
         : `${prefix}/${entry.name}`;
       if (entry.isDirectory()) {
-        if (!IGNORED_TOOL_DIRECTORIES.has(entry.name) &&
-          !entry.name.startsWith('.tmp-')) {
+        if (!IGNORED_TOOL_DIRECTORIES.has(entry.name)) {
           await visit(join(path, entry.name), relativePath);
         }
       } else {

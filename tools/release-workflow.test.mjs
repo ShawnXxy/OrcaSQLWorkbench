@@ -194,6 +194,16 @@ test('rejects unlisted top-level and nested executable tools while release is bl
       /unlisted executable tool tools\/release\/upload\.mjs while release prerequisites are blocked/);
   });
 
+test('rejects executable tools under temporary-looking directories', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'tools/.tmp-release/upload.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /unlisted executable tool tools\/\.tmp-release\/upload\.mjs while release prerequisites are blocked/);
+});
+
 test('rejects replacing the placeholder vendor before AppGallery ownership is approved',
   async (t) => {
     const root = await createBlockedFixture(t);
