@@ -176,11 +176,20 @@ function codeOnly(source) {
     let statementStart = true;
     let lastClosedParenthesis = false;
     let blockTypeArgumentDepth = 0;
+    let pendingJump = false;
     const controlParentheses = [];
     const blockBraces = [];
     while (index < source.length) {
       const current = source[index];
       if (/\s/.test(current)) {
+        if ((current === '\n' || current === '\r') && pendingJump) {
+          canStartRegex = true;
+          pendingJump = false;
+          pendingControlParenthesis = false;
+          pendingStatementBlock = false;
+          statementStart = true;
+          lastClosedParenthesis = false;
+        }
         index++;
       } else if (current === '\'' || current === '"') {
         index = maskQuoted(index, current);
@@ -205,7 +214,16 @@ function codeOnly(source) {
       } else if (current === '/' && source[index + 1] === '/') {
         index = maskLineComment(index);
       } else if (current === '/' && source[index + 1] === '*') {
+        const commentStart = index;
         index = maskBlockComment(index);
+        if (pendingJump && /[\r\n]/.test(source.slice(commentStart, index))) {
+          canStartRegex = true;
+          pendingJump = false;
+          pendingControlParenthesis = false;
+          pendingStatementBlock = false;
+          statementStart = true;
+          lastClosedParenthesis = false;
+        }
       } else if (current === '/' && canStartRegex) {
         index = maskRegex(index);
         canStartRegex = false;
@@ -295,18 +313,33 @@ function codeOnly(source) {
         index++;
         while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index++;
         const token = source.slice(start, index);
-        if (pendingControlParenthesis && token === 'await') {
-          pendingControlParenthesis = true;
+        if (!afterPropertyAccess && (token === 'break' || token === 'continue')) {
+          pendingJump = true;
+          pendingControlParenthesis = false;
+          pendingStatementBlock = false;
+          canStartRegex = false;
+          afterPropertyAccess = false;
+          statementStart = false;
+          lastClosedParenthesis = false;
+        } else if (pendingJump) {
+          canStartRegex = false;
+          afterPropertyAccess = false;
+          statementStart = false;
+          lastClosedParenthesis = false;
         } else {
-          pendingControlParenthesis =
-            !afterPropertyAccess && CONTROL_CONDITION_KEYWORDS.has(token);
+          if (pendingControlParenthesis && token === 'await') {
+            pendingControlParenthesis = true;
+          } else {
+            pendingControlParenthesis =
+              !afterPropertyAccess && CONTROL_CONDITION_KEYWORDS.has(token);
+          }
+          if (BLOCK_PREFIX_KEYWORDS.has(token)) pendingStatementBlock = true;
+          if (pendingReturnTypeBlock) returnTypeTokenSeen = true;
+          canStartRegex = REGEX_PREFIX_KEYWORDS.has(token);
+          afterPropertyAccess = false;
+          statementStart = BLOCK_PREFIX_KEYWORDS.has(token);
+          lastClosedParenthesis = false;
         }
-        if (BLOCK_PREFIX_KEYWORDS.has(token)) pendingStatementBlock = true;
-        if (pendingReturnTypeBlock) returnTypeTokenSeen = true;
-        canStartRegex = REGEX_PREFIX_KEYWORDS.has(token);
-        afterPropertyAccess = false;
-        statementStart = BLOCK_PREFIX_KEYWORDS.has(token);
-        lastClosedParenthesis = false;
       } else if (/[0-9]/.test(current)) {
         index++;
         while (index < source.length && /[A-Za-z0-9_.]/.test(source[index])) index++;
@@ -386,6 +419,7 @@ function codeOnly(source) {
             '<>,?&|'.includes(current));
         pendingStatementBlock = preservesBlockDeclaration;
         if (!preservesBlockDeclaration) blockTypeArgumentDepth = 0;
+        if (current === ';') pendingJump = false;
         if (current === ';' || current === '=' || '+-*%^~'.includes(current)) {
           pendingReturnTypeBlock = false;
           returnTypeTokenSeen = false;
@@ -748,7 +782,7 @@ function statementEnd(source, start, parenthesisEnds, braceEnds) {
     return end;
   }
 
-  for (const keyword of ['for', 'while', 'with']) {
+  for (const keyword of ['for', 'switch', 'while', 'with']) {
     if (!hasKeyword(source, index, keyword)) continue;
     let condition = skipWhitespace(source, index + keyword.length);
     if (keyword === 'for' && hasKeyword(source, condition, 'await')) {

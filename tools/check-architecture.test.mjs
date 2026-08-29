@@ -401,6 +401,12 @@ test('limits loop alias shadows to the loop statement', () => {
   const compoundRawViolations = fileArchitectureViolations(path, compoundSource)
     .filter(violation => violation.includes('raw exception'));
   assert.equal(compoundRawViolations.length, 1);
+  const switchSource =
+    "const L = Logger;\nfunction write(values: Formatter[], mode: number): void {\n" +
+    "  for (const L of values) switch (mode) {}\n  L.e(LogTag.App, error.message);\n}";
+  const switchRawViolations = fileArchitectureViolations(path, switchSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(switchRawViolations.length, 1);
 
   const safePath = 'entry/src/main/ets/workers/good.ets';
   assert.deepEqual(fileArchitectureViolations(safePath,
@@ -454,6 +460,16 @@ Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`function make(): { value: string } {}
 /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`while (ready) {
+  if (stop) break
+  /[\"]/ .test(value);
+  Logger.e(LogTag.App, error.message);
+}`,
+    String.raw`outer: while (ready) {
+  if (stop) continue outer
+  /[\"]/ .test(value);
+  Logger.e(LogTag.App, error.message);
+}`,
     "const ratio = {} / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);",
     "const ratio = total / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);"
   ];
