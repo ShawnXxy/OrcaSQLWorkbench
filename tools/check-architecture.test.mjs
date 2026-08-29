@@ -271,13 +271,36 @@ test('keeps all workspace retention pressure decisions available', () => {
     ".height(this.resultTrackHidden() ? 0 : '100%')"), []);
 });
 
-test('rejects raw exception messages in logs', () => {
-  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
-    "Logger.e(LogTag.Worker, 'failed: ' + error.message);")[0] ?? '', /raw exception message/);
-  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
-    "Logger.e(LogTag.Worker, 'failed: ' + response.errorMessage);")[0] ?? '', /raw exception message/);
-  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
-    "Logger.e(LogTag.Worker, 'failed error=' + Logger.errorToken(error));"), []);
+test('rejects raw exception data in Logger calls', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeCalls = [
+    "Logger.e(LogTag.Worker, 'failed: ' + error.message);",
+    "Logger.e(LogTag.Worker, 'failed: ' + response.errorMessage);",
+    "Logger.w(LogTag.Net, 'failed: ' + asMessage(error));",
+    'Logger.e(LogTag.App, JSON.stringify(error));',
+    'Logger.w(LogTag.Net, `failed ${error}`);',
+    "Logger.e(LogTag.App, 'failed: ' + String(err));",
+    "Logger.e(LogTag.App, 'failed: ' + e);"
+  ];
+  for (const call of unsafeCalls) {
+    assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
+  }
+});
+
+test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {
+  const path = 'entry/src/main/ets/workers/good.ets';
+  const safeCalls = [
+    "Logger.w(LogTag.Net, 'failed error=' + Logger.errorToken(error));",
+    "Logger.w(LogTag.Net, 'host=' + Logger.mask(host) + ' dur=' + durationMs + ' count=' + count);",
+    "Logger.e(LogTag.App, 'failed kind=' + error.kind + ' code=' + error.code + " +
+      "' sqlState=' + error.sqlState);",
+    "Logger.i(LogTag.Ability, 'restored ' + JSON.stringify(bundleVersion));",
+    "Logger.i(LogTag.App, 'static error.message and asMessage(error) text');",
+    "throw OrcaSqlError.network('failed: ' + asMessage(error));"
+  ];
+  for (const call of safeCalls) {
+    assert.deepEqual(fileArchitectureViolations(path, call), []);
+  }
 });
 
 test('requires private SQL stores to match the backup exclusion', () => {

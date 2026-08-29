@@ -18,6 +18,169 @@ const RETIRED_SOURCE_DIRS = [
 ];
 const MYSQL_SQL = /\b(?:KILL\s+QUERY|SHOW\s+(?:DATABASES|FULL\s+TABLES|CREATE|INDEXES?|TRIGGERS?|EVENTS?|PROCEDURE|FUNCTION)|(?:FROM|JOIN)\s+(?:information_schema(?:\.|\b)|mysql\.|performance_schema(?:\.|\b)))/i;
 
+function codeOnly(source) {
+  const masked = source.split('');
+
+  function blank(index) {
+    if (source[index] !== '\n' && source[index] !== '\r') masked[index] = ' ';
+  }
+
+  function maskQuoted(index, quote) {
+    blank(index);
+    index++;
+    while (index < source.length) {
+      const current = source[index];
+      blank(index);
+      index++;
+      if (current === '\\' && index < source.length) {
+        blank(index);
+        index++;
+      } else if (current === quote) {
+        break;
+      }
+    }
+    return index;
+  }
+
+  function maskLineComment(index) {
+    blank(index);
+    blank(index + 1);
+    index += 2;
+    while (index < source.length && source[index] !== '\n' && source[index] !== '\r') {
+      blank(index);
+      index++;
+    }
+    return index;
+  }
+
+  function maskBlockComment(index) {
+    blank(index);
+    blank(index + 1);
+    index += 2;
+    while (index < source.length) {
+      if (source[index] === '*' && source[index + 1] === '/') {
+        blank(index);
+        blank(index + 1);
+        return index + 2;
+      }
+      blank(index);
+      index++;
+    }
+    return index;
+  }
+
+  function maskTemplate(index) {
+    blank(index);
+    index++;
+    while (index < source.length) {
+      if (source[index] === '\\') {
+        blank(index);
+        index++;
+        if (index < source.length) {
+          blank(index);
+          index++;
+        }
+      } else if (source[index] === '`') {
+        blank(index);
+        return index + 1;
+      } else if (source[index] === '$' && source[index + 1] === '{') {
+        blank(index);
+        blank(index + 1);
+        index = scanCode(index + 2, 1);
+      } else {
+        blank(index);
+        index++;
+      }
+    }
+    return index;
+  }
+
+  function scanCode(index, templateBraceDepth) {
+    let braceDepth = templateBraceDepth;
+    while (index < source.length) {
+      const current = source[index];
+      if (current === '\'' || current === '"') {
+        index = maskQuoted(index, current);
+      } else if (current === '`') {
+        index = maskTemplate(index);
+      } else if (current === '/' && source[index + 1] === '/') {
+        index = maskLineComment(index);
+      } else if (current === '/' && source[index + 1] === '*') {
+        index = maskBlockComment(index);
+      } else if (braceDepth > 0 && current === '{') {
+        braceDepth++;
+        index++;
+      } else if (braceDepth > 0 && current === '}') {
+        braceDepth--;
+        if (braceDepth === 0) {
+          blank(index);
+          return index + 1;
+        }
+        index++;
+      } else {
+        index++;
+      }
+    }
+    return index;
+  }
+
+  scanCode(0, 0);
+  return masked.join('');
+}
+
+function closingParenthesis(source, openIndex) {
+  let depth = 0;
+  for (let index = openIndex; index < source.length; index++) {
+    if (source[index] === '(') {
+      depth++;
+    } else if (source[index] === ')') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function loggerCalls(source) {
+  const code = codeOnly(source);
+  const calls = [];
+  for (const match of code.matchAll(/\bLogger\.[diwef]\s*\(/g)) {
+    const start = match.index ?? 0;
+    const open = code.indexOf('(', start);
+    const end = closingParenthesis(code, open);
+    if (end >= 0) calls.push({ index: start, code: code.slice(start, end + 1) });
+  }
+  return calls;
+}
+
+function withoutSafeLoggerValues(source) {
+  let result = source;
+  let searchFrom = 0;
+  const safeCall = /\bLogger\.(?:errorToken|mask)\s*\(/g;
+  while (searchFrom < result.length) {
+    safeCall.lastIndex = searchFrom;
+    const match = safeCall.exec(result);
+    if (match === null) break;
+    const start = match.index;
+    const open = result.indexOf('(', start);
+    const end = closingParenthesis(result, open);
+    if (end < 0) break;
+    result = result.slice(0, start) + ' '.repeat(end - start + 1) + result.slice(end + 1);
+    searchFrom = start + 1;
+  }
+  return result;
+}
+
+function containsRawLoggerError(source) {
+  let inspected = withoutSafeLoggerValues(source);
+  if (/\.(?:message|errorMessage)\b/.test(inspected) || /\basMessage\s*\(/.test(inspected)) {
+    return true;
+  }
+  inspected = inspected.replace(
+    /(?<![\w.])(?:error|err|e)\s*(?:\?\.|\.)\s*(?:kind|code|sqlState)\b/g, 'metadata');
+  return /(?<![\w.])(?:error|err|e)\b/.test(inspected);
+}
+
 export function backupConfigurationViolations(configSource, moduleSource, workspaceSource) {
   const violations = [];
   let config;
@@ -214,11 +377,10 @@ export function fileArchitectureViolations(relativePath, source) {
       !source.includes(".height(this.resultTrackHidden() ? 0 : '100%')"))) {
     violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
   }
-  const loggerCalls = source.matchAll(/Logger\.[diwef]\([\s\S]*?\);/g);
-  for (const match of loggerCalls) {
-    if (/\.(?:message|errorMessage)\b/.test(match[0])) {
-      violations.push(location(path, source, match.index ?? 0) +
-        ': raw exception message in Logger call; use Logger.errorToken');
+  for (const call of loggerCalls(source)) {
+    if (containsRawLoggerError(call.code)) {
+      violations.push(location(path, source, call.index) +
+        ': raw exception data in Logger call; use Logger.errorToken');
     }
   }
   return violations;

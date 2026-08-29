@@ -30,7 +30,7 @@ export default class EntryAbility extends UIAbility {
 
     windowStage.loadContent('app/pages/Index', (err) => {
       if (err.code) {
-        Logger.e(LogTag.Ability, 'loadContent failed: ' + JSON.stringify(err));
+        Logger.e(LogTag.Ability, 'loadContent failed error=' + Logger.errorToken(err as Object));
         return;
       }
       Logger.i(LogTag.Ability, 'content loaded');

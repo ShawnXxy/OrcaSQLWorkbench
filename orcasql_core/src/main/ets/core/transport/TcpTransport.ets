@@ -61,7 +61,8 @@ export class TcpTransport implements PacketByteTransport {
       await tcp.connect(options);
       Logger.d(LogTag.Net, 'tcp connected host=' + Logger.mask(host) + ' port=' + port);
     } catch (e) {
-      Logger.w(LogTag.Net, 'tcp connect failed host=' + Logger.mask(host) + ' port=' + port + ': ' + asMessage(e));
+      Logger.w(LogTag.Net, 'tcp connect failed host=' + Logger.mask(host) +
+        ' port=' + port + ' error=' + Logger.errorToken(e));
       throw OrcaSqlError.network('TCP connect to ' + host + ':' + port + ' failed: ' + asMessage(e));
     }
   }
@@ -246,13 +247,13 @@ export class TcpTransport implements PacketByteTransport {
 
   private onError(err: BusinessError): void {
     this.fatal = OrcaSqlError.network('Socket error: ' + asMessage(err));
-    Logger.w(LogTag.Net, 'socket error: ' + asMessage(err));
+    Logger.w(LogTag.Net, 'socket error=' + Logger.errorToken(err));
     this.failPending();
   }
 
   private onTlsError(err: BusinessError): void {
     this.fatal = OrcaSqlError.tls('TLS socket error: ' + asMessage(err));
-    Logger.w(LogTag.Net, 'tls socket error: ' + asMessage(err));
+    Logger.w(LogTag.Net, 'tls socket error=' + Logger.errorToken(err));
     this.failPending();
   }
 
