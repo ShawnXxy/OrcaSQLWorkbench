@@ -145,6 +145,25 @@ test('transfers worker connection ownership only after registry handoff', () => 
       assert.deepEqual(fileArchitectureViolations(path, valid), []);
 });
 
+test('keeps server metrics menu and process navigation accessible', () => {
+  const menuPath = 'entry/src/main/ets/app/shell/MenuBar.ets';
+  assert.match(fileArchitectureViolations(menuPath,
+    "Text('Tools').accessibilityText(this.serverStatusAccessibilityText)").join('\n'),
+  /Tools accessibility text/);
+  assert.deepEqual(fileArchitectureViolations(menuPath,
+    "Text('Tools').menuItemStyle().bindMenu([])"), []);
+
+  const panePath = 'entry/src/main/ets/features/server-metrics/components/ServerMetricsPane.ets';
+  assert.match(fileArchitectureViolations(panePath,
+    'processesCard() { Scroll() { Column() { ForEach(rows) {} } } ' +
+    '.scrollable(ScrollDirection.Horizontal) }\n  @Builder next() {}').join('\n'),
+  /vertical rows and horizontal columns/);
+  assert.deepEqual(fileArchitectureViolations(panePath,
+    'processesCard() { Scroll() { Column() { List({ space: 0 }) { ListItem() {} } ' +
+    '.scrollBar(BarState.Auto) } } .scrollable(ScrollDirection.Horizontal) ' +
+    '.scrollBar(BarState.Auto) }\n  @Builder next() {}'), []);
+});
+
 test('keeps exact result values outside ArkUI observation', () => {
   const path = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
   assert.match(fileArchitectureViolations(path,

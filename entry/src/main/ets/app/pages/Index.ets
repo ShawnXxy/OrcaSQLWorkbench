@@ -425,11 +425,6 @@ struct Index {
         this.browserMetricsCapability.get(profile.id) === true);
   }
 
-  private serverMetricsMenuAccessibilityText(): string {
-    if (this.canOpenServerMetrics()) return 'Server Status';
-    return 'Server Status requires a connected metrics-capable profile with a supported metrics profile identity';
-  }
-
   private openServerMetrics(): void {
     const profile = this.activeProfile();
     if (profile === null || !this.canOpenServerMetrics()) return;
@@ -2004,8 +1999,7 @@ struct Index {
         onPreferences: (): void => { this.preferencesController.open(); },
         onServerStatus: (): void => this.openServerMetrics(),
         serverStatusEnabled: this.canOpenServerMetrics(),
-        serverStatusText: serverStatusMenuText(this.canOpenServerMetrics()),
-        serverStatusAccessibilityText: this.serverMetricsMenuAccessibilityText()
+        serverStatusText: serverStatusMenuText(this.canOpenServerMetrics())
       })
       Toolbar({
         onHome: (): void => { this.showHome(); },

@@ -285,27 +285,38 @@ export struct ServerMetricsPane {
                 Text('Duration').width(120).fontSize(AppFonts.sm).fontWeight(FontWeight.Bold)
               }
               .width(490)
+              .height(44)
               .accessibilityText('Process table columns: command, state, duration seconds')
-              ForEach(this.metricsViewModel()!.state.processes.data!.rows,
-                (row: ServerProcessInfo, index: number) => {
-                Row() {
-                  Text(row.command).width(150).fontSize(AppFonts.sm).fontColor(AppColors.text)
-                  Text(row.state === null ? 'unknown' : row.state)
-                    .width(220).fontSize(AppFonts.sm).fontColor(AppColors.text)
-                  Text(String(row.durationSeconds) + ' seconds')
-                    .width(120).fontSize(AppFonts.sm).fontColor(AppColors.text)
-                }
-                .width(490)
-                .height(44)
-                .focusable(true)
-                .accessibilityText(processAccessibilityLabel(row))
-                }, (row: ServerProcessInfo, index: number): string => String(index))
+              List({ space: 0 }) {
+                ForEach(this.metricsViewModel()!.state.processes.data!.rows,
+                  (row: ServerProcessInfo, index: number) => {
+                  ListItem() {
+                    Row() {
+                      Text(row.command).width(150).fontSize(AppFonts.sm).fontColor(AppColors.text)
+                      Text(row.state === null ? 'unknown' : row.state)
+                        .width(220).fontSize(AppFonts.sm).fontColor(AppColors.text)
+                      Text(String(row.durationSeconds) + ' seconds')
+                        .width(120).fontSize(AppFonts.sm).fontColor(AppColors.text)
+                    }
+                    .width(490)
+                    .height(44)
+                    .focusable(true)
+                    .accessibilityText(processAccessibilityLabel(row))
+                  }
+                  }, (row: ServerProcessInfo, index: number): string => String(index))
+              }
+              .width(490)
+              .height(180)
+              .scrollBar(BarState.Auto)
             }
+            .width(490)
+            .height(224)
             .alignItems(HorizontalAlign.Start)
           }
           .width('100%')
-          .height(180)
+          .height(224)
           .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Auto)
         } else {
           this.metricText(this.unavailableText(this.metricsViewModel()!.state.processes.availability,
             this.metricsViewModel()!.state.processes.hasResult))

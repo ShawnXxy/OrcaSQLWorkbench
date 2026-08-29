@@ -8,6 +8,9 @@ const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/Code
 const SQL_WORKSPACE = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
 const SQL_EDITOR_CONTEXT = 'entry/src/main/ets/features/sql-editor/model/SqlEditorContext.ets';
 const ENGINE_WORKER = 'entry/src/main/ets/workers/engine.worker.ets';
+const MENU_BAR = 'entry/src/main/ets/app/shell/MenuBar.ets';
+const SERVER_METRICS_PANE =
+  'entry/src/main/ets/features/server-metrics/components/ServerMetricsPane.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
   'entry/src/main/ets/dialog',
@@ -170,6 +173,21 @@ export function fileArchitectureViolations(relativePath, source) {
     if (editorStart >= 0 && !(editorHandoff >= 0 && editorHandoff < editorOwned &&
       editorOwned < editorAwait)) {
       violations.push(path + ': editor connection ownership must transfer only after the registry accepts the open');
+    }
+  }
+  if (path === MENU_BAR && source.includes("Text('Tools')") &&
+    /Text\('Tools'\)[\s\S]*?\.accessibilityText\(this\.serverStatusAccessibilityText\)/.test(source)) {
+    violations.push(path + ': Tools accessibility text must describe the Tools menu, not Server Status');
+  }
+  if (path === SERVER_METRICS_PANE) {
+    const start = source.indexOf('processesCard()');
+    const end = start >= 0 ? source.indexOf('\n  @Builder', start + 1) : -1;
+    const processes = start >= 0 ? source.slice(start, end >= 0 ? end : source.length) : '';
+    if (start >= 0 && (!processes.includes('List({ space: 0 })') ||
+      !processes.includes('ListItem()') ||
+      !processes.includes('.scrollable(ScrollDirection.Horizontal)') ||
+      !processes.includes('.scrollBar(BarState.Auto)'))) {
+      violations.push(path + ': process metrics must support vertical rows and horizontal columns');
     }
   }
   // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog

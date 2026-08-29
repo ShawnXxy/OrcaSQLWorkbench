@@ -17,8 +17,6 @@ export struct MenuBar {
   onServerStatus: () => void = () => {};
   @Prop serverStatusEnabled: boolean = false;
   @Prop serverStatusText: string = 'Server Status';
-  @Prop serverStatusAccessibilityText: string =
-    'Server Status requires a connected metrics-capable profile with a supported metrics profile identity';
 
   build() {
     Row() {
@@ -48,7 +46,6 @@ export struct MenuBar {
 
       Text('Tools')
         .menuItemStyle()
-        .accessibilityText(this.serverStatusAccessibilityText)
         .bindMenu([
           { value: 'Query Editor', action: (): void => {} },
           { value: this.serverStatusText, enabled: this.serverStatusEnabled,
