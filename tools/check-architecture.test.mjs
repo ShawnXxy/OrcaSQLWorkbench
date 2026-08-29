@@ -339,6 +339,7 @@ test('recognizes parenthesized and multi-declarator Logger aliases', () => {
 
 test('does not trust shadowed Logger aliases', () => {
   const path = 'entry/src/main/ets/workers/bad.ets';
+  const longReturnType = 'Promise<' + 'A'.repeat(300) + '>';
   assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nfunction write(L: Formatter): void {\n" +
       "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
@@ -353,6 +354,12 @@ test('does not trust shadowed Logger aliases', () => {
       "  Logger.e(LogTag.App, L.errorToken(error));\n}")[0] ?? '', /raw exception/);
   assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nconst write = (L: Formatter): void => " +
+      "Logger.e(LogTag.App, L.mask(error.message));")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(L: Formatter): " + longReturnType + " {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nconst write = (L: Formatter): " + longReturnType + ' => ' +
       "Logger.e(LogTag.App, L.mask(error.message));")[0] ?? '', /raw exception/);
 
   const safePath = 'entry/src/main/ets/workers/good.ets';
@@ -382,6 +389,12 @@ test('limits loop alias shadows to the loop statement', () => {
   const asyncRawViolations = fileArchitectureViolations(path, asyncSource)
     .filter(violation => violation.includes('raw exception'));
   assert.equal(asyncRawViolations.length, 1);
+  const compoundSource =
+    "const L = Logger;\nfunction write(values: Formatter[], ready: boolean): void {\n" +
+    "  for (const L of values) if (ready) {}\n  L.e(LogTag.App, error.message);\n}";
+  const compoundRawViolations = fileArchitectureViolations(path, compoundSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(compoundRawViolations.length, 1);
 
   const safePath = 'entry/src/main/ets/workers/good.ets';
   assert.deepEqual(fileArchitectureViolations(safePath,

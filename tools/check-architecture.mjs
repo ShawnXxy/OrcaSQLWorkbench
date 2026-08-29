@@ -671,7 +671,90 @@ function arrowExpressionEnd(source, start) {
   return source.length;
 }
 
-function forLoopShadowEnd(code, index, parenthesisRanges, braceEnds) {
+function skipWhitespace(source, start) {
+  let index = start;
+  while (index < source.length && /\s/.test(source[index])) index++;
+  return index;
+}
+
+function hasKeyword(source, index, keyword) {
+  return source.startsWith(keyword, index) &&
+    !/[A-Za-z0-9_$]/.test(source[index - 1] ?? '') &&
+    !/[A-Za-z0-9_$]/.test(source[index + keyword.length] ?? '');
+}
+
+function statementEnd(source, start, parenthesisEnds, braceEnds) {
+  let index = skipWhitespace(source, start);
+  if (source[index] === '{') return (braceEnds.get(index) ?? source.length) + 1;
+
+  if (hasKeyword(source, index, 'if')) {
+    let condition = skipWhitespace(source, index + 2);
+    if (source[condition] !== '(') return source.length;
+    const conditionEnd = parenthesisEnds.get(condition);
+    if (conditionEnd === undefined) return source.length;
+    let end = statementEnd(source, conditionEnd + 1, parenthesisEnds, braceEnds);
+    const alternate = skipWhitespace(source, end);
+    if (hasKeyword(source, alternate, 'else')) {
+      end = statementEnd(source, alternate + 4, parenthesisEnds, braceEnds);
+    }
+    return end;
+  }
+
+  for (const keyword of ['for', 'while', 'with']) {
+    if (!hasKeyword(source, index, keyword)) continue;
+    let condition = skipWhitespace(source, index + keyword.length);
+    if (keyword === 'for' && hasKeyword(source, condition, 'await')) {
+      condition = skipWhitespace(source, condition + 5);
+    }
+    if (source[condition] !== '(') return source.length;
+    const conditionEnd = parenthesisEnds.get(condition);
+    if (conditionEnd === undefined) return source.length;
+    return statementEnd(source, conditionEnd + 1, parenthesisEnds, braceEnds);
+  }
+
+  if (hasKeyword(source, index, 'do')) {
+    let end = statementEnd(source, index + 2, parenthesisEnds, braceEnds);
+    const condition = skipWhitespace(source, end);
+    if (!hasKeyword(source, condition, 'while')) return end;
+    const open = skipWhitespace(source, condition + 5);
+    const close = parenthesisEnds.get(open);
+    if (source[open] !== '(' || close === undefined) return source.length;
+    end = skipWhitespace(source, close + 1);
+    return source[end] === ';' ? end + 1 : end;
+  }
+
+  if (hasKeyword(source, index, 'try')) {
+    let end = statementEnd(source, index + 3, parenthesisEnds, braceEnds);
+    let continuation = skipWhitespace(source, end);
+    if (hasKeyword(source, continuation, 'catch')) {
+      continuation = skipWhitespace(source, continuation + 5);
+      if (source[continuation] === '(') {
+        const close = parenthesisEnds.get(continuation);
+        if (close === undefined) return source.length;
+        continuation = close + 1;
+      }
+      end = statementEnd(source, continuation, parenthesisEnds, braceEnds);
+      continuation = skipWhitespace(source, end);
+    }
+    if (hasKeyword(source, continuation, 'finally')) {
+      end = statementEnd(source, continuation + 7, parenthesisEnds, braceEnds);
+    }
+    return end;
+  }
+
+  for (; index < source.length; index++) {
+    if (source[index] === '(') {
+      index = parenthesisEnds.get(index) ?? index;
+    } else if (source[index] === '{') {
+      index = braceEnds.get(index) ?? index;
+    } else if (source[index] === ';') {
+      return index + 1;
+    }
+  }
+  return source.length;
+}
+
+function forLoopShadowEnd(code, index, parenthesisRanges, parenthesisEnds, braceEnds) {
   let loop = null;
   for (const range of parenthesisRanges) {
     if (range.start < index && index < range.end &&
@@ -684,10 +767,8 @@ function forLoopShadowEnd(code, index, parenthesisRanges, braceEnds) {
   if (keyword?.name === 'await') keyword = previousIdentifier(code, keyword.start);
   if (keyword?.name !== 'for') return null;
   let bodyStart = loop.end + 1;
-  while (bodyStart < code.length && /\s/.test(code[bodyStart])) bodyStart++;
-  if (code[bodyStart] === '{') return braceEnds.get(bodyStart) ?? code.length;
-  const semicolon = code.indexOf(';', bodyStart);
-  return semicolon >= 0 ? semicolon + 1 : code.length;
+  bodyStart = skipWhitespace(code, bodyStart);
+  return statementEnd(code, bodyStart, parenthesisEnds, braceEnds);
 }
 
 function enclosingBraceEnd(ranges, index, fallback) {
@@ -706,10 +787,12 @@ function loggerReceiverShadowRanges(code, receivers) {
   const braceRanges = delimiterRanges(code, '{', '}');
   const parenthesisRanges = delimiterRanges(code, '(', ')');
   const braceEnds = new Map(braceRanges.map(range => [range.start, range.end]));
+  const parenthesisEnds =
+    new Map(parenthesisRanges.map(range => [range.start, range.end]));
   for (const parenthesis of parenthesisRanges) {
     const open = parenthesis.start;
     const close = parenthesis.end;
-    const suffix = code.slice(close + 1, Math.min(code.length, close + 257));
+    const suffix = code.slice(close + 1);
     const arrow = /^\s*(?::[^;{}=]+)?\s*=>/.exec(suffix);
     const block = /^\s*(?::[^;{}=]+)?\s*\{/.exec(suffix);
     const previous = previousIdentifier(code, open);
@@ -747,7 +830,8 @@ function loggerReceiverShadowRanges(code, receivers) {
     if (!receivers.has(declaration.name)) continue;
     if (declaration.assigned !== null && receivers.has(declaration.assigned)) continue;
     const start = declaration.start;
-    const loopEnd = forLoopShadowEnd(code, start, parenthesisRanges, braceEnds);
+    const loopEnd =
+      forLoopShadowEnd(code, start, parenthesisRanges, parenthesisEnds, braceEnds);
     shadows.push({
       name: declaration.name,
       start: start,
@@ -758,7 +842,8 @@ function loggerReceiverShadowRanges(code, receivers) {
     /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+(?:of|in)\b/g)) {
     if (!receivers.has(binding[1])) continue;
     const start = binding.index ?? 0;
-    const loopEnd = forLoopShadowEnd(code, start, parenthesisRanges, braceEnds);
+    const loopEnd =
+      forLoopShadowEnd(code, start, parenthesisRanges, parenthesisEnds, braceEnds);
     shadows.push({
       name: binding[1],
       start: start,
