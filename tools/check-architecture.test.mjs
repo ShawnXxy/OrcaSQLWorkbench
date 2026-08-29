@@ -351,6 +351,13 @@ test('limits loop alias shadows to the loop statement', () => {
   const rawViolations = fileArchitectureViolations(path, source)
     .filter(violation => violation.includes('raw exception'));
   assert.equal(rawViolations.length, 1);
+  const asyncSource =
+    "const L = Logger;\nasync function write(values: AsyncIterable<Formatter>): Promise<void> {\n" +
+    "  for await (const L of values) {\n    L.e(LogTag.App, error.message);\n  }\n" +
+    "  L.e(LogTag.App, error.message);\n}";
+  const asyncRawViolations = fileArchitectureViolations(path, asyncSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(asyncRawViolations.length, 1);
 
   const safePath = 'entry/src/main/ets/workers/good.ets';
   assert.deepEqual(fileArchitectureViolations(safePath,

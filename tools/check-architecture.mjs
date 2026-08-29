@@ -401,7 +401,11 @@ function previousIdentifier(source, index) {
   if (start === end || !/[A-Za-z_$]/.test(source[start])) return null;
   let before = start - 1;
   while (before >= 0 && /\s/.test(source[before])) before--;
-  return { name: source.slice(start, end), followsPropertyAccess: source[before] === '.' };
+  return {
+    name: source.slice(start, end),
+    start: start,
+    followsPropertyAccess: source[before] === '.'
+  };
 }
 
 function parameterNames(source) {
@@ -513,7 +517,10 @@ function forLoopShadowEnd(code, index, parenthesisRanges, braceEnds) {
       loop = range;
     }
   }
-  if (loop === null || previousIdentifier(code, loop.start)?.name !== 'for') return null;
+  if (loop === null) return null;
+  let keyword = previousIdentifier(code, loop.start);
+  if (keyword?.name === 'await') keyword = previousIdentifier(code, keyword.start);
+  if (keyword?.name !== 'for') return null;
   let bodyStart = loop.end + 1;
   while (bodyStart < code.length && /\s/.test(code[bodyStart])) bodyStart++;
   if (code[bodyStart] === '{') return braceEnds.get(bodyStart) ?? code.length;
