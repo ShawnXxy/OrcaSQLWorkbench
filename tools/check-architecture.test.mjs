@@ -313,6 +313,26 @@ test('finds Logger calls through trivia and Logger aliases', () => {
     "const L = OtherLogger;\nL.e(LogTag.App, 'failed: ' + error.message);"), []);
 });
 
+test('keeps regex literals from hiding Logger calls', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeSources = [
+    String.raw`const quote = /[\"]/;
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`Logger.e(LogTag.App, /[)]/.test(value) ? error.message : 'failed');`,
+    "const ratio = total / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);"
+  ];
+  for (const source of unsafeSources) {
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /raw exception/);
+  }
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    String.raw`const quote = /[\"]/;
+Logger.e(LogTag.App, 'failed error=' + Logger.errorToken(error));`), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    String.raw`Logger.i(LogTag.App, /[)]/.test(value) ? 'matched' : 'not matched');`), []);
+});
+
 test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {
   const path = 'entry/src/main/ets/workers/good.ets';
   const safeCalls = [

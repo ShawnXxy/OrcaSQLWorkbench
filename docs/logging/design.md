@@ -129,6 +129,7 @@ export class Logger {
 
   static setLevel(l: LogLevel): void { Logger.level = l; }
   static addSink(s: LogSink): void { /* register */ }
+  static removeSink(s: LogSink): void { /* unregister */ }
   private static emit(l: LogLevel, tag: string, message: string): void { /* gate → fan out */ }
 }
 ```

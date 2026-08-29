@@ -31,11 +31,19 @@ export default function loggerPrivacyTest() {
       try {
         Logger.w(LogTag.Net, 'tcp connect failed error=' + Logger.errorToken(error));
       } finally {
+        Logger.removeSink(sink);
         Logger.setLevel(previousLevel);
       }
       expect(sink.messages.length).assertEqual(1);
       expect(sink.messages[0].includes(token)).assertTrue();
       expect(sink.messages[0].includes(canary)).assertFalse();
+      Logger.setLevel(LogLevel.DEBUG);
+      try {
+        Logger.w(LogTag.Net, 'recording sink cleanup probe');
+      } finally {
+        Logger.setLevel(previousLevel);
+      }
+      expect(sink.messages.length).assertEqual(1);
     });
   });
 }

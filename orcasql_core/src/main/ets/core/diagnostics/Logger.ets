@@ -37,6 +37,11 @@ export class Logger {
     Logger.sinks.push(sink);
   }
 
+  static removeSink(sink: LogSink): void {
+    const index = Logger.sinks.indexOf(sink);
+    if (index >= 0) Logger.sinks.splice(index, 1);
+  }
+
   /** Activate the rotating file sink (idempotent within a thread). */
   static enableFileSink(dir: string, baseName: string, level: LogLevel): void {
     if (Logger.fileEnabled) {

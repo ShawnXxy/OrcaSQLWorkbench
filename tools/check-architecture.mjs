@@ -17,6 +17,10 @@ const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/viewmodel'
 ];
 const MYSQL_SQL = /\b(?:KILL\s+QUERY|SHOW\s+(?:DATABASES|FULL\s+TABLES|CREATE|INDEXES?|TRIGGERS?|EVENTS?|PROCEDURE|FUNCTION)|(?:FROM|JOIN)\s+(?:information_schema(?:\.|\b)|mysql\.|performance_schema(?:\.|\b)))/i;
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'await', 'case', 'delete', 'do', 'else', 'in', 'instanceof', 'new', 'of', 'return',
+  'throw', 'typeof', 'void', 'yield'
+]);
 
 function codeOnly(source) {
   const masked = source.split('');
@@ -69,6 +73,44 @@ function codeOnly(source) {
     return index;
   }
 
+  function maskRegex(index) {
+    let inCharacterClass = false;
+    blank(index);
+    index++;
+    while (index < source.length) {
+      const current = source[index];
+      if (current === '\n' || current === '\r') return index;
+      if (current === '\\') {
+        blank(index);
+        index++;
+        if (index < source.length) {
+          blank(index);
+          index++;
+        }
+      } else if (current === '[') {
+        inCharacterClass = true;
+        blank(index);
+        index++;
+      } else if (current === ']') {
+        inCharacterClass = false;
+        blank(index);
+        index++;
+      } else if (current === '/' && !inCharacterClass) {
+        blank(index);
+        index++;
+        while (index < source.length && /[A-Za-z]/.test(source[index])) {
+          blank(index);
+          index++;
+        }
+        return index;
+      } else {
+        blank(index);
+        index++;
+      }
+    }
+    return index;
+  }
+
   function maskTemplate(index) {
     blank(index);
     index++;
@@ -97,19 +139,31 @@ function codeOnly(source) {
 
   function scanCode(index, templateBraceDepth) {
     let braceDepth = templateBraceDepth;
+    let canStartRegex = true;
     while (index < source.length) {
       const current = source[index];
-      if (current === '\'' || current === '"') {
+      if (/\s/.test(current)) {
+        index++;
+      } else if (current === '\'' || current === '"') {
         index = maskQuoted(index, current);
+        canStartRegex = false;
       } else if (current === '`') {
         index = maskTemplate(index);
+        canStartRegex = false;
       } else if (current === '/' && source[index + 1] === '/') {
         index = maskLineComment(index);
       } else if (current === '/' && source[index + 1] === '*') {
         index = maskBlockComment(index);
+      } else if (current === '/' && canStartRegex) {
+        index = maskRegex(index);
+        canStartRegex = false;
+      } else if (current === '/') {
+        index += source[index + 1] === '=' ? 2 : 1;
+        canStartRegex = true;
       } else if (braceDepth > 0 && current === '{') {
         braceDepth++;
         index++;
+        canStartRegex = true;
       } else if (braceDepth > 0 && current === '}') {
         braceDepth--;
         if (braceDepth === 0) {
@@ -117,6 +171,27 @@ function codeOnly(source) {
           return index + 1;
         }
         index++;
+        canStartRegex = false;
+      } else if (/[A-Za-z_$]/.test(current)) {
+        const start = index;
+        index++;
+        while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index++;
+        canStartRegex = REGEX_PREFIX_KEYWORDS.has(source.slice(start, index));
+      } else if (/[0-9]/.test(current)) {
+        index++;
+        while (index < source.length && /[A-Za-z0-9_.]/.test(source[index])) index++;
+        canStartRegex = false;
+      } else if (current === ')' || current === ']' || current === '}') {
+        index++;
+        canStartRegex = false;
+      } else if (current === '.') {
+        index++;
+        canStartRegex = false;
+      } else if ((current === '+' || current === '-') && source[index + 1] === current) {
+        index += 2;
+      } else if ('([{,;:=!?&|+-*%^~<>'.includes(current)) {
+        index++;
+        canStartRegex = true;
       } else {
         index++;
       }
