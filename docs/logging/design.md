@@ -140,10 +140,14 @@ export interface LogSink {
 
 ```typescript
 Logger.i('Orcas.Rpc', `<- ${resp.op} id=${resp.id} ok=${resp.ok} dur=${ms}ms`);     // public tokens only
-Logger.e('Orcas.App', `loadDatabases failed conn=${connId} host=${Logger.mask(host)}: ${msg}`);
+Logger.e('Orcas.App', `loadDatabases failed conn=${connId} host=${Logger.mask(host)} error=${Logger.errorToken(error)}`);
 ```
 
-> **Why no varargs / `%{public}s` at the call site.** hilog's privacy formatting is powerful but only redacts inside *its* output. Persisted files would still need redaction, so we **redact at the source** with `mask()` and hand both sinks the identical safe string. Simpler, consistent, and "no PII on disk" holds by construction.
+> **Why no varargs / `%{public}s` at the call site.** hilog's privacy formatting is powerful but
+> only redacts inside *its* output. Persisted files still need source redaction, so call sites are
+> designed to use `mask()` / `errorToken()` and hand both sinks the same intended-safe string. The
+> three known raw transport calls mean that coverage is not complete; the on-device audit must
+> verify the property before release.
 
 ---
 
