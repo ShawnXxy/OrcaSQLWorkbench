@@ -177,6 +177,7 @@ function codeOnly(source) {
     let lastClosedParenthesis = false;
     let blockTypeArgumentDepth = 0;
     let pendingJump = false;
+    let labelCandidate = false;
     const controlParentheses = [];
     const blockBraces = [];
     while (index < source.length) {
@@ -192,6 +193,7 @@ function codeOnly(source) {
         }
         index++;
       } else if (current === '\'' || current === '"') {
+        labelCandidate = false;
         index = maskQuoted(index, current);
         canStartRegex = false;
         pendingControlParenthesis = false;
@@ -202,6 +204,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === '`') {
+        labelCandidate = false;
         index = maskTemplate(index);
         canStartRegex = false;
         pendingControlParenthesis = false;
@@ -225,6 +228,7 @@ function codeOnly(source) {
           lastClosedParenthesis = false;
         }
       } else if (current === '/' && canStartRegex) {
+        labelCandidate = false;
         index = maskRegex(index);
         canStartRegex = false;
         pendingControlParenthesis = false;
@@ -235,6 +239,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === '/') {
+        labelCandidate = false;
         index += source[index + 1] === '=' ? 2 : 1;
         canStartRegex = true;
         pendingControlParenthesis = false;
@@ -245,6 +250,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === '(') {
+        labelCandidate = false;
         controlParentheses.push(pendingControlParenthesis);
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
@@ -256,6 +262,7 @@ function codeOnly(source) {
         canStartRegex = true;
         index++;
       } else if (current === ')') {
+        labelCandidate = false;
         const closedControl = controlParentheses.pop() ?? false;
         canStartRegex = closedControl;
         pendingControlParenthesis = false;
@@ -267,6 +274,7 @@ function codeOnly(source) {
         lastClosedParenthesis = true;
         index++;
       } else if (current === '{') {
+        labelCandidate = false;
         if (pendingReturnTypeBlock && !returnTypeTokenSeen) {
           index = maskTypeLiteral(index);
           canStartRegex = false;
@@ -293,6 +301,7 @@ function codeOnly(source) {
         statementStart = isBlock;
         lastClosedParenthesis = false;
       } else if (current === '}') {
+        labelCandidate = false;
         if (braceDepth === 1) {
           blank(index);
           return index + 1;
@@ -309,11 +318,13 @@ function codeOnly(source) {
         statementStart = closedBlock;
         lastClosedParenthesis = false;
       } else if (/[A-Za-z_$]/.test(current)) {
+        const startsAtStatement = statementStart && !afterPropertyAccess && !pendingJump;
         const start = index;
         index++;
         while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index++;
         const token = source.slice(start, index);
         if (!afterPropertyAccess && (token === 'break' || token === 'continue')) {
+          labelCandidate = false;
           pendingJump = true;
           pendingControlParenthesis = false;
           pendingStatementBlock = false;
@@ -322,6 +333,7 @@ function codeOnly(source) {
           statementStart = false;
           lastClosedParenthesis = false;
         } else if (pendingJump) {
+          labelCandidate = false;
           canStartRegex = false;
           afterPropertyAccess = false;
           statementStart = false;
@@ -339,8 +351,10 @@ function codeOnly(source) {
           afterPropertyAccess = false;
           statementStart = BLOCK_PREFIX_KEYWORDS.has(token);
           lastClosedParenthesis = false;
+          labelCandidate = startsAtStatement;
         }
       } else if (/[0-9]/.test(current)) {
+        labelCandidate = false;
         index++;
         while (index < source.length && /[A-Za-z0-9_.]/.test(source[index])) index++;
         canStartRegex = false;
@@ -351,6 +365,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === ']') {
+        labelCandidate = false;
         index++;
         canStartRegex = false;
         pendingControlParenthesis = false;
@@ -359,6 +374,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === '.') {
+        labelCandidate = false;
         index++;
         canStartRegex = false;
         pendingControlParenthesis = false;
@@ -367,6 +383,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if ((current === '+' || current === '-') && source[index + 1] === current) {
+        labelCandidate = false;
         index += 2;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
@@ -376,6 +393,7 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === '=' && source[index + 1] === '>') {
+        labelCandidate = false;
         index += 2;
         canStartRegex = true;
         pendingControlParenthesis = false;
@@ -386,6 +404,7 @@ function codeOnly(source) {
         statementStart = true;
         lastClosedParenthesis = false;
       } else if (current === '[') {
+        labelCandidate = false;
         index++;
         canStartRegex = true;
         pendingControlParenthesis = false;
@@ -394,16 +413,19 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if (current === ':') {
+        const isLabel = labelCandidate;
+        labelCandidate = false;
         index++;
         canStartRegex = true;
         pendingControlParenthesis = false;
-        pendingStatementBlock = false;
-        pendingReturnTypeBlock = lastClosedParenthesis;
+        pendingStatementBlock = isLabel;
+        pendingReturnTypeBlock = isLabel ? false : lastClosedParenthesis;
         returnTypeTokenSeen = false;
         afterPropertyAccess = false;
-        statementStart = false;
+        statementStart = isLabel;
         lastClosedParenthesis = false;
       } else if ('[,;=!?&|+-*%^~<>'.includes(current)) {
+        labelCandidate = false;
         const wasInBlockTypeArguments = blockTypeArgumentDepth > 0;
         if (current === '<' && pendingStatementBlock &&
           startsTypeArguments(source, index, true, blockTypeArgumentDepth)) {
@@ -428,6 +450,7 @@ function codeOnly(source) {
         statementStart = current === ';';
         lastClosedParenthesis = false;
       } else {
+        labelCandidate = false;
         index++;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
@@ -765,9 +788,20 @@ function hasKeyword(source, index, keyword) {
     !/[A-Za-z0-9_$]/.test(source[index + keyword.length] ?? '');
 }
 
+function labeledStatementStart(source, start) {
+  let index = skipWhitespace(source, start);
+  if (!/[A-Za-z_$]/.test(source[index] ?? '')) return -1;
+  index++;
+  while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index++;
+  index = skipWhitespace(source, index);
+  return source[index] === ':' ? index + 1 : -1;
+}
+
 function statementEnd(source, start, parenthesisEnds, braceEnds) {
   let index = skipWhitespace(source, start);
   if (source[index] === '{') return (braceEnds.get(index) ?? source.length) + 1;
+  const labeled = labeledStatementStart(source, index);
+  if (labeled >= 0) return statementEnd(source, labeled, parenthesisEnds, braceEnds);
 
   if (hasKeyword(source, index, 'if')) {
     let condition = skipWhitespace(source, index + 2);
