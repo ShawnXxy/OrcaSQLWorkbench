@@ -32,7 +32,7 @@ installation.
 | Path | What it is |
 |---|---|
 | `entry/` | The ArkUI application (HAP) — shell, connections, object browser, SQL editor |
-| `orcasql_core/` | Headless driver (HAR), published as `@arkdb/mysql` |
+| `orcasql_core/` | Headless driver (HAR), package name `@arkdb/mysql` |
 | `tools/` | Node tooling — architecture guard, test runner, CodeMirror bundle build |
 | `docs/` | Architecture, roadmap, and feature-area design documents |
 

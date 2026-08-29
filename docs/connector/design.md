@@ -2,21 +2,19 @@
 
 | | |
 |---|---|
-| **Module** | `connector` — neutral database contracts + the headless MySQL/MariaDB driver |
-| **Code** | `orcasql_core/` (HAR, UI-free), published as `@arkdb/mysql` |
+| **Module** | `connector` — neutral database contracts + the headless MySQL driver with experimental MariaDB compatibility |
+| **Code** | `orcasql_core/` (HAR, UI-free), package name `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
 | **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, cancellation, and deterministic packet/auth regression suites are implemented. Upstream test provenance is pinned in [protocol-test-provenance.md](./protocol-test-provenance.md). The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
-| **Last updated** | 2026-08-25 |
+| **Last updated** | 2026-08-29 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
 > **TLS implementation status.** `TcpTransport.upgradeToTls()` wraps the connected
 > `TCPSocket` only after the MySQL SSL Request. All `SslMode` values are enforced and the
 > driver advertises `supportsSsl = true`. Earlier API-24 validation reported successful
-> compilation and unit checks. In this campaign, the current `test:ohos` and `assembleHap`
-> runs stopped before test and build completion because unchanged ArkTS compiler failures
-> outside this diff remain. No production or test ArkTS changed in this campaign. The
-> target-device/live-server matrix remains [roadmap C4](../roadmap.md#c4).
+> compilation and unit checks. Repeatable target-device/live-server evidence remains
+> [roadmap C4](../roadmap.md#c4) and [C10](../roadmap.md#c10).
 >
 > **Evidence boundary.** [`evidence/README.md`](./evidence/README.md) and
 > `npm run check:connector-evidence` validate the repository evidence package only — document shape,

@@ -8,7 +8,7 @@
 
 This document freezes the product scope, accepted limitations, and evidence required for the
 MySQL v1 release. Evidence tooling added by later release tasks must consume the machine-readable
-contract rather than infer release requirements from prose.
+contract for the coverage decisions it owns rather than infer those decisions from prose.
 
 ## Supported product
 
@@ -60,6 +60,11 @@ contract rather than infer release requirements from prose.
 Future evidence checkers must consume `supportedVersionFamilies`; they must not infer required
 version families from prose.
 
+This JSON is the machine-readable device/server coverage matrix, not the complete release-state
+record. Hosted CI and versioned artifact publication remain mandatory release gates, but they are
+not device or server scenarios and are enforced separately by the machine-readable toolchain,
+release-prerequisite, and release-workflow contracts added or approved by later tasks.
+
 The values in `backupMigrationExpected` are release acceptance criteria. A platform result that
 differs is a failed campaign row requiring either a product fix or an explicit revision to this
 approved contract before release. The migration contract follows current storage ownership:
@@ -73,6 +78,12 @@ destination device.
 later evidence-contract task before any checker consumes this contract. The existing
 `live-compatibility-matrix.json` contains device fixtures, verdicts, observations, and evidence, so
 it remains a result projection rather than the source of required cases.
+
+`connectorFixtureVersionFamilies` maps only the canonical connector cases projected from that
+source. It is not the complete server-fixture inventory. `requiredScenariosByVersionFamily` is an
+additive requirement: the later evidence campaign must add separate version-qualification runs for
+family/scenario cells not represented by a projected source case, and those qualification runs are
+not projected into `live-compatibility-matrix.json`.
 
 For connector coverage, load `requiredConnectorCaseSource`, exclude every case whose requirements
 contain `C5`, map its `serverFixture` through `connectorFixtureVersionFamilies`, and require one run
