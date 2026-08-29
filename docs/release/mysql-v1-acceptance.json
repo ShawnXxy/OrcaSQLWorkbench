@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "engine": "mysql",
+  "mariaDbStatus": "experimental",
+  "supportedVersionFamilies": [
+    "mysql-5.7",
+    "mysql-8.0-pre-8.0.22",
+    "mysql-8.0.22-plus",
+    "mysql-8.4",
+    "mysql-9"
+  ],
+  "requiredConnectorCaseSource": "docs/connector/evidence/required-cases.json",
+  "requiredConnectorDeviceTypes": [
+    "tablet",
+    "2in1"
+  ],
+  "connectorFixtureVersionFamilies": {
+    "mysql57-native-tls": "mysql-5.7",
+    "mysql8-system-ca-fast": "mysql-8.4",
+    "mysql8-private-ca-fast": "mysql-8.4",
+    "mysql8-private-ca-full": "mysql-8.4",
+    "mysql8-host-mismatch": "mysql-8.4",
+    "mysql8-no-tls": "mysql-8.4",
+    "mysql8-mtls": "mysql-8.4",
+    "mysql8-tls12": "mysql-8.4",
+    "mysql8-tls13": "mysql-8.4",
+    "mysql8-rsa-full": "mysql-8.0.22-plus",
+    "mysql8-cancel": "mysql-8.4"
+  },
+  "requiredScenariosByVersionFamily": {
+    "mysql-5.7": [
+      "connector-tls-auth",
+      "connector-cancellation-races",
+      "table-metadata-compatibility",
+      "server-metrics-overview-processes",
+      "server-metrics-innodb",
+      "server-metrics-query-activity",
+      "server-metrics-replication"
+    ],
+    "mysql-8.0-pre-8.0.22": [
+      "connector-tls-auth",
+      "connector-cancellation-races",
+      "table-metadata-compatibility",
+      "server-metrics-overview-processes",
+      "server-metrics-innodb",
+      "server-metrics-query-activity",
+      "server-metrics-replication"
+    ],
+    "mysql-8.0.22-plus": [
+      "connector-tls-auth",
+      "connector-cancellation-races",
+      "table-metadata-compatibility",
+      "server-metrics-overview-processes",
+      "server-metrics-innodb",
+      "server-metrics-query-activity",
+      "server-metrics-replication"
+    ],
+    "mysql-8.4": [
+      "connector-tls-auth",
+      "connector-cancellation-races",
+      "table-metadata-compatibility",
+      "server-metrics-overview-processes",
+      "server-metrics-innodb",
+      "server-metrics-query-activity",
+      "server-metrics-replication"
+    ],
+    "mysql-9": [
+      "connector-tls-auth",
+      "connector-cancellation-races",
+      "table-metadata-compatibility",
+      "server-metrics-overview-processes",
+      "server-metrics-innodb",
+      "server-metrics-query-activity",
+      "server-metrics-replication"
+    ]
+  },
+  "requiredScenariosByDeviceType": {
+    "tablet": [
+      "table-drilldown-lifecycle",
+      "worker-exit-recovery",
+      "editor-retained-state",
+      "editor-mixed-profile",
+      "editor-large-grid",
+      "editor-screen-reader",
+      "editor-font-scaling",
+      "editor-worker-web-recovery",
+      "server-metrics-lifecycle",
+      "backup-restore-migration",
+      "logging-pii-audit"
+    ],
+    "2in1": [
+      "table-drilldown-lifecycle",
+      "worker-exit-recovery",
+      "editor-retained-state",
+      "editor-mixed-profile",
+      "editor-large-grid",
+      "editor-screen-reader",
+      "editor-font-scaling",
+      "editor-worker-web-recovery",
+      "server-metrics-lifecycle",
+      "backup-restore-migration",
+      "logging-pii-audit"
+    ]
+  },
+  "backupMigrationExpected": {
+    "connectionProfiles": "restored-without-passwords",
+    "sqlEditorSettings": "restored",
+    "workspaceDrafts": "absent",
+    "queryHistory": "absent",
+    "documentUriBindings": "absent",
+    "results": "absent",
+    "sessions": "absent",
+    "transactions": "absent",
+    "assetStorePasswordsOnDestinationDevice": "absent"
+  }
+}

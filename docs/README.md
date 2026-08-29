@@ -5,7 +5,8 @@ Navigation index. Everything here is English; the Chinese project introduction i
 
 **OrcaSQL Workbench** is a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in the
 MySQL Workbench / DBeaver / Navicat category. It targets **PC / 2in1** first and adapts to tablet.
-v1 supports one engine: **MySQL / MariaDB**.
+The product contract is **MySQL v1; MariaDB compatibility is experimental** and does not block the
+MySQL release. MariaDB `ed25519` authentication and server metrics are unsupported.
 
 ---
 
@@ -15,6 +16,7 @@ v1 supports one engine: **MySQL / MariaDB**.
 |---|---|
 | Understand what the project is and why it exists | [root README](../README.md) *(中文)* |
 | Understand how the system is put together and why | [`architecture.md`](architecture.md) |
+| Check the frozen MySQL v1 scope and release acceptance criteria | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) |
 | Know what is left to do, or what does not work yet | [`roadmap.md`](roadmap.md) |
 | Build, test, or contribute | [`contributing.md`](contributing.md) |
 | Understand one feature area in depth | [Feature-area documentation](#feature-area-documentation) |
@@ -32,7 +34,7 @@ reference, not a plan. Remaining work for every module lives in [`roadmap.md`](r
 | **Connector** — MySQL wire protocol, connection model, connection GUI | [`connector/design.md`](connector/design.md) | `orcasql_core/` · [README](../orcasql_core/README.md) |
 | **Object browser** — schema navigator tree | [`object-browser/design.md`](object-browser/design.md) | `entry/.../features/object-browser/` |
 | **SQL editor** — CodeMirror host, execution, result grid | [`sql-editor/design.md`](sql-editor/design.md) | `entry/.../features/sql-editor/` + `resources/rawfile/editor/` |
-| **Logging** — HiLog + rotating privacy-safe file sink | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
+| **Logging** — HiLog + rotating file sink, designed to be privacy-safe; device audit pending | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
 | **UI shell** — app shell and adaptive layout | [`ui/design.md`](ui/design.md) · [mockup](ui/mockup.html) | `entry/` · [README](../entry/README.md) |
 | **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` |
 | **Server metrics** — read-only server monitoring | [`server-metrics/design.md`](server-metrics/design.md) · [live compatibility evidence](server-metrics/evidence.md) | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
@@ -52,6 +54,8 @@ docs/README.md                This index
 docs/architecture.md          System architecture and rationale
 docs/roadmap.md               Future plan + pending backlog + current limitations
 docs/contributing.md          Environment, build, tests, conventions
+docs/release/mysql-v1-acceptance.md    Frozen MySQL v1 product and evidence contract
+docs/release/mysql-v1-acceptance.json  Machine-readable release coverage matrix
 docs/<area>/design.md         How the shipped feature area works
 docs/server-metrics/evidence.md  Blocked server-metrics live compatibility matrix
 docs/ui/mockup.html           Interactive UI preview

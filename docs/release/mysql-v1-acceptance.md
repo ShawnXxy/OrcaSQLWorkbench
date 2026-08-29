@@ -1,0 +1,83 @@
+# MySQL v1 Release Acceptance
+
+| | |
+|---|---|
+| **Contract status** | Frozen; release evidence pending |
+| **Machine-readable contract** | [`mysql-v1-acceptance.json`](mysql-v1-acceptance.json) |
+| **Last updated** | 2026-08-29 |
+
+This document freezes the product scope, accepted limitations, and evidence required for the
+MySQL v1 release. Evidence tooling consumes the machine-readable contract rather than inferring
+release requirements from prose.
+
+## Supported product
+
+- MySQL is the supported v1 engine.
+- MariaDB compatibility is experimental and does not block the MySQL v1 release.
+- MariaDB `ed25519` authentication is unsupported.
+- MariaDB server metrics are unsupported.
+
+## Candidate MySQL versions
+
+- MySQL 5.7 latest available patch fixture.
+- MySQL 8.0 fixture below 8.0.22.
+- MySQL 8.0 fixture at or above 8.0.22.
+- MySQL 8.4 LTS fixture.
+- MySQL 9.x fixture.
+
+## Intentional, non-blocking v1 limitations
+
+- no prepared statements;
+- no `CLIENT_MULTI_STATEMENTS`;
+- no protocol compression;
+- no connection pooling;
+- logical MySQL packets are capped at 64 MiB before payload concatenation;
+- exact `BIGINT` values use ArkTS `bigint`;
+- read-only result grid;
+- 50,000-row loaded-result cap;
+- CSV/JSON export covers loaded rows only;
+- no visual EXPLAIN;
+- no phone layout;
+- visible object-browser rows use `ForEach`;
+- log files remain HiLog/file based and rotate synchronously at the configured size boundary;
+- the connection list remains in the retained Home page;
+- duplicate connection, additional session settings, and application dark mode remain post-v1 work.
+
+## Required release evidence
+
+- connector/TLS/authentication/cancellation;
+- table metadata and object-browser lifecycle;
+- Worker exit and Web recovery;
+- editor state, accessibility, font scaling, and large-grid behavior;
+- server metrics;
+- backup/migration behavior;
+- zero-sensitive-log audit;
+- hosted CI;
+- versioned artifact publication.
+
+## Machine-readable coverage interpretation
+
+Evidence checkers consume `supportedVersionFamilies`; they must not infer required version families
+from prose.
+
+The values in `backupMigrationExpected` are release acceptance criteria. A platform result that
+differs is a failed campaign row requiring either a product fix or an explicit revision to this
+approved contract before release. The migration contract follows current storage ownership:
+workspace drafts, history, and document bindings live under the explicitly excluded
+`filesDir/sql-editor-private` root; connection profiles and SQL editor settings use ArkData
+Preferences and are expected to restore; passwords use Asset Store Kit and must be absent on a
+destination device.
+
+For connector coverage, load `requiredConnectorCaseSource`, exclude every case whose requirements
+contain `C5`, map its `serverFixture` through `connectorFixtureVersionFamilies`, and require one run
+for every resulting case ID and `requiredConnectorDeviceTypes` pair. Map each source case to the
+unified scenario as follows:
+
+- a case whose requirements contain `C9` maps to `connector-cancellation-races`;
+- `rsa-full-auth-plaintext` maps to `connector-rsa-full-auth`;
+- a C4 case with `expectedOutcome: failure` maps to `connector-negative-tls`;
+- every other non-C5 case maps to `connector-tls-auth`.
+
+Copy the source `sslMode` and `expectedOutcome` into `connectorCase`. This makes negative TLS,
+picker restart, RSA full authentication, and every cancellation race mandatory on both form
+factors.
