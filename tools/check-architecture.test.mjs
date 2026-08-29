@@ -280,11 +280,37 @@ test('rejects raw exception data in Logger calls', () => {
     'Logger.e(LogTag.App, JSON.stringify(error));',
     'Logger.w(LogTag.Net, `failed ${error}`);',
     "Logger.e(LogTag.App, 'failed: ' + String(err));",
-    "Logger.e(LogTag.App, 'failed: ' + e);"
+    "Logger.e(LogTag.App, 'failed: ' + e);",
+    "Logger.e(LogTag.App, 'failed: ' + (error as OrcaSqlError).message);",
+    "Logger.e(LogTag.App, 'failed: ' + (error as OrcaSqlError));",
+    "Logger.e(LogTag.App, 'failed: ' + asMessage(error as Object));",
+    'Logger.e(LogTag.App, JSON.stringify(error as OrcaSqlError));',
+    'Logger.w(LogTag.Net, `failed ${error as OrcaSqlError}`);',
+    "Logger.e(LogTag.App, 'failed: ' + String(error as Object));"
   ];
   for (const call of unsafeCalls) {
     assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
   }
+});
+
+test('finds Logger calls through trivia and Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  assert.match(fileArchitectureViolations(path,
+    "Logger /* receiver */ . /* level */ e /* call */ (LogTag.App, error.message);")[0] ?? '',
+  /raw exception/);
+  for (const level of ['d', 'i', 'w', 'e', 'f']) {
+    const source = "const L = Logger;\nL." + level + "(LogTag.App, 'failed: ' + error.message);";
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /raw exception/);
+  }
+  assert.match(fileArchitectureViolations(path,
+    "import { Logger as AppLogger } from '@arkdb/mysql';\n" +
+      "AppLogger.e(LogTag.App, JSON.stringify(error));")[0] ?? '', /raw exception/);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nL.e(LogTag.App, 'failed error=' + L.errorToken(error));"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = OtherLogger;\nL.e(LogTag.App, 'failed: ' + error.message);"), []);
 });
 
 test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {
@@ -294,6 +320,11 @@ test('allows tokenized diagnostics, typed metadata, and surfaced error detail', 
     "Logger.w(LogTag.Net, 'host=' + Logger.mask(host) + ' dur=' + durationMs + ' count=' + count);",
     "Logger.e(LogTag.App, 'failed kind=' + error.kind + ' code=' + error.code + " +
       "' sqlState=' + error.sqlState);",
+    "Logger.e(LogTag.App, 'failed kind=' + (error as OrcaSqlError).kind + " +
+      "' code=' + (error as OrcaSqlError).code + " +
+      "' sqlState=' + (error as OrcaSqlError).sqlState);",
+    "Logger.e(LogTag.App, 'failed code=' + (err as OrcaSqlError)?.code + " +
+      "' kind=' + (e as OrcaSqlError)?.kind);",
     "Logger.i(LogTag.Ability, 'restored ' + JSON.stringify(bundleVersion));",
     "Logger.i(LogTag.App, 'static error.message and asMessage(error) text');",
     "throw OrcaSqlError.network('failed: ' + asMessage(error));"

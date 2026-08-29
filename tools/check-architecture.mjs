@@ -141,43 +141,75 @@ function closingParenthesis(source, openIndex) {
   return -1;
 }
 
+function loggerReceiverNames(code) {
+  const receivers = new Set(['Logger']);
+  for (const statement of code.matchAll(/\bimport\s*\{([\s\S]*?)\}\s*from\b/g)) {
+    for (const binding of statement[1].matchAll(/\bLogger\s+as\s+([A-Za-z_$][\w$]*)\b/g)) {
+      receivers.add(binding[1]);
+    }
+  }
+  let foundAlias = true;
+  while (foundAlias) {
+    foundAlias = false;
+    for (const alias of code.matchAll(
+      /\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\b(?=\s*(?:;|\n|$))/g)) {
+      if (receivers.has(alias[2]) && !receivers.has(alias[1])) {
+        receivers.add(alias[1]);
+        foundAlias = true;
+      }
+    }
+  }
+  return receivers;
+}
+
 function loggerCalls(source) {
   const code = codeOnly(source);
+  const receivers = loggerReceiverNames(code);
   const calls = [];
-  for (const match of code.matchAll(/\bLogger\.[diwef]\s*\(/g)) {
+  for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*[diwef]\s*\(/g)) {
+    if (!receivers.has(match[1])) continue;
     const start = match.index ?? 0;
     const open = code.indexOf('(', start);
     const end = closingParenthesis(code, open);
-    if (end >= 0) calls.push({ index: start, code: code.slice(start, end + 1) });
+    if (end >= 0) {
+      calls.push({ index: start, code: code.slice(open + 1, end), receivers: receivers });
+    }
   }
   return calls;
 }
 
-function withoutSafeLoggerValues(source) {
+function withoutSafeLoggerValues(source, receivers) {
   let result = source;
-  let searchFrom = 0;
-  const safeCall = /\bLogger\.(?:errorToken|mask)\s*\(/g;
-  while (searchFrom < result.length) {
-    safeCall.lastIndex = searchFrom;
-    const match = safeCall.exec(result);
-    if (match === null) break;
+  const safeCall =
+    /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:errorToken|mask)\s*\(/g;
+  let match = safeCall.exec(result);
+  while (match !== null) {
+    if (!receivers.has(match[1])) {
+      match = safeCall.exec(result);
+      continue;
+    }
     const start = match.index;
     const open = result.indexOf('(', start);
     const end = closingParenthesis(result, open);
     if (end < 0) break;
     result = result.slice(0, start) + ' '.repeat(end - start + 1) + result.slice(end + 1);
-    searchFrom = start + 1;
+    safeCall.lastIndex = start + 1;
+    match = safeCall.exec(result);
   }
   return result;
 }
 
-function containsRawLoggerError(source) {
-  let inspected = withoutSafeLoggerValues(source);
+function containsRawLoggerError(source, receivers) {
+  let inspected = withoutSafeLoggerValues(source, receivers);
   if (/\.(?:message|errorMessage)\b/.test(inspected) || /\basMessage\s*\(/.test(inspected)) {
     return true;
   }
   inspected = inspected.replace(
-    /(?<![\w.])(?:error|err|e)\s*(?:\?\.|\.)\s*(?:kind|code|sqlState)\b/g, 'metadata');
+    /\(\s*(?:error|err|e)\s+as\s+[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\)\s*(?:\?\s*\.\s*|\.\s*)(?:kind|code|sqlState)\b/g,
+    'metadata');
+  inspected = inspected.replace(
+    /(?<![\w.])(?:error|err|e)\s*(?:\?\s*\.\s*|\.\s*)(?:kind|code|sqlState)\b/g,
+    'metadata');
   return /(?<![\w.])(?:error|err|e)\b/.test(inspected);
 }
 
@@ -378,7 +410,7 @@ export function fileArchitectureViolations(relativePath, source) {
     violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
   }
   for (const call of loggerCalls(source)) {
-    if (containsRawLoggerError(call.code)) {
+    if (containsRawLoggerError(call.code, call.receivers)) {
       violations.push(location(path, source, call.index) +
         ': raw exception data in Logger call; use Logger.errorToken');
     }
