@@ -269,8 +269,8 @@ sequenceDiagram
 
 The connector is developed **in-repo, alongside the app** (as designated), but it is a
 self-contained, **publishable HAR** — a standalone MySQL driver with experimental MariaDB protocol
-compatibility that another HarmonyOS project can reuse. It ships under the package name
-**`@arkdb/mysql`** (the build module/folder stays `orcasql_core` — folder name ≠ package name).
+compatibility that another HarmonyOS project can reuse. Its package name is **`@arkdb/mysql`**
+(the build module/folder stays `orcasql_core` — folder name ≠ package name).
 
 **A driver family.** New data sources follow the same pattern under the `@arkdb` scope, so consumer code looks the same regardless of engine:
 

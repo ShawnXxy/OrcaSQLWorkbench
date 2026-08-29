@@ -7,8 +7,8 @@
 | **Last updated** | 2026-08-29 |
 
 This document freezes the product scope, accepted limitations, and evidence required for the
-MySQL v1 release. Evidence tooling consumes the machine-readable contract rather than inferring
-release requirements from prose.
+MySQL v1 release. Evidence tooling added by later release tasks must consume the machine-readable
+contract rather than infer release requirements from prose.
 
 ## Supported product
 
@@ -57,8 +57,8 @@ release requirements from prose.
 
 ## Machine-readable coverage interpretation
 
-Evidence checkers consume `supportedVersionFamilies`; they must not infer required version families
-from prose.
+Future evidence checkers must consume `supportedVersionFamilies`; they must not infer required
+version families from prose.
 
 The values in `backupMigrationExpected` are release acceptance criteria. A platform result that
 differs is a failed campaign row requiring either a product fix or an explicit revision to this
@@ -67,6 +67,12 @@ workspace drafts, history, and document bindings live under the explicitly exclu
 `filesDir/sql-editor-private` root; connection profiles and SQL editor settings use ArkData
 Preferences and are expected to restore; passwords use Asset Store Kit and must be absent on a
 destination device.
+
+`requiredConnectorCaseSource` intentionally names
+`docs/connector/evidence/required-cases.json`, the immutable case-definition input created by the
+later evidence-contract task before any checker consumes this contract. The existing
+`live-compatibility-matrix.json` contains device fixtures, verdicts, observations, and evidence, so
+it remains a result projection rather than the source of required cases.
 
 For connector coverage, load `requiredConnectorCaseSource`, exclude every case whose requirements
 contain `C5`, map its `serverFixture` through `connectorFixtureVersionFamilies`, and require one run
