@@ -319,6 +319,12 @@ test('does not trust shadowed Logger aliases', () => {
     "const L = Logger;\nfunction write(L: Formatter): void {\n" +
       "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
   assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write<T>(L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.errorToken(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nclass Writer {\n  write<T>(L: Formatter): void {\n" +
+      "    Logger.e(LogTag.App, L.mask(error.message));\n  }\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nfunction write(): void {\n  const L = OtherLogger;\n" +
       "  Logger.e(LogTag.App, L.errorToken(error));\n}")[0] ?? '', /raw exception/);
 
@@ -339,6 +345,9 @@ Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`Logger.e(LogTag.App, /[)]/.test(value) ? error.message : 'failed');`,
     String.raw`if (ready) /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`if (ready) {} /[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    "const ratio = {} / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);",
     "const ratio = total / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);"
   ];
   for (const source of unsafeSources) {
