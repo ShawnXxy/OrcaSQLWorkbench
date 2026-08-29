@@ -25,7 +25,7 @@
 | Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Implemented for the MySQL v1 scope — plain TCP + TLS; MariaDB compatibility is experimental, and the live matrix remains [C4](#c4) |
 | Object browser | [`object-browser/design.md`](object-browser/design.md) | Shipping — schema/table/view/routine/trigger/event tree |
 | SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation; S3 physical evidence remains blocked |
-| Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, designed to be privacy-safe; device audit pending |
+| Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
 | Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
 | Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | In progress — MySQL 5.7/8.x implementation and deterministic coverage exist; MySQL 9.x source selection and live evidence remain [M4](#m4) |
@@ -465,9 +465,13 @@ per-tag level control, and no structured/JSON sink. Rotation is size-triggered o
 (1 MiB × 5 files per thread, so roughly 6 MiB each for the UI and worker threads).
 
 <a id="l25"></a>
-**L25 — Raw OS error strings reach the log in the transport layer.** `TcpTransport.ets` logs the
-message text directly rather than routing it through `Logger.errorToken()`. Test coverage for
-logging is close to zero outside `LoggerPrivacy.test.ets`.
+**L25 — Raw exception strings still reach logs, and the guard is incomplete.** `TcpTransport.ets`
+logs three `asMessage(...)` values and `EntryAbility.ets` logs `JSON.stringify(err)` instead of
+routing them through `Logger.errorToken()`. The architecture guard rejects direct `.message` and
+`.errorMessage` access but does not reject either helper form. `Logger.mask()` / `errorToken()` use
+a deterministic four-hex-character FNV-1a prefix: useful for correlation, but pseudonymous,
+dictionary-guessable, collision-prone, and not anonymization. The release audit can establish that
+raw canary values are absent; it cannot establish that these tokens are PII-free.
 
 ### Build and release
 

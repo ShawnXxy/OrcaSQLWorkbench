@@ -1,13 +1,13 @@
 /**
  * Unified logger facade — the single entry point every module and thread uses.
  *
- * Each call composes one already-safe message string (no printf varargs) and is
+ * Each call composes one message string (no printf varargs) and is
  * fanned out to a registry of sinks: a HilogSink (always) and, once the app calls
- * `enableFileSink`, a rotating PII-free FileSink. Levels gate output cheaply.
+ * `enableFileSink`, a rotating FileSink. Levels gate output cheaply.
  *
  * Privacy: never pass secrets (passwords/scrambles/RSA/salt). Wrap sensitive-but-
- * useful identifiers (host/user/schema/SQL) with `mask()` — a stable, non-
- * reversible token so two lines about the same value correlate without disclosure.
+ * useful identifiers (host/user/schema/SQL) with `mask()`, a short deterministic
+ * pseudonymous token. It avoids storing the raw value but is not anonymization.
  *
  * Each JS context (UI thread, Worker) loads its own Logger instance with its own
  * level and file handle; hilog merges them and the per-thread files share a dir.
@@ -66,7 +66,7 @@ export class Logger {
     Logger.emit(LogLevel.FATAL, tag, message);
   }
 
-  /** Stable, non-reversible token for a sensitive value (FNV-1a → `#xxxx`). */
+  /** Short deterministic correlation token; pseudonymous rather than anonymized. */
   static mask(value: string): string {
     if (value.length === 0) {
       return '#empty';

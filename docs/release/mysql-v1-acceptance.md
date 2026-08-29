@@ -60,6 +60,11 @@ until the code matches this contract. In particular, the 64 MiB logical-packet c
 - hosted CI;
 - versioned artifact publication.
 
+For `logging-pii-audit`, zero-sensitive means that raw secrets, identifiers, SQL, result values,
+metric/process details, and synthetic canaries are absent from every active and rolled log.
+Deterministic correlation tokens are pseudonymous rather than anonymous, so this audit does not
+establish a general PII-free claim.
+
 ## Machine-readable coverage interpretation
 
 Future evidence checkers must consume `supportedVersionFamilies`; they must not infer required

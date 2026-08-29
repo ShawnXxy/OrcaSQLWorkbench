@@ -34,7 +34,7 @@ reference, not a plan. Remaining work for every module lives in [`roadmap.md`](r
 | **Connector** — MySQL wire protocol, connection model, connection GUI | [`connector/design.md`](connector/design.md) | `orcasql_core/` · [README](../orcasql_core/README.md) |
 | **Object browser** — schema navigator tree | [`object-browser/design.md`](object-browser/design.md) | `entry/.../features/object-browser/` |
 | **SQL editor** — CodeMirror host, execution, result grid | [`sql-editor/design.md`](sql-editor/design.md) | `entry/.../features/sql-editor/` + `resources/rawfile/editor/` |
-| **Logging** — HiLog + rotating file sink, designed to be privacy-safe; device audit pending | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
+| **Logging** — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
 | **UI shell** — app shell and adaptive layout | [`ui/design.md`](ui/design.md) · [mockup](ui/mockup.html) | `entry/` · [README](../entry/README.md) |
 | **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` |
 | **Server metrics** — read-only server monitoring | [`server-metrics/design.md`](server-metrics/design.md) · [live compatibility evidence](server-metrics/evidence.md) | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
