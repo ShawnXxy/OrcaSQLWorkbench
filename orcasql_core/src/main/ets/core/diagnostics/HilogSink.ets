@@ -1,7 +1,8 @@
 /**
  * Hilog sink — the always-on destination. Maps each LogLevel to the matching
- * `hilog` severity under the shared LOG_DOMAIN. The message is already PII-free
- * (composed at the call site, sensitive values masked), so `%{public}s` is safe.
+ * `hilog` severity under the shared LOG_DOMAIN. `%{public}s` emits the complete
+ * caller-provided message, so raw-value exclusion must happen before this sink;
+ * mask tokens are pseudonymous and release audit coverage remains pending.
  *
  * hilog merges UI-thread and Worker-thread output into one filterable stream
  * (DevEco / hdc), so no cross-thread plumbing is needed.
