@@ -28,7 +28,7 @@
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, designed to be privacy-safe; device audit pending |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
 | Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
-| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | Implemented — deterministic coverage is recorded; live compatibility evidence remains blocked in [M4](#m4) |
+| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | In progress — MySQL 5.7/8.x implementation and deterministic coverage exist; MySQL 9.x source selection and live evidence remain [M4](#m4) |
 
 ---
 
@@ -88,11 +88,12 @@ rendering.
 ### 2.3 M4 — Server metrics implementation
 
 The read-only Server Metrics page, neutral metrics contracts, MySQL provider, dedicated serialized
-session, bounded RPC codec, and in-memory refresh state are implemented, with live compatibility
-evidence pending. Deterministic source coverage is recorded separately from compatibility evidence in
-[`server-metrics/evidence.md`](server-metrics/evidence.md). The implementation makes no live
-MySQL compatibility claim, and the current adapter reports MariaDB metrics as `unsupported`.
-The remaining M4 live-evidence closure is [M4](#m4); implementation detail is in
+session, bounded RPC codec, and in-memory refresh state are implemented for MySQL 5.7 and 8.x.
+MySQL 9.x source selection is not implemented, and live compatibility evidence remains pending.
+Deterministic source coverage is recorded separately from compatibility evidence in
+[`server-metrics/evidence.md`](server-metrics/evidence.md). The implementation makes no live MySQL
+compatibility claim, and the current adapter reports MariaDB metrics as `unsupported`. The
+remaining implementation and evidence closure is [M4](#m4); detail is in
 [`server-metrics/design.md`](server-metrics/design.md).
 
 ---

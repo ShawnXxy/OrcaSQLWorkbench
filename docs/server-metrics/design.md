@@ -4,7 +4,7 @@
 |---|---|
 | **Area** | Read-only server monitoring |
 | **Code boundary** | `orcasql_core/src/main/ets/mysql/metrics/` for MySQL statements and mapping; `entry/` for Worker RPC, state, and ArkUI |
-| **Status** | Implemented with live MySQL compatibility evidence pending; MariaDB metrics are unsupported |
+| **Status** | In progress for MySQL v1: MySQL 5.7/8.x sources are implemented; MySQL 9.x source selection and live compatibility evidence remain pending; MariaDB metrics are unsupported |
 | **Scope** | MySQL v1 connections and processes, InnoDB, query activity, and replication status |
 | **Last updated** | 2026-08-29 |
 

@@ -8,7 +8,7 @@ duplicate it.
 
 **OrcaSQL Workbench** — a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in
 the MySQL Workbench / DBeaver / Navicat category. Targets **PC / 2in1** first, tablet
-adaptively. One engine today: **MySQL / MariaDB**.
+adaptively. The supported v1 engine is **MySQL**; MariaDB compatibility is experimental.
 
 ## Why the MySQL driver is hand-written
 
