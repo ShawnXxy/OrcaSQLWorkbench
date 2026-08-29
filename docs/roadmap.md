@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Status** | Living document — the single source of truth for *what is left to do* |
-| **Scope** | v1 (MySQL / MariaDB engine) and the near-term path beyond it |
-| **Companion docs** | [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-08-28 |
+| **Scope** | MySQL v1; MariaDB compatibility is experimental and non-blocking |
+| **Companion docs** | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) · [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
+| **Last updated** | 2026-08-29 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -22,13 +22,13 @@
 
 | Module | Design doc | State |
 |---|---|---|
-| Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Shipping — plain TCP + TLS; the repository evidence contract and checker are stored, and the live TLS matrix remains [C4](#c4) |
+| Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Implemented for the MySQL v1 scope — plain TCP + TLS; MariaDB compatibility is experimental, and the live matrix remains [C4](#c4) |
 | Object browser | [`object-browser/design.md`](object-browser/design.md) | Shipping — schema/table/view/routine/trigger/event tree |
 | SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation; S3 physical evidence remains blocked |
-| Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, privacy-safe |
+| Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
 | Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
-| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | Implemented — deterministic coverage is recorded; live compatibility evidence remains blocked in [M4](#m4) |
+| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | In progress — MySQL 5.7/8.x implementation and deterministic coverage exist; MySQL 9.x source selection and live evidence remain [M4](#m4) |
 
 ---
 
@@ -36,9 +36,9 @@
 
 ### 2.1 M1 — Connect and browse
 
-A HarmonyOS NEXT application that opens a real TCP connection to MySQL 5.7 / 8.0 / 8.4 / 9.x,
-completes the handshake with `mysql_native_password` or `caching_sha2_password`, and renders the
-server's schema tree.
+A HarmonyOS NEXT application with a production path for MySQL 5.7 / 8.0 / 8.4 / 9.x TCP
+connections, `mysql_native_password` or `caching_sha2_password` authentication, and schema-tree
+rendering.
 
 - **Wire protocol in pure ArkTS.** Packet framing, capability negotiation, authentication,
   `COM_QUERY` / `COM_PING` / `COM_INIT_DB` / `COM_QUIT`, text result sets, `OK` / `ERR` / `EOF`
@@ -58,14 +58,10 @@ server's schema tree.
 - **Metadata provider** issues `SHOW DATABASES` and `information_schema` queries for tables,
   views, routines, triggers, events, and columns, behind a 60-second `MetadataCatalog` cache
   with in-flight de-duplication.
-- **Manual live validation has been reported** against MySQL 8.0.44, 8.4.10, and 5.7.44 with
-  both auth plugins, and the repository now stores the evidence contract and blocked case matrix;
-  executed repository evidence is still absent because every required row remains blocked. See
-  [C10](#c10) and [`connector/evidence/README.md`](connector/evidence/README.md).
-
-The current evidence campaign's `test:ohos` and `assembleHap` runs stopped before test and build
-completion because unchanged ArkTS compiler failures outside this diff remain. No production or
-test ArkTS changed in this campaign.
+- **Prior live validation was manually reported** against MySQL 8.0.44, 8.4.10, and 5.7.44 with
+  both auth plugins. Repeatable repository evidence remains pending because every required row is
+  still blocked. See [C10](#c10) and
+  [`connector/evidence/README.md`](connector/evidence/README.md).
 
 ### 2.2 M2 — Execute SQL and read results
 
@@ -92,11 +88,12 @@ test ArkTS changed in this campaign.
 ### 2.3 M4 — Server metrics implementation
 
 The read-only Server Metrics page, neutral metrics contracts, MySQL provider, dedicated serialized
-session, bounded RPC codec, and in-memory refresh state are implemented. Deterministic source
-coverage is recorded separately from compatibility evidence in
-[`server-metrics/evidence.md`](server-metrics/evidence.md). The implementation makes no live
-MySQL compatibility claim, and the current adapter reports MariaDB metrics as `unsupported`.
-The remaining M4 live-evidence closure is [M4](#m4); implementation detail is in
+session, bounded RPC codec, and in-memory refresh state are implemented for MySQL 5.7 and 8.x.
+MySQL 9.x source selection is not implemented, and live compatibility evidence remains pending.
+Deterministic source coverage is recorded separately from compatibility evidence in
+[`server-metrics/evidence.md`](server-metrics/evidence.md). The implementation makes no live MySQL
+compatibility claim, and the current adapter reports MariaDB metrics as `unsupported`. The
+remaining implementation and evidence closure is [M4](#m4); detail is in
 [`server-metrics/design.md`](server-metrics/design.md).
 
 ---
@@ -112,18 +109,19 @@ and a signed artifact that can reach AppGallery.
    See [C4](#c4) and [L1](#l1).
 2. **CI/CD** — nothing beyond two PR workflows exists. The current state is documented in
    [`release/design.md`](release/design.md); pending work is [§4.6](#46-build--release).
-3. **MariaDB verification** — claimed as supported, never exercised. See [C5](#c5).
+3. **MariaDB experimental compatibility** — optional observations that do not block MySQL v1.
+   See [C5](#c5).
 
 ### 3.2 Beyond v1
 
 | Theme | Notes |
 |---|---|
 | Second engine (PostgreSQL) | Ships as a separate `@arkdb/postgres` HAR. `entry` still needs a concrete factory registration, a UI driver descriptor, and a SQL dialect profile; neutral workspace and metadata contracts should not need redesign. |
-| Table data editing | Insert / update / delete with generated DML and an undo buffer. Requires primary-key metadata that is not collected today — see [O2](#o2) / [L13](#l13). |
+| Table data editing | Insert / update / delete with generated DML and an undo buffer. Primary and secondary index metadata exists, but write-back remains deferred — see [O2](#o2) / [L13](#l13). |
 | Visual EXPLAIN | The connector reports `supportsExplain = true`, but the editor has no plan visualiser. |
 | Prepared statements | `COM_STMT_PREPARE` / `COM_STMT_EXECUTE` and the binary result protocol. See [L4](#l4). |
 | Import / export beyond CSV-JSON | Whole-table export, `INSERT` script generation, file import. |
-| Backup / restore | Blocked on a HarmonyOS file-access spike — see [S1](#s1). |
+| Backup / restore | Release acceptance requires an approved platform backup/migration run — see [S1](#s1). |
 | SSH tunnelling | SOCKS5 `ProxyOptions` exists on `TCPSocket`; SSH itself would need a pure-ArkTS implementation. |
 | Publishing `@arkdb/mysql` to ohpm | The HAR already builds and imports no UI code; only release plumbing is missing. |
 
@@ -150,10 +148,12 @@ repository-side matrix only; it does not satisfy this live task.
 
 <a id="c5"></a>
 **C5 — MariaDB end-to-end verification.**
-MariaDB is listed as a supported engine but has never been connected to. Confirm handshake,
-capability flags, `information_schema` shape, and `KILL QUERY` behaviour through the production
-`ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path. The repository matrix rows for this work remain blocked until approved physical API-24
-devices and operator-verified isolated synthetic fixtures are available.
+MariaDB compatibility is experimental and does not block MySQL v1. When a verified fixture is
+available, record handshake, capability flags, `information_schema` shape, and `KILL QUERY`
+behaviour through the production `ConnectionDialog` → `EngineRpcClient` → Worker →
+`MySqlConnection` path. MariaDB `ed25519` authentication and server metrics remain unsupported.
+The repository matrix rows remain blocked until approved physical API-24 devices and
+operator-verified isolated synthetic fixtures are available.
 
 <a id="c6"></a>
 **C6 — Inline validation in the connection form.**
@@ -207,10 +207,10 @@ deletion while requests are in flight (`Index.ets`, `ObjectTree.ets`).
 <a id="o2"></a>
 **O2 — Index and foreign-key metadata.**
 Neutral models, MySQL `STATISTICS` / `KEY_COLUMN_USAGE` queries, bounded RPC codecs, Worker dispatch,
-and caches are implemented. Remaining work is isolated live evidence for supported MySQL/MariaDB
-versions, restricted-user behavior, quoted/utf8mb4 identifiers, and both default SQL mode and
-`NO_BACKSLASH_ESCAPES` (`MySqlMetadataProvider.ets`, `MySqlMetadataSql.ets`). Table editing remains
-deferred.
+and caches are implemented. Remaining work is isolated live evidence for the MySQL v1 candidate
+versions and optional experimental MariaDB observations, restricted-user behavior, quoted/utf8mb4
+identifiers, and both default SQL mode and `NO_BACKSLASH_ESCAPES`
+(`MySqlMetadataProvider.ets`, `MySqlMetadataSql.ets`). Table editing remains deferred.
 
 <a id="o4"></a>
 **O4 — Disconnect action.**
@@ -226,9 +226,13 @@ only as a thrown error with no trace context. Any logging added here must respec
 redaction rules in [`logging/design.md`](logging/design.md).
 
 <a id="g3"></a>
-**G3 — `PacketChannel` anomaly logging.**
-Sequence-number gaps and implausible payload lengths are handled but not logged, which makes
-protocol desynchronisation hard to diagnose from a device log.
+**G3 — `PacketChannel` sequence validation, logical-packet bound, and anomaly logging.**
+`PacketChannel.readPacket()` advances from received sequence IDs without comparing them with the
+expected sequence and repeatedly concatenates `0xFFFFFF` continuation frames without a logical
+payload ceiling. Add strict first/continuation sequence validation, reject a logical payload above
+64 MiB before reading or allocating the next chunk, and log only numeric expected/actual sequence
+or length values. The accepted 64 MiB release limit is recorded in
+[`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md).
 
 <a id="g4"></a>
 **G4 — Query outcome logging.**
@@ -260,9 +264,12 @@ test `LoggerPrivacy.test.ets` covers the API surface, not the call sites.
 
 <a id="s1"></a>
 **S1 — Backup / restore migration spike.**
-The one remaining item from the editor's integration gate: determine how history and preference
-files under `filesDir/sql-editor-private` behave across device migration, given that
-`backup_config.json` excludes them from cloud backup.
+Workspace drafts, query history, and document URI bindings live under
+`filesDir/sql-editor-private`, which `backup_config.json` explicitly excludes from cloud backup.
+Connection profiles and SQL editor settings use `@ohos.data.preferences` and are expected to
+restore, while passwords use Asset Store Kit and must be absent on a destination device. Execute
+the approved platform backup/migration flow and compare every outcome with
+[`release/mysql-v1-acceptance.json`](release/mysql-v1-acceptance.json).
 
 <a id="s3"></a>
 **S3 — Complete repeatable target-device SQL editor evidence.**
@@ -278,7 +285,7 @@ no device observation has been recorded.
 
 <a id="u2"></a>
 **U2 — Complete the menu bar.**
-Twelve of sixteen submenu items in `app/shell/MenuBar.ets` are bound to `(): void => {}`.
+Eleven of sixteen submenu items in `app/shell/MenuBar.ets` are bound to `(): void => {}`.
 
 <a id="u3"></a>
 **U3 — Wire toolbar search.**
@@ -315,7 +322,7 @@ remain blocked in [`release/toolchain-evidence.md`](release/toolchain-evidence.m
 <a id="r4"></a>**R4** — `.github/actions/setup-harmonyos` composite action (inputs: CLT version, token; outputs: SDK home, `hvigorw` path).
 <a id="r5"></a>**R5** — Toolchain spike: confirm hvigor builds headlessly on a GitHub-hosted runner.
 <a id="r6"></a>**R6** — `build.yml` — compile the HAR and HAP on every pull request. This is the gap behind [L26](#l26).
-<a id="r7"></a>**R7** — `tools/set-app-version.mjs` to derive `versionName` / `versionCode` from the release tag. See [L24](#l24).
+<a id="r7"></a>**R7** — `tools/set-app-version.mjs` to derive `versionName` / `versionCode` from the release tag. See [L27](#l27).
 <a id="r8"></a>**R8** — `release.yml` — on tag, build and attach the `@arkdb/mysql` HAR to a draft GitHub Release.
 <a id="r9"></a>**R9** — Signing step, dormant behind `RELEASE_SIGNING_ENABLED`.
 <a id="r10"></a>**R10** — Fallback signing mechanism for when the primary path is unavailable.
@@ -331,6 +338,8 @@ Also missing: `CODEOWNERS` and a pull-request template.
 ## 5. Current limitations
 
 Behaviour that is intentional-for-now or simply absent. Each is traceable to code.
+The accepted MySQL v1 set is frozen in
+[`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md).
 
 ### Security and transport
 
@@ -369,8 +378,10 @@ down explicitly.
 values are exact but consumers must handle the `bigint` type.
 
 <a id="l9"></a>
-**L9 — MariaDB is unverified.** Repository matrix rows exist for [C5](#c5), but they remain
-blocked until live execution is available. See [`connector/evidence/README.md`](connector/evidence/README.md).
+**L9 — MariaDB compatibility is experimental.** It does not block MySQL v1, `ed25519`
+authentication is unsupported, and repository matrix rows for [C5](#c5) remain blocked until live
+execution is available. See
+[`connector/evidence/README.md`](connector/evidence/README.md).
 
 ### Results
 
@@ -398,8 +409,9 @@ RPC, cache, and tree coverage exists; the server/version/SQL-mode matrix remains
 in-flight refresh/reconnect/profile-change behavior still requires [O1](#o1) device validation.
 
 <a id="l15"></a>
-**L15 — Table-detail compatibility is not yet claimed for live MySQL/MariaDB fixtures.** Columns,
-indexes, and foreign keys render from deterministic fixtures; see [O1](#o1) and [O2](#o2).
+**L15 — Table-detail compatibility is not yet claimed for live MySQL v1 candidate fixtures.**
+Columns, indexes, and foreign keys render from deterministic fixtures; MariaDB observations remain
+experimental. See [O1](#o1) and [O2](#o2).
 
 <a id="l16"></a>
 **L16 — `SideNav` renders with `ForEach`, not `LazyForEach`.** Acceptable for typical schema
@@ -413,15 +425,17 @@ selectable. `DriverRegistry` contains only the MySQL concrete factory.
 ### Server metrics
 
 <a id="m4"></a>
-**M4 — Server metrics live compatibility evidence remains pending.** The implementation has
+**M4 — MySQL 9.x server-metrics source selection and live compatibility evidence remain pending.**
+The implementation has
 deterministic provider, RPC, state, and navigation coverage, but no approved physical API-24 device
 or operator-verified isolated MySQL fixture was available for live execution. Every selected MySQL
 source-variant row remains blocked in
 [`server-metrics/evidence.md`](server-metrics/evidence.md); it records the required prerequisites
 and deterministic-coverage references. `MySqlServerMetricsProvider.ets`,
 `ServerMetricsRpcCodec.ets`, and `ServerMetricsViewModel.ets` implement the feature. MariaDB is
-an explicit runtime `unsupported` state for this adapter. M4 is not a shipped compatibility
-milestone, and no MySQL or MariaDB metrics compatibility is claimed.
+an explicit runtime `unsupported` state for this adapter. The current version selector admits
+MySQL 5.7 and 8.x but not the required MySQL 9.x candidate, so M4 cannot close until implementation
+and live evidence satisfy the acceptance matrix. No live MySQL metrics compatibility is claimed.
 
 ### Editor
 
@@ -452,9 +466,13 @@ per-tag level control, and no structured/JSON sink. Rotation is size-triggered o
 (1 MiB × 5 files per thread, so roughly 6 MiB each for the UI and worker threads).
 
 <a id="l25"></a>
-**L25 — Raw OS error strings reach the log in the transport layer.** `TcpTransport.ets` logs the
-message text directly rather than routing it through `Logger.errorToken()`. Test coverage for
-logging is close to zero outside `LoggerPrivacy.test.ets`.
+**L25 — Raw exception strings still reach logs, and the guard is incomplete.** `TcpTransport.ets`
+logs three `asMessage(...)` values and `EntryAbility.ets` logs `JSON.stringify(err)` instead of
+routing them through `Logger.errorToken()`. The architecture guard rejects direct `.message` and
+`.errorMessage` access but does not reject either helper form. `Logger.mask()` / `errorToken()` use
+a deterministic four-hex-character FNV-1a prefix: useful for correlation, but pseudonymous,
+dictionary-guessable, collision-prone, and not anonymization. The release audit can establish that
+raw canary values are absent; it cannot establish that these tokens are PII-free.
 
 ### Build and release
 
@@ -498,7 +516,7 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
 - ER diagramming and visual schema design.
 - Data modelling, migration authoring, or version-controlled schema diffing.
 - Phone form factor.
-- Any engine other than MySQL / MariaDB.
+- Any supported v1 engine other than MySQL. MariaDB compatibility remains experimental.
 
 ---
 
@@ -508,9 +526,10 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    against target hardware and keep a sanitized, repeatable server matrix.
 2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
-3. **[M4](#m4) server-metrics live compatibility evidence** — after approved device and isolated
-   fixture prerequisites exist, execute the blocked selected-MySQL matrix. MariaDB remains an
-   explicit runtime `unsupported` state.
+3. **[M4](#m4) MySQL 9.x server-metrics source selection + live compatibility evidence** —
+   implement the required 9.x source selection, then execute the blocked selected-MySQL matrix after
+   approved device and isolated fixture prerequisites exist. MariaDB remains an explicit runtime
+   `unsupported` state.
 4. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
    target hardware with a test-only fault injection.
 5. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and

@@ -8,7 +8,7 @@ duplicate it.
 
 **OrcaSQL Workbench** — a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in
 the MySQL Workbench / DBeaver / Navicat category. Targets **PC / 2in1** first, tablet
-adaptively. One engine today: **MySQL / MariaDB**.
+adaptively. The supported v1 engine is **MySQL**; MariaDB compatibility is experimental.
 
 ## Why the MySQL driver is hand-written
 
@@ -27,7 +27,7 @@ faithful, which is intended.
 | Module | Type | Owns |
 |---|---|---|
 | `entry` | HAP | ArkUI app: shell, connections, object browser, SQL editor, result grid |
-| `orcasql_core` | HAR, published as `@arkdb/mysql` | Database-neutral contracts under `core/`, MySQL implementation under `mysql/` |
+| `orcasql_core` | HAR, package name `@arkdb/mysql` | Database-neutral contracts under `core/`, MySQL implementation under `mysql/` |
 
 `orcasql_core` **imports no UI code**. That is what keeps a future CLI/REPL or ohpm release
 essentially free. `orcasql_core/Index.ets` is its only public boundary — consumers must not

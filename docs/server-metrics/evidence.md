@@ -27,6 +27,10 @@ The selected MySQL source variants are MySQL 5.7.x, MySQL 8.0.0-8.0.21, and MySQ
 later 8.x, as defined in `docs/server-metrics/design.md`. MariaDB remains a runtime unsupported
 state for every category in the current adapter.
 
+The MySQL v1 acceptance matrix also requires MySQL 9.x. The current source selector rejects that
+family, so no MySQL 9.x metrics row can execute until the implementation gap in
+[`roadmap.md` M4](../roadmap.md#m4) is closed.
+
 ## Source-level deterministic coverage
 
 Deterministic source coverage is separate from live evidence. These code paths and tests cover local

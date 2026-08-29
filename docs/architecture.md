@@ -3,13 +3,18 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — connector, object browser, SQL editor, bounded results, and server metrics are implemented; production-readiness and server-metrics live compatibility evidence remain in the roadmap |
-| **Last updated** | 2026-08-28 |
+| **Status** | MySQL v1 in progress — connector, object browser, SQL editor, bounded results, and MySQL 5.7/8.x server metrics are implemented; MySQL 9.x metrics, production-readiness, and live compatibility evidence remain in the roadmap |
+| **Last updated** | 2026-08-29 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |
 
-> **Cross-cutting reference.** For module detail see [connector/design.md](./connector/design.md), [ui/design.md](./ui/design.md), and [server-metrics/design.md](./server-metrics/design.md). The blocked server-metrics live matrix is in [server-metrics/evidence.md](./server-metrics/evidence.md); remaining work is in [roadmap.md](./roadmap.md).
+> **Cross-cutting reference.** The frozen release scope is in
+> [release/mysql-v1-acceptance.md](./release/mysql-v1-acceptance.md). For module detail see
+> [connector/design.md](./connector/design.md), [ui/design.md](./ui/design.md), and
+> [server-metrics/design.md](./server-metrics/design.md). The blocked server-metrics live matrix is
+> in [server-metrics/evidence.md](./server-metrics/evidence.md); remaining work is in
+> [roadmap.md](./roadmap.md).
 
 ---
 
@@ -18,7 +23,10 @@
 OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **MySQL Workbench, DBeaver, and Navicat** — built for HarmonyOS tablets and PC/2in1 devices. It lets a DBA or developer connect to remote database servers, browse schema objects, run SQL, and inspect results.
 
 - **Audience:** DBAs and developers who manage/maintain MySQL servers.
-- **v1 engine:** MySQL (8.x/9.x, 5.7). The connector detects the MariaDB-compatible protocol, but MariaDB is not offered as a separate selectable engine and still requires end-to-end verification. PostgreSQL would be a separate driver.
+- **v1 product contract:** MySQL v1; MariaDB compatibility is experimental. Candidate fixtures cover
+  MySQL 5.7, 8.0 before and after 8.0.22, 8.4 LTS, and 9.x. MariaDB does not block the MySQL release
+  and is not offered as a separate selectable engine. MariaDB `ed25519` authentication and server
+  metrics are unsupported. PostgreSQL would be a separate driver.
 
 ### 1.1 What we learned from existing clients
 
@@ -164,10 +172,10 @@ the module READMEs provide the file-level maps.
 | Module | Type | Responsibility |
 |---|---|---|
 | `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, result grid, and Server Metrics page. |
-| `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL/MariaDB implementation under `mysql/`, including metrics providers. **No UI imports**; published today as **`@arkdb/mysql`**. |
+| `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL implementation under `mysql/`, including experimental MariaDB family detection and MySQL server-metrics providers. **No UI imports**; its package name is **`@arkdb/mysql`**. |
 
 > Keeping `orcasql_core` UI-free allows non-UI consumers and later package distribution without
-> introducing an application dependency. It ships as **`@arkdb/mysql`** (build module/folder
+> introducing an application dependency. It is consumed as **`@arkdb/mysql`** (build module/folder
 > `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract).
 
 **Source layout** (current):
@@ -203,7 +211,7 @@ OrcaSQL/
       │  ├─ model/              # config, context, results, server info, errors
       │  ├─ diagnostics/        # Logger + sinks
       │  └─ transport/          # reusable TCP byte stream
-      └─ mysql/                 # MySQL/MariaDB implementation
+      └─ mysql/                 # MySQL implementation + experimental MariaDB detection
         ├─ MySqlConnection.ets
         ├─ driver/             # MySqlDriverFactory
         ├─ metadata/           # MySQL metadata SQL
@@ -259,13 +267,16 @@ sequenceDiagram
 
 ### 4.4 Reusability & distribution (portability contract)
 
-The connector is developed **in-repo, alongside the app** (as designated), but it is a self-contained, **publishable HAR** — a standalone MySQL/MariaDB driver any other HarmonyOS project can reuse. It ships under the package name **`@arkdb/mysql`** (the build module/folder stays `orcasql_core` — folder name ≠ package name).
+The connector is developed **in-repo, alongside the app** (as designated), but it is a
+self-contained, **publishable HAR** — a standalone MySQL driver with experimental MariaDB protocol
+compatibility that another HarmonyOS project can reuse. Its package name is **`@arkdb/mysql`**
+(the build module/folder stays `orcasql_core` — folder name ≠ package name).
 
 **A driver family.** New data sources follow the same pattern under the `@arkdb` scope, so consumer code looks the same regardless of engine:
 
 | Package | Role |
 |---|---|
-| **`@arkdb/mysql`** | this driver (MySQL / MariaDB) |
+| **`@arkdb/mysql`** | this MySQL driver; MariaDB compatibility is experimental |
 | `@arkdb/core` | future extracted package for the proven contents of today's `orcasql_core/src/main/ets/core/` |
 | `@arkdb/postgres`, `@arkdb/redis`, … | future drivers, same pattern |
 
@@ -335,9 +346,10 @@ No third-party **runtime** ArkTS packages are required for the connector itself.
 
 - Node-based architecture and SQL-editor web checks run in CI.
 - ArkTS/Hypium suites exist under both modules and run locally through `npm run test:ohos`.
-- Live server, target-device, TLS, MariaDB, cancellation-race, and server-metrics compatibility
-  evidence is not reproducible from CI today. The authoritative pending checks and limitations are
-  in [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
+- Live server, target-device, TLS, cancellation-race, supported-MySQL-version, experimental
+  MariaDB, and server-metrics compatibility evidence is not reproducible from CI today. The
+  authoritative pending checks and limitations are in
+  [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
 - Commands and contributor expectations belong in [contributing.md](./contributing.md#4-checks-and-tests).
 
 ---

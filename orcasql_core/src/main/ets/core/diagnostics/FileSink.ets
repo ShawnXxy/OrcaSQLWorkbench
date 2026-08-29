@@ -1,10 +1,11 @@
 /**
- * Rotating, PII-free file sink — persists logs to the app sandbox for field
- * troubleshooting without a debugger. Opt-in: created only when the app calls
- * `Logger.enableFileSink(dir, base, level)`.
+ * Rotating file sink — persists caller-provided messages to the app sandbox for
+ * field troubleshooting without a debugger. Opt-in: created only when the app
+ * calls `Logger.enableFileSink(dir, base, level)`.
  *
- * - Lines are PII-free by construction (callers compose safe strings; sensitive
- *   values are masked via `Logger.mask()`); this sink never inspects content.
+ * - Redaction belongs at the call site; this sink writes messages without content
+ *   inspection. `Logger.mask()` values are pseudonymous, and audit coverage remains
+ *   part of the release contract.
  * - Size-based rotation: when the active file reaches `maxBytes`, it rolls to
  *   `<base>.1.log` (shifting older siblings, pruning beyond `maxFiles`).
  * - Writes go through a serialized async queue so file I/O stays off the hot

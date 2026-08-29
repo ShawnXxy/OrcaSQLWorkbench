@@ -4,7 +4,9 @@
 
 OrcaSQL Workbench 是一款面向 **HarmonyOS NEXT** 的原生数据库客户端，定位与 MySQL Workbench、
 DBeaver、Navicat 相同：连接数据库、浏览对象、编写并执行 SQL、查看结果。它优先适配 **PC / 2in1**
-形态，并自适应平板。v1 支持的引擎是 **MySQL / MariaDB**。
+形态，并自适应平板。v1 正式支持 **MySQL**；**MariaDB 兼容性为实验性**，不阻塞 MySQL v1。
+MariaDB 的 `ed25519` 认证与服务器指标不受支持。完整验收契约见
+[`docs/release/mysql-v1-acceptance.md`](docs/release/mysql-v1-acceptance.md)。
 
 > 📖 English documentation index: [`docs/README.md`](docs/README.md)
 
@@ -38,10 +40,10 @@ HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js �
 
 | 里程碑 | 状态 |
 |---|---|
-| **M1 连接与浏览** | ✅ 已交付 —— 已在 API 24 上对 MySQL 8.0.44 / 8.4.10 / 5.7.44 实测验证 |
-| **M2 执行 SQL 与查看结果** | ✅ 已交付 —— 流式结果、优雅取消、事务、多标签编辑器 |
+| **M1 连接与浏览** | ✅ 已实现 —— 过往 API 24 真机验证为人工报告；可重复的仓库证据仍待完成 |
+| **M2 执行 SQL 与查看结果** | ✅ 已实现 —— 流式结果、优雅取消、事务、多标签编辑器；编辑器状态、无障碍、大网格与 Worker/Web 恢复的可重复真机证据仍待完成 |
 | **M3 生产就绪** | 🚧 进行中 —— TLS 已实现；真实 TLS 服务器矩阵、CI 编译 ArkTS、发布自动化待完成 |
-| **M4 服务器指标** | ⬜ 未开始 |
+| **M4 服务器指标** | 🚧 进行中 —— MySQL 5.7/8.x 指标路径已实现；MySQL 9.x 源选择与实时兼容性证据待完成；MariaDB 指标不受支持 |
 
 > ⚠️ **TLS 代码路径已实现，但尚未完成真机与真实 TLS 服务器矩阵验证。**
 > `SslMode` 会严格控制升级、证书链校验与主机名校验；投入生产前请在目标设备上通过
@@ -50,7 +52,8 @@ HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js �
 > 仓库内的兼容性证据契约与 `npm run check:connector-evidence` 只校验证据文档结构、阻塞行脚手架、制品路径/SHA-256
 > 规则与隐私约束，不等于兼容性结论。C4 / C5 / C9 / C10 的最终结论仍需在获批的 API 24 真机上，
 > 走生产 `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` 路径，并配合经操作员
-> 核验的隔离合成夹具。详见 [`docs/connector/evidence/README.md`](docs/connector/evidence/README.md)。
+> 核验的隔离合成夹具；其中 C5 仅记录实验性 MariaDB 兼容性，不阻塞 MySQL v1。详见
+> [`docs/connector/evidence/README.md`](docs/connector/evidence/README.md)。
 
 完整的模块状态、待办事项与已知限制，以路线图为准：
 **[`docs/roadmap.md`](docs/roadmap.md)**
@@ -87,8 +90,8 @@ flowchart LR
 
 1. **所有套接字与网络工作都在 Worker 线程上**，UI 线程永不阻塞；跨越 Worker 边界的只能是扁平的
    `@Sendable` DTO。
-2. **`orcasql_core` 不引用任何 UI 代码**，它以 `@arkdb/mysql` 的形式独立发布，必须能原样抽离。
-   `orcasql_core/Index.ets` 是它**唯一**的公开边界，深层导入会破坏这一契约。
+2. **`orcasql_core` 不引用任何 UI 代码**，它使用稳定包名 `@arkdb/mysql` 并保持可独立发布，
+   必须能原样抽离。`orcasql_core/Index.ets` 是它**唯一**的公开边界，深层导入会破坏这一契约。
 3. **数据库中立**：UI 与 Worker 只依赖 `DbConnection` / `DbDriverFactory` / `MetadataProvider`
    与能力标志；`DriverRegistry.ets` 是全仓库唯一允许 import 具体驱动工厂的文件，代码中不允许出现
    `driverId === 'mysql'` 这类分支。
@@ -109,6 +112,7 @@ flowchart LR
 | 连接器（MySQL 引擎 + 连接界面） | `orcasql_core/` | [`connector/design.md`](docs/connector/design.md) |
 | 对象浏览器（导航树） | `entry/.../features/object-browser/` | [`object-browser/design.md`](docs/object-browser/design.md) |
 | SQL 编辑器与结果网格 | `entry/.../features/sql-editor/` | [`sql-editor/design.md`](docs/sql-editor/design.md) |
+| 服务器指标（只读监控） | `orcasql_core/.../metrics/` · `entry/.../features/server-metrics/` | [`server-metrics/design.md`](docs/server-metrics/design.md) |
 | 日志与诊断 | `orcasql_core/.../core/diagnostics/` | [`logging/design.md`](docs/logging/design.md) |
 | UI 外壳 | `entry/` | [`ui/design.md`](docs/ui/design.md) · [交互原型](docs/ui/mockup.html) |
 | 构建与发布 | `.github/` · `tools/` | [`release/design.md`](docs/release/design.md) |

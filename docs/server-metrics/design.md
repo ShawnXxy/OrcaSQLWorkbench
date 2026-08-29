@@ -4,13 +4,17 @@
 |---|---|
 | **Area** | Read-only server monitoring |
 | **Code boundary** | `orcasql_core/src/main/ets/mysql/metrics/` for MySQL statements and mapping; `entry/` for Worker RPC, state, and ArkUI |
-| **Status** | Implemented; deterministic source coverage is recorded in [evidence.md](evidence.md), while live MySQL/MariaDB compatibility remains unverified |
-| **Scope** | Connections and processes, InnoDB, query activity, and replication status |
-| **Last updated** | 2026-08-28 |
+| **Status** | In progress for MySQL v1: MySQL 5.7/8.x sources are implemented; MySQL 9.x source selection and live compatibility evidence remain pending; MariaDB metrics are unsupported |
+| **Scope** | MySQL v1 connections and processes, InnoDB, query activity, and replication status |
+| **Last updated** | 2026-08-29 |
 
 Server metrics read server state without changing server state. The feature opens one dedicated
 metrics session for an active profile, holds at most the current and preceding samples in memory,
 and neither logs nor persists metric values, process data, source rows, or metric SQL.
+
+The [MySQL v1 acceptance contract](../release/mysql-v1-acceptance.md) requires live metrics evidence
+for every candidate MySQL version family. MariaDB compatibility is experimental at the product
+level, but MariaDB server metrics are explicitly unsupported.
 
 The MySQL adapter uses only fixed read-only statements. No profile field, UI value, or server value
 selects a statement fragment. All implementation SQL belongs under
@@ -320,6 +324,10 @@ the grammar accepts the complete version string.
 `SHOW REPLICA STATUS`. No other major/minor combination selects a source. MySQL documents the
 `SHOW SLAVE STATUS` deprecation from 8.0.22:
 <https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/show-slave-status.html>.
+
+The current grammar therefore accepts the MySQL 5.7, 8.0, and 8.4 candidate families but rejects
+the MySQL 9.x family required by the release acceptance matrix. That current implementation gap is
+tracked by [roadmap M4](../roadmap.md#m4).
 
 ### 2.7 MariaDB documentation and adapter state
 
@@ -649,10 +657,11 @@ duration, and replication lag expose their documented values and units without a
 | MySQL `5.7.x` | Global-status, process, and `SHOW SLAVE STATUS` variants in §2 | Source-level variant selected | Documentation-only; no live compatibility claim |
 | MySQL `8.0.0`–`8.0.21` | Global-status, process, and `SHOW SLAVE STATUS` variants in §2 | Source-level variant selected | Documentation-only; no live compatibility claim |
 | MySQL `8.0.22` and later `8.x` | Global-status, process, and `SHOW REPLICA STATUS` variants in §2 | Source-level variant selected | Documentation-only; no live compatibility claim |
+| MySQL `9.x` | None | `unsupported` for every category | Required release candidate; current implementation and evidence gap |
 | MySQL with an unparseable or unlisted version | None | `unsupported` for every category | No compatibility claim |
 | MariaDB, every version | None | `unsupported` for every category | Explicitly unsupported |
 | Any other server family | None | `unsupported` for every category | No compatibility claim |
 
 Official documentation establishes source shapes and documented privilege behavior. It does not
-establish live compatibility. Without approved live evidence, this document makes no MySQL or
-MariaDB compatibility claim.
+establish live compatibility. Without approved live evidence, this document makes no live MySQL
+compatibility claim; MariaDB metrics remain explicitly unsupported.
