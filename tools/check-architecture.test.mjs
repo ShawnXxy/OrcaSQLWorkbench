@@ -313,12 +313,32 @@ test('finds Logger calls through trivia and Logger aliases', () => {
     "const L = OtherLogger;\nL.e(LogTag.App, 'failed: ' + error.message);"), []);
 });
 
+test('does not trust shadowed Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n  const L = OtherLogger;\n" +
+      "  Logger.e(LogTag.App, L.errorToken(error));\n}")[0] ?? '', /raw exception/);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nfunction write(L: Formatter): void {\n" +
+      "  L.e(LogTag.App, error.message);\n}"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+});
+
 test('keeps regex literals from hiding Logger calls', () => {
   const path = 'entry/src/main/ets/workers/bad.ets';
   const unsafeSources = [
     String.raw`const quote = /[\"]/;
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`Logger.e(LogTag.App, /[)]/.test(value) ? error.message : 'failed');`,
+    String.raw`if (ready) /[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
     "const ratio = total / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);"
   ];
   for (const source of unsafeSources) {
@@ -331,6 +351,18 @@ Logger.e(LogTag.App, 'failed: ' + error.message);`,
 Logger.e(LogTag.App, 'failed error=' + Logger.errorToken(error));`), []);
   assert.deepEqual(fileArchitectureViolations(safePath,
     String.raw`Logger.i(LogTag.App, /[)]/.test(value) ? 'matched' : 'not matched');`), []);
+});
+
+test('rejects optional and trivia-separated raw message properties', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeCalls = [
+    'Logger.e(LogTag.App, response?.errorMessage);',
+    'Logger.e(LogTag.App, response. /* platform */ errorMessage);',
+    'Logger.e(LogTag.App, error /* platform */ ?. message);'
+  ];
+  for (const call of unsafeCalls) {
+    assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
+  }
 });
 
 test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {

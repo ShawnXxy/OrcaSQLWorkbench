@@ -21,6 +21,7 @@ const REGEX_PREFIX_KEYWORDS = new Set([
   'await', 'case', 'delete', 'do', 'else', 'in', 'instanceof', 'new', 'of', 'return',
   'throw', 'typeof', 'void', 'yield'
 ]);
+const CONTROL_CONDITION_KEYWORDS = new Set(['for', 'if', 'switch', 'while', 'with']);
 
 function codeOnly(source) {
   const masked = source.split('');
@@ -140,6 +141,9 @@ function codeOnly(source) {
   function scanCode(index, templateBraceDepth) {
     let braceDepth = templateBraceDepth;
     let canStartRegex = true;
+    let pendingControlParenthesis = false;
+    let afterPropertyAccess = false;
+    const controlParentheses = [];
     while (index < source.length) {
       const current = source[index];
       if (/\s/.test(current)) {
@@ -147,9 +151,13 @@ function codeOnly(source) {
       } else if (current === '\'' || current === '"') {
         index = maskQuoted(index, current);
         canStartRegex = false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if (current === '`') {
         index = maskTemplate(index);
         canStartRegex = false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if (current === '/' && source[index + 1] === '/') {
         index = maskLineComment(index);
       } else if (current === '/' && source[index + 1] === '*') {
@@ -157,13 +165,30 @@ function codeOnly(source) {
       } else if (current === '/' && canStartRegex) {
         index = maskRegex(index);
         canStartRegex = false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if (current === '/') {
         index += source[index + 1] === '=' ? 2 : 1;
         canStartRegex = true;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
+      } else if (current === '(') {
+        controlParentheses.push(pendingControlParenthesis);
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
+        canStartRegex = true;
+        index++;
+      } else if (current === ')') {
+        canStartRegex = controlParentheses.pop() ?? false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
+        index++;
       } else if (braceDepth > 0 && current === '{') {
         braceDepth++;
         index++;
         canStartRegex = true;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if (braceDepth > 0 && current === '}') {
         braceDepth--;
         if (braceDepth === 0) {
@@ -172,28 +197,50 @@ function codeOnly(source) {
         }
         index++;
         canStartRegex = false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if (/[A-Za-z_$]/.test(current)) {
         const start = index;
         index++;
         while (index < source.length && /[A-Za-z0-9_$]/.test(source[index])) index++;
-        canStartRegex = REGEX_PREFIX_KEYWORDS.has(source.slice(start, index));
+        const token = source.slice(start, index);
+        if (pendingControlParenthesis && token === 'await') {
+          pendingControlParenthesis = true;
+        } else {
+          pendingControlParenthesis =
+            !afterPropertyAccess && CONTROL_CONDITION_KEYWORDS.has(token);
+        }
+        canStartRegex = REGEX_PREFIX_KEYWORDS.has(token);
+        afterPropertyAccess = false;
       } else if (/[0-9]/.test(current)) {
         index++;
         while (index < source.length && /[A-Za-z0-9_.]/.test(source[index])) index++;
         canStartRegex = false;
-      } else if (current === ')' || current === ']' || current === '}') {
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
+      } else if (current === ']' || current === '}') {
         index++;
         canStartRegex = false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if (current === '.') {
         index++;
         canStartRegex = false;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = true;
       } else if ((current === '+' || current === '-') && source[index + 1] === current) {
         index += 2;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else if ('([{,;:=!?&|+-*%^~<>'.includes(current)) {
         index++;
         canStartRegex = true;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       } else {
         index++;
+        pendingControlParenthesis = false;
+        afterPropertyAccess = false;
       }
     }
     return index;
@@ -214,6 +261,103 @@ function closingParenthesis(source, openIndex) {
     }
   }
   return -1;
+}
+
+function previousIdentifier(source, index) {
+  let end = index;
+  while (end > 0 && /\s/.test(source[end - 1])) end--;
+  let start = end;
+  while (start > 0 && /[A-Za-z0-9_$]/.test(source[start - 1])) start--;
+  if (start === end || !/[A-Za-z_$]/.test(source[start])) return null;
+  let before = start - 1;
+  while (before >= 0 && /\s/.test(source[before])) before--;
+  return { name: source.slice(start, end), followsPropertyAccess: source[before] === '.' };
+}
+
+function parameterNames(source) {
+  const names = [];
+  for (const match of source.matchAll(
+    /(?:^|,)\s*(?:\.\.\.\s*)?([A-Za-z_$][\w$]*)\b/g)) {
+    names.push(match[1]);
+  }
+  return names;
+}
+
+function delimiterRanges(source, openDelimiter, closeDelimiter) {
+  const ranges = [];
+  const opens = [];
+  for (let index = 0; index < source.length; index++) {
+    if (source[index] === openDelimiter) {
+      opens.push(index);
+    } else if (source[index] === closeDelimiter) {
+      const start = opens.pop();
+      if (start !== undefined) ranges.push({ start: start, end: index });
+    }
+  }
+  return ranges;
+}
+
+function enclosingBraceEnd(ranges, index, fallback) {
+  let enclosing = null;
+  for (const range of ranges) {
+    if (range.start < index && index < range.end &&
+      (enclosing === null || range.start > enclosing.start)) {
+      enclosing = range;
+    }
+  }
+  return enclosing === null ? fallback : enclosing.end;
+}
+
+function loggerReceiverShadowRanges(code, receivers) {
+  const shadows = [];
+  const braceRanges = delimiterRanges(code, '{', '}');
+  const braceEnds = new Map(braceRanges.map(range => [range.start, range.end]));
+  for (const parenthesis of delimiterRanges(code, '(', ')')) {
+    const open = parenthesis.start;
+    const close = parenthesis.end;
+    const suffix = code.slice(close + 1, Math.min(code.length, close + 257));
+    const arrow = /^\s*(?::[^;{}=]+)?\s*=>\s*\{/.exec(suffix);
+    const block = /^\s*(?::[^;{}=]+)?\s*\{/.exec(suffix);
+    const previous = previousIdentifier(code, open);
+    const isControlBlock = previous !== null &&
+      CONTROL_CONDITION_KEYWORDS.has(previous.name);
+    const functionBody = arrow ?? (!isControlBlock &&
+      previous !== null && !previous.followsPropertyAccess ? block : null);
+    if (functionBody === null) continue;
+    const bodyStart = close + 1 + functionBody[0].lastIndexOf('{');
+    const bodyEnd = braceEnds.get(bodyStart) ?? code.length;
+    for (const name of parameterNames(code.slice(open + 1, close))) {
+      if (receivers.has(name)) shadows.push({ name: name, start: bodyStart, end: bodyEnd });
+    }
+  }
+  for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>\s*\{/g)) {
+    if (!receivers.has(match[1])) continue;
+    const bodyStart = (match.index ?? 0) + match[0].lastIndexOf('{');
+    shadows.push({
+      name: match[1],
+      start: bodyStart,
+      end: braceEnds.get(bodyStart) ?? code.length
+    });
+  }
+  for (const declaration of code.matchAll(
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:[^=;,\n]+)?(?:\s*=\s*([A-Za-z_$][\w$]*))?/g)) {
+    const name = declaration[1];
+    if (!receivers.has(name)) continue;
+    const assigned = declaration[2];
+    if (assigned !== undefined && receivers.has(assigned)) continue;
+    const start = declaration.index ?? 0;
+    shadows.push({
+      name: name,
+      start: start,
+      end: enclosingBraceEnd(braceRanges, start, code.length)
+    });
+  }
+  return shadows;
+}
+
+function receiverIsShadowed(name, index, shadows) {
+  return shadows.some(shadow =>
+    shadow.name === name && shadow.start < index && index < shadow.end);
 }
 
 function loggerReceiverNames(code) {
@@ -240,26 +384,35 @@ function loggerReceiverNames(code) {
 function loggerCalls(source) {
   const code = codeOnly(source);
   const receivers = loggerReceiverNames(code);
+  const shadows = loggerReceiverShadowRanges(code, receivers);
   const calls = [];
   for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*[diwef]\s*\(/g)) {
-    if (!receivers.has(match[1])) continue;
     const start = match.index ?? 0;
+    if (!receivers.has(match[1]) || receiverIsShadowed(match[1], start, shadows)) continue;
     const open = code.indexOf('(', start);
     const end = closingParenthesis(code, open);
     if (end >= 0) {
-      calls.push({ index: start, code: code.slice(open + 1, end), receivers: receivers });
+      calls.push({
+        index: start,
+        code: code.slice(open + 1, end),
+        codeOffset: open + 1,
+        receivers: receivers,
+        shadows: shadows
+      });
     }
   }
   return calls;
 }
 
-function withoutSafeLoggerValues(source, receivers) {
+function withoutSafeLoggerValues(source, codeOffset, receivers, shadows) {
   let result = source;
   const safeCall =
     /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:errorToken|mask)\s*\(/g;
   let match = safeCall.exec(result);
   while (match !== null) {
-    if (!receivers.has(match[1])) {
+    const absoluteIndex = codeOffset + (match.index ?? 0);
+    if (!receivers.has(match[1]) ||
+      receiverIsShadowed(match[1], absoluteIndex, shadows)) {
       match = safeCall.exec(result);
       continue;
     }
@@ -274,9 +427,11 @@ function withoutSafeLoggerValues(source, receivers) {
   return result;
 }
 
-function containsRawLoggerError(source, receivers) {
-  let inspected = withoutSafeLoggerValues(source, receivers);
-  if (/\.(?:message|errorMessage)\b/.test(inspected) || /\basMessage\s*\(/.test(inspected)) {
+function containsRawLoggerError(call) {
+  let inspected = withoutSafeLoggerValues(
+    call.code, call.codeOffset, call.receivers, call.shadows);
+  if (/(?:\?\s*\.\s*|\.\s*)(?:message|errorMessage)\b/.test(inspected) ||
+    /\basMessage\s*\(/.test(inspected)) {
     return true;
   }
   inspected = inspected.replace(
@@ -485,7 +640,7 @@ export function fileArchitectureViolations(relativePath, source) {
     violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
   }
   for (const call of loggerCalls(source)) {
-    if (containsRawLoggerError(call.code, call.receivers)) {
+    if (containsRawLoggerError(call)) {
       violations.push(location(path, source, call.index) +
         ': raw exception data in Logger call; use Logger.errorToken');
     }
