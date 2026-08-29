@@ -226,9 +226,13 @@ only as a thrown error with no trace context. Any logging added here must respec
 redaction rules in [`logging/design.md`](logging/design.md).
 
 <a id="g3"></a>
-**G3 — `PacketChannel` anomaly logging.**
-Sequence-number gaps and implausible payload lengths are handled but not logged, which makes
-protocol desynchronisation hard to diagnose from a device log.
+**G3 — `PacketChannel` sequence validation, logical-packet bound, and anomaly logging.**
+`PacketChannel.readPacket()` advances from received sequence IDs without comparing them with the
+expected sequence and repeatedly concatenates `0xFFFFFF` continuation frames without a logical
+payload ceiling. Add strict first/continuation sequence validation, reject a logical payload above
+64 MiB before reading or allocating the next chunk, and log only numeric expected/actual sequence
+or length values. The accepted 64 MiB release limit is recorded in
+[`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md).
 
 <a id="g4"></a>
 **G4 — Query outcome logging.**

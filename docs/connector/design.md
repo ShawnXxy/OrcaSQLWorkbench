@@ -71,6 +71,9 @@ packets**: a payload of exactly `0xFFFFFF` bytes means "more follows", so the ch
 reading and concatenating until a short packet terminates the logical message. It exposes
 `MysqlPacket` and the `MysqlPacketSource` interface that command parsers read from. Because
 `MysqlPacketSource` is an interface, tests can feed pre-assembled fixtures without a socket.
+The current implementation does not validate received sequence IDs against the expected sequence
+and does not cap the concatenated logical payload; both gaps remain
+[roadmap G3](../roadmap.md#g3).
 
 `PacketReader` / `PacketWriter` are **pure payload codecs** — they never see the header:
 

@@ -27,6 +27,11 @@ contract for the coverage decisions it owns rather than infer those decisions fr
 
 ## Intentional, non-blocking v1 limitations
 
+These are accepted constraints for the released product, not claims that every constraint is
+already enforced by the current implementation. An implementation gap remains release-blocking
+until the code matches this contract. In particular, the 64 MiB logical-packet cap is pending under
+[roadmap G3](../roadmap.md#g3).
+
 - no prepared statements;
 - no `CLIENT_MULTI_STATEMENTS`;
 - no protocol compression;
