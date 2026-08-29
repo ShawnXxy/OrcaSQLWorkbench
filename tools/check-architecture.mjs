@@ -115,6 +115,30 @@ function codeOnly(source) {
     return index;
   }
 
+  function maskTypeLiteral(index) {
+    let depth = 0;
+    while (index < source.length) {
+      const current = source[index];
+      if (current === '\'' || current === '"') {
+        index = maskQuoted(index, current);
+      } else if (current === '/' && source[index + 1] === '/') {
+        index = maskLineComment(index);
+      } else if (current === '/' && source[index + 1] === '*') {
+        index = maskBlockComment(index);
+      } else {
+        blank(index);
+        index++;
+        if (current === '{') {
+          depth++;
+        } else if (current === '}') {
+          depth--;
+          if (depth === 0) return index;
+        }
+      }
+    }
+    return index;
+  }
+
   function maskTemplate(index) {
     blank(index);
     index++;
@@ -151,6 +175,7 @@ function codeOnly(source) {
     let afterPropertyAccess = false;
     let statementStart = true;
     let lastClosedParenthesis = false;
+    let blockTypeArgumentDepth = 0;
     const controlParentheses = [];
     const blockBraces = [];
     while (index < source.length) {
@@ -224,9 +249,21 @@ function codeOnly(source) {
         lastClosedParenthesis = true;
         index++;
       } else if (current === '{') {
+        if (pendingReturnTypeBlock && !returnTypeTokenSeen) {
+          index = maskTypeLiteral(index);
+          canStartRegex = false;
+          pendingControlParenthesis = false;
+          pendingStatementBlock = false;
+          returnTypeTokenSeen = true;
+          afterPropertyAccess = false;
+          statementStart = false;
+          lastClosedParenthesis = false;
+          continue;
+        }
         const isBlock = pendingStatementBlock || statementStart || lastClosedParenthesis ||
           (pendingReturnTypeBlock && returnTypeTokenSeen);
         blockBraces.push(isBlock);
+        blockTypeArgumentDepth = 0;
         if (braceDepth > 0) braceDepth++;
         index++;
         canStartRegex = true;
@@ -334,10 +371,21 @@ function codeOnly(source) {
         statementStart = false;
         lastClosedParenthesis = false;
       } else if ('[,;=!?&|+-*%^~<>'.includes(current)) {
+        const wasInBlockTypeArguments = blockTypeArgumentDepth > 0;
+        if (current === '<' && pendingStatementBlock &&
+          startsTypeArguments(source, index, true, blockTypeArgumentDepth)) {
+          blockTypeArgumentDepth++;
+        } else if (current === '>' && blockTypeArgumentDepth > 0) {
+          blockTypeArgumentDepth--;
+        }
         index++;
         canStartRegex = true;
         pendingControlParenthesis = false;
-        pendingStatementBlock = false;
+        const preservesBlockDeclaration = pendingStatementBlock &&
+          (wasInBlockTypeArguments || blockTypeArgumentDepth > 0 ||
+            '<>,?&|'.includes(current));
+        pendingStatementBlock = preservesBlockDeclaration;
+        if (!preservesBlockDeclaration) blockTypeArgumentDepth = 0;
         if (current === ';' || current === '=' || '+-*%^~'.includes(current)) {
           pendingReturnTypeBlock = false;
           returnTypeTokenSeen = false;
@@ -771,7 +819,7 @@ function forLoopShadowEnd(code, index, parenthesisRanges, parenthesisEnds, brace
   return statementEnd(code, bodyStart, parenthesisEnds, braceEnds);
 }
 
-function enclosingBraceEnd(ranges, index, fallback) {
+function enclosingBraceRange(ranges, index, fallback) {
   let enclosing = null;
   for (const range of ranges) {
     if (range.start < index && index < range.end &&
@@ -779,11 +827,48 @@ function enclosingBraceEnd(ranges, index, fallback) {
       enclosing = range;
     }
   }
-  return enclosing === null ? fallback : enclosing.end;
+  return enclosing ?? { start: 0, end: fallback };
 }
 
-function loggerReceiverShadowRanges(code, receivers) {
-  const shadows = [];
+function addLoggerBinding(bindings, name, start, end, scopeStart, logger) {
+  const existing = bindings.get(name) ?? [];
+  existing.push({
+    start: start,
+    end: end,
+    scopeStart: scopeStart,
+    logger: logger
+  });
+  bindings.set(name, existing);
+}
+
+function receiverIsLoggerAt(context, name, index) {
+  const candidates = context.bindings.get(name) ?? [];
+  let active = null;
+  for (const candidate of candidates) {
+    if (candidate.start <= index && index < candidate.end &&
+      (active === null || candidate.scopeStart > active.scopeStart ||
+        (candidate.scopeStart === active.scopeStart && candidate.start > active.start))) {
+      active = candidate;
+    }
+  }
+  return active === null ? context.roots.has(name) : active.logger;
+}
+
+function loggerBindingContext(code, source, relativePath) {
+  const roots = new Set(['Logger']);
+  for (const statement of source.matchAll(
+    /\bimport\s*\{[\s\S]*?\}\s*from\s*(['"])([^'"]+)\1\s*;?/g)) {
+    if (!isLoggerModule(statement[2], relativePath)) continue;
+    const start = statement.index ?? 0;
+    const statementCode = code.slice(start, start + statement[0].length);
+    for (const binding of statementCode.matchAll(
+      /\bLogger\s+as\s+([A-Za-z_$][\w$]*)\b/g)) {
+      roots.add(binding[1]);
+    }
+  }
+
+  const bindings = new Map();
+  const context = { roots: roots, bindings: bindings };
   const braceRanges = delimiterRanges(code, '{', '}');
   const parenthesisRanges = delimiterRanges(code, '(', ')');
   const braceEnds = new Map(braceRanges.map(range => [range.start, range.end]));
@@ -812,50 +897,41 @@ function loggerReceiverShadowRanges(code, receivers) {
     }
     if (bodyStart < 0) continue;
     for (const name of parameterNames(code.slice(open + 1, close))) {
-      if (receivers.has(name)) shadows.push({ name: name, start: bodyStart, end: bodyEnd });
+      addLoggerBinding(bindings, name, bodyStart, bodyEnd, bodyStart, false);
     }
   }
   for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>/g)) {
-    if (!receivers.has(match[1])) continue;
     let bodyStart = (match.index ?? 0) + match[0].length;
     while (bodyStart < code.length && /\s/.test(code[bodyStart])) bodyStart++;
-    shadows.push({
-      name: match[1],
-      start: bodyStart,
-      end: code[bodyStart] === '{' ?
-        (braceEnds.get(bodyStart) ?? code.length) : arrowExpressionEnd(code, bodyStart)
-    });
+    const bodyEnd = code[bodyStart] === '{' ?
+      (braceEnds.get(bodyStart) ?? code.length) : arrowExpressionEnd(code, bodyStart);
+    addLoggerBinding(bindings, match[1], bodyStart, bodyEnd, bodyStart, false);
   }
-  for (const declaration of variableDeclarators(code)) {
-    if (!receivers.has(declaration.name)) continue;
-    if (declaration.assigned !== null && receivers.has(declaration.assigned)) continue;
-    const start = declaration.start;
-    const loopEnd =
-      forLoopShadowEnd(code, start, parenthesisRanges, parenthesisEnds, braceEnds);
-    shadows.push({
-      name: declaration.name,
-      start: start,
-      end: loopEnd ?? enclosingBraceEnd(braceRanges, start, code.length)
-    });
-  }
+
   for (const binding of code.matchAll(
     /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+(?:of|in)\b/g)) {
-    if (!receivers.has(binding[1])) continue;
     const start = binding.index ?? 0;
     const loopEnd =
       forLoopShadowEnd(code, start, parenthesisRanges, parenthesisEnds, braceEnds);
-    shadows.push({
-      name: binding[1],
-      start: start,
-      end: loopEnd ?? enclosingBraceEnd(braceRanges, start, code.length)
-    });
+    const scope = enclosingBraceRange(braceRanges, start, code.length);
+    addLoggerBinding(
+      bindings, binding[1], start, loopEnd ?? scope.end, start, false);
   }
-  return shadows;
-}
 
-function receiverIsShadowed(name, index, shadows) {
-  return shadows.some(shadow =>
-    shadow.name === name && shadow.start <= index && index < shadow.end);
+  const declarations = variableDeclarators(code)
+    .sort((left, right) => left.start - right.start);
+  for (const declaration of declarations) {
+    const start = declaration.start;
+    const loopEnd =
+      forLoopShadowEnd(code, start, parenthesisRanges, parenthesisEnds, braceEnds);
+    const scope = enclosingBraceRange(braceRanges, start, code.length);
+    const logger = declaration.kind === 'const' && declaration.assigned !== null &&
+      receiverIsLoggerAt(context, declaration.assigned, start);
+    addLoggerBinding(
+      bindings, declaration.name, start, loopEnd ?? scope.end,
+      loopEnd === null ? scope.start : start, logger);
+  }
+  return context;
 }
 
 function isLoggerModule(specifier, relativePath) {
@@ -867,43 +943,14 @@ function isLoggerModule(specifier, relativePath) {
     resolved === 'orcasql_core/src/main/ets/core/diagnostics/Logger.ets';
 }
 
-function loggerReceiverNames(code, source, relativePath) {
-  const receivers = new Set(['Logger']);
-  for (const statement of source.matchAll(
-    /\bimport\s*\{[\s\S]*?\}\s*from\s*(['"])([^'"]+)\1\s*;?/g)) {
-    if (!isLoggerModule(statement[2], relativePath)) continue;
-    const start = statement.index ?? 0;
-    const statementCode = code.slice(start, start + statement[0].length);
-    for (const binding of statementCode.matchAll(
-      /\bLogger\s+as\s+([A-Za-z_$][\w$]*)\b/g)) {
-      receivers.add(binding[1]);
-    }
-  }
-  const declarations = variableDeclarators(code)
-    .filter(declaration => declaration.kind === 'const');
-  let foundAlias = true;
-  while (foundAlias) {
-    foundAlias = false;
-    for (const declaration of declarations) {
-      if (declaration.assigned !== null &&
-        receivers.has(declaration.assigned) && !receivers.has(declaration.name)) {
-        receivers.add(declaration.name);
-        foundAlias = true;
-      }
-    }
-  }
-  return receivers;
-}
-
 function loggerCalls(source, relativePath) {
   const code = codeOnly(source);
-  const receivers = loggerReceiverNames(code, source, relativePath);
-  const shadows = loggerReceiverShadowRanges(code, receivers);
+  const context = loggerBindingContext(code, source, relativePath);
   const calls = [];
   for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*[diwef]\s*\(/g)) {
     const start = match.index ?? 0;
     if (receiverFollowsMemberAccess(code, start) ||
-      !receivers.has(match[1]) || receiverIsShadowed(match[1], start, shadows)) continue;
+      !receiverIsLoggerAt(context, match[1], start)) continue;
     const open = code.indexOf('(', start);
     const end = closingParenthesis(code, open);
     if (end >= 0) {
@@ -911,15 +958,14 @@ function loggerCalls(source, relativePath) {
         index: start,
         code: code.slice(open + 1, end),
         codeOffset: open + 1,
-        receivers: receivers,
-        shadows: shadows
+        context: context
       });
     }
   }
   return calls;
 }
 
-function withoutSafeLoggerValues(source, codeOffset, receivers, shadows) {
+function withoutSafeLoggerValues(source, codeOffset, context) {
   let result = source;
   const safeCall =
     /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:errorToken|mask)\s*\(/g;
@@ -927,8 +973,7 @@ function withoutSafeLoggerValues(source, codeOffset, receivers, shadows) {
   while (match !== null) {
     const absoluteIndex = codeOffset + (match.index ?? 0);
     if (receiverFollowsMemberAccess(result, match.index ?? 0) ||
-      !receivers.has(match[1]) ||
-      receiverIsShadowed(match[1], absoluteIndex, shadows)) {
+      !receiverIsLoggerAt(context, match[1], absoluteIndex)) {
       match = safeCall.exec(result);
       continue;
     }
@@ -945,7 +990,7 @@ function withoutSafeLoggerValues(source, codeOffset, receivers, shadows) {
 
 function containsRawLoggerError(call) {
   let inspected = withoutSafeLoggerValues(
-    call.code, call.codeOffset, call.receivers, call.shadows);
+    call.code, call.codeOffset, call.context);
   if (/(?:\?\s*\.\s*|\.\s*)(?:message|errorMessage)\b/.test(inspected) ||
     /\basMessage\s*\(/.test(inspected)) {
     return true;

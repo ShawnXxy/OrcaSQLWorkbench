@@ -335,6 +335,12 @@ test('recognizes parenthesized and multi-declarator Logger aliases', () => {
     "const L = Logger;\nfunction write(): void {\n" +
       "  const value: Map<string, L> = values;\n  L.e(LogTag.App, error.message);\n}")[0] ?? '',
   /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = OtherLogger;\nfunction write(): void {\n" +
+      "  const L = Logger;\n  L.e(LogTag.App, error.message);\n}")[0] ?? '', /raw exception/);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = OtherLogger;\nfunction write(): void {\n" +
+      "  const L = Logger;\n  L.e(LogTag.App, L.errorToken(error));\n}"), []);
 });
 
 test('does not trust shadowed Logger aliases', () => {
@@ -437,6 +443,15 @@ Logger.e(LogTag.App, 'failed: ' + error.message);`,
 /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`try {} catch {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`class Box<T> {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`class Box<T = string> {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`function make(): { value: string } {}
 /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     "const ratio = {} / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);",
