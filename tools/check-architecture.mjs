@@ -146,6 +146,8 @@ function codeOnly(source) {
     let canStartRegex = true;
     let pendingControlParenthesis = false;
     let pendingStatementBlock = false;
+    let pendingReturnTypeBlock = false;
+    let returnTypeTokenSeen = false;
     let afterPropertyAccess = false;
     let statementStart = true;
     let lastClosedParenthesis = false;
@@ -160,6 +162,8 @@ function codeOnly(source) {
         canStartRegex = false;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -168,6 +172,8 @@ function codeOnly(source) {
         canStartRegex = false;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -180,6 +186,8 @@ function codeOnly(source) {
         canStartRegex = false;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -188,6 +196,8 @@ function codeOnly(source) {
         canStartRegex = true;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -195,6 +205,8 @@ function codeOnly(source) {
         controlParentheses.push(pendingControlParenthesis);
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -205,18 +217,23 @@ function codeOnly(source) {
         canStartRegex = closedControl;
         pendingControlParenthesis = false;
         pendingStatementBlock = closedControl;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = closedControl;
         lastClosedParenthesis = true;
         index++;
       } else if (current === '{') {
-        const isBlock = pendingStatementBlock || statementStart || lastClosedParenthesis;
+        const isBlock = pendingStatementBlock || statementStart || lastClosedParenthesis ||
+          (pendingReturnTypeBlock && returnTypeTokenSeen);
         blockBraces.push(isBlock);
         if (braceDepth > 0) braceDepth++;
         index++;
         canStartRegex = true;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = isBlock;
         lastClosedParenthesis = false;
@@ -231,6 +248,8 @@ function codeOnly(source) {
         canStartRegex = closedBlock;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = closedBlock;
         lastClosedParenthesis = false;
@@ -246,6 +265,7 @@ function codeOnly(source) {
             !afterPropertyAccess && CONTROL_CONDITION_KEYWORDS.has(token);
         }
         if (BLOCK_PREFIX_KEYWORDS.has(token)) pendingStatementBlock = true;
+        if (pendingReturnTypeBlock) returnTypeTokenSeen = true;
         canStartRegex = REGEX_PREFIX_KEYWORDS.has(token);
         afterPropertyAccess = false;
         statementStart = BLOCK_PREFIX_KEYWORDS.has(token);
@@ -256,6 +276,7 @@ function codeOnly(source) {
         canStartRegex = false;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        if (pendingReturnTypeBlock) returnTypeTokenSeen = true;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -279,6 +300,8 @@ function codeOnly(source) {
         index += 2;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -287,6 +310,8 @@ function codeOnly(source) {
         canStartRegex = true;
         pendingControlParenthesis = false;
         pendingStatementBlock = true;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = true;
         lastClosedParenthesis = false;
@@ -298,11 +323,25 @@ function codeOnly(source) {
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
-      } else if ('[,;:=!?&|+-*%^~<>'.includes(current)) {
+      } else if (current === ':') {
         index++;
         canStartRegex = true;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = lastClosedParenthesis;
+        returnTypeTokenSeen = false;
+        afterPropertyAccess = false;
+        statementStart = false;
+        lastClosedParenthesis = false;
+      } else if ('[,;=!?&|+-*%^~<>'.includes(current)) {
+        index++;
+        canStartRegex = true;
+        pendingControlParenthesis = false;
+        pendingStatementBlock = false;
+        if (current === ';' || current === '=' || '+-*%^~'.includes(current)) {
+          pendingReturnTypeBlock = false;
+          returnTypeTokenSeen = false;
+        }
         afterPropertyAccess = false;
         statementStart = current === ';';
         lastClosedParenthesis = false;
@@ -310,6 +349,8 @@ function codeOnly(source) {
         index++;
         pendingControlParenthesis = false;
         pendingStatementBlock = false;
+        pendingReturnTypeBlock = false;
+        returnTypeTokenSeen = false;
         afterPropertyAccess = false;
         statementStart = false;
         lastClosedParenthesis = false;
@@ -386,6 +427,57 @@ function delimiterRanges(source, openDelimiter, closeDelimiter) {
   return ranges;
 }
 
+function receiverFollowsMemberAccess(source, index) {
+  let before = index - 1;
+  while (before >= 0 && /\s/.test(source[before])) before--;
+  return source[before] === '.';
+}
+
+function arrowExpressionEnd(source, start) {
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  for (let index = start; index < source.length; index++) {
+    const current = source[index];
+    if (current === '(') {
+      parentheses++;
+    } else if (current === ')') {
+      if (parentheses === 0 && brackets === 0 && braces === 0) return index;
+      parentheses--;
+    } else if (current === '[') {
+      brackets++;
+    } else if (current === ']') {
+      if (parentheses === 0 && brackets === 0 && braces === 0) return index;
+      brackets--;
+    } else if (current === '{') {
+      braces++;
+    } else if (current === '}') {
+      if (parentheses === 0 && brackets === 0 && braces === 0) return index;
+      braces--;
+    } else if ((current === ';' || current === ',') &&
+      parentheses === 0 && brackets === 0 && braces === 0) {
+      return index;
+    }
+  }
+  return source.length;
+}
+
+function forLoopShadowEnd(code, index, parenthesisRanges, braceEnds) {
+  let loop = null;
+  for (const range of parenthesisRanges) {
+    if (range.start < index && index < range.end &&
+      (loop === null || range.start > loop.start)) {
+      loop = range;
+    }
+  }
+  if (loop === null || previousIdentifier(code, loop.start)?.name !== 'for') return null;
+  let bodyStart = loop.end + 1;
+  while (bodyStart < code.length && /\s/.test(code[bodyStart])) bodyStart++;
+  if (code[bodyStart] === '{') return braceEnds.get(bodyStart) ?? code.length;
+  const semicolon = code.indexOf(';', bodyStart);
+  return semicolon >= 0 ? semicolon + 1 : code.length;
+}
+
 function enclosingBraceEnd(ranges, index, fallback) {
   let enclosing = null;
   for (const range of ranges) {
@@ -400,32 +492,43 @@ function enclosingBraceEnd(ranges, index, fallback) {
 function loggerReceiverShadowRanges(code, receivers) {
   const shadows = [];
   const braceRanges = delimiterRanges(code, '{', '}');
+  const parenthesisRanges = delimiterRanges(code, '(', ')');
   const braceEnds = new Map(braceRanges.map(range => [range.start, range.end]));
-  for (const parenthesis of delimiterRanges(code, '(', ')')) {
+  for (const parenthesis of parenthesisRanges) {
     const open = parenthesis.start;
     const close = parenthesis.end;
     const suffix = code.slice(close + 1, Math.min(code.length, close + 257));
-    const arrow = /^\s*(?::[^;{}=]+)?\s*=>\s*\{/.exec(suffix);
+    const arrow = /^\s*(?::[^;{}=]+)?\s*=>/.exec(suffix);
     const block = /^\s*(?::[^;{}=]+)?\s*\{/.exec(suffix);
     const previous = previousIdentifier(code, open);
     const isControlBlock = previous !== null &&
       CONTROL_CONDITION_KEYWORDS.has(previous.name);
-    const functionBody = arrow ?? (!isControlBlock &&
-      previous !== null && !previous.followsPropertyAccess ? block : null);
-    if (functionBody === null) continue;
-    const bodyStart = close + 1 + functionBody[0].lastIndexOf('{');
-    const bodyEnd = braceEnds.get(bodyStart) ?? code.length;
+    let bodyStart = -1;
+    let bodyEnd = -1;
+    if (arrow !== null) {
+      bodyStart = close + 1 + arrow[0].length;
+      while (bodyStart < code.length && /\s/.test(code[bodyStart])) bodyStart++;
+      bodyEnd = code[bodyStart] === '{' ?
+        (braceEnds.get(bodyStart) ?? code.length) : arrowExpressionEnd(code, bodyStart);
+    } else if (!isControlBlock && previous !== null &&
+      !previous.followsPropertyAccess && block !== null) {
+      bodyStart = close + 1 + block[0].lastIndexOf('{');
+      bodyEnd = braceEnds.get(bodyStart) ?? code.length;
+    }
+    if (bodyStart < 0) continue;
     for (const name of parameterNames(code.slice(open + 1, close))) {
       if (receivers.has(name)) shadows.push({ name: name, start: bodyStart, end: bodyEnd });
     }
   }
-  for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>\s*\{/g)) {
+  for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*=>/g)) {
     if (!receivers.has(match[1])) continue;
-    const bodyStart = (match.index ?? 0) + match[0].lastIndexOf('{');
+    let bodyStart = (match.index ?? 0) + match[0].length;
+    while (bodyStart < code.length && /\s/.test(code[bodyStart])) bodyStart++;
     shadows.push({
       name: match[1],
       start: bodyStart,
-      end: braceEnds.get(bodyStart) ?? code.length
+      end: code[bodyStart] === '{' ?
+        (braceEnds.get(bodyStart) ?? code.length) : arrowExpressionEnd(code, bodyStart)
     });
   }
   for (const declaration of code.matchAll(
@@ -435,10 +538,11 @@ function loggerReceiverShadowRanges(code, receivers) {
     const assigned = declaration[2];
     if (assigned !== undefined && receivers.has(assigned)) continue;
     const start = declaration.index ?? 0;
+    const loopEnd = forLoopShadowEnd(code, start, parenthesisRanges, braceEnds);
     shadows.push({
       name: name,
       start: start,
-      end: enclosingBraceEnd(braceRanges, start, code.length)
+      end: loopEnd ?? enclosingBraceEnd(braceRanges, start, code.length)
     });
   }
   return shadows;
@@ -446,7 +550,7 @@ function loggerReceiverShadowRanges(code, receivers) {
 
 function receiverIsShadowed(name, index, shadows) {
   return shadows.some(shadow =>
-    shadow.name === name && shadow.start < index && index < shadow.end);
+    shadow.name === name && shadow.start <= index && index < shadow.end);
 }
 
 function loggerReceiverNames(code) {
@@ -477,7 +581,8 @@ function loggerCalls(source) {
   const calls = [];
   for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*[diwef]\s*\(/g)) {
     const start = match.index ?? 0;
-    if (!receivers.has(match[1]) || receiverIsShadowed(match[1], start, shadows)) continue;
+    if (receiverFollowsMemberAccess(code, start) ||
+      !receivers.has(match[1]) || receiverIsShadowed(match[1], start, shadows)) continue;
     const open = code.indexOf('(', start);
     const end = closingParenthesis(code, open);
     if (end >= 0) {
@@ -500,7 +605,8 @@ function withoutSafeLoggerValues(source, codeOffset, receivers, shadows) {
   let match = safeCall.exec(result);
   while (match !== null) {
     const absoluteIndex = codeOffset + (match.index ?? 0);
-    if (!receivers.has(match[1]) ||
+    if (receiverFollowsMemberAccess(result, match.index ?? 0) ||
+      !receivers.has(match[1]) ||
       receiverIsShadowed(match[1], absoluteIndex, shadows)) {
       match = safeCall.exec(result);
       continue;

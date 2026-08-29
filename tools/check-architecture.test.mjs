@@ -327,6 +327,9 @@ test('does not trust shadowed Logger aliases', () => {
   assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nfunction write(): void {\n  const L = OtherLogger;\n" +
       "  Logger.e(LogTag.App, L.errorToken(error));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nconst write = (L: Formatter): void => " +
+      "Logger.e(LogTag.App, L.mask(error.message));")[0] ?? '', /raw exception/);
 
   const safePath = 'entry/src/main/ets/workers/good.ets';
   assert.deepEqual(fileArchitectureViolations(safePath,
@@ -334,6 +337,25 @@ test('does not trust shadowed Logger aliases', () => {
       "  L.e(LogTag.App, error.message);\n}"), []);
   assert.deepEqual(fileArchitectureViolations(safePath,
     "const L = Logger;\nfunction write(): void {\n" +
+      "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nconst write = (L: Formatter): void => " +
+      "L.e(LogTag.App, error.message);"), []);
+});
+
+test('limits loop alias shadows to the loop statement', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const source = "const L = Logger;\nfunction write(values: Formatter[]): void {\n" +
+    "  for (const L of values) {\n    L.e(LogTag.App, error.message);\n  }\n" +
+    "  L.e(LogTag.App, error.message);\n}";
+  const rawViolations = fileArchitectureViolations(path, source)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(rawViolations.length, 1);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nfunction write(values: Formatter[]): void {\n" +
+      "  for (const L of values) {\n    L.e(LogTag.App, error.message);\n  }\n" +
       "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
 });
 
@@ -346,6 +368,9 @@ Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`if (ready) /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`if (ready) {} /[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`function noop(): void {}
+/[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     "const ratio = {} / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);",
     "const ratio = total / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);"
@@ -372,6 +397,19 @@ test('rejects optional and trivia-separated raw message properties', () => {
   for (const call of unsafeCalls) {
     assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
   }
+});
+
+test('does not trust Logger names inside member chains', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeCalls = [
+    'Logger.e(LogTag.App, Other.Logger.mask(error.message));',
+    'Logger.e(LogTag.App, Other. /* formatter */ Logger.errorToken(error.message));'
+  ];
+  for (const call of unsafeCalls) {
+    assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
+  }
+  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
+    'Other.Logger.e(LogTag.App, error.message);'), []);
 });
 
 test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {
