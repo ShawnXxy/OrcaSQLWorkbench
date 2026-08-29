@@ -321,6 +321,7 @@ test('recognizes parenthesized and multi-declarator Logger aliases', () => {
     "const marker = 0, L = (Logger);\nL.e(LogTag.App, error.message);",
     "const marker: Map<string, number> = values, L = Logger;\n" +
       'L.e(LogTag.App, error.message);',
+    "const marker = a<b, L = Logger;\nL.e(LogTag.App, error.message);",
     "const L = (Logger)\nL.e(LogTag.App, error.message);"
   ];
   for (const source of unsafeSources) {
@@ -400,6 +401,9 @@ test('parses only top-level parameter separators for alias shadows', () => {
   assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nfunction write(value: Map<string, number>, L: Formatter): void {\n" +
       "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: boolean = a<b, L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
 
   assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
     "const L = Logger;\nfunction write(value: Map<string, L>): void {\n" +
@@ -417,6 +421,9 @@ Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`if (ready) {} /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     String.raw`function noop(): void {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`try {} catch {}
 /[\"]/ .test(value);
 Logger.e(LogTag.App, 'failed: ' + error.message);`,
     "const ratio = {} / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);",

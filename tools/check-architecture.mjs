@@ -23,7 +23,7 @@ const REGEX_PREFIX_KEYWORDS = new Set([
 ]);
 const CONTROL_CONDITION_KEYWORDS = new Set(['for', 'if', 'switch', 'while', 'with']);
 const BLOCK_PREFIX_KEYWORDS = new Set([
-  'class', 'do', 'else', 'enum', 'finally', 'interface', 'namespace', 'struct', 'try'
+  'catch', 'class', 'do', 'else', 'enum', 'finally', 'interface', 'namespace', 'struct', 'try'
 ]);
 
 function codeOnly(source) {
@@ -444,8 +444,7 @@ function parameterNames(source) {
       braces === 0 && typeArguments === 0) {
       inTypeAnnotation = false;
     } else if (current === '<' &&
-      (typeArguments > 0 || inTypeAnnotation ||
-        (index > 0 && /[A-Za-z0-9_$>\]]/.test(source[index - 1])))) {
+      startsTypeArguments(source, index, inTypeAnnotation, typeArguments)) {
       typeArguments++;
     } else if (current === '>' && typeArguments > 0) {
       typeArguments--;
@@ -458,6 +457,29 @@ function parameterNames(source) {
   }
   addParameter(source.length);
   return names;
+}
+
+function balancedTypeArgumentEnd(source, start) {
+  let depth = 0;
+  for (let index = start; index < source.length; index++) {
+    if (source[index] === '<') {
+      depth++;
+    } else if (source[index] === '>') {
+      depth--;
+      if (depth === 0) return index;
+    }
+  }
+  return -1;
+}
+
+function startsTypeArguments(source, index, inTypeAnnotation, currentDepth) {
+  const end = balancedTypeArgumentEnd(source, index);
+  if (end < 0) return false;
+  if (currentDepth > 0 || inTypeAnnotation) return true;
+  if (index === 0 || !/[A-Za-z0-9_$>\]]/.test(source[index - 1])) return false;
+  let after = end + 1;
+  while (after < source.length && /\s/.test(source[after])) after++;
+  return after === source.length || '(.?[!,;:)]}'.includes(source[after]);
 }
 
 function declarationEnd(source, start) {
@@ -526,8 +548,7 @@ function declaratorSegments(source) {
       parentheses === 0 && brackets === 0 && braces === 0 && typeArguments === 0) {
       inTypeAnnotation = false;
     } else if (current === '<' &&
-      (typeArguments > 0 || inTypeAnnotation ||
-        (index > 0 && /[A-Za-z0-9_$>\]]/.test(source[index - 1])))) {
+      startsTypeArguments(source, index, inTypeAnnotation, typeArguments)) {
       typeArguments++;
     } else if (current === '>' && typeArguments > 0) {
       typeArguments--;
