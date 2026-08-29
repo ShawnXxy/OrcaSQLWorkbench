@@ -339,6 +339,51 @@ export default function engineRpcMappingTest() {
       expect(worker.postedCount()).assertEqual(3);
     });
 
+    it('closesAnOpenMetricsSessionAfterTimeoutWithoutDuplicatingTheClose', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers);
+      const config = new ConnectionConfig();
+      const opening = client.openMetricsSession('profile', config, 'secret').then(
+        (value): string => '',
+        (error: Object): string => protocolKind(error)
+      );
+      await Promise.resolve();
+
+      timers.fireFirst();
+      const closeRequest = worker.postedRequest(2);
+      const explicitClose = client.closeMetricsSession('profile');
+
+      expect(await opening).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(closeRequest.op).assertEqual('closeMetricsSession');
+      expect(worker.postedCount()).assertEqual(3);
+
+      worker.emitMessage(metricsResponse(closeRequest));
+      await explicitClose;
+
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.postedCount()).assertEqual(3);
+    });
+
+    it('doesNotRecursivelyCloseWhenOpenTimeoutCleanupAlsoTimesOut', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers);
+      const config = new ConnectionConfig();
+      const opening = client.openMetricsSession('profile', config, 'secret').then(
+        (value): string => '',
+        (error: Object): string => protocolKind(error)
+      );
+      await Promise.resolve();
+
+      timers.fireFirst();
+      timers.fireFirst();
+
+      expect(await opening).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(worker.postedCount()).assertEqual(3);
+    });
+
     it('rejectsASuccessfulMetricsOpenWithoutTheMetricsCapabilityAsProtocol', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const client = new EngineRpcClient('', 0, (message: string): void => {}, worker);

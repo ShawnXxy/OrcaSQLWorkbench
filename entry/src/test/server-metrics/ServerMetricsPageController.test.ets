@@ -278,6 +278,31 @@ export default function serverMetricsPageControllerTest(): void {
         expect(diagnostics.length).assertEqual(0);
       });
 
+    it('waitsForCurrentOpenFailureCleanupBeforeAllowingARetry', 0, async () => {
+      const port = new FakePagePort();
+      const close = new Deferred<void>();
+      port.openResults.push(Promise.reject(OrcaSqlError.timeout('open timed out')));
+      port.closeMetricsResults.push(close.promise);
+      const controller = new ServerMetricsPageController(port);
+
+      const opening = controller.open(profile('profile'));
+      await flush();
+      const repeated = controller.open(profile('profile'));
+
+      expect(opening === repeated).assertTrue();
+      expect(controller.renderModel.opening).assertFalse();
+      expect(controller.renderModel.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(port.operations.join(',')).assertEqual('password,open-metrics,close-metrics');
+
+      close.resolve();
+      await opening;
+      await controller.open(profile('profile'));
+
+      expect(port.operations.join(',')).assertEqual(
+        'password,open-metrics,close-metrics,close-metrics,password,open-metrics');
+      expect(controller.renderModel.viewModel === null).assertFalse();
+    });
+
     it('publishesRefreshAndPollingErrorsWithoutLeakingRawErrorText', 0, async () => {
       const refreshPort = new FakePagePort();
       refreshPort.overviewResults.push(Promise.reject(OrcaSqlError.network('raw refresh failure')));

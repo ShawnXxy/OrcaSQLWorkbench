@@ -253,6 +253,22 @@ export default function sessionRegistryTest() {
       expect(rejected).assertTrue();
     });
 
+    it('closesAnEditorCandidateRejectedForAReservedMetricsIdentity', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('15');
+      let rejected = false;
+
+      try {
+        await registry.openEditor('metrics:profile', 'profile', connection);
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(connection.connectCount).assertEqual(0);
+      expect(connection.closeCount).assertEqual(1);
+    });
+
     it('forceClosesEditorOutsideItsBusyQueue', 0, async () => {
       const registry = new SessionRegistry();
       const connection = new FakeConnection('21');

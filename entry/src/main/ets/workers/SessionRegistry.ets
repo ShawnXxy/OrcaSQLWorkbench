@@ -243,7 +243,7 @@ export class SessionRegistry {
   private openRecord(sessionId: string, profileId: string, kind: string,
     connection: DbConnection, metadata: MetadataProvider | null, generation: number): Promise<void> {
     if (this.isMetricsSessionId(sessionId)) {
-      return Promise.reject(OrcaSqlError.protocol('Metrics session identity is reserved.'));
+      return this.rejectReservedMetricsIdentity(connection);
     }
     const lifecycle = this.profileLifecycleFor(profileId);
     const opening = this.reserveProfileOpening(lifecycle, sessionId, generation);
@@ -603,6 +603,12 @@ export class SessionRegistry {
       }
       Logger.w(LogTag.Worker, 'Session opening cleanup failed');
     }
+  }
+
+  private async rejectReservedMetricsIdentity(connection: DbConnection): Promise<void> {
+    const error: OrcaSqlError = OrcaSqlError.protocol('Metrics session identity is reserved.');
+    await this.closeRejectedOpenCandidate(connection, error as Error);
+    throw error;
   }
 
   private async closeProfileSessionRecords(profileId: string,

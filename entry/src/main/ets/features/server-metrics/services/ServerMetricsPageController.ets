@@ -51,7 +51,8 @@ export class ServerMetricsPageController {
   }
 
   open(profile: ConnectionProfile): Promise<void> {
-    if (this.profileId === profile.id && (this.opening || this.viewModel !== null)) {
+    if (this.profileId === profile.id &&
+      (this.opening || this.viewModel !== null || this.openPromise !== null)) {
       return this.openPromise === null ? Promise.resolve() : this.openPromise;
     }
     const disposal = this.disposeForProfile(this.profileId);
@@ -139,13 +140,13 @@ export class ServerMetricsPageController {
       metricsOpenDispatched = true;
       const result = await openingMetrics;
       if (!this.isCurrentOpen(generation, profile.id)) {
-        this.closeAbandonedOpen(profile.id);
+        await this.closeAbandonedOpen(profile.id);
         return;
       }
       if (!result.ok || !result.supportsServerMetrics) {
         this.opening = false;
         this.publish();
-        this.closeAbandonedOpen(profile.id);
+        await this.closeAbandonedOpen(profile.id);
         return;
       }
       this.serverProduct = result.serverProduct;
@@ -159,12 +160,13 @@ export class ServerMetricsPageController {
       this.publish();
     } catch (error) {
       if (!this.isCurrentOpen(generation, profile.id)) {
-        if (metricsOpenDispatched) this.closeAbandonedOpen(profile.id);
+        if (metricsOpenDispatched) await this.closeAbandonedOpen(profile.id);
         return;
       }
       this.opening = false;
       this.setLifecycleError(error as Object);
       this.publish();
+      if (metricsOpenDispatched) await this.closeAbandonedOpen(profile.id);
     }
   }
 
@@ -192,8 +194,8 @@ export class ServerMetricsPageController {
     );
   }
 
-  private closeAbandonedOpen(profileId: string): void {
-    this.port.closeMetricsSession(profileId).then(
+  private closeAbandonedOpen(profileId: string): Promise<void> {
+    return this.port.closeMetricsSession(profileId).then(
       (): void => {},
       (error: Object): void => { this.diagnosticListener('Server metrics close failed'); }
     );

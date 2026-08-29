@@ -100,6 +100,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   private nextLifecycleGuardId: number = 1;
   private terminated: boolean = false;
   private shutdownPromise: Promise<void> | null = null;
+  private metricsClosePromises: Map<string, Promise<void>> = new Map<string, Promise<void>>();
   private failureListener: (message: string) => void;
 
   get pendingRequestCount(): number {
@@ -289,11 +290,19 @@ export class EngineRpcClient implements MetadataCatalogSource {
   }
 
   closeMetricsSession(profileId: string): Promise<void> {
+    const existing = this.metricsClosePromises.get(profileId);
+    if (existing !== undefined) return existing;
     const req = this.metricsRequest('closeMetricsSession', profileId);
-    return this.send(req, undefined, METRICS_RPC_DEADLINE_MS).then((response: RpcResponse): void => {
+    const closing = this.send(req, undefined, METRICS_RPC_DEADLINE_MS).then((response: RpcResponse): void => {
       validateMetricsResponseEnvelope(response);
       if (!response.ok) throw rpcError(response, 'Failed to close metrics session');
     });
+    this.metricsClosePromises.set(profileId, closing);
+    closing.then(
+      (): void => { this.clearMetricsClose(profileId, closing); },
+      (error: Object): void => { this.clearMetricsClose(profileId, closing); }
+    );
+    return closing;
   }
 
   readServerOverview(profileId: string): Promise<ServerMetricsCategory<ServerOverviewSnapshot>> {
@@ -648,7 +657,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const pending = this.pending.take(id);
     if (pending === null) return;
     const timeout = OrcaSqlError.timeout('RPC request timed out: ' + pending.op);
-    if (isMetricsDataOperation(pending.op)) {
+    if (isMetricsDataOperation(pending.op) || pending.op === 'openMetricsSession') {
       pending.reject(timeout);
       this.observeMetricsTimeoutCleanup(pending.profileId);
       return;
@@ -661,6 +670,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
       (): void => {},
       (error: Object): void => { Logger.w(LogTag.Rpc, 'Server metrics timeout cleanup failed'); }
     );
+  }
+
+  private clearMetricsClose(profileId: string, closing: Promise<void>): void {
+    if (this.metricsClosePromises.get(profileId) === closing) {
+      this.metricsClosePromises.delete(profileId);
+    }
   }
 
   private acknowledgeStatementChunk(execution: RpcRequest, sequence: number): void {
