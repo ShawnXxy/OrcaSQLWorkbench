@@ -313,6 +313,29 @@ test('finds Logger calls through trivia and Logger aliases', () => {
     "const L = OtherLogger;\nL.e(LogTag.App, 'failed: ' + error.message);"), []);
 });
 
+test('recognizes parenthesized and multi-declarator Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeSources = [
+    "const L = (Logger);\nL.e(LogTag.App, error.message);",
+    "const L = Logger, marker = 0;\nL.e(LogTag.App, error.message);",
+    "const marker = 0, L = (Logger);\nL.e(LogTag.App, error.message);",
+    "const marker: Map<string, number> = values, L = Logger;\n" +
+      'L.e(LogTag.App, error.message);',
+    "const L = (Logger)\nL.e(LogTag.App, error.message);"
+  ];
+  for (const source of unsafeSources) {
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /raw exception/);
+  }
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = (Logger), marker = 0;\nL.e(LogTag.App, L.errorToken(error));"), []);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  const value: Map<string, L> = values;\n  L.e(LogTag.App, error.message);\n}")[0] ?? '',
+  /raw exception/);
+});
+
 test('does not trust shadowed Logger aliases', () => {
   const path = 'entry/src/main/ets/workers/bad.ets';
   assert.match(fileArchitectureViolations(path,

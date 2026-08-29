@@ -460,6 +460,147 @@ function parameterNames(source) {
   return names;
 }
 
+function declarationEnd(source, start) {
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  for (let index = start; index < source.length; index++) {
+    const current = source[index];
+    if (current === '(') {
+      parentheses++;
+    } else if (current === ')') {
+      if (parentheses === 0 && brackets === 0 && braces === 0) return index;
+      parentheses--;
+    } else if (current === '[') {
+      brackets++;
+    } else if (current === ']') {
+      brackets--;
+    } else if (current === '{') {
+      braces++;
+    } else if (current === '}') {
+      braces--;
+    } else if (current === ';' && parentheses === 0 && brackets === 0 && braces === 0) {
+      return index;
+    } else if ((current === '\n' || current === '\r') &&
+      parentheses === 0 && brackets === 0 && braces === 0) {
+      let before = index - 1;
+      while (before >= start && /\s/.test(source[before])) before--;
+      let after = index + 1;
+      while (after < source.length && /\s/.test(source[after])) after++;
+      const previousContinues = before >= start &&
+        '=,.:?+-*/%&|!<([{'.includes(source[before]);
+      const nextContinues = after < source.length &&
+        '.,?:+-*/%&|!<(['.includes(source[after]);
+      if (!previousContinues && !nextContinues) return index;
+    }
+  }
+  return source.length;
+}
+
+function declaratorSegments(source) {
+  const segments = [];
+  let start = 0;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  let typeArguments = 0;
+  let inTypeAnnotation = false;
+  for (let index = 0; index < source.length; index++) {
+    const current = source[index];
+    if (current === '(') {
+      parentheses++;
+    } else if (current === ')') {
+      parentheses--;
+    } else if (current === '[') {
+      brackets++;
+    } else if (current === ']') {
+      brackets--;
+    } else if (current === '{') {
+      braces++;
+    } else if (current === '}') {
+      braces--;
+    } else if (current === ':' && parentheses === 0 && brackets === 0 &&
+      braces === 0 && typeArguments === 0) {
+      inTypeAnnotation = true;
+    } else if (current === '=' && source[index + 1] !== '>' &&
+      parentheses === 0 && brackets === 0 && braces === 0 && typeArguments === 0) {
+      inTypeAnnotation = false;
+    } else if (current === '<' &&
+      (typeArguments > 0 || inTypeAnnotation ||
+        (index > 0 && /[A-Za-z0-9_$>\]]/.test(source[index - 1])))) {
+      typeArguments++;
+    } else if (current === '>' && typeArguments > 0) {
+      typeArguments--;
+    } else if (current === ',' && parentheses === 0 && brackets === 0 && braces === 0) {
+      if (typeArguments === 0) {
+        segments.push({ start: start, source: source.slice(start, index) });
+        start = index + 1;
+        inTypeAnnotation = false;
+      }
+    }
+  }
+  segments.push({ start: start, source: source.slice(start) });
+  return segments;
+}
+
+function declaratorAssignment(source) {
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  for (let index = 0; index < source.length; index++) {
+    const current = source[index];
+    if (current === '(') {
+      parentheses++;
+    } else if (current === ')') {
+      parentheses--;
+    } else if (current === '[') {
+      brackets++;
+    } else if (current === ']') {
+      brackets--;
+    } else if (current === '{') {
+      braces++;
+    } else if (current === '}') {
+      braces--;
+    } else if (current === '=' && source[index + 1] !== '>' &&
+      parentheses === 0 && brackets === 0 && braces === 0) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function unwrappedIdentifier(source) {
+  let value = source.trim();
+  while (value.startsWith('(')) {
+    const end = closingParenthesis(value, 0);
+    if (end !== value.length - 1) break;
+    value = value.slice(1, end).trim();
+  }
+  return /^[A-Za-z_$][\w$]*$/.test(value) ? value : null;
+}
+
+function variableDeclarators(source) {
+  const declarations = [];
+  for (const statement of source.matchAll(/\b(const|let|var)\b/g)) {
+    const bodyStart = (statement.index ?? 0) + statement[0].length;
+    const bodyEnd = declarationEnd(source, bodyStart);
+    const body = source.slice(bodyStart, bodyEnd);
+    for (const segment of declaratorSegments(body)) {
+      const assignment = declaratorAssignment(segment.source);
+      if (assignment < 0) continue;
+      const name = /^\s*([A-Za-z_$][\w$]*)\b/.exec(segment.source.slice(0, assignment));
+      if (name === null) continue;
+      declarations.push({
+        kind: statement[1],
+        name: name[1],
+        assigned: unwrappedIdentifier(segment.source.slice(assignment + 1)),
+        start: bodyStart + segment.start
+      });
+    }
+  }
+  return declarations;
+}
+
 function delimiterRanges(source, openDelimiter, closeDelimiter) {
   const ranges = [];
   const opens = [];
@@ -581,16 +722,24 @@ function loggerReceiverShadowRanges(code, receivers) {
         (braceEnds.get(bodyStart) ?? code.length) : arrowExpressionEnd(code, bodyStart)
     });
   }
-  for (const declaration of code.matchAll(
-    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)(?:\s*:[^=;,\n]+)?(?:\s*=\s*([A-Za-z_$][\w$]*))?/g)) {
-    const name = declaration[1];
-    if (!receivers.has(name)) continue;
-    const assigned = declaration[2];
-    if (assigned !== undefined && receivers.has(assigned)) continue;
-    const start = declaration.index ?? 0;
+  for (const declaration of variableDeclarators(code)) {
+    if (!receivers.has(declaration.name)) continue;
+    if (declaration.assigned !== null && receivers.has(declaration.assigned)) continue;
+    const start = declaration.start;
     const loopEnd = forLoopShadowEnd(code, start, parenthesisRanges, braceEnds);
     shadows.push({
-      name: name,
+      name: declaration.name,
+      start: start,
+      end: loopEnd ?? enclosingBraceEnd(braceRanges, start, code.length)
+    });
+  }
+  for (const binding of code.matchAll(
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s+(?:of|in)\b/g)) {
+    if (!receivers.has(binding[1])) continue;
+    const start = binding.index ?? 0;
+    const loopEnd = forLoopShadowEnd(code, start, parenthesisRanges, braceEnds);
+    shadows.push({
+      name: binding[1],
       start: start,
       end: loopEnd ?? enclosingBraceEnd(braceRanges, start, code.length)
     });
@@ -624,13 +773,15 @@ function loggerReceiverNames(code, source, relativePath) {
       receivers.add(binding[1]);
     }
   }
+  const declarations = variableDeclarators(code)
+    .filter(declaration => declaration.kind === 'const');
   let foundAlias = true;
   while (foundAlias) {
     foundAlias = false;
-    for (const alias of code.matchAll(
-      /\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)\b(?=\s*(?:;|\n|$))/g)) {
-      if (receivers.has(alias[2]) && !receivers.has(alias[1])) {
-        receivers.add(alias[1]);
+    for (const declaration of declarations) {
+      if (declaration.assigned !== null &&
+        receivers.has(declaration.assigned) && !receivers.has(declaration.name)) {
+        receivers.add(declaration.name);
         foundAlias = true;
       }
     }
