@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, posix, relative, resolve, sep } from 'node:path';
 
 const DRIVER_REGISTRY = 'entry/src/main/ets/infrastructure/driver/DriverRegistry.ets';
 const RESULT_PANE = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
@@ -406,10 +406,53 @@ function previousIdentifier(source, index) {
 
 function parameterNames(source) {
   const names = [];
-  for (const match of source.matchAll(
-    /(?:^|,)\s*(?:\.\.\.\s*)?([A-Za-z_$][\w$]*)\b/g)) {
-    names.push(match[1]);
+  let start = 0;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  let typeArguments = 0;
+  let inTypeAnnotation = false;
+
+  function addParameter(end) {
+    const match = /^\s*(?:\.\.\.\s*)?(?:(?:public|private|protected|readonly)\s+)*([A-Za-z_$][\w$]*)\b/
+      .exec(source.slice(start, end));
+    if (match !== null) names.push(match[1]);
   }
+
+  for (let index = 0; index < source.length; index++) {
+    const current = source[index];
+    if (current === '(') {
+      parentheses++;
+    } else if (current === ')') {
+      parentheses--;
+    } else if (current === '[') {
+      brackets++;
+    } else if (current === ']') {
+      brackets--;
+    } else if (current === '{') {
+      braces++;
+    } else if (current === '}') {
+      braces--;
+    } else if (current === ':' && parentheses === 0 && brackets === 0 &&
+      braces === 0 && typeArguments === 0) {
+      inTypeAnnotation = true;
+    } else if (current === '=' && parentheses === 0 && brackets === 0 &&
+      braces === 0 && typeArguments === 0) {
+      inTypeAnnotation = false;
+    } else if (current === '<' &&
+      (typeArguments > 0 || inTypeAnnotation ||
+        (index > 0 && /[A-Za-z0-9_$>\]]/.test(source[index - 1])))) {
+      typeArguments++;
+    } else if (current === '>' && typeArguments > 0) {
+      typeArguments--;
+    } else if (current === ',' && parentheses === 0 && brackets === 0 &&
+      braces === 0 && typeArguments === 0) {
+      addParameter(index);
+      start = index + 1;
+      inTypeAnnotation = false;
+    }
+  }
+  addParameter(source.length);
   return names;
 }
 
@@ -553,10 +596,24 @@ function receiverIsShadowed(name, index, shadows) {
     shadow.name === name && shadow.start <= index && index < shadow.end);
 }
 
-function loggerReceiverNames(code) {
+function isLoggerModule(specifier, relativePath) {
+  if (specifier === '@arkdb/mysql') return true;
+  if (!specifier.startsWith('.')) return false;
+  const sourcePath = relativePath.replaceAll('\\', '/');
+  const resolved = posix.normalize(posix.join(posix.dirname(sourcePath), specifier));
+  return resolved === 'orcasql_core/src/main/ets/core/diagnostics/Logger' ||
+    resolved === 'orcasql_core/src/main/ets/core/diagnostics/Logger.ets';
+}
+
+function loggerReceiverNames(code, source, relativePath) {
   const receivers = new Set(['Logger']);
-  for (const statement of code.matchAll(/\bimport\s*\{([\s\S]*?)\}\s*from\b/g)) {
-    for (const binding of statement[1].matchAll(/\bLogger\s+as\s+([A-Za-z_$][\w$]*)\b/g)) {
+  for (const statement of source.matchAll(
+    /\bimport\s*\{[\s\S]*?\}\s*from\s*(['"])([^'"]+)\1\s*;?/g)) {
+    if (!isLoggerModule(statement[2], relativePath)) continue;
+    const start = statement.index ?? 0;
+    const statementCode = code.slice(start, start + statement[0].length);
+    for (const binding of statementCode.matchAll(
+      /\bLogger\s+as\s+([A-Za-z_$][\w$]*)\b/g)) {
       receivers.add(binding[1]);
     }
   }
@@ -574,9 +631,9 @@ function loggerReceiverNames(code) {
   return receivers;
 }
 
-function loggerCalls(source) {
+function loggerCalls(source, relativePath) {
   const code = codeOnly(source);
-  const receivers = loggerReceiverNames(code);
+  const receivers = loggerReceiverNames(code, source, relativePath);
   const shadows = loggerReceiverShadowRanges(code, receivers);
   const calls = [];
   for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*[diwef]\s*\(/g)) {
@@ -834,7 +891,7 @@ export function fileArchitectureViolations(relativePath, source) {
       !source.includes(".height(this.resultTrackHidden() ? 0 : '100%')"))) {
     violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
   }
-  for (const call of loggerCalls(source)) {
+  for (const call of loggerCalls(source, path)) {
     if (containsRawLoggerError(call)) {
       violations.push(location(path, source, call.index) +
         ': raw exception data in Logger call; use Logger.errorToken');

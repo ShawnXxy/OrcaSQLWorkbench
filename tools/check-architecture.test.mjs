@@ -359,6 +359,23 @@ test('limits loop alias shadows to the loop statement', () => {
       "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
 });
 
+test('parses only top-level parameter separators for alias shadows', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: Map<string, L>): void {\n" +
+      "  L.e(LogTag.App, error.message);\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: Map <string, L>): void {\n" +
+      "  L.e(LogTag.App, error.message);\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: Map<string, number>, L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+
+  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
+    "const L = Logger;\nfunction write(value: Map<string, L>): void {\n" +
+      "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+});
+
 test('keeps regex literals from hiding Logger calls', () => {
   const path = 'entry/src/main/ets/workers/bad.ets';
   const unsafeSources = [
@@ -410,6 +427,26 @@ test('does not trust Logger names inside member chains', () => {
   }
   assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
     'Other.Logger.e(LogTag.App, error.message);'), []);
+});
+
+test('trusts Logger import aliases only from Logger modules', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const mixedImports = "import { Logger } from '@arkdb/mysql';\n" +
+    "import { Logger as Formatter } from './diagnostics/Logger';\n" +
+    'Logger.e(LogTag.App, Formatter.mask(error.message));';
+  assert.match(fileArchitectureViolations(path, mixedImports)[0] ?? '', /raw exception/);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "import { Logger as AppLogger } from '@arkdb/mysql';\n" +
+      "AppLogger.e(LogTag.App, AppLogger.errorToken(error));"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "import { Logger as Formatter } from './Formatter';\n" +
+      'Formatter.e(LogTag.App, error.message);'), []);
+  assert.deepEqual(fileArchitectureViolations(
+    'orcasql_core/src/main/ets/core/transport/good.ets',
+    "import { Logger as CoreLogger } from '../diagnostics/Logger';\n" +
+      "CoreLogger.e(LogTag.Net, CoreLogger.errorToken(error));"), []);
 });
 
 test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {
