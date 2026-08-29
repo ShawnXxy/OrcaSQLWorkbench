@@ -407,7 +407,7 @@ export function isCurrentNodeLoad(forest: TreeNode[], node: TreeNode, loadVersio
 export function isCurrentConnectionLoad(forest: TreeNode[], node: TreeNode,
   connectionVersion: number): boolean {
   return node.loading && !node.metadataLoading && node.connState === 'connecting' &&
-    node.connectionVersion === connectionVersion && isAttachedNode(forest, node);
+    isCurrentConnectionVersion(forest, node, connectionVersion);
 }
 
 export function isCurrentConnectionVersion(forest: TreeNode[], node: TreeNode,

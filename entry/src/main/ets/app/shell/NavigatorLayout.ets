@@ -1,5 +1,6 @@
+import { MAX_METRICS_PROFILE_ID_UTF8_BYTES } from '../../infrastructure/metrics/ServerMetricsModels';
+
 const NAVIGATOR_DRAWER_MAX_WIDTH: number = 970;
-const MAX_METRICS_PROFILE_ID_UTF8_BYTES: number = 120;
 
 export enum ShellPage {
   Home = 'home',
