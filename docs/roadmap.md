@@ -425,7 +425,8 @@ selectable. `DriverRegistry` contains only the MySQL concrete factory.
 ### Server metrics
 
 <a id="m4"></a>
-**M4 — Server metrics live compatibility evidence remains pending.** The implementation has
+**M4 — MySQL 9.x server-metrics source selection and live compatibility evidence remain pending.**
+The implementation has
 deterministic provider, RPC, state, and navigation coverage, but no approved physical API-24 device
 or operator-verified isolated MySQL fixture was available for live execution. Every selected MySQL
 source-variant row remains blocked in
@@ -525,9 +526,10 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    against target hardware and keep a sanitized, repeatable server matrix.
 2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
-3. **[M4](#m4) server-metrics live compatibility evidence** — after approved device and isolated
-   fixture prerequisites exist, execute the blocked selected-MySQL matrix. MariaDB remains an
-   explicit runtime `unsupported` state.
+3. **[M4](#m4) MySQL 9.x server-metrics source selection + live compatibility evidence** —
+   implement the required 9.x source selection, then execute the blocked selected-MySQL matrix after
+   approved device and isolated fixture prerequisites exist. MariaDB remains an explicit runtime
+   `unsupported` state.
 4. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
    target hardware with a test-only fault injection.
 5. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and
