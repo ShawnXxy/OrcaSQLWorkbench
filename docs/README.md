@@ -35,7 +35,7 @@ reference, not a plan. Remaining work for every module lives in [`roadmap.md`](r
 | **Logging** — HiLog + rotating privacy-safe file sink | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
 | **UI shell** — app shell and adaptive layout | [`ui/design.md`](ui/design.md) · [mockup](ui/mockup.html) | `entry/` · [README](../entry/README.md) |
 | **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` |
-| **Server metrics** *(planned)* | — | — |
+| **Server metrics** — read-only server monitoring | [`server-metrics/design.md`](server-metrics/design.md) · [live compatibility evidence](server-metrics/evidence.md) | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
 
 > **Preview the UI without building.** Open [`ui/mockup.html`](ui/mockup.html) in any browser. The
 > top switcher shows Connections, the interactive SQL Workspace, Connection Detail, Choose Engine,
@@ -53,6 +53,7 @@ docs/architecture.md          System architecture and rationale
 docs/roadmap.md               Future plan + pending backlog + current limitations
 docs/contributing.md          Environment, build, tests, conventions
 docs/<area>/design.md         How the shipped feature area works
+docs/server-metrics/evidence.md  Blocked server-metrics live compatibility matrix
 docs/ui/mockup.html           Interactive UI preview
 entry/README.md               HAP day-to-day reference + production file map
 orcasql_core/README.md        HAR day-to-day reference + production file map
@@ -86,6 +87,7 @@ Each code module has a `README.md`
 | `docs/logging/` | `orcasql_core/.../core/diagnostics/` |
 | `docs/ui/` | `entry/.../app/` (shell) + `entry/.../features/connections/` |
 | `docs/release/` | `.github/workflows/` · `.github/actions/` · `tools/` |
+| `docs/server-metrics/` | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
 
 ---
 

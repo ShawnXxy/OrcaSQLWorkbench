@@ -134,6 +134,19 @@ export function fileArchitectureViolations(relativePath, source) {
       /await\s+sessions\.cancel\(/.test(source))) {
     violations.push(path + ': result truncation cancellation must use the single-flight graceful control session');
   }
+  if (path === ENGINE_WORKER) {
+    const start = source.indexOf('async function handleDisconnect(');
+    const end = start >= 0 ? source.indexOf('\nasync function ', start + 1) : -1;
+    const handler = start >= 0 ? source.slice(start, end >= 0 ? end : source.length) : '';
+    const succeedsAfterClose = /await\s+sessions\.closeProfile\(profileIdFor\(req\)\);\s*resp\.ok\s*=\s*true;/.test(
+      handler);
+    const preservesFailure = /catch\s*\(\s*error\s*\)\s*\{\s*applyError\(resp,\s*error(?:\s+as\s+Object)?\);/.test(
+      handler);
+    if (start >= 0 &&
+      (!succeedsAfterClose || !preservesFailure || !handler.includes('Logger.errorToken(error as Object)'))) {
+      violations.push(path + ': disconnect response must preserve a profile-close failure');
+    }
+  }
   // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog
   // share one list; the documented choices must still exist, alongside the backing values.
   if (path === SQL_EDITOR_CONTEXT &&

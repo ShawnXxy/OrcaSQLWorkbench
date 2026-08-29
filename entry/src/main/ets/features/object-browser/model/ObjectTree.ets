@@ -410,6 +410,11 @@ export function isCurrentConnectionLoad(forest: TreeNode[], node: TreeNode,
     node.connectionVersion === connectionVersion && isAttachedNode(forest, node);
 }
 
+export function isCurrentConnectionVersion(forest: TreeNode[], node: TreeNode,
+  connectionVersion: number): boolean {
+  return node.connectionVersion === connectionVersion && isAttachedNode(forest, node);
+}
+
 export function isAttachedNode(forest: TreeNode[], node: TreeNode): boolean {
   return findNode(forest, node.key) === node;
 }

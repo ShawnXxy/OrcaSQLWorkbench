@@ -3,6 +3,7 @@ import { ConnectionConfig } from '../model/ConnectionConfig';
 import { MetadataProvider } from '../metadata/MetadataProvider';
 import { DriverCapabilities } from './DriverCapabilities';
 import { DbExecutionController } from '../execution/DbExecutionController';
+import { ServerMetricsProvider } from '../metrics/ServerMetricsProvider';
 
 export interface DbDriverFactory {
   readonly driverId: string;
@@ -10,4 +11,5 @@ export interface DbDriverFactory {
   createConnection(config: ConnectionConfig, password: string): DbConnection;
   createMetadataProvider(connection: DbConnection): MetadataProvider;
   createExecutionController(controlConnection: DbConnection): DbExecutionController;
+  createServerMetricsProvider(connection: DbConnection): ServerMetricsProvider;
 }

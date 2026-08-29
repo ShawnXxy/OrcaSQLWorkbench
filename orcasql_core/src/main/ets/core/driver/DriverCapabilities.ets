@@ -8,4 +8,5 @@ export class DriverCapabilities {
   supportsGracefulCancel: boolean = false;
   supportsExplain: boolean = false;
   supportsPreparedStatements: boolean = false;
+  supportsServerMetrics: boolean = false;
 }

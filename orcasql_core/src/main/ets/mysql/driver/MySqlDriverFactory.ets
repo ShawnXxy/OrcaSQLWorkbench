@@ -4,9 +4,11 @@ import { DbDriverFactory } from '../../core/driver/DbDriverFactory';
 import { DriverCapabilities } from '../../core/driver/DriverCapabilities';
 import { MetadataProvider } from '../../core/metadata/MetadataProvider';
 import { DbExecutionController } from '../../core/execution/DbExecutionController';
+import { ServerMetricsProvider } from '../../core/metrics/ServerMetricsProvider';
 import { MySqlConnection } from '../MySqlConnection';
 import { MySqlExecutionController } from '../execution/MySqlExecutionController';
 import { MySqlMetadataProvider } from '../metadata/MySqlMetadataProvider';
+import { MySqlServerMetricsProvider } from '../metrics/MySqlServerMetricsProvider';
 
 export class MySqlDriverFactory implements DbDriverFactory {
   readonly driverId: string = 'mysql';
@@ -23,6 +25,10 @@ export class MySqlDriverFactory implements DbDriverFactory {
   createExecutionController(controlConnection: DbConnection): DbExecutionController {
     return new MySqlExecutionController(controlConnection);
   }
+
+  createServerMetricsProvider(connection: DbConnection): ServerMetricsProvider {
+    return new MySqlServerMetricsProvider(connection);
+  }
 }
 
 function mysqlCapabilities(): DriverCapabilities {
@@ -36,5 +42,6 @@ function mysqlCapabilities(): DriverCapabilities {
   capabilities.supportsGracefulCancel = true;
   capabilities.supportsExplain = true;
   capabilities.supportsPreparedStatements = false;
+  capabilities.supportsServerMetrics = true;
   return capabilities;
 }

@@ -53,3 +53,19 @@ test('checks registration under the SQL editor device-test root', () => {
   assert.match(testLayoutViolations(files, configuration.allowedAreas).join('\n'),
     /Orphan\.test\.ets.*not registered/);
 });
+
+test('allows registered server metrics application suites', () => {
+  const configuration = TEST_LAYOUT_CONFIGURATIONS.find((value) =>
+    value.label === 'entry/src/test');
+  assert.ok(configuration);
+  assert.ok(configuration.allowedAreas.has('server-metrics'));
+
+  const files = new Map([
+    ['List.test.ets', "import serverMetricsTests from './server-metrics/List.test';\nserverMetricsTests();"],
+    ['server-metrics/List.test.ets',
+      "import viewModelTest from './ServerMetricsViewModel.test';\nviewModelTest();"],
+    ['server-metrics/ServerMetricsViewModel.test.ets',
+      'export default function viewModelTest() {}']
+  ]);
+  assert.deepEqual(testLayoutViolations(files, configuration.allowedAreas), []);
+});

@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | v1 (MySQL / MariaDB engine) and the near-term path beyond it |
 | **Companion docs** | [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-08-26 |
+| **Last updated** | 2026-08-28 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -28,7 +28,7 @@
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink, privacy-safe |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
 | Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
-| Server metrics | — | Not started — see [§3.2](#32-m4--server-metrics) |
+| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | Implemented — deterministic coverage is recorded; live compatibility evidence remains blocked in [M4](#m4) |
 
 ---
 
@@ -89,6 +89,16 @@ test ArkTS changed in this campaign.
   stored under [`sql-editor/device-evidence/`](sql-editor/device-evidence/README.md) and
   `entry/src/ohosTest/ets/test/sql-editor/`.
 
+### 2.3 M4 — Server metrics implementation
+
+The read-only Server Metrics page, neutral metrics contracts, MySQL provider, dedicated serialized
+session, bounded RPC codec, and in-memory refresh state are implemented. Deterministic source
+coverage is recorded separately from compatibility evidence in
+[`server-metrics/evidence.md`](server-metrics/evidence.md). The implementation makes no live
+MySQL compatibility claim, and the current adapter reports MariaDB metrics as `unsupported`.
+The remaining M4 live-evidence closure is [M4](#m4); implementation detail is in
+[`server-metrics/design.md`](server-metrics/design.md).
+
 ---
 
 ## 3. Future plan
@@ -104,19 +114,7 @@ and a signed artifact that can reach AppGallery.
    [`release/design.md`](release/design.md); pending work is [§4.6](#46-build--release).
 3. **MariaDB verification** — claimed as supported, never exercised. See [C5](#c5).
 
-### 3.2 M4 — Server metrics
-
-A read-only monitoring surface built on `performance_schema` / `information_schema`:
-
-- Connections, threads, and process list.
-- InnoDB buffer-pool and row-operation counters.
-- Query-throughput and slow-query summaries.
-- Replication status where available.
-
-Design doc to be written under `docs/server-metrics/` when the milestone starts. Nothing in
-`orcasql_core` currently reads any of these tables.
-
-### 3.3 Beyond v1
+### 3.2 Beyond v1
 
 | Theme | Notes |
 |---|---|
@@ -328,12 +326,6 @@ The current readiness regression proves that no credential-bearing path exists w
 R3-R6 are blocked; it is not evidence for the enabled or disabled behavior of a future workflow.
 Also missing: `CODEOWNERS` and a pull-request template.
 
-### 4.7 Cross-cutting
-
-<a id="x2"></a>
-**X2 — Server-metrics design document.**
-To be written when [§3.2](#32-m4--server-metrics) starts.
-
 ---
 
 ## 5. Current limitations
@@ -417,6 +409,19 @@ sizes; a server with many thousands of visible nodes will materialise them all.
 **L17 — Only MySQL is registered.** The `DbDrivers` descriptor list names seven engines but marks
 one `available: true`; the picker filters unavailable descriptors, so only MySQL is shown and
 selectable. `DriverRegistry` contains only the MySQL concrete factory.
+
+### Server metrics
+
+<a id="m4"></a>
+**M4 — Server metrics live compatibility evidence remains pending.** The implementation has
+deterministic provider, RPC, state, and navigation coverage, but no approved physical API-24 device
+or operator-verified isolated MySQL fixture was available for live execution. Every selected MySQL
+source-variant row remains blocked in
+[`server-metrics/evidence.md`](server-metrics/evidence.md); it records the required prerequisites
+and deterministic-coverage references. `MySqlServerMetricsProvider.ets`,
+`ServerMetricsRpcCodec.ets`, and `ServerMetricsViewModel.ets` implement the feature. MariaDB is
+an explicit runtime `unsupported` state for this adapter. M4 is not a shipped compatibility
+milestone, and no MySQL or MariaDB metrics compatibility is claimed.
 
 ### Editor
 
@@ -503,11 +508,13 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    against target hardware and keep a sanitized, repeatable server matrix.
 2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
-3. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
+3. **[M4](#m4) server-metrics live compatibility evidence** — after approved device and isolated
+   fixture prerequisites exist, execute the blocked selected-MySQL matrix. MariaDB remains an
+   explicit runtime `unsupported` state.
+4. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
    target hardware with a test-only fault injection.
-4. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and
+5. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and
    drill-down lifecycle before closing the compatibility limitations.
-5. **[S3](#s3) SQL editor device evidence** — execute the checked tablet/2in1 matrix once the
+6. **[S3](#s3) SQL editor device evidence** — execute the checked tablet/2in1 matrix once the
    approved fixtures, accessibility settings, and Worker/Web fault injection exist.
-6. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.
-7. **M4 server metrics** — after M3 closes.
+7. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.

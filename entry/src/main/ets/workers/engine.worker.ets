@@ -2,10 +2,14 @@ import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
   OrcaSqlError, Logger, LogLevel, LogTag, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
-  QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef,
-  DriverCapabilities } from '@arkdb/mysql';
+  QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef } from '@arkdb/mysql';
 import type { DbConnection, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
-import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from '../infrastructure/rpc/RpcMessages';
+import type { DriverCapabilities, ServerMetricsProvider } from '@arkdb/mysql';
+import { copyCapabilitiesToRpcResponse, RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
+  '../infrastructure/rpc/RpcMessages';
+import { encodeInnoDbMetrics, encodeQueryActivity, encodeReplicationStatus, encodeServerOverview,
+  encodeServerProcesses, isMetricsOperation, normalizeMetricsResponse, validateMetricsRequestEnvelope,
+  validateMetricsResponseEnvelope } from '../infrastructure/metrics/ServerMetricsRpcCodec';
 import { encodeMetadataForeignKeys, encodeMetadataIndexes } from
   '../infrastructure/metadata/MetadataRpcCodec';
 import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
@@ -154,6 +158,14 @@ class WorkerQuerySink implements QueryResultSink {
 
 workerPort.onmessage = (e: MessageEvents): void => {
   const req = e.data as RpcRequest;
+  if (isMetricsOperation(req.op)) {
+    try {
+      validateMetricsRequestEnvelope(req);
+    } catch (error) {
+      handleInvalidMetricsRequest(req);
+      return;
+    }
+  }
   if (req.version !== RPC_PROTOCOL_VERSION) {
     handleUnsupportedVersion(req);
     return;
@@ -166,9 +178,27 @@ workerPort.onmessage = (e: MessageEvents): void => {
     streamAcks.acknowledge(req.targetRequestId, req.sequence);
     return;
   }
-  Logger.d(LogTag.Worker, 'op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
+  if (isMetricsOperation(req.op) || req.op === 'shutdownWorker') {
+    Logger.d(LogTag.Worker, 'op=' + req.op + ' sessions=' + sessions.size);
+  } else {
+    Logger.d(LogTag.Worker, 'op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
+  }
   if (req.op === 'connect') {
     handleConnect(req);
+  } else if (req.op === 'openMetricsSession') {
+    handleOpenMetricsSession(req);
+  } else if (req.op === 'closeMetricsSession') {
+    handleCloseMetricsSession(req);
+  } else if (req.op === 'readServerOverview') {
+    handleReadServerOverview(req);
+  } else if (req.op === 'listServerProcesses') {
+    handleListServerProcesses(req);
+  } else if (req.op === 'readInnoDbMetrics') {
+    handleReadInnoDbMetrics(req);
+  } else if (req.op === 'readQueryActivity') {
+    handleReadQueryActivity(req);
+  } else if (req.op === 'readReplicationStatus') {
+    handleReadReplicationStatus(req);
   } else if (req.op === 'openEditorSession') {
     handleOpenEditorSession(req);
   } else if (req.op === 'executeStatement') {
@@ -194,6 +224,8 @@ workerPort.onmessage = (e: MessageEvents): void => {
     handleListForeignKeys(req);
   } else if (req.op === 'disconnect') {
     handleDisconnect(req);
+  } else if (req.op === 'shutdownWorker') {
+    handleShutdownWorker(req);
   } else if (req.op === 'test') {
     handleTest(req);
   } else {
@@ -310,14 +342,6 @@ function profileIdFor(req: RpcRequest): string {
   return req.profileId.length > 0 ? req.profileId : req.connId;
 }
 
-function fillCapabilities(resp: RpcResponse, capabilities: DriverCapabilities): void {
-  resp.supportsTransactions = capabilities.supportsTransactions;
-  resp.supportsStreamingResults = capabilities.supportsStreamingResults;
-  resp.supportsMultipleResults = capabilities.supportsMultipleResults;
-  resp.supportsGracefulCancel = capabilities.supportsGracefulCancel;
-  resp.supportsExplain = capabilities.supportsExplain;
-}
-
 function fillConnectionDetails(resp: RpcResponse, connection: DbConnection,
   capabilities: DriverCapabilities): void {
   // Neutral identity: every driver reports its own product, so no engine-specific
@@ -328,7 +352,7 @@ function fillConnectionDetails(resp: RpcResponse, connection: DbConnection,
   resp.tlsActive = connection.serverInfo.tlsActive;
   resp.autocommit = connection.sessionStatus.autocommit;
   resp.inTransaction = connection.sessionStatus.inTransaction;
-  fillCapabilities(resp, capabilities);
+  copyCapabilitiesToRpcResponse(resp, capabilities);
 }
 
 function handleUnsupportedVersion(req: RpcRequest): void {
@@ -369,20 +393,29 @@ async function handleTest(req: RpcRequest): Promise<void> {
 
 async function handleConnect(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const factory: DbDriverFactory = driverFactoryById(req.driverId);
-  const conn = factory.createConnection(buildConfig(req), req.password);
+  let connection: DbConnection | null = null;
+  let registryOwnsConnection = false;
   try {
-    await sessions.openBrowser(sessionIdFor(req), profileIdFor(req), conn, factory.createMetadataProvider(conn));
+    const profileId = profileIdFor(req);
+    const openGeneration = sessions.captureProfileOpenGeneration(profileId);
+    const factory: DbDriverFactory = driverFactoryById(req.driverId);
+    const conn = factory.createConnection(buildConfig(req), req.password);
+    connection = conn;
+    registryOwnsConnection = true;
+    await sessions.openBrowser(sessionIdFor(req), profileId, conn, factory.createMetadataProvider(conn),
+      openGeneration);
     resp.ok = true;
     fillConnectionDetails(resp, conn, factory.capabilities);
     Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
   } catch (err) {
     applyError(resp, err);
     Logger.e(LogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind);
-    try {
-      await conn.close();
-    } catch (e) {
-      Logger.d(LogTag.Worker, 'close after failed connect error=' + Logger.errorToken(e as Object));
+    if (!registryOwnsConnection && connection !== null) {
+      try {
+        await connection.close();
+      } catch (e) {
+        Logger.d(LogTag.Worker, 'close after failed connect error=' + Logger.errorToken(e as Object));
+      }
     }
   }
   workerPort.postMessage(resp);
@@ -390,39 +423,89 @@ async function handleConnect(req: RpcRequest): Promise<void> {
 
 async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const factory: DbDriverFactory = driverFactoryById(req.driverId);
-  const conn = factory.createConnection(buildConfig(req), req.password);
+  let conn: DbConnection | null = null;
+  let editorRegistryOwnsConnection = false;
   let controlRetained = false;
+  let openGeneration = -1;
   try {
+    const profileId = profileIdFor(req);
+    openGeneration = sessions.captureProfileOpenGeneration(profileId);
+    const factory: DbDriverFactory = driverFactoryById(req.driverId);
     if (factory.capabilities.supportsGracefulCancel) {
       const controlConnection = factory.createConnection(buildConfig(req), req.password);
-      await sessions.retainControl(profileIdFor(req), controlConnection,
-        factory.createExecutionController(controlConnection));
+      await sessions.retainControl(profileId, controlConnection,
+        factory.createExecutionController(controlConnection), openGeneration);
       controlRetained = true;
     }
-    await sessions.openEditor(sessionIdFor(req), profileIdFor(req), conn);
+    const candidate = factory.createConnection(buildConfig(req), req.password);
+    conn = candidate;
+    editorRegistryOwnsConnection = true;
+    await sessions.openEditor(sessionIdFor(req), profileId, candidate, openGeneration);
     resp.ok = true;
-    fillConnectionDetails(resp, conn, factory.capabilities);
+    fillConnectionDetails(resp, candidate, factory.capabilities);
     Logger.i(LogTag.Worker, 'editor session open sessionId=' + sessionIdFor(req) +
-      ' profileId=' + profileIdFor(req));
+      ' profileId=' + profileId);
   } catch (err) {
     applyError(resp, err);
     if (controlRetained) {
       try {
-        await sessions.releaseControl(profileIdFor(req));
+        await sessions.releaseControl(profileIdFor(req), openGeneration);
       } catch (releaseError) {
         Logger.d(LogTag.Worker, 'release control after failed editor open error=' +
           Logger.errorToken(releaseError as Object));
       }
     }
-    try {
-      await conn.close();
-    } catch (error) {
-      Logger.d(LogTag.Worker, 'close after failed editor open error=' +
-        Logger.errorToken(error as Object));
+    if (!editorRegistryOwnsConnection && conn !== null) {
+      try {
+        await conn.close();
+      } catch (error) {
+        Logger.d(LogTag.Worker, 'close after failed editor open error=' +
+          Logger.errorToken(error as Object));
+      }
     }
   }
   workerPort.postMessage(resp);
+}
+
+async function handleOpenMetricsSession(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  let conn: DbConnection | null = null;
+  let registryOwnsConnection = false;
+  try {
+    ensureMetricsIdentity(req);
+    const factory: DbDriverFactory = driverFactoryById(req.driverId);
+    if (!factory.capabilities.supportsServerMetrics) {
+      throw OrcaSqlError.validation('Server metrics are not supported by this database driver.');
+    }
+    const config = buildConfig(req);
+    const configErrors = config.validate();
+    if (configErrors.length > 0) throw configErrors[0];
+    conn = factory.createConnection(config, req.password);
+    const provider: ServerMetricsProvider = factory.createServerMetricsProvider(conn);
+    registryOwnsConnection = true;
+    await sessions.openMetrics(profileIdFor(req), conn, provider);
+    resp.ok = true;
+    fillConnectionDetails(resp, conn, factory.capabilities);
+    Logger.i(LogTag.Worker, 'metrics session open sessions=' + sessions.size);
+  } catch (err) {
+    applyMetricsError(resp, err);
+    Logger.e(LogTag.Worker, 'metrics session open FAILED kind=' + resp.errorKind);
+    if (!registryOwnsConnection && conn !== null) {
+      try {
+        await conn.close();
+      } catch (error) {
+        Logger.d(LogTag.Worker, 'close after failed metrics open error=' + Logger.errorToken(error as Object));
+      }
+    }
+  }
+  postMetricsResponse(resp);
+}
+
+function ensureMetricsIdentity(req: RpcRequest): void {
+  const expectedSessionId = 'metrics:' + profileIdFor(req);
+  if (req.sessionKind !== 'metrics' || req.sessionId !== expectedSessionId || req.connId !== expectedSessionId) {
+    throw OrcaSqlError.protocol('Invalid metrics session identity.');
+  }
 }
 
 async function handleExecuteStatement(req: RpcRequest): Promise<void> {
@@ -568,6 +651,140 @@ async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
     applyError(resp, err);
   }
   workerPort.postMessage(resp);
+}
+
+async function handleCloseMetricsSession(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    ensureMetricsIdentity(req);
+    await sessions.closeMetricsSession(profileIdFor(req), req.sessionId);
+    resp.ok = true;
+  } catch (err) {
+    applyMetricsError(resp, err);
+  }
+  postMetricsResponse(resp);
+}
+
+async function handleReadServerOverview(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const category = await sessions.withServerMetrics(req.profileId, req.sessionId,
+      async (metrics: ServerMetricsProvider) => await metrics.readOverview());
+    resp.dataJson = encodeServerOverview(req.profileId, req.sessionId, category);
+    resp.ok = true;
+  } catch (err) {
+    applyMetricsError(resp, err);
+  }
+  postMetricsResponse(resp);
+}
+
+async function handleListServerProcesses(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    if (!Number.isSafeInteger(req.metricsLimit) || req.metricsLimit < 1 || req.metricsLimit > 100) {
+      throw OrcaSqlError.validation('Process metrics limit must be between 1 and 100.');
+    }
+    const category = await sessions.withServerMetrics(req.profileId, req.sessionId,
+      async (metrics: ServerMetricsProvider) => await metrics.listProcesses(req.metricsLimit));
+    resp.dataJson = encodeServerProcesses(req.profileId, req.sessionId, category);
+    resp.ok = true;
+  } catch (err) {
+    applyMetricsError(resp, err);
+  }
+  postMetricsResponse(resp);
+}
+
+async function handleReadInnoDbMetrics(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const category = await sessions.withServerMetrics(req.profileId, req.sessionId,
+      async (metrics: ServerMetricsProvider) => await metrics.readInnoDb());
+    resp.dataJson = encodeInnoDbMetrics(req.profileId, req.sessionId, category);
+    resp.ok = true;
+  } catch (err) {
+    applyMetricsError(resp, err);
+  }
+  postMetricsResponse(resp);
+}
+
+async function handleReadQueryActivity(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const category = await sessions.withServerMetrics(req.profileId, req.sessionId,
+      async (metrics: ServerMetricsProvider) => await metrics.readQueryActivity());
+    resp.dataJson = encodeQueryActivity(req.profileId, req.sessionId, category);
+    resp.ok = true;
+  } catch (err) {
+    applyMetricsError(resp, err);
+  }
+  postMetricsResponse(resp);
+}
+
+async function handleReadReplicationStatus(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    const category = await sessions.withServerMetrics(req.profileId, req.sessionId,
+      async (metrics: ServerMetricsProvider) => await metrics.readReplication());
+    resp.dataJson = encodeReplicationStatus(req.profileId, req.sessionId, category);
+    resp.ok = true;
+  } catch (err) {
+    applyMetricsError(resp, err);
+  }
+  postMetricsResponse(resp);
+}
+
+function handleInvalidMetricsRequest(req: RpcRequest): void {
+  const resp = metricsResponseFor(req);
+  applyMetricsError(resp, OrcaSqlError.protocol('Invalid metrics RPC request.'));
+  postMetricsResponse(resp);
+}
+
+function metricsResponseFor(req: RpcRequest): RpcResponse {
+  const resp = new RpcResponse();
+  resp.id = Number.isSafeInteger(req.id) && req.id > 0 ? req.id : 1;
+  resp.op = isMetricsOperation(req.op) ? req.op : 'readServerOverview';
+  resp.profileId = typeof req.profileId === 'string' ? req.profileId : 'invalid';
+  resp.sessionId = 'metrics:' + resp.profileId;
+  resp.sessionKind = 'metrics';
+  resp.ok = false;
+  resp.errorKind = 'protocol';
+  try {
+    validateMetricsResponseEnvelope(resp);
+  } catch (error) {
+    resp.profileId = 'invalid';
+    resp.sessionId = 'metrics:invalid';
+  }
+  return resp;
+}
+
+function applyMetricsError(resp: RpcResponse, err: Object): void {
+  resp.ok = false;
+  resp.autocommit = true;
+  resp.inTransaction = false;
+  resp.supportsTransactions = false;
+  resp.supportsStreamingResults = false;
+  resp.supportsMultipleResults = false;
+  resp.supportsGracefulCancel = false;
+  resp.supportsExplain = false;
+  resp.supportsServerMetrics = false;
+  resp.serverProduct = '';
+  resp.serverVersion = '';
+  resp.serverFamily = '';
+  resp.tlsActive = false;
+  resp.dataJson = '';
+  resp.errorMessage = '';
+  resp.errorKind = 'protocol';
+  resp.errorCode = 0;
+  resp.errorSqlState = '';
+  if (err instanceof OrcaSqlError) {
+    resp.errorKind = String(err.kind);
+    resp.errorCode = err.code !== undefined && Number.isSafeInteger(err.code) ? err.code : 0;
+    resp.errorSqlState = err.sqlState !== undefined && err.sqlState.length === 5 ? err.sqlState : '';
+  }
+}
+
+function postMetricsResponse(resp: RpcResponse): void {
+  workerPort.postMessage(normalizeMetricsResponse(resp));
 }
 
 async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void> {
@@ -781,11 +998,27 @@ async function handleDisconnect(req: RpcRequest): Promise<void> {
       streamAcks.rejectSession(sessionId, 'Profile disconnected.');
     }
     await sessions.closeProfile(profileIdFor(req));
+    resp.ok = true;
   } catch (error) {
+    applyError(resp, error as Object);
     Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId +
       ' error=' + Logger.errorToken(error as Object));
   }
-  resp.ok = true;
+  workerPort.postMessage(resp);
+}
+
+async function handleShutdownWorker(req: RpcRequest): Promise<void> {
+  const resp = newResponse(req);
+  try {
+    await sessions.closeAll((profileId: string, sessionId: string): void => {
+      activeStatements.forceAndRemove(profileId, sessionId);
+      streamAcks.rejectSession(sessionId, 'Worker shutdown.');
+    });
+    resp.ok = true;
+  } catch (err) {
+    applyError(resp, err);
+    Logger.d(LogTag.Worker, 'close on worker shutdown error=' + Logger.errorToken(err as Object));
+  }
   workerPort.postMessage(resp);
 }
 

@@ -4,8 +4,8 @@
 |---|---|
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
-| **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-08-08 |
+| **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
+| **Last updated** | 2026-08-29 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -40,8 +40,9 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 The shell render tree is a single `Column` — `TitleBar`, `MenuBar`, `Toolbar`,
 `SideBarContainer{ SideNav, contentArea }`, `StatusBar` — built by the one `@Entry` page,
 `entry/src/main/ets/app/pages/Index.ets`. `contentArea` renders exactly one of the
-workspace pane, the connection detail pane, or the home pane. Its page state is independent
-of the active connection, so opening Home does not disconnect browser or editor sessions.
+workspace pane, the connection detail pane, the Server Metrics pane, or the home pane. Its page
+state is independent of the active connection, so opening Home does not disconnect browser or
+editor sessions.
 
 | Region | ArkUI building block |
 |---|---|
@@ -50,6 +51,7 @@ of the active connection, so opening Home does not disconnect browser or editor 
 | Editor tab strip | a horizontal `List` + `ForEach` over the open tabs — **not** ArkUI `Tabs`/`TabContent`, because a tab must keep its retained editor state and result store alive while inactive |
 | SQL editor | one local `Web`/CodeMirror 6 view with a retained `EditorState` per tab |
 | Result grid | native read-only virtualized `List` + `LazyForEach` over a bounded row data source |
+| Server metrics | profile-scoped capability-gated page with bounded read-only category cards and process table; see [server-metrics/design.md](../server-metrics/design.md) |
 | Connection dialog | `@CustomDialog`; its tab strip is hand-rolled (`@State activeTab` + a `@Builder` per pane) for the same reason |
 | Status bar | `Row` with a state dot, connection name, server version, and an SSL/state badge |
 
@@ -75,6 +77,14 @@ This is the **v1 milestone surface** — rendered visually in [mockup.html](./mo
 - **Test Connection states:** idle → testing (spinner) → success (server product/version and transport badge) | failure (the surfaced connection error message).
 
 The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
+
+Save remains open while its request is pending and cannot be dismissed outside the dialog. The
+explicit Cancel and Back controls are disabled while saving. An endpoint identity edit disposes
+metrics and closes the existing profile before saving the password, persisting the profile, and
+dispatching an optional reconnect. A final close or password-save failure leaves the dialog open
+with fixed error text. A final close failure clears live identity, metrics capability, workspace
+runtime, metadata, and navigator children; it retains the saved profile and requires an explicit
+reconnect.
 
 ### 2.1 Server identity (driver-neutral)
 
@@ -160,3 +170,22 @@ The **SQL Workspace** screen in [mockup.html](./mockup.html) demonstrates query 
 | Recovered drafts | Documents return, but sessions, results, and transactions do not |
 
 Desktop keeps the navigator and editor/results split visible. At narrow widths the navigator becomes an explicit drawer and **Editor / Results** becomes a primary-pane switch. Both modes must preserve document/result state rather than recreate the Web editor or result data source.
+
+## 4. Server metrics
+
+**Tools → Server Status** opens the profile-scoped Server Metrics page only for a connected profile whose
+capability snapshot has `supportsServerMetrics: true` and whose profile ID is valid for the metrics
+RPC. Its disabled accessible label identifies the unmet condition. The page opens a dedicated
+serialized metrics session and starts in manual-refresh mode; it does not issue an automatic read.
+
+The page renders the active profile name, live server product/version, freshness, last-refresh time,
+Refresh, and polling control without rendering endpoint, credential, database, process-identifier,
+or SQL text. It renders availability, stale, partial, and disconnected states explicitly rather
+than replacing unavailable values with zero. The adaptive card and process-table layout, exact
+fields and units, bounded payloads, in-memory sample retention, and accessibility order are
+specified in [server-metrics/design.md](../server-metrics/design.md).
+
+Leaving the page, a profile disconnect, an endpoint identity change, Worker failure, or application
+shutdown disposes polling and snapshots before closing the metrics session. A late, superseded, or
+disposed response does not update the page. The blocked live compatibility matrix is
+[server-metrics/evidence.md](../server-metrics/evidence.md).

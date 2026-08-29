@@ -1,5 +1,11 @@
 import { describe, it, expect } from '@ohos/hypium';
+import { DbConnection } from '../../../main/ets/core/connection/DbConnection';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../../../main/ets/core/model/OrcaSqlError';
+import { DatabaseContext } from '../../../main/ets/core/model/DatabaseContext';
+import { QueryResult } from '../../../main/ets/core/model/QueryResult';
+import { ConnectionState, ServerInfo } from '../../../main/ets/core/model/ServerInfo';
+import { DatabaseSessionStatus, QueryExecutionSummary, QueryOptions, QueryResultSink } from
+  '../../../main/ets/core/model/QueryStream';
 import { MySqlDriverFactory } from '../../../main/ets/mysql/driver/MySqlDriverFactory';
 import { isMySqlInterruptionError, mysqlKillQueryForHandle } from
   '../../../main/ets/mysql/execution/MySqlExecutionController';
@@ -35,5 +41,49 @@ export default function mySqlExecutionControllerTest() {
     it('advertisesGracefulCancellation', 0, () => {
       expect(new MySqlDriverFactory().capabilities.supportsGracefulCancel).assertTrue();
     });
+
+    it('createsTheAdvertisedServerMetricsProvider', 0, () => {
+      const factory = new MySqlDriverFactory();
+      const provider = factory.createServerMetricsProvider(new StubConnection());
+
+      expect(factory.capabilities.supportsServerMetrics).assertTrue();
+      expect(provider !== null).assertTrue();
+    });
   });
+}
+
+class StubConnection implements DbConnection {
+  readonly state: ConnectionState = ConnectionState.Ready;
+  readonly serverInfo: ServerInfo = new ServerInfo();
+  readonly sessionStatus: DatabaseSessionStatus = new DatabaseSessionStatus();
+
+  async connect(): Promise<void> {}
+
+  async ping(): Promise<void> {}
+
+  async query(sql: string): Promise<QueryResult> {
+    return new QueryResult();
+  }
+
+  async queryStream(sql: string, options: QueryOptions, sink: QueryResultSink): Promise<QueryExecutionSummary> {
+    return new QueryExecutionSummary();
+  }
+
+  async changeContext(context: DatabaseContext): Promise<void> {}
+
+  async setAutocommit(enabled: boolean): Promise<DatabaseSessionStatus> {
+    const status = new DatabaseSessionStatus();
+    status.autocommit = enabled;
+    return status;
+  }
+
+  async commit(): Promise<DatabaseSessionStatus> {
+    return new DatabaseSessionStatus();
+  }
+
+  async rollback(): Promise<DatabaseSessionStatus> {
+    return new DatabaseSessionStatus();
+  }
+
+  async close(): Promise<void> {}
 }

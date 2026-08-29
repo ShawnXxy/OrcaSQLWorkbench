@@ -10,8 +10,8 @@ authenticate, run SQL, and read typed result sets.
 | **Package** | `@arkdb/mysql` (part of the `@arkdb/*` driver family) |
 | **Build module / folder** | `orcasql_core` *(folder name ≠ package name)* |
 | **Kind** | HAR (Harmony Archive), headless — **no UI imports** |
-| **Status** | Plain TCP + in-handshake TLS implemented; the repository-side evidence contract and checker are documented in [../docs/connector/evidence/README.md](../docs/connector/evidence/README.md), while live TLS/MariaDB/cancellation verdicts remain pending. See [status](#current-status). |
-| **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/roadmap.md](../docs/roadmap.md#41-connector) · [../docs/architecture.md](../docs/architecture.md) |
+| **Status** | Plain TCP, in-handshake TLS, and the MySQL server-metrics adapter are implemented. Live TLS/MariaDB/cancellation verdicts and server-metrics compatibility remain unverified. See [status](#current-status). |
+| **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/server-metrics/design.md](../docs/server-metrics/design.md) · [server-metrics live evidence](../docs/server-metrics/evidence.md) · [../docs/roadmap.md](../docs/roadmap.md#41-connector) · [../docs/architecture.md](../docs/architecture.md) |
 
 The source separates database-neutral contracts under `src/main/ets/core/` from the
 MySQL/MariaDB implementation under `src/main/ets/mysql/`. The package remains `@arkdb/mysql`;
@@ -47,6 +47,9 @@ import {
   ServerInfo, ServerFamily, ConnectionState,
   QueryResult, ColumnDef, SqlValue, QueryOptions,
   QueryResultSink, QueryExecutionSummary, DatabaseSessionStatus,
+  ServerMetricsProvider, ServerMetricsCategory, ServerMetricsAvailability,
+  MetricGauge, MetricCounter, ServerOverviewSnapshot, ServerProcessSnapshot,
+  InnoDbSnapshot, QueryActivitySnapshot, ReplicationSnapshot,
   OrcaSqlError, OrcaSqlErrorKind,
 } from '@arkdb/mysql';
 ```
@@ -99,6 +102,17 @@ literals instead of SQL-mode-dependent backslash escaping. `MySqlExecutionContro
 live cancel/reuse/race test matrix that would confirm the control-connection path under load is still
 outstanding — see [roadmap C9](../docs/roadmap.md#c9).
 
+### Server metrics
+
+`DbDriverFactory.createServerMetricsProvider(connection)` returns the neutral
+`ServerMetricsProvider` contract when `capabilities.supportsServerMetrics` is `true`. Its category
+snapshots use exact `bigint` gauges and counters, bounded process and replication rows, and typed
+availability without raw server errors. Application code uses this neutral seam and must not import
+an internal MySQL provider. The fixed MySQL statements, product selection, fields, units, session
+ownership, RPC contract, and privacy boundary are documented in
+[../docs/server-metrics/design.md](../docs/server-metrics/design.md). The blocked live compatibility
+matrix is [../docs/server-metrics/evidence.md](../docs/server-metrics/evidence.md).
+
 ### Configuration model
 
 `ConnectionConfig` is **one universal type for every engine** (common core + `driverId` tag +
@@ -123,6 +137,7 @@ depends on MySQL**. The package barrel composes both surfaces.
 core/                              database-neutral, extractable contracts
 ├─ connection/ DbConnection
 ├─ driver/     DbDriverFactory · DriverCapabilities
+├─ metrics/    ServerMetricsProvider · metrics snapshots
 ├─ execution/  DbExecutionController
 ├─ metadata/   MetadataProvider · catalog/schema/object/column/index/foreign-key models
 ├─ model/      ConnectionConfig · DatabaseContext · ServerInfo · QueryResult · errors
@@ -133,6 +148,7 @@ mysql/                             MySQL/MariaDB-only implementation
 ├─ MySqlConnection.ets
 ├─ driver/      MySqlDriverFactory
 ├─ metadata/    MySqlMetadataProvider · MySqlMetadataSql
+├─ metrics/     MySqlServerMetricsProvider · MySqlMetricsSql
 ├─ execution/   MySqlExecutionController
 ├─ auth/        handshake + native/caching_sha2 authentication
 ├─ command/     COM_QUERY + result packets
@@ -142,12 +158,12 @@ mysql/                             MySQL/MariaDB-only implementation
 
 | Layer | Folder | Responsibility |
 |---|---|---|
-| **Core contracts** | `core/connection`, `core/driver`, `core/metadata`, `core/model` | Stable database-neutral interfaces and models consumed by the application. |
+| **Core contracts** | `core/connection`, `core/driver`, `core/metadata`, `core/metrics`, `core/model` | Stable database-neutral interfaces and models consumed by the application. |
 | **Shared services** | `core/diagnostics`, `core/transport` | Reusable logging and TCP byte-stream services. |
 | **MySQL protocol** | `mysql/protocol` | Packet framing, length-encoded codecs, capabilities, commands, and charsets. |
 | **MySQL auth** | `mysql/auth` | Handshake v10, native/caching-SHA2 auth, auth-switch, and crypto. |
 | **MySQL query/value** | `mysql/command`, `mysql/value` | `COM_QUERY`, result packets/columns, and native value decoding. |
-| **MySQL adapters** | `mysql/driver`, `mysql/metadata` | Neutral factory/metadata contracts implemented with MySQL behavior. |
+| **MySQL adapters** | `mysql/driver`, `mysql/metadata`, `mysql/metrics` | Neutral factory, metadata, and metrics contracts implemented with MySQL behavior. |
 
 ## Production file map
 
@@ -158,17 +174,19 @@ intentionally excluded.
 
 | File | Purpose |
 |---|---|
-| `Index.ets` | Public `@arkdb/mysql` barrel for supported contracts, models, logging, and MySQL entry points. |
+| `Index.ets` | Public `@arkdb/mysql` barrel for supported contracts, models, logging, MySQL entry points, and neutral server-metrics contracts. |
 | `src/main/ets/core/connection/DbConnection.ets` | Neutral connection contract for lifecycle, buffered/streamed queries, context, and transactions. |
 | `src/main/ets/core/diagnostics/FileSink.ets` | Internal rotating app-sandbox log sink enabled explicitly by a host application. |
 | `src/main/ets/core/diagnostics/HilogSink.ets` | Internal native HiLog sink used by the logging facade. |
 | `src/main/ets/core/diagnostics/LogSink.ets` | Logging levels, domain, tags, and the public sink contract. |
 | `src/main/ets/core/diagnostics/Logger.ets` | Privacy-aware logging facade that gates messages and fans them out to configured sinks. |
-| `src/main/ets/core/driver/DbDriverFactory.ets` | Neutral factory contract for connections, metadata providers, and execution controllers. |
-| `src/main/ets/core/driver/DriverCapabilities.ets` | Driver capability snapshot consumed by the Worker and UI. |
+| `src/main/ets/core/driver/DbDriverFactory.ets` | Neutral factory contract for connections, metadata providers, execution controllers, and server-metrics providers. |
+| `src/main/ets/core/driver/DriverCapabilities.ets` | Driver capability snapshot consumed by the Worker and UI, including server-metrics support. |
 | `src/main/ets/core/execution/DbExecutionController.ets` | Neutral graceful-cancellation contract over opaque connection handles. |
 | `src/main/ets/core/metadata/Metadata.ets` | Database-neutral catalog, schema, object, column, index, and foreign-key models. |
 | `src/main/ets/core/metadata/MetadataProvider.ets` | Neutral metadata-query contract, including table columns, indexes, and foreign keys. |
+| `src/main/ets/core/metrics/ServerMetrics.ets` | Neutral metrics availability, exact `bigint` snapshot, process, replication, validation, and bounds models. |
+| `src/main/ets/core/metrics/ServerMetricsProvider.ets` | Neutral read-only provider contract for overview, processes, InnoDB, query activity, and replication categories. |
 | `src/main/ets/core/model/ConnectionConfig.ets` | Universal connection and TLS configuration with validation and cloning. |
 | `src/main/ets/core/model/DatabaseContext.ets` | Catalog/schema context value passed to a connection. |
 | `src/main/ets/core/model/OrcaSqlError.ets` | Typed error categories and construction helpers shared across layers. |
@@ -191,10 +209,12 @@ intentionally excluded.
 | `src/main/ets/mysql/command/ColumnDefinition.ets` | Decodes `ColumnDefinition41` packets into neutral column models. |
 | `src/main/ets/mysql/command/Query.ets` | Builds `COM_QUERY` and parses buffered or streamed text-protocol results. |
 | `src/main/ets/mysql/command/ResultPackets.ets` | Parses MySQL OK, ERR, and EOF packet variants. |
-| `src/main/ets/mysql/driver/MySqlDriverFactory.ets` | Wires the MySQL connection, metadata, cancellation, and capability implementations. |
+| `src/main/ets/mysql/driver/MySqlDriverFactory.ets` | Wires the MySQL connection, metadata, cancellation, server-metrics provider, and capability implementations. |
 | `src/main/ets/mysql/execution/MySqlExecutionController.ets` | Validates connection handles and performs dedicated `KILL QUERY` cancellation. |
 | `src/main/ets/mysql/metadata/MySqlMetadataProvider.ets` | Owns MySQL metadata SQL and maps rows to neutral metadata models. |
 | `src/main/ets/mysql/metadata/MySqlMetadataSql.ets` | Encodes bounded scoped metadata values as uppercase UTF-8 hex literals. |
+| `src/main/ets/mysql/metrics/MySqlMetricsSql.ets` | Holds the fixed read-only MySQL statements and fail-closed product/version source selection. |
+| `src/main/ets/mysql/metrics/MySqlServerMetricsProvider.ets` | Maps bounded MySQL metric source rows into neutral category snapshots; it remains internal to the package. |
 | `src/main/ets/mysql/protocol/Charsets.ets` | UTF-8 encoding and decoding helpers for protocol text. |
 | `src/main/ets/mysql/protocol/Constants.ets` | MySQL capability, command, packet, status, type, flag, and collation constants. |
 | `src/main/ets/mysql/protocol/PacketChannel.ets` | Frames MySQL packets over the transport and reassembles multi-packet payloads. |
@@ -244,6 +264,10 @@ map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
   (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
 - ✅ **Repository evidence contract/checker** stored under
   [../docs/connector/evidence/README.md](../docs/connector/evidence/README.md) for C4/C5/C9/C10.
+- ✅ **Server metrics implementation:** neutral provider contracts and capability, fixed MySQL-only
+  queries, exact counters, and explicit MariaDB `unsupported` category results. Deterministic
+  coverage is recorded in [../docs/server-metrics/evidence.md](../docs/server-metrics/evidence.md);
+  it does not establish MySQL or MariaDB live compatibility.
 - ⚠️ Still unverified on a target device/live server: TLS and caching-SHA2 full auth over TLS;
   caching-SHA2 RSA full auth, MariaDB, cancellation races/session reuse, and large edge
   results.
@@ -305,6 +329,7 @@ To consume it from the app, `entry/oh-package.json5` references it by path and i
   contract ([../docs/architecture.md](../docs/architecture.md#44-reusability--distribution-portability-contract)).
 - **One universal `ConnectionConfig`** for all engines; no per-engine config subtypes.
 - **Neutral dependency rule:** application/Worker code uses `DbConnection`, `DbDriverFactory`,
-  `MetadataProvider`, and capability flags. Only a composition root selects `MySqlDriverFactory`.
+  `MetadataProvider`, `ServerMetricsProvider`, and capability flags. Only a composition root selects
+  `MySqlDriverFactory`; the internal `MySqlServerMetricsProvider` is not part of the public API.
 - The wire protocol is shared between MySQL and MariaDB; the engine detects the server family, but
   MariaDB is **not offered as a separate UI engine** in the current build.

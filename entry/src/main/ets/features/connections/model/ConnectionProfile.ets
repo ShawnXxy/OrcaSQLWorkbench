@@ -81,6 +81,23 @@ export function endpointIdentityChanged(before: ConnectionProfile,
     before.cipherSuites !== after.cipherSuites;
 }
 
+/** Replaces or appends one profile without modifying the current list. */
+export function upsertConnectionProfile(current: ConnectionProfile[],
+  profile: ConnectionProfile): ConnectionProfile[] {
+  const next: ConnectionProfile[] = [];
+  let replaced = false;
+  for (const existing of current) {
+    if (existing.id === profile.id) {
+      next.push(profile);
+      replaced = true;
+    } else {
+      next.push(existing);
+    }
+  }
+  if (!replaced) next.push(profile);
+  return next;
+}
+
 /**
  * Decodes the persisted profile list. Legacy payloads carrying the retired
  * `serverVersion` field stay readable; the field is dropped here and therefore

@@ -1,0 +1,105 @@
+import { describe, expect, it } from '@ohos/hypium';
+import { MetricCounterPresentation, MetricCounterRateState, ServerMetricsCategoryAvailability,
+  ServerMetricsFreshness, ServerMetricsLoadState } from
+  '../../main/ets/features/server-metrics/model/ServerMetricsState';
+import { formatLastRefresh, formatMetricCounter, formatMetricGauge, processAccessibilityLabel,
+  replicationAccessibilityLabel, serverMetricsAvailabilityLabel, serverMetricsCardDisplayLabel,
+  serverMetricsFreshnessLabel } from '../../main/ets/features/server-metrics/components/ServerMetricsPane';
+import { OrcaSqlErrorKind, ReplicationChannelInfo, ReplicationIoRunning, ReplicationSqlRunning,
+  ServerProcessInfo } from '@arkdb/mysql';
+
+export default function serverMetricsPaneTest(): void {
+  describe('ServerMetricsPane display helpers', () => {
+    it('labelsEveryCategoryAvailabilityAndRetainedFreshnessExplicitly', 0, () => {
+      expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.Available))
+        .assertEqual('Available');
+      expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.Unsupported))
+        .assertEqual('Unsupported');
+      expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.Disabled))
+        .assertEqual('Disabled');
+      expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.PermissionDenied))
+        .assertEqual('Permission denied');
+      expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.Empty))
+        .assertEqual('Empty');
+      expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.UnexpectedFailure))
+        .assertEqual('Unexpected failure');
+      expect(serverMetricsFreshnessLabel(ServerMetricsFreshness.Stale, true))
+        .assertEqual('Stale retained');
+      expect(serverMetricsFreshnessLabel(ServerMetricsFreshness.Stale, false))
+        .assertEqual('Stale');
+    });
+
+    it('keepsBigIntTotalsExactAndLabelsFiniteOrUnavailableCounterRates', 0, () => {
+      const counter = new MetricCounterPresentation();
+      counter.value = 18446744073709551615n;
+      counter.ratePerSecond = 2.5;
+      counter.rateState = MetricCounterRateState.Available;
+
+      expect(formatMetricGauge('Threads connected', 12n, 'connections'))
+        .assertEqual('Threads connected: 12 connections');
+      expect(formatMetricCounter('Connection attempts', counter, 'attempts'))
+        .assertEqual('Connection attempts: 18446744073709551615 attempts; 2.5 attempts per second');
+
+      counter.ratePerSecond = null;
+      counter.rateState = MetricCounterRateState.Initial;
+      expect(formatMetricCounter('Connection attempts', counter, 'attempts'))
+        .assertEqual('Connection attempts: 18446744073709551615 attempts; Rate: initial');
+    });
+
+    it('exposesOnlyApprovedProcessAndReplicationFields', 0, () => {
+      const process = new ServerProcessInfo();
+      process.command = 'Sleep';
+      process.state = null;
+      process.durationSeconds = 12;
+      const channel = new ReplicationChannelInfo();
+      channel.channelName = '';
+      channel.ioRunning = ReplicationIoRunning.Yes;
+      channel.sqlRunning = ReplicationSqlRunning.No;
+      channel.secondsBehindSource = null;
+
+      expect(processAccessibilityLabel(process))
+        .assertEqual('Command: Sleep; State: unknown; Duration: 12 seconds');
+      expect(replicationAccessibilityLabel(channel))
+        .assertEqual('Channel: default; I/O state: yes; SQL state: no; Lag: unknown');
+    });
+
+    it('formatsLastRefreshWithoutAValueOrWithAStableTime', 0, () => {
+      expect(formatLastRefresh(null)).assertEqual('Last refreshed: not yet');
+      expect(formatLastRefresh(Date.UTC(2026, 7, 28, 9, 5, 7)))
+        .assertEqual('Last refreshed: 09:05:07 UTC');
+    });
+
+    it('usesAggregateLifecycleBeforeMappedCategoryAvailability', 0, () => {
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Idle, false, false,
+        ServerMetricsCategoryAvailability.Unsupported, ServerMetricsFreshness.Fresh, false, null, null, null))
+        .assertEqual('Not loaded');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Loading, true, false,
+        ServerMetricsCategoryAvailability.Unsupported, ServerMetricsFreshness.Fresh, false, null, null, null))
+        .assertEqual('Opening');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Loading, false, false,
+        ServerMetricsCategoryAvailability.Unsupported, ServerMetricsFreshness.Fresh, false, null, null, null))
+        .assertEqual('Loading');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Disconnected, false, false,
+        ServerMetricsCategoryAvailability.Unsupported, ServerMetricsFreshness.Fresh, false,
+        OrcaSqlErrorKind.Network, null, null))
+        .assertEqual('Disconnected · Error kind: network');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Ready, false, true,
+        ServerMetricsCategoryAvailability.Available, ServerMetricsFreshness.Fresh, false, null, null, null))
+        .assertEqual('Available · Fresh');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Ready, false, true,
+        ServerMetricsCategoryAvailability.Unsupported, ServerMetricsFreshness.Stale, true, null, null, null))
+        .assertEqual('Unsupported · Stale retained');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Ready, false, true,
+        ServerMetricsCategoryAvailability.Disabled, ServerMetricsFreshness.Fresh, false, null, null, null))
+        .assertEqual('Disabled · Fresh');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Ready, false, true,
+        ServerMetricsCategoryAvailability.PermissionDenied, ServerMetricsFreshness.Fresh, false,
+        null, null, null))
+        .assertEqual('Permission denied · Fresh');
+      expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Error, false, true,
+        ServerMetricsCategoryAvailability.UnexpectedFailure, ServerMetricsFreshness.Fresh, false,
+        OrcaSqlErrorKind.Server, 1142, '42000'))
+        .assertEqual('Unexpected failure · Fresh · Error kind: server; code: 1142; SQLSTATE: 42000');
+    });
+  });
+}

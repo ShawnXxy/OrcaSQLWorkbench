@@ -1,0 +1,394 @@
+import { describe, expect, it } from '@ohos/hypium';
+import { SslMode } from '@arkdb/mysql';
+import { DbKind, ConnectionProfile } from '../../main/ets/features/connections/model/ConnectionProfile';
+import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
+  ProfileTeardownOutcome } from
+  '../../main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator';
+
+class Deferred<T> {
+  readonly promise: Promise<T>;
+  private resolvePromise: (value: T) => void = (value: T): void => {};
+  private rejectPromise: (error: Object) => void = (error: Object): void => {};
+
+  constructor() {
+    this.promise = new Promise<T>((resolve: (value: T) => void, reject: (error: Object) => void): void => {
+      this.resolvePromise = resolve;
+      this.rejectPromise = reject;
+    });
+  }
+
+  resolve(value: T): void {
+    this.resolvePromise(value);
+  }
+
+  reject(error: Object): void {
+    this.rejectPromise(error);
+  }
+}
+
+class FakeConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePort {
+  readonly operations: string[] = [];
+  closeResults: Promise<void>[] = [];
+  passwordResults: Promise<void>[] = [];
+  persistenceResults: Promise<void>[] = [];
+  persistProfileAction: ((profile: ConnectionProfile) => Promise<void>) | null = null;
+
+  beginProfileTeardown(profileId: string): void {
+    this.operations.push('begin:' + profileId);
+  }
+
+  closeProfile(profileId: string): Promise<void> {
+    this.operations.push('close:' + profileId);
+    return this.next(this.closeResults);
+  }
+
+  projectProfileDisconnected(profileId: string, outcome: ProfileTeardownOutcome): void {
+    this.operations.push('project:' + profileId + ':' + String(outcome));
+  }
+
+  savePassword(profileId: string, password: string): Promise<void> {
+    this.operations.push('password:' + profileId);
+    return this.next(this.passwordResults);
+  }
+
+  persistProfile(profile: ConnectionProfile): Promise<void> {
+    this.operations.push('persist:' + profile.id);
+    if (this.persistProfileAction !== null) {
+      return this.persistProfileAction(profile);
+    }
+    return this.next(this.persistenceResults);
+  }
+
+  connectProfile(profile: ConnectionProfile): void {
+    this.operations.push('connect:' + profile.id);
+  }
+
+  private next(results: Promise<void>[]): Promise<void> {
+    return results.length > 0 ? results.shift()! : Promise.resolve();
+  }
+}
+
+export default function connectionProfileLifecycleCoordinatorTest(): void {
+  describe('ConnectionProfileLifecycleCoordinator', () => {
+    it('awaitsEndpointTeardownPasswordPersistenceAndReconnectForTheSameProfileId', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const close = new Deferred<void>();
+      const password = new Deferred<void>();
+      const persistence = new Deferred<void>();
+      port.closeResults.push(close.promise);
+      port.passwordResults.push(password.promise);
+      port.persistenceResults.push(persistence.promise);
+      const request = new ConnectionSaveRequest('profile', profile('profile', 'new-host'), 'password', true);
+
+      const saving = coordinator.save(request, port);
+      await flush();
+      expect(port.operations.join(',')).assertEqual('begin:profile,close:profile');
+      expect(coordinator.isProfileTeardownPending('profile')).assertTrue();
+      expect(coordinator.isEndpointSavePending('profile')).assertTrue();
+      expect(coordinator.isProfileSavePending('profile')).assertTrue();
+
+      close.resolve();
+      await flush();
+      expect(port.operations.join(',')).assertEqual(
+        'begin:profile,close:profile,project:profile:closed,password:profile');
+      expect(coordinator.isProfileTeardownPending('profile')).assertFalse();
+      expect(coordinator.isEndpointSavePending('profile')).assertTrue();
+
+      password.resolve();
+      await flush();
+      expect(port.operations.join(',')).assertEqual(
+        'begin:profile,close:profile,project:profile:closed,password:profile,persist:profile');
+      persistence.resolve();
+      await saving;
+
+      expect(port.operations.join(',')).assertEqual(
+        'begin:profile,close:profile,project:profile:closed,password:profile,persist:profile,connect:profile');
+      expect(coordinator.isEndpointSavePending('profile')).assertFalse();
+      expect(coordinator.isProfileSavePending('profile')).assertFalse();
+    });
+
+    it('projectsFinalTeardownFailureAndDoesNotPersistOrReconnect', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.closeResults.push(Promise.reject(new Error('raw close failure')));
+      const request = new ConnectionSaveRequest('profile', profile('profile', 'new-host'), 'password', true);
+      let rejected = false;
+
+      await coordinator.save(request, port).then(
+        (): void => {},
+        (): void => { rejected = true; }
+      );
+
+      expect(rejected).assertTrue();
+      expect(port.operations.join(',')).assertEqual(
+        'begin:profile,close:profile,project:profile:close-failed');
+      expect(coordinator.isProfileTeardownPending('profile')).assertFalse();
+      expect(coordinator.isEndpointSavePending('profile')).assertFalse();
+    });
+
+    it('doesNotPersistOrReconnectWhenPasswordSaveFailsAfterFinalTeardown', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.passwordResults.push(Promise.reject(new Error('raw password failure')));
+      const request = new ConnectionSaveRequest('profile', profile('profile', 'new-host'), 'password', true);
+      let rejected = false;
+
+      await coordinator.save(request, port).then(
+        (): void => {},
+        (): void => { rejected = true; }
+      );
+
+      expect(rejected).assertTrue();
+      expect(port.operations.join(',')).assertEqual(
+        'begin:profile,close:profile,project:profile:closed,password:profile');
+      expect(coordinator.isEndpointSavePending('profile')).assertFalse();
+    });
+
+    it('doesNotReconnectWhenProfilePersistenceFails', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.persistenceResults.push(Promise.reject(new Error('raw persistence failure')));
+      const request = new ConnectionSaveRequest('', profile('new-profile', 'host'), 'password', true);
+      let rejected = false;
+
+      await coordinator.save(request, port).then(
+        (): void => {},
+        (): void => { rejected = true; }
+      );
+
+      expect(rejected).assertTrue();
+      expect(port.operations.join(',')).assertEqual('password:new-profile,persist:new-profile');
+      expect(coordinator.isProfileSavePending('new-profile')).assertFalse();
+    });
+
+    it('keepsNewAndDisplayOnlySavesIndependentOfProfileTeardown', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+
+      await coordinator.save(new ConnectionSaveRequest('', profile('new-profile', 'host'), 'password', false), port);
+      await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'same-host'), 'password', true), port);
+
+      expect(port.operations.join(',')).assertEqual(
+        'password:new-profile,persist:new-profile,password:profile,persist:profile,connect:profile');
+    });
+
+    it('serializesQueuedProfileSavesAndKeepsTheirPendingStateAccurate', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const firstClose = new Deferred<void>();
+      const secondClose = new Deferred<void>();
+      const firstPersistence = new Deferred<void>();
+      port.closeResults.push(firstClose.promise);
+      port.closeResults.push(secondClose.promise);
+      port.persistenceResults.push(firstPersistence.promise);
+
+      const first = coordinator.save(new ConnectionSaveRequest('first', profile('first', 'first-new'),
+        'password', false), port);
+      const second = coordinator.save(new ConnectionSaveRequest('second', profile('second', 'second-new'),
+        'password', false), port);
+      await flush();
+
+      expect(port.operations.join(',')).assertEqual('begin:first,close:first');
+      expect(coordinator.isEndpointSavePending('first')).assertTrue();
+      expect(coordinator.isEndpointSavePending('second')).assertTrue();
+      expect(coordinator.isProfileSavePending('first')).assertTrue();
+      expect(coordinator.isProfileSavePending('second')).assertTrue();
+      expect(coordinator.isProfileTeardownPending('second')).assertFalse();
+
+      firstClose.resolve();
+      await flush();
+      expect(port.operations.join(',')).assertEqual(
+        'begin:first,close:first,project:first:closed,password:first,persist:first');
+
+      firstPersistence.resolve();
+      await first;
+      await flush();
+      expect(coordinator.isEndpointSavePending('first')).assertFalse();
+      expect(coordinator.isProfileSavePending('first')).assertFalse();
+      expect(coordinator.isEndpointSavePending('second')).assertTrue();
+      expect(coordinator.isProfileTeardownPending('second')).assertTrue();
+
+      secondClose.resolve();
+      await second;
+      expect(coordinator.isEndpointSavePending('second')).assertFalse();
+      expect(coordinator.isProfileSavePending('second')).assertFalse();
+      expect(port.operations.join(',')).assertEqual(
+        'begin:first,close:first,project:first:closed,password:first,persist:first,' +
+        'begin:second,close:second,project:second:closed,password:second,persist:second');
+    });
+
+    it('continuesQueuedSavesAfterPersistenceRejectsAndClearsTheirPendingState', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const firstPersistence = new Deferred<void>();
+      port.persistenceResults.push(firstPersistence.promise);
+      const first = coordinator.save(new ConnectionSaveRequest('', profile('first', 'first-host'),
+        'password', false), port);
+      const second = coordinator.save(new ConnectionSaveRequest('', profile('second', 'second-host'),
+        'password', false), port);
+      await flush();
+
+      expect(port.operations.join(',')).assertEqual('password:first,persist:first');
+      expect(coordinator.isProfileSavePending('first')).assertTrue();
+      expect(coordinator.isProfileSavePending('second')).assertTrue();
+
+      firstPersistence.reject(new Error('persistence failed'));
+      let firstRejected = false;
+      await first.then(
+        (): void => {},
+        (): void => { firstRejected = true; }
+      );
+      await second;
+
+      expect(firstRejected).assertTrue();
+      expect(port.operations.join(',')).assertEqual(
+        'password:first,persist:first,password:second,persist:second');
+      expect(coordinator.isProfileSavePending('first')).assertFalse();
+      expect(coordinator.isProfileSavePending('second')).assertFalse();
+    });
+
+    it('runsDeletePersistenceAfterAnInProgressSaveAndUsesTheCurrentProfiles', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const savePersistence = new Deferred<void>();
+      const deletePersistence = new Deferred<void>();
+      let profiles: ConnectionProfile[] = [profile('deleted', 'deleted-host'), profile('other', 'old-host')];
+      let deleteObservedHost = '';
+      port.persistProfileAction = (saved: ConnectionProfile): Promise<void> => {
+        return savePersistence.promise.then((): void => {
+          profiles = [profiles[0], saved];
+        });
+      };
+
+      const saving = coordinator.save(new ConnectionSaveRequest('', profile('other', 'new-host'), 'password', false),
+        port);
+      await flush();
+      const deleting = coordinator.enqueueProfileStoreMutation((): Promise<void> => {
+        port.operations.push('delete:persist');
+        deleteObservedHost = profiles[1].host;
+        const next = profiles.filter((candidate: ConnectionProfile): boolean => candidate.id !== 'deleted');
+        return deletePersistence.promise.then((): void => {
+          profiles = next;
+        });
+      });
+      await flush();
+      expect(port.operations.join(',')).assertEqual('password:other,persist:other');
+
+      savePersistence.resolve();
+      await flush();
+      expect(port.operations.join(',')).assertEqual('password:other,persist:other,delete:persist');
+      expect(deleteObservedHost).assertEqual('new-host');
+      deletePersistence.resolve();
+      await saving;
+      await deleting;
+      expect(profiles.length).assertEqual(1);
+      expect(profiles[0].id).assertEqual('other');
+      expect(profiles[0].host).assertEqual('new-host');
+    });
+
+    it('runsAnotherProfileSaveAfterQueuedDeletionWithoutLosingEitherMutation', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const deletePersistence = new Deferred<void>();
+      let profiles: ConnectionProfile[] = [profile('deleted', 'deleted-host'), profile('other', 'old-host')];
+      port.persistProfileAction = (saved: ConnectionProfile): Promise<void> => {
+        profiles = [saved];
+        return Promise.resolve();
+      };
+
+      const deleting = coordinator.enqueueProfileStoreMutation((): Promise<void> => {
+        port.operations.push('delete:persist');
+        const next = profiles.filter((candidate: ConnectionProfile): boolean => candidate.id !== 'deleted');
+        return deletePersistence.promise.then((): void => {
+          profiles = next;
+        });
+      });
+      await flush();
+      const saving = coordinator.save(new ConnectionSaveRequest('', profile('other', 'new-host'), 'password', false),
+        port);
+      await flush();
+      expect(port.operations.join(',')).assertEqual('delete:persist');
+
+      deletePersistence.resolve();
+      await deleting;
+      await saving;
+      expect(port.operations.join(',')).assertEqual('delete:persist,password:other,persist:other');
+      expect(profiles.length).assertEqual(1);
+      expect(profiles[0].id).assertEqual('other');
+      expect(profiles[0].host).assertEqual('new-host');
+    });
+
+    it('rejectsSavesForProfilesWhoseTeardownIsPending', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const close = new Deferred<void>();
+      port.closeResults.push(close.promise);
+      const deleting = coordinator.teardownProfile('deleted', port);
+      await flush();
+      let sameProfileRejected = false;
+      let previousProfileRejected = false;
+
+      await coordinator.save(new ConnectionSaveRequest('', profile('deleted', 'new-host'), 'password', false), port).then(
+        (): void => {},
+        (): void => { sameProfileRejected = true; }
+      );
+      await coordinator.save(new ConnectionSaveRequest('deleted', profile('replacement', 'new-host'),
+        'password', false), port).then(
+        (): void => {},
+        (): void => { previousProfileRejected = true; }
+      );
+      expect(sameProfileRejected).assertTrue();
+      expect(previousProfileRejected).assertTrue();
+
+      close.resolve();
+      await deleting;
+    });
+
+    it('continuesProfileStoreMutationsAfterDeletePersistenceRejects', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const rejectedPersistence = new Deferred<void>();
+      const operations: string[] = [];
+      const rejectedDelete = coordinator.enqueueProfileStoreMutation((): Promise<void> => {
+        operations.push('delete:first');
+        return rejectedPersistence.promise;
+      });
+      const followingDelete = coordinator.enqueueProfileStoreMutation((): Promise<void> => {
+        operations.push('delete:second');
+        return Promise.resolve();
+      });
+      await flush();
+      expect(operations.join(',')).assertEqual('delete:first');
+
+      rejectedPersistence.reject(new Error('delete persistence failed'));
+      let rejected = false;
+      await rejectedDelete.then(
+        (): void => {},
+        (): void => { rejected = true; }
+      );
+      await followingDelete;
+      expect(rejected).assertTrue();
+      expect(operations.join(',')).assertEqual('delete:first,delete:second');
+    });
+  });
+}
+
+function profile(id: string, host: string): ConnectionProfile {
+  return {
+    id: id,
+    name: id,
+    host: host,
+    port: 3306,
+    user: 'user',
+    kind: DbKind.MySQL,
+    ssl: SslMode.PREFERRED,
+    lastUsed: '',
+    glyph: '',
+    driverId: 'mysql',
+    schema: ''
+  };
+}
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 16; index++) await Promise.resolve();
+}

@@ -17,11 +17,20 @@ export { DatabaseSessionStatus, MAX_QUERY_DRAIN_TIME_MS, MAX_STATEMENT_TIMEOUT_M
 	estimateSqlRowsBytes } from './src/main/ets/core/model/QueryStream';
 export type { QueryResultSink } from './src/main/ets/core/model/QueryStream';
 export { DriverCapabilities } from './src/main/ets/core/driver/DriverCapabilities';
+export { MetricGauge, MetricCounter, ServerMetricsAvailability, ServerMetricsErrorKind,
+  ReplicationIoRunning, ReplicationSqlRunning, ServerMetricsCategory,
+  ServerOverviewSnapshot, ServerProcessInfo, ServerProcessSnapshot, InnoDbSnapshot,
+  QueryActivitySnapshot, ReplicationChannelInfo, ReplicationSnapshot,
+  MAX_METRICS_PROCESS_ROWS, MAX_METRICS_REPLICATION_CHANNELS, MAX_METRICS_UNSIGNED_64,
+  MAX_PROCESS_COMMAND_UTF8_BYTES, MAX_PROCESS_STATE_UTF8_BYTES,
+  MAX_REPLICATION_CHANNEL_NAME_UTF8_BYTES } from './src/main/ets/core/metrics/ServerMetrics';
+export type { ServerMetricsModel } from './src/main/ets/core/metrics/ServerMetrics';
 export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo, IndexColumnInfo, IndexInfo,
   ForeignKeyColumnInfo, ForeignKeyInfo } from './src/main/ets/core/metadata/Metadata';
 export type { DbConnection } from './src/main/ets/core/connection/DbConnection';
 export type { DbDriverFactory } from './src/main/ets/core/driver/DbDriverFactory';
 export type { DbExecutionController } from './src/main/ets/core/execution/DbExecutionController';
+export type { ServerMetricsProvider } from './src/main/ets/core/metrics/ServerMetricsProvider';
 export type { MetadataProvider } from './src/main/ets/core/metadata/MetadataProvider';
 
 // Connection API

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { SslMode } from '@arkdb/mysql';
-import { decodeConnectionProfiles, DbKind } from
+import { ConnectionProfile, decodeConnectionProfiles, DbKind, upsertConnectionProfile } from
   '../../main/ets/features/connections/model/ConnectionProfile';
 
 export default function connectionProfileCodecTest() {
@@ -58,5 +58,35 @@ export default function connectionProfileCodecTest() {
       expect(profiles.length).assertEqual(1);
       expect(profiles[0].id).assertEqual('good');
     });
+
+    it('upsertsAgainstTheCurrentListWithoutDroppingAnEarlierSavedProfile', 0, () => {
+      const current: ConnectionProfile[] = [
+        profile('first', 'saved-first-host'),
+        profile('second', 'old-second-host')
+      ];
+      const updated = upsertConnectionProfile(current, profile('second', 'new-second-host'));
+
+      expect(updated.length).assertEqual(2);
+      expect(updated[0].id).assertEqual('first');
+      expect(updated[0].host).assertEqual('saved-first-host');
+      expect(updated[1].id).assertEqual('second');
+      expect(updated[1].host).assertEqual('new-second-host');
+    });
   });
+}
+
+function profile(id: string, host: string): ConnectionProfile {
+  return {
+    id: id,
+    name: id,
+    host: host,
+    port: 3306,
+    user: 'user',
+    kind: DbKind.MySQL,
+    ssl: SslMode.PREFERRED,
+    lastUsed: '',
+    glyph: '',
+    driverId: 'mysql',
+    schema: ''
+  };
 }

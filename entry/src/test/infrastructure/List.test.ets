@@ -3,6 +3,7 @@ import engineRpcLifecycleTest from './rpc/EngineRpcLifecycle.test';
 import engineWorkerPortTest from './rpc/EngineWorkerPort.test';
 import metadataCatalogTest from './metadata/MetadataCatalog.test';
 import metadataRpcCodecTest from './metadata/MetadataRpcCodec.test';
+import serverMetricsRpcCodecTest from './metrics/ServerMetricsRpcCodec.test';
 import pendingRpcRegistryTest from './rpc/PendingRpcRegistry.test';
 import resultCodecTest from './rpc/ResultCodec.test';
 
@@ -12,6 +13,7 @@ export default function testsuite(): void {
   engineWorkerPortTest();
   metadataCatalogTest();
   metadataRpcCodecTest();
+  serverMetricsRpcCodecTest();
   pendingRpcRegistryTest();
   resultCodecTest();
 }

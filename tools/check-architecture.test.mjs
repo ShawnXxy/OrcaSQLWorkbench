@@ -53,6 +53,43 @@ test('keeps result truncation wired to graceful control cancellation', () => {
       'sessions.cancel(active.profileId, active.sessionId), true);'), []);
 });
 
+test('requires disconnect responses to reflect the profile-close outcome', () => {
+  const path = 'entry/src/main/ets/workers/engine.worker.ets';
+  const truncation = 'async onTruncation(truncation: QueryTruncation): Promise<boolean> {\n' +
+    '  return await requestStatementTruncation(this.request.statementId);\n' +
+    '}\n' +
+    'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
+    '  const active = activeStatements.requestTruncation(statementId);\n' +
+    '  await active.cancellation.request((): Promise<void> => ' +
+    'sessions.cancel(active.profileId, active.sessionId), false);\n' +
+    '  active.cancellation.request((): Promise<void> => ' +
+    'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+    '  active.cancellation.request((): Promise<void> => ' +
+    'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+    '}\n';
+  const setup = truncation + 'async function handleDisconnect(req: RpcRequest): Promise<void> {\n' +
+    '  const resp = newResponse(req);\n';
+  const diagnostic = "Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId +\n" +
+    "  ' error=' + Logger.errorToken(error as Object));\n";
+  assert.match(fileArchitectureViolations(path, setup +
+    '  try {\n' +
+    '    await sessions.closeProfile(profileIdFor(req));\n' +
+    '  } catch (error) {\n' +
+    '    ' + diagnostic +
+    '  }\n' +
+    '  resp.ok = true;\n' +
+    '}\n').join('\n'), /disconnect response must preserve a profile-close failure/);
+  assert.deepEqual(fileArchitectureViolations(path, setup +
+    '  try {\n' +
+    '    await sessions.closeProfile(profileIdFor(req));\n' +
+    '    resp.ok = true;\n' +
+    '  } catch (error) {\n' +
+    '    applyError(resp, error as Object);\n' +
+    '    ' + diagnostic +
+    '  }\n' +
+    '}\n'), []);
+});
+
 test('keeps exact result values outside ArkUI observation', () => {
   const path = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
   assert.match(fileArchitectureViolations(path,
