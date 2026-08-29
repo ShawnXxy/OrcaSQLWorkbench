@@ -22,6 +22,10 @@ function optionalText(value: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+export function invokeConnectionSave(action: () => Promise<void>): Promise<void> {
+  return Promise.resolve().then((): Promise<void> => action());
+}
+
 @Extend(Text) function fieldLabel() {
   .fontSize(AppFonts.sm)
   .fontColor(AppColors.muted)
@@ -200,7 +204,9 @@ export struct ConnectionDialog {
     this.savePending = true;
     this.testState = 0;
     this.testMessage = '';
-    this.onSaved(config, this.password, connect).then(
+    invokeConnectionSave(
+      (): Promise<void> => this.onSaved(config, this.password, connect)
+    ).then(
       (): void => {
         this.savePending = false;
         this.controller.close();

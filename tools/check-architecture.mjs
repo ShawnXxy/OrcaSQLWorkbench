@@ -147,6 +147,31 @@ export function fileArchitectureViolations(relativePath, source) {
       violations.push(path + ': disconnect response must preserve a profile-close failure');
     }
   }
+  if (path === ENGINE_WORKER) {
+    const browserStart = source.indexOf('async function handleConnect(');
+    const browserEnd = browserStart >= 0 ? source.indexOf('\nasync function ', browserStart + 1) : -1;
+    const browserHandler = browserStart >= 0 ?
+      source.slice(browserStart, browserEnd >= 0 ? browserEnd : source.length) : '';
+    const browserHandoff = browserHandler.indexOf('const opening = sessions.openBrowser(');
+    const browserOwned = browserHandler.indexOf('registryOwnsConnection = true;');
+    const browserAwait = browserHandler.indexOf('await opening;');
+    if (browserStart >= 0 && !(browserHandoff >= 0 && browserHandoff < browserOwned &&
+      browserOwned < browserAwait)) {
+      violations.push(path + ': browser connection ownership must transfer only after the registry accepts the open');
+    }
+
+    const editorStart = source.indexOf('async function handleOpenEditorSession(');
+    const editorEnd = editorStart >= 0 ? source.indexOf('\nasync function ', editorStart + 1) : -1;
+    const editorHandler = editorStart >= 0 ?
+      source.slice(editorStart, editorEnd >= 0 ? editorEnd : source.length) : '';
+    const editorHandoff = editorHandler.indexOf('const opening = sessions.openEditor(');
+    const editorOwned = editorHandler.indexOf('editorRegistryOwnsConnection = true;');
+    const editorAwait = editorHandler.indexOf('await opening;');
+    if (editorStart >= 0 && !(editorHandoff >= 0 && editorHandoff < editorOwned &&
+      editorOwned < editorAwait)) {
+      violations.push(path + ': editor connection ownership must transfer only after the registry accepts the open');
+    }
+  }
   // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog
   // share one list; the documented choices must still exist, alongside the backing values.
   if (path === SQL_EDITOR_CONTEXT &&

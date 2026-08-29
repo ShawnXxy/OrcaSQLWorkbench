@@ -401,9 +401,11 @@ async function handleConnect(req: RpcRequest): Promise<void> {
     const factory: DbDriverFactory = driverFactoryById(req.driverId);
     const conn = factory.createConnection(buildConfig(req), req.password);
     connection = conn;
-    registryOwnsConnection = true;
-    await sessions.openBrowser(sessionIdFor(req), profileId, conn, factory.createMetadataProvider(conn),
+    const metadata = factory.createMetadataProvider(conn);
+    const opening = sessions.openBrowser(sessionIdFor(req), profileId, conn, metadata,
       openGeneration);
+    registryOwnsConnection = true;
+    await opening;
     resp.ok = true;
     fillConnectionDetails(resp, conn, factory.capabilities);
     Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
@@ -439,8 +441,9 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
     }
     const candidate = factory.createConnection(buildConfig(req), req.password);
     conn = candidate;
+    const opening = sessions.openEditor(sessionIdFor(req), profileId, candidate, openGeneration);
     editorRegistryOwnsConnection = true;
-    await sessions.openEditor(sessionIdFor(req), profileId, candidate, openGeneration);
+    await opening;
     resp.ok = true;
     fillConnectionDetails(resp, candidate, factory.capabilities);
     Logger.i(LogTag.Worker, 'editor session open sessionId=' + sessionIdFor(req) +
