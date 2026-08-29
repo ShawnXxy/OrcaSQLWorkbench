@@ -3,13 +3,13 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | v1 in progress — connector, object browser, SQL editor, and bounded results are implemented; production-readiness work remains in the roadmap |
-| **Last updated** | 2026-08-22 |
+| **Status** | v1 in progress — connector, object browser, SQL editor, bounded results, and server metrics are implemented; production-readiness and server-metrics live compatibility evidence remain in the roadmap |
+| **Last updated** | 2026-08-28 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |
 
-> **Cross-cutting reference.** For module detail see [connector/design.md](./connector/design.md) and [ui/design.md](./ui/design.md); for the build order see [roadmap.md](./roadmap.md).
+> **Cross-cutting reference.** For module detail see [connector/design.md](./connector/design.md), [ui/design.md](./ui/design.md), and [server-metrics/design.md](./server-metrics/design.md). The blocked server-metrics live matrix is in [server-metrics/evidence.md](./server-metrics/evidence.md); remaining work is in [roadmap.md](./roadmap.md).
 
 ---
 
@@ -114,6 +114,7 @@ flowchart TB
     Browser[Object Browser]
     Editor[SQL Editor - CodeMirror in Web]
     Grid[Result Grid]
+    Metrics[Server Metrics]
   end
 
   subgraph BR["Worker RPC Bridge"]
@@ -122,10 +123,11 @@ flowchart TB
   end
 
   subgraph CORE["@arkdb/mysql HAR — Worker thread"]
-    Contracts[DbConnection / DbDriverFactory / MetadataProvider]
+    Contracts[DbConnection / DbDriverFactory / MetadataProvider / ServerMetricsProvider]
     Factory[MySqlDriverFactory]
     Conn[MySqlConnection]
     Metadata[MySqlMetadataProvider]
+    MetricProvider[MySqlServerMetricsProvider]
     Proto[Protocol: framing + packet codec]
     Auth[Auth: native / caching_sha2]
     Cmd[Command + Result-set parser]
@@ -139,11 +141,14 @@ flowchart TB
   ConnMgr --> RPC
   Editor --> RPC
   Browser --> RPC
+  Metrics --> RPC
   RPC <--> Registry
   Registry --> Factory --> Contracts
   Factory --> Conn
   Factory --> Metadata
+  Factory --> MetricProvider
   Metadata --> Conn
+  MetricProvider --> Conn
   Conn --> Proto --> Tx
   Conn --> Auth
   Conn --> Cmd --> Types
@@ -158,8 +163,8 @@ the module READMEs provide the file-level maps.
 
 | Module | Type | Responsibility |
 |---|---|---|
-| `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, and result grid. |
-| `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL/MariaDB implementation under `mysql/`. **No UI imports**; published today as **`@arkdb/mysql`**. |
+| `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, result grid, and Server Metrics page. |
+| `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL/MariaDB implementation under `mysql/`, including metrics providers. **No UI imports**; published today as **`@arkdb/mysql`**. |
 
 > Keeping `orcasql_core` UI-free allows non-UI consumers and later package distribution without
 > introducing an application dependency. It ships as **`@arkdb/mysql`** (build module/folder
@@ -177,11 +182,13 @@ OrcaSQL/
 │     │  ├─ features/
 │     │  │  ├─ connections/     # connection UI, models, persistence, driver descriptors
 │     │  │  ├─ object-browser/  # SideNav + tree model
-│     │  │  └─ sql-editor/*      # documents, workspace, result/history UI, private stores
+│     │  │  ├─ sql-editor/*      # documents, workspace, result/history UI, private stores
+│     │  │  └─ server-metrics/*  # metrics page, state, and controller
 │     │  ├─ infrastructure/
 │     │  │  ├─ driver/          # concrete factory composition root
 │     │  │  ├─ rpc/             # EngineRpcClient + @Sendable messages
-│     │  │  └─ metadata/*        # shared cross-feature metadata catalog
+│     │  │  ├─ metadata/*        # shared cross-feature metadata catalog
+│     │  │  └─ metrics/*         # bounded metrics RPC DTOs and codec
 │     │  ├─ shared/             # cross-feature theme/primitives
 │     │  └─ workers/            # engine.worker.ets + queued session/stream registries
 │     ├─ resources/rawfile/editor/   # generated local CodeMirror bundle
@@ -192,6 +199,7 @@ OrcaSQL/
       │  ├─ connection/         # DbConnection
       │  ├─ driver/             # DbDriverFactory + capabilities
       │  ├─ metadata/           # neutral metadata provider/models
+      │  ├─ metrics/            # neutral metrics contracts and snapshots
       │  ├─ model/              # config, context, results, server info, errors
       │  ├─ diagnostics/        # Logger + sinks
       │  └─ transport/          # reusable TCP byte stream
@@ -199,6 +207,7 @@ OrcaSQL/
         ├─ MySqlConnection.ets
         ├─ driver/             # MySqlDriverFactory
         ├─ metadata/           # MySQL metadata SQL
+        ├─ metrics/            # fixed read-only metrics SQL and provider
         ├─ auth/               # native + caching_sha2 + auth-switch
         ├─ command/            # COM_* + result-set parser
         ├─ protocol/           # MySQL packet framing/codecs/constants
@@ -211,10 +220,16 @@ OrcaSQL/
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
 - The UI talks to the Worker through `EngineRpcClient`, using flat `@Sendable` request, response,
   and event DTOs. Live connector classes never cross the boundary.
-- `SessionRegistry` owns browser, editor, and control sessions. A per-session promise queue prevents
-  overlapping commands on one connection while independent sessions can progress concurrently.
+- `SessionRegistry` owns browser, editor, control, and dedicated metrics sessions. A per-session
+  promise queue prevents overlapping commands on one connection while independent sessions can
+  progress concurrently. Each profile has at most one `metrics:<profileId>` session; it has its own
+  `DbConnection` and `ServerMetricsProvider`.
 - Stream events carry their profile, session, run, and statement identity. The UI drops stale or
   detached callbacks and acknowledges each bounded row chunk before the Worker continues.
+- Metrics use versioned flat `@Sendable` request and response envelopes, not stream events. The
+  Worker and UI strictly bound and decode every payload before it reaches metrics state; a response
+  must match its profile, session, and request identity. The feature detail is in
+  [server-metrics/design.md](./server-metrics/design.md).
 - The SQL editor's detailed lifecycle, persistence, cancellation, and result ownership belong in
   [sql-editor/design.md](./sql-editor/design.md); metadata cache behavior belongs in
   [object-browser/design.md](./object-browser/design.md).
@@ -254,12 +269,19 @@ The connector is developed **in-repo, alongside the app** (as designated), but i
 | `@arkdb/core` | future extracted package for the proven contents of today's `orcasql_core/src/main/ets/core/` |
 | `@arkdb/postgres`, `@arkdb/redis`, … | future drivers, same pattern |
 
-Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and capability flags over the universal models. Application features and the Worker depend on those contracts; only `entry/.../infrastructure/driver/DriverRegistry.ets` selects concrete factories. MySQL wire/auth/metadata/value behavior stays under `mysql/`; a future PostgreSQL implementation lives in its own package and never shares protocol code with MySQL.
+Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`,
+and capability flags over the universal models. Application features and the Worker depend on those
+contracts; only `entry/.../infrastructure/driver/DriverRegistry.ets` selects concrete factories.
+MySQL wire/auth/metadata/metrics/value behavior stays under `mysql/`; a future PostgreSQL
+implementation lives in its own package and never shares protocol code with MySQL.
 
 **Portability contract.** The driver must be swappable from in-repo source to a published package **with zero changes to consumer code**. Four rules guarantee it:
 
 1. **Import only via the package name** — `import { MySqlConnection } from '@arkdb/mysql'` — and **never** deep-import internal paths (`.../src/main/ets/...`). Internals (`transport/`, `protocol/`, `auth/`, `command/`) are not exported.
-2. **The public API is the only contract:** neutral interfaces (`DbConnection`, `DbDriverFactory`, `MetadataProvider`, capabilities), canonical models (`ConnectionConfig`, `DatabaseContext`, result/server/error models), plus concrete driver factories/classes for composition roots. Everything else is private and may change.
+2. **The public API is the only contract:** neutral interfaces (`DbConnection`, `DbDriverFactory`,
+   `MetadataProvider`, `ServerMetricsProvider`, capabilities), canonical models
+   (`ConnectionConfig`, `DatabaseContext`, result/server/error/metrics models), plus concrete driver
+   factories/classes for composition roots. Everything else is private and may change.
 3. **No reverse dependency:** the driver has **no UI imports** and no dependency on `entry`, so it lifts out untouched.
 4. **Stable package name.** The import specifier is the `name` field in the driver's `oh-package.json5`. Only the dependency *value* changes across channels; the `import` lines do not:
 
@@ -283,6 +305,10 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, and 
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
 - **SQL injection scope:** the SQL editor runs user-authored SQL by design. For *app-generated* statements (object browser, metrics), use parameter/identifier escaping (sqlstring-style), and prepared statements once the binary protocol lands.
 - **Local SQL privacy:** recoverable drafts and capped per-statement history live only under `filesDir/sql-editor-private`, which is explicitly excluded from backup/restore. Their schemas cannot represent credentials, result rows/parameter values, runtime sessions, or resumable transaction state; SQL text is never logged.
+- **Metrics privacy:** metric values, derived rates, raw metrics payloads, metric SQL, raw server
+  errors, process data, replication-source fields, users, hosts, database names, and process
+  identifiers are neither logged nor persisted. Metrics state retains only current and preceding
+  successful samples in memory.
 - **Secrets in logs:** passwords, salts, and key material must never be logged. Protocol tracing (debug) redacts the auth phase.
 
 ---
@@ -309,9 +335,9 @@ No third-party **runtime** ArkTS packages are required for the connector itself.
 
 - Node-based architecture and SQL-editor web checks run in CI.
 - ArkTS/Hypium suites exist under both modules and run locally through `npm run test:ohos`.
-- Live server, target-device, TLS, MariaDB, and cancellation-race evidence is not reproducible from
-  CI today. The authoritative pending checks and limitations are in
-  [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
+- Live server, target-device, TLS, MariaDB, cancellation-race, and server-metrics compatibility
+  evidence is not reproducible from CI today. The authoritative pending checks and limitations are
+  in [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
 - Commands and contributor expectations belong in [contributing.md](./contributing.md#4-checks-and-tests).
 
 ---

@@ -1,14 +1,17 @@
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
-import { navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection, ShellPage } from
-  '../shell/NavigatorLayout';
+import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection,
+  serverStatusMenuText, ShellPage } from '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
 import { driverById } from '../../features/connections/data/DbDrivers';
-import { ConnectionProfile, endpointIdentityChanged, sslModeLabel } from '../../features/connections/model/ConnectionProfile';
+import { ConnectionProfile, endpointIdentityChanged, sslModeLabel, upsertConnectionProfile } from
+  '../../features/connections/model/ConnectionProfile';
+import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
+  ProfileTeardownOutcome } from '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
   serverIdentityIsLive, ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
@@ -19,7 +22,7 @@ import { MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } fro
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
 import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancelConnectionLoad,
-  cancelStaleLoads, flatten, findNode, connectionNode, buildDatabaseChildren,
+  cancelStaleLoads, flatten, findNode, connectionNode, buildDatabaseChildren, isCurrentConnectionVersion,
   columnNodes, foreignKeyNodes, indexNodes, isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale,
   markSchemaStale, markTableStale, objectGroupNodeKey, objectGroupNodes, leafNodes,
   tableDetailGroupNodes, tableObjectNodeKey } from
@@ -43,11 +46,153 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 import { ClipboardService } from '../../infrastructure/clipboard/ClipboardService';
+import { ServerMetricsPane } from '../../features/server-metrics/components/ServerMetricsPane';
+import { ServerMetricsPageController, ServerMetricsPagePort, ServerMetricsPaneRenderModel } from
+  '../../features/server-metrics/services/ServerMetricsPageController';
+import { InnoDbSnapshot, QueryActivitySnapshot, ReplicationSnapshot, ServerMetricsCategory,
+  ServerOverviewSnapshot, ServerProcessSnapshot } from '@arkdb/mysql';
+import { RootShutdownCoordinator, RootShutdownPort } from '../services/RootShutdownCoordinator';
 
 enum ProfileContextAction {
   None = 'none',
   Disconnect = 'disconnect',
   Delete = 'delete'
+}
+
+class IndexServerMetricsPagePort implements ServerMetricsPagePort {
+  private clientProvider: () => EngineRpcClient | null;
+
+  constructor(clientProvider: () => EngineRpcClient | null) {
+    this.clientProvider = clientProvider;
+  }
+
+  getPassword(profileId: string): Promise<string> {
+    return SecretStore.getPassword(profileId);
+  }
+
+  openMetrics(profile: ConnectionProfile, password: string): Promise<TestResult> {
+    const client = this.availableClient();
+    return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
+      client.guardLifecycle(client.openMetricsSession(profile.id, configFromProfile(profile), password));
+  }
+
+  closeMetricsSession(profileId: string): Promise<void> {
+    const client = this.availableClient();
+    return client === null ? Promise.resolve() : client.closeMetricsSession(profileId);
+  }
+
+  closeProfile(profileId: string): Promise<void> {
+    const client = this.availableClient();
+    return client === null ? Promise.resolve() : client.guardLifecycle(client.closeSession(profileId));
+  }
+
+  readServerOverview(profileId: string): Promise<ServerMetricsCategory<ServerOverviewSnapshot>> {
+    const client = this.availableClient();
+    return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
+      client.readServerOverview(profileId);
+  }
+
+  listServerProcesses(profileId: string,
+    limit: number): Promise<ServerMetricsCategory<ServerProcessSnapshot>> {
+    const client = this.availableClient();
+    return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
+      client.listServerProcesses(profileId, limit);
+  }
+
+  readInnoDbMetrics(profileId: string): Promise<ServerMetricsCategory<InnoDbSnapshot>> {
+    const client = this.availableClient();
+    return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
+      client.readInnoDbMetrics(profileId);
+  }
+
+  readQueryActivity(profileId: string): Promise<ServerMetricsCategory<QueryActivitySnapshot>> {
+    const client = this.availableClient();
+    return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
+      client.readQueryActivity(profileId);
+  }
+
+  readReplicationStatus(profileId: string): Promise<ServerMetricsCategory<ReplicationSnapshot>> {
+    const client = this.availableClient();
+    return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
+      client.readReplicationStatus(profileId);
+  }
+
+  private availableClient(): EngineRpcClient | null {
+    const client = this.clientProvider();
+    return client === null || client.isTerminated ? null : client;
+  }
+}
+
+class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePort {
+  private beginProfileTeardownAction: (profileId: string) => void;
+  private closeProfileAction: (profileId: string) => Promise<void>;
+  private projectProfileDisconnectedAction: (profileId: string, outcome: ProfileTeardownOutcome) => void;
+  private savePasswordAction: (profileId: string, password: string) => Promise<void>;
+  private persistProfileAction: (profile: ConnectionProfile) => Promise<void>;
+  private connectProfileAction: (profile: ConnectionProfile) => void;
+
+  constructor(beginProfileTeardownAction: (profileId: string) => void,
+    closeProfileAction: (profileId: string) => Promise<void>,
+    projectProfileDisconnectedAction: (profileId: string, outcome: ProfileTeardownOutcome) => void,
+    savePasswordAction: (profileId: string, password: string) => Promise<void>,
+    persistProfileAction: (profile: ConnectionProfile) => Promise<void>,
+    connectProfileAction: (profile: ConnectionProfile) => void) {
+    this.beginProfileTeardownAction = beginProfileTeardownAction;
+    this.closeProfileAction = closeProfileAction;
+    this.projectProfileDisconnectedAction = projectProfileDisconnectedAction;
+    this.savePasswordAction = savePasswordAction;
+    this.persistProfileAction = persistProfileAction;
+    this.connectProfileAction = connectProfileAction;
+  }
+
+  beginProfileTeardown(profileId: string): void {
+    this.beginProfileTeardownAction(profileId);
+  }
+
+  closeProfile(profileId: string): Promise<void> {
+    return this.closeProfileAction(profileId);
+  }
+
+  projectProfileDisconnected(profileId: string, outcome: ProfileTeardownOutcome): void {
+    this.projectProfileDisconnectedAction(profileId, outcome);
+  }
+
+  savePassword(profileId: string, password: string): Promise<void> {
+    return this.savePasswordAction(profileId, password);
+  }
+
+  persistProfile(profile: ConnectionProfile): Promise<void> {
+    return this.persistProfileAction(profile);
+  }
+
+  connectProfile(profile: ConnectionProfile): void {
+    this.connectProfileAction(profile);
+  }
+}
+
+class IndexRootShutdownPort implements RootShutdownPort {
+  private disposeMetricsAction: () => Promise<void>;
+  private shutdownWorkerAction: () => Promise<void>;
+  private diagnosticAction: (diagnostic: string) => void;
+
+  constructor(disposeMetricsAction: () => Promise<void>, shutdownWorkerAction: () => Promise<void>,
+    diagnosticAction: (diagnostic: string) => void) {
+    this.disposeMetricsAction = disposeMetricsAction;
+    this.shutdownWorkerAction = shutdownWorkerAction;
+    this.diagnosticAction = diagnosticAction;
+  }
+
+  disposeMetrics(): Promise<void> {
+    return this.disposeMetricsAction();
+  }
+
+  shutdownWorker(): Promise<void> {
+    return this.shutdownWorkerAction();
+  }
+
+  reportDiagnostic(diagnostic: string): void {
+    this.diagnosticAction(diagnostic);
+  }
 }
 
 /** OrcaSQL application shell and root feature composition. */
@@ -86,6 +231,7 @@ struct Index {
   @State private dialogStartAtForm: boolean = false;
   @State private dialogEditTarget: ConnectionProfile | null = null;
   @State private dialogInitialPassword: string = '';
+  @State private metricsRenderModel: ServerMetricsPaneRenderModel = new ServerMetricsPaneRenderModel();
   private engineClient: EngineRpcClient | null = null;
   private metadataCatalog: MetadataCatalog | null = null;
   private workspaceModel: WorkspaceViewModel = new WorkspaceViewModel();
@@ -98,6 +244,12 @@ struct Index {
   private editDialogEpoch: number = 0;
   /** Live browser-session identity per profile id; never persisted, cleared on teardown. */
   private browserIdentity: Map<string, LiveServerVersion> = new Map<string, LiveServerVersion>();
+  /** Live browser-session metrics capability per profile id; never persisted. */
+  private browserMetricsCapability: Map<string, boolean> = new Map<string, boolean>();
+  private metricsController: ServerMetricsPageController | null = null;
+  private connectionLifecycle: ConnectionProfileLifecycleCoordinator =
+    new ConnectionProfileLifecycleCoordinator();
+  private rootShutdown: RootShutdownCoordinator = new RootShutdownCoordinator();
 
   private engineClientInstance(): EngineRpcClient {
     if (this.engineClient === null) {
@@ -107,12 +259,29 @@ struct Index {
     return this.engineClient;
   }
 
+  private serverMetricsController(): ServerMetricsPageController {
+    if (this.metricsController === null) {
+      this.metricsController = new ServerMetricsPageController(
+        new IndexServerMetricsPagePort((): EngineRpcClient | null => this.engineClient),
+        (renderModel: ServerMetricsPaneRenderModel): void => {
+          this.metricsRenderModel = renderModel;
+        },
+        (diagnostic: string): void => {
+          Logger.w(LogTag.App, diagnostic);
+        });
+    }
+    return this.metricsController;
+  }
+
   private handleEngineFailure(message: string): void {
     Logger.e(LogTag.App, 'engine worker disconnected: ' + message);
+    this.disposeMetricsForTransition(ShellPage.Home, '', true).catch(
+      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
     this.engineClient = null;
     this.metadataCatalog = null;
     this.metadataRefreshToken = '';
     this.browserIdentity.clear();
+    this.browserMetricsCapability.clear();
     this.workspaceModel.markAllDisconnected();
     this.workspaceRuntimeRevision++;
     this.clearProfileContextResolution();
@@ -127,6 +296,40 @@ struct Index {
       node.metadataLoading = false;
       node.expanded = false;
       node.error = 'Engine Worker disconnected; reconnect to continue.';
+      node.children = [];
+    }
+    this.refreshRows();
+  }
+
+  private failProfileTeardown(p: ConnectionProfile): void {
+    this.projectProfileDisconnected(p, 'Connection close failed. Retry.');
+  }
+
+  private finishProfileTeardown(p: ConnectionProfile): void {
+    this.projectProfileDisconnected(p, '');
+  }
+
+  private projectProfileDisconnected(p: ConnectionProfile, error: string): void {
+    const node = findNode(this.forest, p.id);
+    this.browserIdentity.delete(p.id);
+    this.browserMetricsCapability.delete(p.id);
+    this.workspaceModel.markProfileDisconnected(p.id);
+    this.workspaceRuntimeRevision++;
+    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
+    if (this.activeConnId === p.id) {
+      this.activeConnId = '';
+      this.activeConnState = 'disconnected';
+    }
+    if (this.selectedId === p.id) this.selectedConnState = 'disconnected';
+    if (node !== null) {
+      cancelConnectionLoad(node);
+      node.connState = 'disconnected';
+      node.loaded = false;
+      node.stale = false;
+      node.loading = false;
+      node.metadataLoading = false;
+      node.expanded = false;
+      node.error = error;
       node.children = [];
     }
     this.refreshRows();
@@ -162,10 +365,21 @@ struct Index {
     if (this.engineFailureVisible) {
       return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
     }
+    const node = findNode(this.forest, profile.id);
+    if (node === null) {
+      return Promise.reject(new Error('The selected connection no longer exists.'));
+    }
+    const connectionVersion = node.connectionVersion;
     const client = this.engineClientInstance();
+    const canPost = (): boolean => {
+      return isCurrentConnectionVersion(this.forest, node, connectionVersion) &&
+        !this.connectionLifecycle.isProfileTeardownPending(profile.id) &&
+        !this.connectionLifecycle.isProfileSavePending(profile.id) &&
+        !this.engineFailureVisible && !client.isTerminated;
+    };
     const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
       return client.openEditorSession(profile.id, sessionId, tabId,
-        configFromProfile(profile, schema), password);
+        configFromProfile(profile, schema), password, canPost);
     });
     return client.guardLifecycle(operation).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
@@ -182,7 +396,7 @@ struct Index {
   }
 
   private showHome(): void {
-    this.shellPage = ShellPage.Home;
+    this.transitionToShellPage(ShellPage.Home, '');
     this.selectedId = '';
     this.selectedKey = '';
     this.selectedConnState = 'disconnected';
@@ -194,7 +408,50 @@ struct Index {
     this.selectedConnState = this.connStateOf(id);
     const connected = this.selectedConnState === 'connected';
     if (connected) this.activeConnId = id;
-    this.shellPage = shellPageForConnection(connected);
+    this.transitionToShellPage(shellPageForConnection(connected), id);
+  }
+
+  private transitionToShellPage(nextPage: ShellPage, nextProfileId: string): void {
+    this.disposeMetricsForTransition(nextPage, nextProfileId, false).catch(
+      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+    this.shellPage = nextPage;
+  }
+
+  private canOpenServerMetrics(): boolean {
+    const profile = this.activeProfile();
+    return profile !== null && !this.connectionLifecycle.isProfileTeardownPending(profile.id) &&
+      !this.connectionLifecycle.isProfileSavePending(profile.id) && !this.engineFailureVisible &&
+      metricsMenuEnabled(profile.id, this.activeConnState === 'connected',
+        this.browserMetricsCapability.get(profile.id) === true);
+  }
+
+  private openServerMetrics(): void {
+    const profile = this.activeProfile();
+    if (profile === null || !this.canOpenServerMetrics()) return;
+    this.shellPage = ShellPage.ServerMetrics;
+    this.serverMetricsController().open(profile).catch(
+      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+  }
+
+  private disposeMetricsForTransition(nextPage: ShellPage, nextProfileId: string,
+    forced: boolean): Promise<void> {
+    if (this.metricsController === null) return Promise.resolve();
+    return this.metricsController.disposeForTransition(
+      nextPage === ShellPage.ServerMetrics ? nextProfileId : '', forced);
+  }
+
+  private refreshServerMetrics(): void {
+    if (this.shellPage !== ShellPage.ServerMetrics) {
+      this.refreshSelected();
+      return;
+    }
+    if (this.metricsController === null) return;
+    this.metricsController.refresh();
+  }
+
+  private toggleServerMetricsPolling(): void {
+    if (this.metricsController === null) return;
+    this.metricsController.togglePolling();
   }
 
   private updateShellArea(area: Area): void {
@@ -221,6 +478,21 @@ struct Index {
     this.logDir = ctx.filesDir + '/logs';
     this.connections = ConnectionStore.load(ctx);
     this.rebuildForest();
+  }
+
+  aboutToDisappear(): void {
+    const client = this.engineClient;
+    this.rootShutdown.shutdown(new IndexRootShutdownPort(
+      (): Promise<void> => this.disposeMetricsForTransition(ShellPage.Home, '', true),
+      (): Promise<void> => {
+        if (client === null || client.isTerminated) return Promise.resolve();
+        return client.shutdownWorker();
+      },
+      (diagnostic: string): void => { Logger.w(LogTag.App, diagnostic); }
+    ))
+      .catch((error: Object): void => {
+        Logger.w(LogTag.App, 'Engine Worker shutdown failed');
+      });
   }
 
   // Rebuild the tree forest from the current connections, preserving live nodes by id.
@@ -446,7 +718,7 @@ struct Index {
       this.showProfile(node.connId);
     } else if (node !== null) {
       this.activeConnId = node.connId;
-      this.shellPage = ShellPage.Workspace;
+      this.transitionToShellPage(ShellPage.Workspace, node.connId);
     }
     this.selectedConnState = this.connStateOf(this.selectedId);
   }
@@ -491,6 +763,8 @@ struct Index {
 
   // Connect button / connection expand: open a session then load databases.
   private connectProfile(p: ConnectionProfile): void {
+    if (this.connectionLifecycle.isProfileSavePending(p.id) ||
+      this.connectionLifecycle.isProfileTeardownPending(p.id)) return;
     if (this.profileActionBlockedByForceDisconnect(p.id, 'connecting this profile')) return;
     const node = findNode(this.forest, p.id);
     if (node === null) {
@@ -515,7 +789,7 @@ struct Index {
     }
     if (node.connState === 'connected') {
       this.activeConnId = node.connId;
-      this.shellPage = ShellPage.Workspace;
+      this.transitionToShellPage(ShellPage.Workspace, node.connId);
       if (!node.loaded || node.stale) {
         this.loadDatabases(node);
       } else {
@@ -567,13 +841,15 @@ struct Index {
           identity.version = res.serverVersion;
           identity.tlsActive = res.tlsActive;
           this.browserIdentity.set(node.connId, identity);
+          this.browserMetricsCapability.set(node.connId, res.supportsServerMetrics);
           node.connState = 'connected';
           this.activeConnId = node.connId;
-          this.shellPage = ShellPage.Workspace;
+          this.transitionToShellPage(ShellPage.Workspace, node.connId);
           this.refreshRows();
           this.loadDatabases(node);
         } else {
           this.browserIdentity.delete(node.connId);
+          this.browserMetricsCapability.delete(node.connId);
           node.connState = 'error';
           node.error = res.errorMessage.length > 0 ? res.errorMessage : 'Connection failed';
           this.refreshRows();
@@ -582,6 +858,7 @@ struct Index {
       .catch((e: Object): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
         this.browserIdentity.delete(node.connId);
+        this.browserMetricsCapability.delete(node.connId);
         node.loading = false;
         node.connState = 'error';
         node.error = (e as Error).message;
@@ -829,30 +1106,39 @@ struct Index {
   }
 
   private performDisconnectProfile(p: ConnectionProfile): void {
+    this.shellPage = ShellPage.Detail;
+    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(
+      (profile: ConnectionProfile): Promise<void> => Promise.resolve())).then(
+      (): void => {},
+      (error: Object): void => { Logger.w(LogTag.App, 'Profile close failed'); });
+  }
+
+  private prepareProfileTeardown(p: ConnectionProfile): void {
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
-    this.browserIdentity.delete(p.id);
-    const client = this.engineClient;
-    if (client !== null) {
-      client.guardLifecycle(client.closeSession(p.id)).catch((e: Object): void => {
-        Logger.d(LogTag.App, 'closeSession on disconnect conn=' + p.id +
-          ' error=' + Logger.errorToken(e));
-      });
-    }
-    this.workspaceModel.markProfileDisconnected(p.id);
-    this.workspaceRuntimeRevision++;
-    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
-    if (node !== null) {
-      node.connState = 'disconnected';
-      node.loaded = false;
-      node.stale = false;
-      node.loading = false;
-      node.metadataLoading = false;
-      node.expanded = false;
-      node.error = '';
-      node.children = [];
-    }
-    this.refreshRows();
+  }
+
+  private connectionLifecyclePort(persistProfile: (profile: ConnectionProfile) => Promise<void>):
+    ConnectionProfileLifecyclePort {
+    return new IndexConnectionProfileLifecyclePort(
+      (profileId: string): void => {
+        const profile = this.profileById(profileId);
+        if (profile !== null) this.prepareProfileTeardown(profile);
+      },
+      (profileId: string): Promise<void> => this.serverMetricsController().teardownProfile(profileId),
+      (profileId: string, outcome: ProfileTeardownOutcome): void => {
+        const profile = this.profileById(profileId);
+        if (profile === null) return;
+        if (outcome === ProfileTeardownOutcome.Closed) {
+          this.finishProfileTeardown(profile);
+        } else {
+          this.failProfileTeardown(profile);
+        }
+      },
+      (profileId: string, password: string): Promise<void> => SecretStore.savePassword(profileId, password),
+      persistProfile,
+      (profile: ConnectionProfile): void => this.connectProfile(profile)
+    );
   }
 
   private showWorkspaceChangeBlocked(action: string, decision: WorkspaceCloseDecision): void {
@@ -994,7 +1280,7 @@ struct Index {
       this.objectActionSchema = row.schema.length > 0 ? row.schema : row.label;
       this.objectActionText = text;
       this.activeConnId = row.connId;
-      this.shellPage = ShellPage.Workspace;
+      this.transitionToShellPage(ShellPage.Workspace, row.connId);
       this.objectActionRevision++;
       if (action !== ObjectBrowserAction.InsertQualifiedName) {
         this.selectedId = row.connId;
@@ -1045,50 +1331,40 @@ struct Index {
   }
 
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): boolean {
+  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): Promise<void> {
     const ctx = getContext(this) as common.Context;
     const profile = this.deriveProfile(cfg);
-    const next: ConnectionProfile[] = [];
-    let replaced = false;
     let repointed = false;
+    let previousProfile: ConnectionProfile | null = null;
     for (const c of this.connections) {
       if (c.id === profile.id) {
+        previousProfile = c;
         profile.lastUsed = c.lastUsed;
         repointed = endpointIdentityChanged(c, profile);
-        next.push(profile);
-        replaced = true;
-      } else {
-        next.push(c);
       }
     }
-    if (!replaced) {
-      next.push(profile);
-    }
     if (repointed &&
-      this.profileActionBlockedByForceDisconnect(profile.id, 'saving endpoint changes')) return false;
-    // An edited endpoint must never be shown beside the previous server's version.
-    if (repointed) this.performDisconnectProfile(profile);
-    this.connections = next;
-    ConnectionStore.saveAll(ctx, next);
+      this.profileActionBlockedByForceDisconnect(profile.id, 'saving endpoint changes')) {
+      return Promise.reject(new Error('Wait for the pending force disconnect before saving endpoint changes.'));
+    }
+    const previousProfileId = repointed && previousProfile !== null ? previousProfile.id : '';
+    const request = new ConnectionSaveRequest(previousProfileId, profile, password, connect);
+    return this.connectionLifecycle.save(request, this.connectionLifecyclePort(
+      (persistedProfile: ConnectionProfile): Promise<void> => {
+        return this.persistConnection(ctx, persistedProfile, connect);
+      }));
+  }
+
+  private async persistConnection(ctx: common.Context, profile: ConnectionProfile,
+    connect: boolean): Promise<void> {
+    const connections = upsertConnectionProfile(this.connections, profile);
+    await ConnectionStore.saveAll(ctx, connections);
+    this.connections = connections;
     this.rebuildForest();
-    SecretStore.savePassword(profile.id, password)
-      .then((): void => {
-        if (connect) {
-          this.connectProfile(profile);
-        }
-      })
-      .catch((e: Object): void => {
-        Logger.e(LogTag.Store, 'savePassword failed conn=' + profile.id +
-          ' error=' + Logger.errorToken(e));
-        if (connect) {
-          this.connectProfile(profile);
-        }
-      });
     if (connect) {
       this.selectedId = profile.id;
       this.selectedKey = profile.id;
     }
-    return true;
   }
 
   // Confirm before deleting (destructive: also removes the saved password).
@@ -1115,30 +1391,31 @@ struct Index {
   }
 
   private performDeleteConn(p: ConnectionProfile): void {
+    const deletingMetricsProfile = this.metricsRenderModel.profileId === p.id;
+    const returnHome = this.selectedId === p.id || this.activeConnId === p.id;
+    if (deletingMetricsProfile) this.shellPage = ShellPage.Home;
+    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(
+      (profile: ConnectionProfile): Promise<void> => Promise.resolve())).then(
+      (): void => {
+        this.connectionLifecycle.enqueueProfileStoreMutation(
+          (): Promise<void> => this.finishDeleteConn(p, returnHome)).catch(
+          (): void => { Logger.w(LogTag.Store, 'Connection delete persistence failed'); });
+      },
+      (error: Object): void => { Logger.w(LogTag.App, 'Profile close failed'); });
+  }
+
+  private async finishDeleteConn(p: ConnectionProfile, returnHome: boolean): Promise<void> {
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
     const node = findNode(this.forest, p.id);
     if (node !== null) cancelConnectionLoad(node);
-    this.browserIdentity.delete(p.id);
-    const client = this.engineClient;
-    if (client !== null) {
-      client.guardLifecycle(client.closeSession(p.id)).catch((e: Object): void => {
-        Logger.d(LogTag.App, 'closeSession on delete conn=' + p.id +
-          ' error=' + Logger.errorToken(e));
-      });
-    }
-    this.workspaceModel.markProfileDisconnected(p.id);
-    this.workspaceRuntimeRevision++;
-    if (this.metadataCatalog !== null) this.metadataCatalog.invalidateProfile(p.id);
+    await ConnectionStore.saveAll(ctx, next);
     this.connections = next;
-    ConnectionStore.saveAll(ctx, next);
     this.rebuildForest();
     SecretStore.deletePassword(p.id).catch((e: Object): void => {
       Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id +
         ' error=' + Logger.errorToken(e));
     });
-    const returnHome = this.selectedId === p.id || this.activeConnId === p.id;
-    if (this.activeConnId === p.id) this.activeConnId = '';
     if (returnHome) this.showHome();
   }
 
@@ -1149,12 +1426,12 @@ struct Index {
       editTarget: this.dialogEditTarget,
       initialPassword: this.dialogInitialPassword,
       onSaved: (cfg: ConnectionConfig, password: string,
-        connect: boolean): boolean => this.saveConn(cfg, password, connect),
+        connect: boolean): Promise<void> => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
     }),
     customStyle: true,
-    autoCancel: true,
+    autoCancel: false,
     alignment: DialogAlignment.Center
   });
 
@@ -1662,7 +1939,7 @@ struct Index {
           this.activeConnId = profileId;
           this.selectedId = profileId;
           this.selectedKey = profileId;
-          this.shellPage = ShellPage.Workspace;
+          this.transitionToShellPage(ShellPage.Workspace, profileId);
           this.refreshRows();
         },
         onObjectActionHandled: (revision: number, status: string): void => {
@@ -1689,6 +1966,13 @@ struct Index {
       Column() {
         if (this.shellPage === ShellPage.Home) {
           this.homePane()
+        } else if (this.shellPage === ShellPage.ServerMetrics) {
+          ServerMetricsPane({
+            renderModel: this.metricsRenderModel,
+            narrow: this.navigatorDrawer(),
+            onRefresh: (): void => this.refreshServerMetrics(),
+            onTogglePolling: (): void => this.toggleServerMetricsPolling()
+          })
         } else if (this.shellPage === ShellPage.Workspace && this.activeConnId.length > 0) {
           this.workspacePane()
         } else if (this.currentProfile() != null) {
@@ -1711,13 +1995,16 @@ struct Index {
       MenuBar({
         onNewConnection: (): void => { this.openNewDialog(); },
         onToggleSidebar: (): void => { this.sideBarShown = !this.sideBarShown; },
-        onRefresh: (): void => { this.refreshSelected(); },
-        onPreferences: (): void => { this.preferencesController.open(); }
+        onRefresh: (): void => { this.refreshServerMetrics(); },
+        onPreferences: (): void => { this.preferencesController.open(); },
+        onServerStatus: (): void => this.openServerMetrics(),
+        serverStatusEnabled: this.canOpenServerMetrics(),
+        serverStatusText: serverStatusMenuText(this.canOpenServerMetrics())
       })
       Toolbar({
         onHome: (): void => { this.showHome(); },
         onNewConnection: (): void => { this.openNewDialog(); },
-        onRefresh: (): void => { this.refreshSelected(); },
+        onRefresh: (): void => { this.refreshServerMetrics(); },
         homeActive: this.shellPage === ShellPage.Home,
         showNavigatorToggle: this.navigatorDrawer(),
         navigatorShown: this.sideBarShown,

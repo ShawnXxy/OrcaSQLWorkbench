@@ -3,7 +3,7 @@ import { MetadataColumn, MetadataForeignKey, MetadataForeignKeyColumn, MetadataI
   MetadataObject } from '../../main/ets/infrastructure/metadata/MetadataModels';
 import { beginConnectionLoad, beginNodeLoad, cancelConnectionLoad, cancelStaleLoads,
   buildDatabaseChildren, columnNodes, flatten, foreignKeyNodes, indexNodes, isAttachedNode, isCurrentConnectionLoad,
-  isCurrentNodeLoad, leafNodes, markProfileStale, markSchemaStale, markTableStale,
+  isCurrentConnectionVersion, isCurrentNodeLoad, leafNodes, markProfileStale, markSchemaStale, markTableStale,
   tableDetailGroupNodeKey, tableDetailGroupNodes, TreeKind, TreeNode } from
   '../../main/ets/features/object-browser/model/ObjectTree';
 
@@ -81,6 +81,18 @@ export default function objectTreeTest() {
       cancelConnectionLoad(root);
       expect(root.loading).assertFalse();
       expect(isCurrentConnectionLoad([root], root, connectionVersion)).assertFalse();
+    });
+
+    it('invalidatesCapturedConnectionVersionsWhenTeardownCancelsTheirNode', 0, () => {
+      const root = node('profile', TreeKind.Connection, 'profile', '', false);
+      const capturedVersion = root.connectionVersion;
+
+      expect(isCurrentConnectionVersion([root], root, capturedVersion)).assertTrue();
+      cancelConnectionLoad(root);
+
+      expect(isCurrentConnectionVersion([root], root, capturedVersion)).assertFalse();
+      const replacement = node('profile', TreeKind.Connection, 'profile', '', false);
+      expect(isCurrentConnectionVersion([replacement], root, capturedVersion)).assertFalse();
     });
 
     it('preservesObjectContextInFlattenedRows', 0, () => {

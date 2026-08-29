@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **Kind** | HAP (executable), form factors `2in1` + `tablet` |
-| **Design docs** | [UI shell](../docs/ui/design.md) · [object browser](../docs/object-browser/design.md) · [SQL editor](../docs/sql-editor/design.md) |
+| **Design docs** | [UI shell](../docs/ui/design.md) · [object browser](../docs/object-browser/design.md) · [SQL editor](../docs/sql-editor/design.md) · [server metrics](../docs/server-metrics/design.md) · [server-metrics live evidence](../docs/server-metrics/evidence.md) |
 | **Remaining work** | [../docs/roadmap.md](../docs/roadmap.md) |
 
 ## Structure
@@ -16,25 +16,32 @@ src/main/
 │  ├─ app/
 │  │  ├─ ability/               EntryAbility and EntryBackupAbility
 │  │  ├─ pages/                 Index root page/composition
+│  │  ├─ services/              Root shutdown sequencing
 │  │  └─ shell/                 TitleBar, MenuBar, Toolbar, StatusBar
 │  ├─ features/
 │  │  ├─ connections/
 │  │  │  ├─ components/         ConnectionCard
 │  │  │  ├─ dialog/             ConnectionDialog
 │  │  │  ├─ model/              ConnectionProfile, UI driver descriptors, profile mapper
+│  │  │  ├─ services/           Connection save and profile teardown lifecycle
 │  │  │  └─ data/               Driver list and Preferences/Asset stores
 │  │  ├─ object-browser/
 │  │  │  ├─ components/         SideNav
 │  │  │  └─ model/              ObjectTree nodes/builders/flattening
-│  │  └─ sql-editor/
+│  │  ├─ sql-editor/
 │  │     ├─ components/         SqlWorkspace, CodeEditorHost, ResultPane
 │  │     ├─ dialog/             PreferencesDialog
 │  │     ├─ services/           View model, execution coordinator, result store, policies
 │  │     ├─ model/              Editor tabs, settings, dialect profile, bridge messages
 │  │     └─ data/               Workspace/history/settings stores, private FS, export
+│  │  └─ server-metrics/
+│  │     ├─ components/         Server Metrics page
+│  │     ├─ model/              Metrics presentation state
+│  │     └─ services/           Page lifecycle controller and refresh state
 │  ├─ infrastructure/
 │  │  ├─ driver/                DriverRegistry composition root
 │  │  ├─ metadata/              MetadataCatalog (cached neutral metadata)
+│  │  ├─ metrics/               Bounded metrics RPC models and codec
 │  │  ├─ clipboard/             Pasteboard adapter
 │  │  └─ rpc/                   EngineRpcClient and RpcMessages
 │  ├─ shared/theme/             AppColors, AppDimens, AppFonts
@@ -62,9 +69,10 @@ intentionally excluded.
 |---|---|
 | `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that initializes logging and window color mode before loading the root page. |
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
-| `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, metadata, and workspace state. |
-| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for shell commands. |
-| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout and connection-page selection. |
+| `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
+| `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
+| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary, including capability-gated Tools → Server Status navigation. |
+| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, and Server Metrics layout. |
 | `src/main/ets/app/shell/StatusBar.ets` | Bottom status surface for connection, server, transaction, and transport state. |
 | `src/main/ets/app/shell/TitleBar.ets` | Application title chrome and branding. |
 | `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions plus optional connection and schema selectors. |
@@ -82,6 +90,7 @@ intentionally excluded.
 | `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Converts a saved profile into the connector's `ConnectionConfig` and `SslConfig`. |
 | `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
 | `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
+| `src/main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator.ets` | Sequences profile teardown, password storage, profile persistence, and optional reconnect with per-profile pending state. |
 
 ### Object browser
 
@@ -149,6 +158,15 @@ intentionally excluded.
 | `src/main/ets/features/sql-editor/services/WorkspaceResultStore.ets` | Retains in-memory runs and results under a workspace byte budget. |
 | `src/main/ets/features/sql-editor/services/WorkspaceViewModel.ets` | Combines durable tabs with live per-tab runtime state. |
 
+### Server metrics
+
+| File | Purpose |
+|---|---|
+| `src/main/ets/features/server-metrics/components/ServerMetricsPane.ets` | Renders the capability-gated Server Metrics page, category availability, freshness, bounded process rows, and adaptive layout. |
+| `src/main/ets/features/server-metrics/model/ServerMetricsState.ets` | Defines metrics load, freshness, category, and derived counter-rate presentation state. |
+| `src/main/ets/features/server-metrics/services/ServerMetricsPageController.ets` | Opens, reads, and disposes the dedicated profile metrics session, then performs final profile teardown when requested. |
+| `src/main/ets/features/server-metrics/services/ServerMetricsViewModel.ets` | Serializes refresh generations and polling, retains only current and preceding successful samples, derives rates, and rejects stale or detached responses. |
+
 ### Infrastructure and shared UI
 
 | File | Purpose |
@@ -158,11 +176,13 @@ intentionally excluded.
 | `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Caches schema, object, column, index, and foreign-key metadata with per-key de-duplication and generation-guarded invalidation. |
 | `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Primitive application DTOs for object and table metadata plus the catalog-source contract. |
 | `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Encodes and strictly decodes bounded Worker metadata JSON. |
+| `src/main/ets/infrastructure/metrics/ServerMetricsModels.ets` | Defines flat metrics RPC payload models, category identifiers, and exact decimal counter transport fields. |
+| `src/main/ets/infrastructure/metrics/ServerMetricsRpcCodec.ets` | Encodes and strictly decodes versioned, identity-correlated, bounded metrics requests and responses without raw server error text. |
 | `src/main/ets/infrastructure/rpc/EngineWorkerPort.ets` | Nominal adapter for Worker messaging and lifecycle callbacks. |
-| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client with bounded pending-request and terminal-signal cleanup. |
+| `src/main/ets/infrastructure/rpc/EngineRpcClient.ets` | Promise-based Worker client with bounded pending requests, metrics-operation deadlines, terminal cleanup, and separately observed timeout closes. |
 | `src/main/ets/infrastructure/rpc/PendingRpcRegistry.ets` | Tracks and settles in-flight RPC requests by request id. |
 | `src/main/ets/infrastructure/rpc/ResultCodec.ets` | Preserves typed SQL values across the JSON RPC boundary. |
-| `src/main/ets/infrastructure/rpc/RpcMessages.ets` | Flat `@Sendable` request, response, and event envelopes. |
+| `src/main/ets/infrastructure/rpc/RpcMessages.ets` | Flat `@Sendable` request, response, and event envelopes, including metrics session identity, capability, and process-limit fields. |
 | `src/main/ets/shared/theme/Tokens.ets` | Shared shell color, dimension, and typography constants. |
 
 ### Worker runtime
@@ -170,12 +190,12 @@ intentionally excluded.
 | File | Purpose |
 |---|---|
 | `src/main/ets/workers/ActiveStatementRegistry.ets` | Tracks active statements and their interruption state. |
-| `src/main/ets/workers/SessionRegistry.ets` | Owns browser, editor, and control sessions with strict per-session queues. |
+| `src/main/ets/workers/SessionRegistry.ets` | Owns browser, editor, control, and dedicated metrics sessions with strict per-session queues, profile-open generations, and idempotent metrics close. |
 | `src/main/ets/workers/StatementCancellationFlight.ets` | Coalesces concurrent cancellation requests for one statement. |
 | `src/main/ets/workers/StatementInterruptionPolicy.ets` | Maps interrupted truncation and cancellation outcomes to terminal error kinds. |
 | `src/main/ets/workers/StatementTimingTracker.ets` | Measures queue, first-response, fetch, and total statement timings. |
 | `src/main/ets/workers/StreamAckRegistry.ets` | Tracks row chunks blocked on UI acknowledgements. |
-| `src/main/ets/workers/engine.worker.ets` | Worker entry point for neutral RPC dispatch, session lifecycle, streaming, and cancellation. |
+| `src/main/ets/workers/engine.worker.ets` | Worker entry point for neutral RPC dispatch, session lifecycle, streaming, cancellation, and bounded metrics operations. |
 
 ## Dependency direction
 
@@ -195,12 +215,12 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 ## Runtime flow
 
 1. `EntryAbility` initializes logging and loads `app/pages/Index`.
-2. `Index` loads saved connection profiles and renders app shell/features.
+2. `Index` loads saved connection profiles and renders app shell, workspace, and capability-gated Server Metrics features.
 3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error,
    message-deserialization failure, posting failure, and explicit termination drain pending work
    through one idempotent cleanup path.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
-5. Browser, editor, and capability-gated control sessions run through independent promise queues in `SessionRegistry`.
+5. Browser, editor, control, and dedicated metrics sessions run through independent promise queues in `SessionRegistry`; one profile has at most one `metrics:<profileId>` connection.
 6. Metadata requests use the driver's `MetadataProvider`; tables expand lazily into Columns,
    Indexes, and Foreign Keys, and MySQL SQL does not live in the app module.
 7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
@@ -221,6 +241,10 @@ workers  ───→ infrastructure + neutral @arkdb contracts
    outcomes. Force-disconnect completion is scoped to its originating session generation, and the
    tab rejects new runs and session commands until that request settles. Profile teardown also waits
    for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
+10. Server Metrics opens its dedicated session on demand. Its versioned bounded RPC responses preserve
+   exact unsigned counters as decimal strings; the page retains only current and preceding successful
+   samples in memory, stops polling and drops stale responses during teardown, and never persists or
+   logs metrics values.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 
@@ -229,6 +253,7 @@ Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadma
 | New code | Location |
 |---|---|
 | SQL editor tabs/grid/history | `features/sql-editor/` |
+| Server metrics presentation and lifecycle | `features/server-metrics/` |
 | Connection form/profile behavior | `features/connections/` |
 | Navigator/catalog behavior | `features/object-browser/` |
 | Generic ArkUI control/theme | `shared/` |

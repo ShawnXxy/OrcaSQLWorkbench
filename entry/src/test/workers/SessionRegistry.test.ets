@@ -1,8 +1,11 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { CatalogInfo, ColumnInfo, ConnectionState, DatabaseContext, DatabaseSessionStatus, DbObjectInfo,
   DbObjectKind, ForeignKeyInfo, IndexInfo, QueryExecutionSummary, QueryOptions, QueryResult, SchemaInfo,
-  ServerInfo } from '@arkdb/mysql';
-import type { DbConnection, MetadataProvider, QueryResultSink } from '@arkdb/mysql';
+  ServerInfo, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot, InnoDbSnapshot,
+  OrcaSqlError, OrcaSqlErrorKind,
+  QueryActivitySnapshot, ReplicationSnapshot } from '@arkdb/mysql';
+import type { DbConnection, DbExecutionController, MetadataProvider, QueryResultSink,
+  ServerMetricsProvider } from '@arkdb/mysql';
 import { SessionRegistry } from '../../main/ets/workers/SessionRegistry';
 
 class Deferred {
@@ -25,12 +28,18 @@ class FakeConnection implements DbConnection {
   readonly sessionStatus: DatabaseSessionStatus = new DatabaseSessionStatus();
   state: ConnectionState = ConnectionState.Idle;
   failClose: boolean = false;
+  connectCount: number = 0;
+  closeCount: number = 0;
+  readonly closed: Deferred = new Deferred();
+  closeOrder: string[] | null = null;
+  closeLabel: string = '';
 
   constructor(handle: string) {
     this.serverInfo.connectionHandle = handle;
   }
 
   async connect(): Promise<void> {
+    this.connectCount++;
     this.state = ConnectionState.Ready;
   }
 
@@ -61,8 +70,44 @@ class FakeConnection implements DbConnection {
   }
 
   async close(): Promise<void> {
+    this.closeCount++;
     this.state = ConnectionState.Closed;
+    this.closed.resolve();
+    if (this.closeOrder !== null) this.closeOrder.push(this.closeLabel);
     if (this.failClose) throw new Error('close failed');
+  }
+}
+
+class GatedConnectConnection extends FakeConnection {
+  readonly connectStarted: Deferred = new Deferred();
+  readonly connectGate: Deferred = new Deferred();
+
+  async connect(): Promise<void> {
+    this.connectCount++;
+    this.connectStarted.resolve();
+    await this.connectGate.promise;
+    this.state = ConnectionState.Ready;
+  }
+}
+
+class GatedCloseConnection extends FakeConnection {
+  readonly closeStarted: Deferred = new Deferred();
+  readonly closeGate: Deferred = new Deferred();
+
+  async close(): Promise<void> {
+    this.closeCount++;
+    this.closeStarted.resolve();
+    await this.closeGate.promise;
+    this.state = ConnectionState.Closed;
+    this.closed.resolve();
+    if (this.closeOrder !== null) this.closeOrder.push(this.closeLabel);
+    if (this.failClose) throw new Error('close failed');
+  }
+}
+
+class FailingConnectConnection extends FakeConnection {
+  async connect(): Promise<void> {
+    throw new Error('connect failed');
   }
 }
 
@@ -89,6 +134,54 @@ class FakeMetadataProvider implements MetadataProvider {
 
   async listForeignKeys(context: DatabaseContext, objectName: string): Promise<ForeignKeyInfo[]> {
     return [];
+  }
+}
+
+class FakeExecutionController implements DbExecutionController {
+  async cancel(connectionHandle: string): Promise<void> {}
+
+  isInterruptionError(error: OrcaSqlError): boolean {
+    return false;
+  }
+}
+
+class FakeServerMetricsProvider implements ServerMetricsProvider {
+  private connection: FakeConnection;
+  readonly started: Deferred = new Deferred();
+  readonly release: Deferred = new Deferred();
+  closeRejectsActiveRead: boolean = false;
+  readCount: number = 0;
+
+  constructor(connection: FakeConnection) {
+    this.connection = connection;
+  }
+
+  async readOverview(): Promise<ServerMetricsCategory<ServerOverviewSnapshot>> {
+    this.readCount++;
+    this.started.resolve();
+    if (this.closeRejectsActiveRead) {
+      await this.connection.closed.promise;
+      throw new Error('metrics connection closed');
+    }
+    await this.release.promise;
+    if (this.connection.state === ConnectionState.Closed) throw new Error('metrics connection closed');
+    return new ServerMetricsCategory<ServerOverviewSnapshot>();
+  }
+
+  async listProcesses(limit: number): Promise<ServerMetricsCategory<ServerProcessSnapshot>> {
+    return new ServerMetricsCategory<ServerProcessSnapshot>();
+  }
+
+  async readInnoDb(): Promise<ServerMetricsCategory<InnoDbSnapshot>> {
+    return new ServerMetricsCategory<InnoDbSnapshot>();
+  }
+
+  async readQueryActivity(): Promise<ServerMetricsCategory<QueryActivitySnapshot>> {
+    return new ServerMetricsCategory<QueryActivitySnapshot>();
+  }
+
+  async readReplication(): Promise<ServerMetricsCategory<ReplicationSnapshot>> {
+    return new ServerMetricsCategory<ReplicationSnapshot>();
   }
 }
 
@@ -160,6 +253,22 @@ export default function sessionRegistryTest() {
       expect(rejected).assertTrue();
     });
 
+    it('closesAnEditorCandidateRejectedForAReservedMetricsIdentity', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('15');
+      let rejected = false;
+
+      try {
+        await registry.openEditor('metrics:profile', 'profile', connection);
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(connection.connectCount).assertEqual(0);
+      expect(connection.closeCount).assertEqual(1);
+    });
+
     it('forceClosesEditorOutsideItsBusyQueue', 0, async () => {
       const registry = new SessionRegistry();
       const connection = new FakeConnection('21');
@@ -219,5 +328,585 @@ export default function sessionRegistryTest() {
       expect(second.state).assertEqual(ConnectionState.Closed);
       expect(registry.size).assertEqual(0);
     });
+
+    it('keepsOneStableMetricsSessionPerProfile', 0, async () => {
+      const registry = new SessionRegistry();
+      const firstConnection = new FakeConnection('41');
+      const secondConnection = new FakeConnection('42');
+      const firstProvider = new FakeServerMetricsProvider(firstConnection);
+      const secondProvider = new FakeServerMetricsProvider(secondConnection);
+
+      await registry.openMetrics('profile', firstConnection, firstProvider);
+      await registry.openMetrics('profile', secondConnection, secondProvider);
+      const sessionIds = registry.sessionIdsForProfile('profile');
+      const usesSecondProvider = await registry.withServerMetrics('profile', 'metrics:profile',
+        async (provider: ServerMetricsProvider): Promise<boolean> => {
+          return provider === secondProvider;
+        });
+
+      expect(sessionIds.length).assertEqual(1);
+      expect(sessionIds[0]).assertEqual('metrics:profile');
+      expect(usesSecondProvider).assertTrue();
+      expect(firstConnection.state).assertEqual(ConnectionState.Closed);
+      expect(secondConnection.state).assertEqual(ConnectionState.Ready);
+    });
+
+    it('serializesMetricsWorkWithoutBlockingEditorSessions', 0, async () => {
+      const registry = new SessionRegistry();
+      const metricsConnection = new FakeConnection('51');
+      const provider = new FakeServerMetricsProvider(metricsConnection);
+      const gate = new Deferred();
+      const events: string[] = [];
+      await registry.openMetrics('profile', metricsConnection, provider);
+      await registry.openEditor('editor-independent', 'profile', new FakeConnection('52'));
+
+      const firstMetrics = registry.withServerMetrics('profile', 'metrics:profile',
+        async (active: ServerMetricsProvider): Promise<void> => {
+          events.push('metrics-1-start');
+          await gate.promise;
+          events.push('metrics-1-end');
+        });
+      const secondMetrics = registry.withServerMetrics('profile', 'metrics:profile',
+        async (active: ServerMetricsProvider): Promise<void> => {
+          events.push('metrics-2');
+        });
+      await registry.withConnection('editor-independent', async (connection: DbConnection): Promise<void> => {
+        events.push('editor');
+      });
+
+      expect(events.indexOf('editor') >= 0).assertTrue();
+      expect(events.indexOf('metrics-2')).assertEqual(-1);
+      gate.resolve();
+      await firstMetrics;
+      await secondMetrics;
+      expect(events.indexOf('metrics-2') > events.indexOf('metrics-1-end')).assertTrue();
+    });
+
+    it('directMetricsCloseRejectsActiveAndQueuedMetricsWork', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('61');
+      const provider = new FakeServerMetricsProvider(connection);
+      provider.closeRejectsActiveRead = true;
+      await registry.openMetrics('profile', connection, provider);
+
+      const activeRead = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          await metrics.readOverview();
+        });
+      await provider.started.promise;
+      const queuedRead = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          await metrics.readOverview();
+        });
+      await registry.closeMetricsSession('profile', 'metrics:profile');
+
+      let activeRejected = false;
+      try {
+        await activeRead;
+      } catch (error) {
+        activeRejected = true;
+      }
+      let queuedRejected = false;
+      try {
+        await queuedRead;
+      } catch (error) {
+        queuedRejected = true;
+      }
+      await registry.closeMetricsSession('profile', 'metrics:profile');
+
+      expect(activeRejected).assertTrue();
+      expect(queuedRejected).assertTrue();
+      expect(connection.state).assertEqual(ConnectionState.Closed);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('cancelsQueuedMetricsOpenWhenDirectCloseWinsAndWaitsBeforeReopen', 0, async () => {
+      const registry = new SessionRegistry();
+      const firstConnection = new GatedConnectConnection('71');
+      const secondConnection = new GatedConnectConnection('72');
+      const open = registry.openMetrics('profile', firstConnection,
+        new FakeServerMetricsProvider(firstConnection));
+      await firstConnection.connectStarted.promise;
+      await registry.closeMetricsSession('profile', 'metrics:profile');
+      const reopen = registry.openMetrics('profile', secondConnection,
+        new FakeServerMetricsProvider(secondConnection));
+
+      let secondStartedEarly = false;
+      secondConnection.connectStarted.promise.then((): void => { secondStartedEarly = true; });
+      await Promise.resolve();
+      expect(secondStartedEarly).assertFalse();
+      firstConnection.connectGate.resolve();
+      let openRejected = false;
+      try {
+        await open;
+      } catch (error) {
+        openRejected = true;
+      }
+      await secondConnection.connectStarted.promise;
+      secondConnection.connectGate.resolve();
+      await reopen;
+
+      expect(openRejected).assertTrue();
+      expect(firstConnection.state).assertEqual(ConnectionState.Closed);
+      expect(secondConnection.state).assertEqual(ConnectionState.Ready);
+    });
+
+    it('closesMetricsBeforeOtherProfileSessionsAndContinuesAfterFailures', 0, async () => {
+      const registry = new SessionRegistry();
+      const closeOrder: string[] = [];
+      const metricsConnection = new FakeConnection('81');
+      const browserConnection = new FakeConnection('82');
+      const editorConnection = new FakeConnection('83');
+      metricsConnection.closeOrder = closeOrder;
+      metricsConnection.closeLabel = 'metrics';
+      metricsConnection.failClose = true;
+      browserConnection.closeOrder = closeOrder;
+      browserConnection.closeLabel = 'browser';
+      editorConnection.closeOrder = closeOrder;
+      editorConnection.closeLabel = 'editor';
+      await registry.openBrowser('browser', 'profile', browserConnection, new FakeMetadataProvider());
+      await registry.openEditor('editor', 'profile', editorConnection);
+      await registry.openMetrics('profile', metricsConnection, new FakeServerMetricsProvider(metricsConnection));
+
+      let rejected = false;
+      try {
+        await registry.closeProfile('profile');
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(closeOrder[0]).assertEqual('metrics');
+      expect(closeOrder.indexOf('browser') > 0).assertTrue();
+      expect(closeOrder.indexOf('editor') > 0).assertTrue();
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('closeAllDrainsMetricsStateForWorkerShutdown', 0, async () => {
+      const registry = new SessionRegistry();
+      const firstMetrics = new FakeConnection('91');
+      const secondMetrics = new FakeConnection('92');
+      const editor = new FakeConnection('93');
+      await registry.openMetrics('profile-a', firstMetrics, new FakeServerMetricsProvider(firstMetrics));
+      await registry.openMetrics('profile-b', secondMetrics, new FakeServerMetricsProvider(secondMetrics));
+      await registry.openEditor('editor', 'profile-a', editor);
+
+      await registry.closeAll();
+
+      expect(firstMetrics.state).assertEqual(ConnectionState.Closed);
+      expect(secondMetrics.state).assertEqual(ConnectionState.Closed);
+      expect(editor.state).assertEqual(ConnectionState.Closed);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('cleansUpFailedMetricsOpenWithoutReplayingQueuedWork', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FailingConnectConnection('101');
+      const provider = new FakeServerMetricsProvider(connection);
+      let queuedRan = false;
+
+      const open = registry.openMetrics('profile', connection, provider);
+      const queued = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          queuedRan = true;
+        });
+
+      let openRejected = false;
+      try {
+        await open;
+      } catch (error) {
+        openRejected = true;
+      }
+      let queuedRejected = false;
+      try {
+        await queued;
+      } catch (error) {
+        queuedRejected = true;
+      }
+
+      expect(openRejected).assertTrue();
+      expect(queuedRejected).assertTrue();
+      expect(queuedRan).assertFalse();
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('rejectsMetricsCloseWithMismatchedIdentity', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('111');
+      await registry.openMetrics('profile', connection, new FakeServerMetricsProvider(connection));
+      let errorKind = '';
+
+      try {
+        await registry.closeMetricsSession('profile', 'metrics:other-profile');
+      } catch (error) {
+        if (error instanceof OrcaSqlError) errorKind = String(error.kind);
+      }
+
+      expect(errorKind).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(connection.state).assertEqual(ConnectionState.Ready);
+    });
+
+    it('waitsForDirectMetricsCloseBeforeReopening', 0, async () => {
+      const registry = new SessionRegistry();
+      const firstConnection = new GatedCloseConnection('112');
+      const secondConnection = new FakeConnection('113');
+      await registry.openMetrics('profile', firstConnection, new FakeServerMetricsProvider(firstConnection));
+
+      const close = registry.closeMetricsSession('profile', 'metrics:profile');
+      await firstConnection.closeStarted.promise;
+      const reopen = registry.openMetrics('profile', secondConnection,
+        new FakeServerMetricsProvider(secondConnection));
+      await Promise.resolve();
+      await Promise.resolve();
+      const connectedBeforeCloseSettled = secondConnection.connectCount;
+      firstConnection.closeGate.resolve();
+      await close;
+      await reopen;
+
+      expect(connectedBeforeCloseSettled).assertEqual(0);
+      expect(secondConnection.state).assertEqual(ConnectionState.Ready);
+    });
+
+    it('cancelsQueuedMetricsOpenWhenDirectCloseFollowsReservation', 0, async () => {
+      const registry = new SessionRegistry();
+      const currentConnection = new FakeConnection('114');
+      const gate = new Deferred();
+      const started = new Deferred();
+      await registry.openMetrics('profile', currentConnection,
+        new FakeServerMetricsProvider(currentConnection));
+      const activeWork = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          started.resolve();
+          await gate.promise;
+        });
+      await started.promise;
+      const candidateConnection = new FakeConnection('115');
+      const open = registry.openMetrics('profile', candidateConnection,
+        new FakeServerMetricsProvider(candidateConnection));
+
+      await registry.closeMetricsSession('profile', 'metrics:profile');
+      gate.resolve();
+      await activeWork;
+      let rejected = false;
+      try {
+        await open;
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(candidateConnection.connectCount).assertEqual(0);
+    });
+
+    it('surfacesReplacementCloseFailureBeforeOpeningCandidate', 0, async () => {
+      const registry = new SessionRegistry();
+      const firstConnection = new FakeConnection('116');
+      firstConnection.failClose = true;
+      const secondConnection = new FakeConnection('117');
+      await registry.openMetrics('profile', firstConnection, new FakeServerMetricsProvider(firstConnection));
+      let rejected = false;
+
+      try {
+        await registry.openMetrics('profile', secondConnection, new FakeServerMetricsProvider(secondConnection));
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(secondConnection.connectCount).assertEqual(0);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('cancelsReplacementWhenExternalCloseArrivesDuringReplacementClose', 0, async () => {
+      const registry = new SessionRegistry();
+      const currentConnection = new GatedCloseConnection('117a');
+      const candidateConnection = new FakeConnection('117b');
+      await registry.openMetrics('profile', currentConnection,
+        new FakeServerMetricsProvider(currentConnection));
+
+      const replacement = registry.openMetrics('profile', candidateConnection,
+        new FakeServerMetricsProvider(candidateConnection));
+      await currentConnection.closeStarted.promise;
+      const externalClose = registry.closeMetricsSession('profile', 'metrics:profile');
+      currentConnection.closeGate.resolve();
+
+      let replacementRejected = false;
+      try {
+        await replacement;
+      } catch (error) {
+        replacementRejected = true;
+      }
+      await externalClose;
+
+      expect(replacementRejected).assertTrue();
+      expect(candidateConnection.connectCount).assertEqual(0);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('directlyClosesActiveMetricsAndEditorSessionsDuringCloseAll', 0, async () => {
+      const registry = new SessionRegistry();
+      const metricsConnection = new FakeConnection('118');
+      const provider = new FakeServerMetricsProvider(metricsConnection);
+      provider.closeRejectsActiveRead = true;
+      const editorConnection = new GatedCloseConnection('119');
+      const editorGate = new Deferred();
+      await registry.openMetrics('profile', metricsConnection, provider);
+      await registry.openEditor('editor', 'profile', editorConnection);
+      const metricsRead = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          await metrics.readOverview();
+        });
+      await provider.started.promise;
+      const editorWork = registry.withConnection('editor', async (connection: DbConnection): Promise<void> => {
+        await editorGate.promise;
+      });
+      await Promise.resolve();
+
+      const closeAll = registry.closeAll();
+      await metricsConnection.closed.promise;
+      await Promise.resolve();
+      await Promise.resolve();
+      const editorCloseStartedDuringWork = editorConnection.closeCount === 1;
+      editorGate.resolve();
+      editorConnection.closeGate.resolve();
+      let metricsRejected = false;
+      try {
+        await metricsRead;
+      } catch (error) {
+        metricsRejected = true;
+      }
+      await editorWork;
+      await closeAll;
+
+      expect(editorCloseStartedDuringWork).assertTrue();
+      expect(metricsRejected).assertTrue();
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('waitsForActiveAndQueuedMetricsWorkBeforeCloseAllResolves', 0, async () => {
+      const registry = new SessionRegistry();
+      const metricsConnection = new GatedCloseConnection('119a');
+      const activeStarted = new Deferred();
+      const activeRelease = new Deferred();
+      await registry.openMetrics('profile', metricsConnection,
+        new FakeServerMetricsProvider(metricsConnection));
+      const activeWork = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          activeStarted.resolve();
+          await metricsConnection.closed.promise;
+          await activeRelease.promise;
+          throw new Error('metrics connection closed');
+        });
+      await activeStarted.promise;
+      let queuedRan = false;
+      const queuedWork = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          queuedRan = true;
+        });
+      let closeAllSettled = false;
+      const closeAll = registry.closeAll();
+      closeAll.then(
+        (): void => { closeAllSettled = true; },
+        (): void => { closeAllSettled = true; }
+      );
+
+      await metricsConnection.closeStarted.promise;
+      metricsConnection.closeGate.resolve();
+      await metricsConnection.closed.promise;
+      for (let index = 0; index < 10; index++) {
+        await Promise.resolve();
+      }
+
+      expect(closeAllSettled).assertFalse();
+      activeRelease.resolve();
+      let activeRejected = false;
+      try {
+        await activeWork;
+      } catch (error) {
+        activeRejected = true;
+      }
+      let queuedRejected = false;
+      try {
+        await queuedWork;
+      } catch (error) {
+        queuedRejected = true;
+      }
+      await closeAll;
+
+      expect(activeRejected).assertTrue();
+      expect(queuedRejected).assertTrue();
+      expect(queuedRan).assertFalse();
+    });
+
+    it('doesNotRecloseHistoricalMetricsSession', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('120');
+      await registry.openMetrics('profile', connection, new FakeServerMetricsProvider(connection));
+
+      await registry.closeMetricsSession('profile', 'metrics:profile');
+      await Promise.resolve();
+      await registry.closeMetricsSession('profile', 'metrics:profile');
+
+      expect(connection.closeCount).assertEqual(1);
+    });
+
+    it('rejectsGeneralConnectionWorkOnMetricsSessions', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('121');
+      await registry.openMetrics('profile', connection, new FakeServerMetricsProvider(connection));
+      let operationRan = false;
+      let rejected = false;
+
+      try {
+        await registry.withConnection('metrics:profile', async (active: DbConnection): Promise<void> => {
+          operationRan = true;
+        });
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(operationRan).assertFalse();
+    });
+
+    it('rearmsMetricsLifecycleCleanupWhenQueueTailTurnsOver', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new FakeConnection('122');
+      connection.failClose = true;
+      const activeStarted = new Deferred();
+      const activeRelease = new Deferred();
+      await registry.openMetrics('profile', connection, new FakeServerMetricsProvider(connection));
+      const activeWork = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {
+          activeStarted.resolve();
+          await activeRelease.promise;
+        });
+      await activeStarted.promise;
+      let closeRejected = false;
+      try {
+        await registry.closeMetricsSession('profile', 'metrics:profile');
+      } catch (error) {
+        closeRejected = true;
+      }
+      const firstQueued = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {});
+      const secondQueued = registry.withServerMetrics('profile', 'metrics:profile',
+        async (metrics: ServerMetricsProvider): Promise<void> => {});
+
+      activeRelease.resolve();
+      await activeWork;
+      let firstQueuedRejected = false;
+      try {
+        await firstQueued;
+      } catch (error) {
+        firstQueuedRejected = true;
+      }
+      let secondQueuedRejected = false;
+      try {
+        await secondQueued;
+      } catch (error) {
+        secondQueuedRejected = true;
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const replacementConnection = new FakeConnection('123');
+      await registry.openMetrics('profile', replacementConnection,
+        new FakeServerMetricsProvider(replacementConnection));
+
+      expect(closeRejected).assertTrue();
+      expect(firstQueuedRejected).assertTrue();
+      expect(secondQueuedRejected).assertTrue();
+      expect(replacementConnection.connectCount).assertEqual(1);
+      expect(replacementConnection.state).assertEqual(ConnectionState.Ready);
+    });
+
+    it('waitsForAnOpeningBrowserBeforeProfileCloseCompletesAndRejectsTheStaleOpen', 0, async () => {
+      const registry = new SessionRegistry();
+      const connection = new GatedConnectConnection('124');
+      const generation = registry.captureProfileOpenGeneration('profile');
+      const opening = registry.openBrowser('browser', 'profile', connection,
+        new FakeMetadataProvider(), generation);
+      await connection.connectStarted.promise;
+      let closeSettled = false;
+      const close = registry.closeProfile('profile').then(
+        (): void => { closeSettled = true; },
+        (): void => { closeSettled = true; }
+      );
+
+      await flush();
+      const closedBeforeOpenSettled = closeSettled;
+      connection.connectGate.resolve();
+      let openingCancelled = false;
+      try {
+        await opening;
+      } catch (error) {
+        const openingError = error as Object;
+        openingCancelled = openingError instanceof OrcaSqlError &&
+          openingError.kind === OrcaSqlErrorKind.Cancelled;
+      }
+      await close;
+
+      expect(closedBeforeOpenSettled).assertFalse();
+      expect(openingCancelled).assertTrue();
+      expect(connection.state).assertEqual(ConnectionState.Closed);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('closesOpeningEditorAndControlSessionsBeforeTeardownAndAllowsALaterProfileReopen', 0,
+      async () => {
+        const registry = new SessionRegistry();
+        const control = new FakeConnection('125');
+        const editor = new GatedConnectConnection('126');
+        const generation = registry.captureProfileOpenGeneration('profile');
+        await registry.retainControl('profile', control, new FakeExecutionController(), generation);
+        const opening = registry.openEditor('editor', 'profile', editor, generation);
+        await editor.connectStarted.promise;
+        let closeSettled = false;
+        const close = registry.closeProfile('profile').then(
+          (): void => { closeSettled = true; },
+          (): void => { closeSettled = true; }
+        );
+
+        await flush();
+        const closedBeforeEditorSettled = closeSettled;
+        editor.connectGate.resolve();
+        let openingCancelled = false;
+        try {
+          await opening;
+        } catch (error) {
+          const openingError = error as Object;
+          openingCancelled = openingError instanceof OrcaSqlError &&
+            openingError.kind === OrcaSqlErrorKind.Cancelled;
+        }
+        await close;
+
+        const replacementControl = new FakeConnection('127');
+        const replacementGeneration = registry.captureProfileOpenGeneration('profile');
+        await registry.retainControl('profile', replacementControl, new FakeExecutionController(),
+          replacementGeneration);
+        await registry.releaseControl('profile', generation);
+
+        const reopened = new FakeConnection('127');
+        const reopenGeneration = registry.captureProfileOpenGeneration('profile');
+        await registry.openBrowser('browser-reopened', 'profile', reopened,
+          new FakeMetadataProvider(), reopenGeneration);
+
+        expect(closedBeforeEditorSettled).assertFalse();
+        expect(openingCancelled).assertTrue();
+        expect(control.state).assertEqual(ConnectionState.Closed);
+        expect(editor.state).assertEqual(ConnectionState.Closed);
+        expect(replacementControl.state).assertEqual(ConnectionState.Ready);
+        expect(registry.hasControl('profile')).assertTrue();
+        await registry.releaseControl('profile', replacementGeneration);
+        expect(registry.hasControl('profile')).assertFalse();
+        expect(reopened.state).assertEqual(ConnectionState.Ready);
+        expect(registry.sessionIdsForProfile('profile').length).assertEqual(1);
+      });
   });
+}
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 16; index++) await Promise.resolve();
 }

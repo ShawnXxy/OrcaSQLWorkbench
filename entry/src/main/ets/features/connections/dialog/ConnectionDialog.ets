@@ -22,6 +22,10 @@ function optionalText(value: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+export function invokeConnectionSave(action: () => Promise<void>): Promise<void> {
+  return Promise.resolve().then((): Promise<void> => action());
+}
+
 @Extend(Text) function fieldLabel() {
   .fontSize(AppFonts.sm)
   .fontColor(AppColors.muted)
@@ -44,8 +48,8 @@ function optionalText(value: string): string | undefined {
 export struct ConnectionDialog {
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => boolean =
-    (cfg: ConnectionConfig, password: string, connect: boolean): boolean => true;
+  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => Promise<void> =
+    (cfg: ConnectionConfig, password: string, connect: boolean): Promise<void> => Promise.resolve();
   onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
     (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
@@ -73,6 +77,7 @@ export struct ConnectionDialog {
   @State private cipherSuites: string = '';
   @State private testState: number = 0; // 0 idle · 1 testing · 2 success · 3 failure
   @State private testMessage: string = '';
+  @State private savePending: boolean = false;
 
   private sslOptions: SelectOption[] = [
     { value: 'Disabled' },
@@ -93,6 +98,7 @@ export struct ConnectionDialog {
     this.activeTab = 'general';
     this.testState = 0;
     this.testMessage = '';
+    this.savePending = false;
     const target = this.editTarget;
     if (target !== null) {
       this.editingId = target.id;
@@ -192,9 +198,25 @@ export struct ConnectionDialog {
   }
 
   private saveConnection(connect: boolean): void {
+    if (this.savePending) return;
     const config = this.buildConfig();
     if (!this.validateConfig(config)) return;
-    if (this.onSaved(config, this.password, connect)) this.controller.close();
+    this.savePending = true;
+    this.testState = 0;
+    this.testMessage = '';
+    invokeConnectionSave(
+      (): Promise<void> => this.onSaved(config, this.password, connect)
+    ).then(
+      (): void => {
+        this.savePending = false;
+        this.controller.close();
+      },
+      (error: Object): void => {
+        this.savePending = false;
+        this.testState = 3;
+        this.testMessage = 'Connection could not be saved. Retry.';
+      }
+    );
   }
 
   private validateConfig(config: ConnectionConfig): boolean {
@@ -478,6 +500,7 @@ export struct ConnectionDialog {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Button('Cancel')
           .dlgBtn().backgroundColor(Color.Transparent).fontColor(AppColors.muted)
+          .enabled(!this.savePending)
           .onClick((): void => { this.controller.close(); this.onCancel(); })
         Button('Continue')
           .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
@@ -541,22 +564,27 @@ export struct ConnectionDialog {
       .align(Alignment.Top)
       .width('100%')
 
-      if (this.testState > 0) {
+      if (this.testState > 0 || this.savePending) {
         Column() {
           Row({ space: 8 }) {
-            Text(this.testState === 1 ? '⏳' : (this.testState === 2 ? '✓' : '✕'))
+            Text(this.savePending ? '⏳' : (this.testState === 1 ? '⏳' :
+              (this.testState === 2 ? '✓' : '✕')))
               .fontSize(14)
-              .fontColor(this.testState === 1 ? '#3B6079' : (this.testState === 2 ? AppColors.ok : AppColors.warn))
-            Text(this.testState === 1 ? 'Testing connection…' : this.testMessage)
+              .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
+                (this.testState === 2 ? AppColors.ok : AppColors.warn))
+            Text(this.savePending ? 'Saving connection…' :
+              (this.testState === 1 ? 'Testing connection…' : this.testMessage))
               .fontSize(AppFonts.md)
-              .fontColor(this.testState === 1 ? '#3B6079' : (this.testState === 2 ? AppColors.ok : AppColors.warn))
+              .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
+                (this.testState === 2 ? AppColors.ok : AppColors.warn))
               .layoutWeight(1)
               .maxLines(3)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-          .backgroundColor(this.testState === 1 ? '#EEF4F8' : (this.testState === 2 ? AppColors.okBg : AppColors.warnBg))
+          .backgroundColor(this.savePending || this.testState === 1 ? '#EEF4F8' :
+            (this.testState === 2 ? AppColors.okBg : AppColors.warnBg))
           .borderRadius(8)
         }
         .width('100%')
@@ -570,29 +598,34 @@ export struct ConnectionDialog {
           .dlgBtn()
           .backgroundColor(Color.Transparent)
           .fontColor(AppColors.muted)
+          .enabled(!this.savePending)
           .onClick((): void => { this.step = 0; })
         Button('⚡ Test Connection')
           .dlgBtn()
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .border({ width: 1, color: AppColors.border })
+          .enabled(!this.savePending)
           .onClick((): void => { this.runTest(); })
         Blank()
         Button('Cancel')
           .dlgBtn()
           .backgroundColor(Color.Transparent)
           .fontColor(AppColors.muted)
+          .enabled(!this.savePending)
           .onClick((): void => { this.controller.close(); this.onCancel(); })
         Button('Save')
           .dlgBtn()
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .border({ width: 1, color: AppColors.border })
+          .enabled(!this.savePending)
           .onClick((): void => { this.saveConnection(false); })
         Button('Save & Connect')
           .dlgBtn()
           .backgroundColor(AppColors.accent)
           .fontColor(Color.White)
+          .enabled(!this.savePending)
           .onClick((): void => { this.saveConnection(true); })
       }
       .width('100%')

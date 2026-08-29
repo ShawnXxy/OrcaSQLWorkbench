@@ -31,9 +31,9 @@ export class ConnectionStore {
   }
 
   /** Overwrite the full list and flush to disk. */
-  static saveAll(ctx: common.Context, list: ConnectionProfile[]): void {
+  static saveAll(ctx: common.Context, list: ConnectionProfile[]): Promise<void> {
     const store = ConnectionStore.getStore(ctx);
     store.putSync(KEY, JSON.stringify(list));
-    store.flush();
+    return store.flush();
   }
 }

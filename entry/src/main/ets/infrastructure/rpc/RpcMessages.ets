@@ -1,3 +1,5 @@
+import type { DriverCapabilities } from '@arkdb/mysql';
+
 /**
  * Flat, primitive-only messages exchanged with the engine Worker. Declared `@Sendable`
  * so they cross the UI <-> Worker boundary intact (no structured-clone surprises).
@@ -35,6 +37,7 @@ export class RpcRequest {
   maxResultSets: number = 64;
   maxDrainBytes: number = 32 * 1024 * 1024;
   maxDrainTimeMs: number = 5000;
+  metricsLimit: number = 0;
 
   // connect / test config
   host: string = '';
@@ -86,6 +89,7 @@ export class RpcResponse {
   supportsMultipleResults: boolean = false;
   supportsGracefulCancel: boolean = false;
   supportsExplain: boolean = false;
+  supportsServerMetrics: boolean = false;
 
   // connect / test
   serverProduct: string = '';        // product reported by the server, e.g. 'MariaDB'
@@ -101,6 +105,15 @@ export class RpcResponse {
   errorCode: number = 0;
   errorSqlState: string = '';
   errorMessage: string = '';
+}
+
+export function copyCapabilitiesToRpcResponse(response: RpcResponse, capabilities: DriverCapabilities): void {
+  response.supportsTransactions = capabilities.supportsTransactions;
+  response.supportsStreamingResults = capabilities.supportsStreamingResults;
+  response.supportsMultipleResults = capabilities.supportsMultipleResults;
+  response.supportsGracefulCancel = capabilities.supportsGracefulCancel;
+  response.supportsExplain = capabilities.supportsExplain;
+  response.supportsServerMetrics = capabilities.supportsServerMetrics;
 }
 
 @Sendable

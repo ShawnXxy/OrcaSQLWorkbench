@@ -14,6 +14,7 @@ export const TEST_LAYOUT_CONFIGURATIONS = [
       'connections',
       'infrastructure',
       'object-browser',
+      'server-metrics',
       'sql-editor',
       'workers'
     ])

@@ -8,6 +8,9 @@ const CODE_EDITOR_HOST = 'entry/src/main/ets/features/sql-editor/components/Code
 const SQL_WORKSPACE = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
 const SQL_EDITOR_CONTEXT = 'entry/src/main/ets/features/sql-editor/model/SqlEditorContext.ets';
 const ENGINE_WORKER = 'entry/src/main/ets/workers/engine.worker.ets';
+const MENU_BAR = 'entry/src/main/ets/app/shell/MenuBar.ets';
+const SERVER_METRICS_PANE =
+  'entry/src/main/ets/features/server-metrics/components/ServerMetricsPane.ets';
 const RETIRED_SOURCE_DIRS = [
   'entry/src/main/ets/pages',
   'entry/src/main/ets/dialog',
@@ -133,6 +136,59 @@ export function fileArchitectureViolations(relativePath, source) {
       (source.match(/active\.cancellation\.request\(/g) ?? []).length < 3 ||
       /await\s+sessions\.cancel\(/.test(source))) {
     violations.push(path + ': result truncation cancellation must use the single-flight graceful control session');
+  }
+  if (path === ENGINE_WORKER) {
+    const start = source.indexOf('async function handleDisconnect(');
+    const end = start >= 0 ? source.indexOf('\nasync function ', start + 1) : -1;
+    const handler = start >= 0 ? source.slice(start, end >= 0 ? end : source.length) : '';
+    const succeedsAfterClose = /await\s+sessions\.closeProfile\(profileIdFor\(req\)\);\s*resp\.ok\s*=\s*true;/.test(
+      handler);
+    const preservesFailure = /catch\s*\(\s*error\s*\)\s*\{\s*applyError\(resp,\s*error(?:\s+as\s+Object)?\);/.test(
+      handler);
+    if (start >= 0 &&
+      (!succeedsAfterClose || !preservesFailure || !handler.includes('Logger.errorToken(error as Object)'))) {
+      violations.push(path + ': disconnect response must preserve a profile-close failure');
+    }
+  }
+  if (path === ENGINE_WORKER) {
+    const browserStart = source.indexOf('async function handleConnect(');
+    const browserEnd = browserStart >= 0 ? source.indexOf('\nasync function ', browserStart + 1) : -1;
+    const browserHandler = browserStart >= 0 ?
+      source.slice(browserStart, browserEnd >= 0 ? browserEnd : source.length) : '';
+    const browserHandoff = browserHandler.indexOf('const opening = sessions.openBrowser(');
+    const browserOwned = browserHandler.indexOf('registryOwnsConnection = true;');
+    const browserAwait = browserHandler.indexOf('await opening;');
+    if (browserStart >= 0 && !(browserHandoff >= 0 && browserHandoff < browserOwned &&
+      browserOwned < browserAwait)) {
+      violations.push(path + ': browser connection ownership must transfer only after the registry accepts the open');
+    }
+
+    const editorStart = source.indexOf('async function handleOpenEditorSession(');
+    const editorEnd = editorStart >= 0 ? source.indexOf('\nasync function ', editorStart + 1) : -1;
+    const editorHandler = editorStart >= 0 ?
+      source.slice(editorStart, editorEnd >= 0 ? editorEnd : source.length) : '';
+    const editorHandoff = editorHandler.indexOf('const opening = sessions.openEditor(');
+    const editorOwned = editorHandler.indexOf('editorRegistryOwnsConnection = true;');
+    const editorAwait = editorHandler.indexOf('await opening;');
+    if (editorStart >= 0 && !(editorHandoff >= 0 && editorHandoff < editorOwned &&
+      editorOwned < editorAwait)) {
+      violations.push(path + ': editor connection ownership must transfer only after the registry accepts the open');
+    }
+  }
+  if (path === MENU_BAR && source.includes("Text('Tools')") &&
+    /Text\('Tools'\)[\s\S]*?\.accessibilityText\(this\.serverStatusAccessibilityText\)/.test(source)) {
+    violations.push(path + ': Tools accessibility text must describe the Tools menu, not Server Status');
+  }
+  if (path === SERVER_METRICS_PANE) {
+    const start = source.indexOf('processesCard()');
+    const end = start >= 0 ? source.indexOf('\n  @Builder', start + 1) : -1;
+    const processes = start >= 0 ? source.slice(start, end >= 0 ? end : source.length) : '';
+    if (start >= 0 && (!processes.includes('List({ space: 0 })') ||
+      !processes.includes('ListItem()') ||
+      !processes.includes('.scrollable(ScrollDirection.Horizontal)') ||
+      !processes.includes('.scrollBar(BarState.Auto)'))) {
+      violations.push(path + ': process metrics must support vertical rows and horizontal columns');
+    }
   }
   // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog
   // share one list; the documented choices must still exist, alongside the backing values.
