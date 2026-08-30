@@ -1162,12 +1162,42 @@ function validateRuns(
       (typeof value.serverFixture !== 'string' || !servers.has(value.serverFixture))) {
       violations.push(`${path}.serverFixture: must reference a known server fixture or be null`);
     }
+    const referencedServer = servers.get(value.serverFixture);
     if (!SCENARIO_IDS.has(value.scenarioId) || value.scenarioId === 'signed-hap-smoke') {
       violations.push(`${path}.scenarioId: unsupported functional scenario`);
     }
     validateRequirements(value.requirements, `${path}.requirements`, violations);
+    const includesC5 = value.requirements?.includes('C5') === true;
+    const experimentalMariaDb =
+      includesC5 &&
+      referencedServer?.product === 'MariaDB' &&
+      referencedServer.versionFamily === 'mariadb-experimental';
+    const expectedRequirements =
+      acceptance.requiredRequirementsByScenario?.[value.scenarioId];
+    const requirementsMatchAcceptance =
+      experimentalMariaDb ||
+      (Array.isArray(expectedRequirements) &&
+        sameStringArray(value.requirements, expectedRequirements));
+    if (!experimentalMariaDb && !requirementsMatchAcceptance) {
+      violations.push(
+        `${path}.requirements: must match the acceptance mapping for ${value.scenarioId}`);
+    }
+    if (referencedServer?.versionFamily === 'mariadb-experimental' && !includesC5) {
+      violations.push(`${path}.requirements: MariaDB experimental runs must include C5`);
+    }
+    if (includesC5 && !experimentalMariaDb) {
+      violations.push(
+        `${path}.requirements: C5 may only classify valid MariaDB experimental runs`);
+    }
     if (typeof value.releaseBlocking !== 'boolean') {
       violations.push(`${path}.releaseBlocking: must be a boolean`);
+    }
+    if (experimentalMariaDb && value.releaseBlocking !== false) {
+      violations.push(`${path}.releaseBlocking: C5 MariaDB runs must be non-blocking`);
+    } else if (!experimentalMariaDb && value.releaseBlocking !== true) {
+      violations.push(
+        `${path}.releaseBlocking: only valid MariaDB experimental runs may be non-blocking; ` +
+        'non-C5 MySQL acceptance runs must be release-blocking');
     }
     if (typeof value.projectToConnectorMatrix !== 'boolean') {
       violations.push(`${path}.projectToConnectorMatrix: must be a boolean`);
@@ -1279,36 +1309,18 @@ function validateRuns(
     if (document.status === 'blocked' && value.verdict !== 'blocked') {
       violations.push(`${path}.verdict: blocked campaign permits only blocked runs`);
     }
-    const referencedServer = servers.get(value.serverFixture);
-    const includesC5 = value.requirements?.includes('C5') === true;
-    const experimentalMariaDb =
-      includesC5 &&
-      referencedServer?.product === 'MariaDB' &&
-      referencedServer.versionFamily === 'mariadb-experimental';
-    if (referencedServer?.versionFamily === 'mariadb-experimental' && !includesC5) {
-      violations.push(`${path}.requirements: MariaDB experimental runs must include C5`);
-    }
-    if (includesC5 && !experimentalMariaDb) {
-      violations.push(
-        `${path}.requirements: C5 may only classify valid MariaDB experimental runs`);
-    }
-    if (experimentalMariaDb && value.releaseBlocking !== false) {
-      violations.push(`${path}.releaseBlocking: C5 MariaDB runs must be non-blocking`);
-    } else if (!experimentalMariaDb && value.releaseBlocking !== true) {
-      violations.push(
-        `${path}.releaseBlocking: only valid MariaDB experimental runs may be non-blocking; ` +
-        'non-C5 MySQL acceptance runs must be release-blocking');
-    }
-
     validateProjectionMapping(value, path, devices, servers, requiredCases,
       projectedSourceDevice, acceptance, violations);
 
-    const server = servers.get(value.serverFixture);
-    if (server !== undefined) {
-      versionScenario.add(`${server.versionFamily}\0${value.scenarioId}`);
+    if (referencedServer !== undefined &&
+      value.releaseBlocking === true &&
+      requirementsMatchAcceptance) {
+      versionScenario.add(`${referencedServer.versionFamily}\0${value.scenarioId}`);
     }
     const device = devices.get(value.deviceFixture);
-    if (device !== undefined && value.releaseBlocking === true) {
+    if (device !== undefined &&
+      value.releaseBlocking === true &&
+      requirementsMatchAcceptance) {
       deviceScenario.add(`${device.deviceType}\0${value.scenarioId}`);
     }
   }
@@ -1575,10 +1587,13 @@ function validateSignedRuns(
       if (!Number.isSafeInteger(run.repetitions) || run.repetitions < 1) {
         violations.push(`${path}.repetitions: must be a positive safe integer`);
       }
+      requireStringArray(run.procedureIds, `${path}.procedureIds`, violations, true);
+      requireArray(run.procedureResults, `${path}.procedureResults`, violations);
       requireStringArray(run.preconditions, `${path}.preconditions`, violations);
       requireStringArray(run.steps, `${path}.steps`, violations);
       requireNonEmptyString(run.expected, `${path}.expected`, violations);
       requireNonEmptyString(run.observed, `${path}.observed`, violations);
+      requireArray(run.evidence, `${path}.evidence`, violations);
       requireExact(run.connectorCase, null, `${path}.connectorCase`, violations);
       requireExact(run.backupMigrationCase, null, `${path}.backupMigrationCase`, violations);
       if (!VERDICTS.has(run.verdict)) {
@@ -1589,6 +1604,9 @@ function validateSignedRuns(
       }
       if (run.verdict === 'blocked') {
         requireNonEmptyString(run.blockedReason, `${path}.blockedReason`, violations);
+        if (Array.isArray(run.procedureResults) && run.procedureResults.length !== 0) {
+          violations.push(`${path}.procedureResults: blocked signed smoke requires an empty array`);
+        }
         if (Array.isArray(run.evidence) && run.evidence.length !== 0) {
           violations.push(`${path}.evidence: blocked signed smoke must not include artifacts`);
         }
@@ -1634,7 +1652,8 @@ function validateSignedRuns(
       }
     }
 
-    if (options.requireSignedSmoke === true) {
+    if (options.requireSignedSmoke === true ||
+      options.requireAppGalleryPublication === true) {
       if (document.signedRuns.length === 0) {
         violations.push('document.signedRuns: signed-HAP smoke evidence is required');
       }
@@ -1727,7 +1746,9 @@ function sameSignedMetadata(left, right) {
     return left.fileName === right.fileName &&
       left.byteLength === right.byteLength &&
       left.sha256 === right.sha256 &&
-      left.storageRecordId === right.storageRecordId;
+      left.storageRecordId === right.storageRecordId &&
+      left.releaseTag === right.releaseTag &&
+      left.sourceCommit === right.sourceCommit;
   }
 
 function validatePublicationRuns(

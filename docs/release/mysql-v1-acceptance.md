@@ -108,3 +108,8 @@ unified scenario as follows:
 Copy the source `sslMode` and `expectedOutcome` into `connectorCase`. This makes negative TLS,
 picker restart, RSA full authentication, and every cancellation race mandatory on both form
 factors.
+
+`requiredRequirementsByScenario` is the authoritative requirement attribution for release-blocking
+rows. A scenario contributes to version or device coverage only when its requirement IDs exactly
+match that mapping. Experimental MariaDB rows are the sole exception: they must include C5, point
+to a declared `MariaDB` / `mariadb-experimental` fixture, and remain non-blocking.

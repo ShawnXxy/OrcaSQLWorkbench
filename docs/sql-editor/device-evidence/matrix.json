@@ -17,7 +17,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -39,7 +39,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -61,7 +61,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -83,7 +83,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -105,7 +105,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Required controls and text remain usable without clipping, overlap, or loss of access.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -127,7 +127,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -149,7 +149,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -171,7 +171,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -193,7 +193,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -215,7 +215,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -237,7 +237,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Required controls and text remain usable without clipping, overlap, or loss of access.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
@@ -259,7 +259,7 @@
       "steps": [
         "Execute the documented scenario through the production application path."
       ],
-      "expected": "The release acceptance behavior is satisfied.",
+      "expected": "Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],

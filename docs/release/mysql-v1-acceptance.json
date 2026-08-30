@@ -102,6 +102,71 @@
       "logging-pii-audit"
     ]
   },
+  "requiredRequirementsByScenario": {
+    "connector-tls-auth": [
+      "C4",
+      "C10"
+    ],
+    "connector-negative-tls": [
+      "C4",
+      "C10"
+    ],
+    "connector-rsa-full-auth": [
+      "C10"
+    ],
+    "connector-cancellation-races": [
+      "C9",
+      "C10"
+    ],
+    "table-metadata-compatibility": [
+      "O2"
+    ],
+    "table-drilldown-lifecycle": [
+      "O1"
+    ],
+    "worker-exit-recovery": [
+      "G5"
+    ],
+    "editor-retained-state": [
+      "S3"
+    ],
+    "editor-mixed-profile": [
+      "S3"
+    ],
+    "editor-large-grid": [
+      "S3"
+    ],
+    "editor-screen-reader": [
+      "S3"
+    ],
+    "editor-font-scaling": [
+      "S3"
+    ],
+    "editor-worker-web-recovery": [
+      "S3"
+    ],
+    "server-metrics-overview-processes": [
+      "M4"
+    ],
+    "server-metrics-innodb": [
+      "M4"
+    ],
+    "server-metrics-query-activity": [
+      "M4"
+    ],
+    "server-metrics-replication": [
+      "M4"
+    ],
+    "server-metrics-lifecycle": [
+      "M4"
+    ],
+    "backup-restore-migration": [
+      "S1"
+    ],
+    "logging-pii-audit": [
+      "G6"
+    ]
+  },
   "backupMigrationExpected": {
     "connectionProfiles": "restored-without-passwords",
     "sqlEditorSettings": "restored",

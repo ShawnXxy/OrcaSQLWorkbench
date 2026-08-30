@@ -21,6 +21,48 @@ const campaignPath = join(evidenceRoot, 'campaign.json');
 const campaignTemplate = JSON.parse(await readFile(campaignPath, 'utf8'));
 const requiredCasesPath = join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json');
 const checkerPath = join(repoRoot, 'tools', 'check-mysql-v1-evidence.mjs');
+const expectedScenarioOutcomes = {
+  'connector-tls-auth':
+    'The canonical TLS and authentication case completes with its declared expected outcome.',
+  'connector-negative-tls':
+    'The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.',
+  'connector-rsa-full-auth':
+    'The configured caching-SHA2 full-authentication path completes with its declared expected outcome.',
+  'connector-cancellation-races':
+    'Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.',
+  'table-metadata-compatibility':
+    'Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.',
+  'table-drilldown-lifecycle':
+    'Expand, refresh, collapse, reconnect, profile edit, and profile deletion discard stale table-detail replies.',
+  'worker-exit-recovery':
+    'Worker exit rejects pending work, clears timers and session state, and requires explicit reconnection without replay.',
+  'editor-retained-state':
+    'Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.',
+  'editor-mixed-profile':
+    'Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.',
+  'editor-large-grid':
+    'Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.',
+  'editor-screen-reader':
+    'Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.',
+  'editor-font-scaling':
+    'Required controls and text remain usable without clipping, overlap, or loss of access.',
+  'editor-worker-web-recovery':
+    'Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.',
+  'server-metrics-overview-processes':
+    'Overview and process-summary availability, bounds, and permission handling match the accepted version-family behavior.',
+  'server-metrics-innodb':
+    'InnoDB category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.',
+  'server-metrics-query-activity':
+    'Query-activity category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.',
+  'server-metrics-replication':
+    'Replication source selection, empty or disabled state, channel bounds, and permission behavior match the accepted version-family behavior.',
+  'server-metrics-lifecycle':
+    'Refresh pause, resume, disconnect, reconnect, and stale-response handling preserve bounded in-memory metrics state.',
+  'backup-restore-migration':
+    'The structured migration observation exactly matches mysql-v1-acceptance.json backupMigrationExpected.',
+  'logging-pii-audit':
+    'Active and rolled logs contain none of the prohibited secrets, identifiers, SQL, result values, metric or process details, or synthetic canaries.'
+};
 const requiredCaseIds = [
   'tls-system-ca-fast-auth',
   'tls-private-ca-verify-ca',
@@ -126,6 +168,23 @@ test('campaign JSON schema contains every campaign phase and release-only record
   assert.ok(schema.$defs.publicationRun);
   assert.ok(schema.$defs.signedBinaryArtifact);
   assert.ok(schema.$defs.signatureVerification);
+  for (const role of ['har', 'hap', 'testHap']) {
+    assert.equal(
+      schema.$defs.buildArtifacts.properties[role].unevaluatedProperties,
+      false,
+      `${role} build artifact schema must reject unknown fields`
+    );
+  }
+});
+
+test('blocked campaign preserves explicit acceptance outcomes for every scenario', () => {
+  for (const run of campaignTemplate.runs) {
+    assert.equal(
+      run.expected,
+      expectedScenarioOutcomes[run.scenarioId],
+      `${run.runId} must preserve the ${run.scenarioId} acceptance outcome`
+    );
+  }
 });
 
 test('package scripts expose the evidence gate without adding it to npm run check', async () => {
@@ -255,6 +314,22 @@ test('does not count non-blocking MariaDB rows toward required device coverage',
     /missing tablet\/editor-retained-state coverage/
   );
 });
+
+test('requires scenario requirements to match the acceptance contract before coverage counts',
+  () => {
+    const campaign = cloneCampaign();
+    const editorRun = campaign.runs.find((run) =>
+      run.scenarioId === 'editor-retained-state' &&
+      deviceType(campaign, run) === 'tablet');
+    editorRun.requirements = ['M4'];
+
+    const result = violations(campaign);
+    assert.match(
+      result,
+      /requirements: must match the acceptance mapping for editor-retained-state/
+    );
+    assert.match(result, /missing tablet\/editor-retained-state coverage/);
+  });
 
 test('rejects projected connector source mismatches and non-projected source IDs', () => {
   const mismatched = cloneCampaign();
@@ -664,6 +739,83 @@ test('rejects inconsistent signed-HAP metadata across device smoke rows', async 
     ).join('\n'),
     /signed smoke rows must reference identical HAP metadata/
   );
+});
+
+test('rejects signed smoke rows that disagree on release tag or source commit', async (t) => {
+  const fixture = await createFrozenFixture(t, 'signed-identity-mismatch');
+  const secondDevice = fixture.campaign.devices.find((device) => device.deviceType === '2in1');
+  secondDevice.approved = true;
+  secondDevice.attestation = await writeArtifact(
+    fixture.evidenceRoot,
+    'artifacts/2in1-identity-attestation.txt',
+    'fixtureStatus=approved\n'
+  );
+  fixture.campaign.signedRuns = [
+    await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending'),
+    await createSignedRun(fixture, 'signed-2in1', '2in1-api24-pending')
+  ];
+
+  fixture.campaign.signedRuns[1].signedArtifact.releaseTag = 'v2.0.0';
+  fixture.campaign.signedRuns[1].signedArtifact.signatureVerification.releaseTag = 'v2.0.0';
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /signed smoke rows must reference identical HAP metadata/
+  );
+
+  fixture.campaign.signedRuns[1].signedArtifact.releaseTag = 'v1.0.0';
+  fixture.campaign.signedRuns[1].signedArtifact.signatureVerification.releaseTag = 'v1.0.0';
+  fixture.campaign.signedRuns[1].signedArtifact.sourceCommit = 'e'.repeat(40);
+  fixture.campaign.signedRuns[1].signedArtifact.signatureVerification.sourceCommit =
+    'e'.repeat(40);
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /signed smoke rows must reference identical HAP metadata/
+  );
+});
+
+test('AppGallery publication requires passing signed smoke coverage even without the smoke flag',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'publication-failed-smoke');
+    const signedRun = await createSignedRun(
+      fixture,
+      'failed-signed-tablet',
+      'tablet-api24-pending'
+    );
+    signedRun.verdict = 'fail';
+    fixture.campaign.signedRuns = [signedRun];
+    fixture.campaign.publicationRuns = [
+      await createPublicationRun(fixture, signedRun, 'publication-after-failed-smoke')
+    ];
+
+    assert.match(
+      mysqlV1EvidenceViolations(
+        fixture.campaign,
+        fixture.evidenceRoot,
+        { requireAppGalleryPublication: true }
+      ).join('\n'),
+      /missing passing signed-HAP smoke for tablet-api24-pending/
+    );
+  });
+
+test('blocked signed smoke rows require empty procedure-result and evidence arrays', async (t) => {
+  const fixture = await createFrozenFixture(t, 'blocked-signed-shape');
+  const signedRun = await createSignedRun(
+    fixture,
+    'blocked-signed-tablet',
+    'tablet-api24-pending'
+  );
+  signedRun.verdict = 'blocked';
+  signedRun.blockedReason = 'Final signed artifact is not available.';
+  signedRun.procedureResults = { claimed: true };
+  signedRun.evidence = null;
+  fixture.campaign.signedRuns = [signedRun];
+
+  const result = mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot
+  ).join('\n');
+  assert.match(result, /procedureResults: must be an array/);
+  assert.match(result, /evidence: must be an array/);
 });
 
 test('requires one matching R12 AppGallery publication record when requested', async (t) => {
