@@ -79,6 +79,36 @@ const VERSION_FAMILIES = new Set([
   'mysql-9',
   'mariadb-experimental'
 ]);
+const REQUIRED_MYSQL_VERSION_FAMILIES = Object.freeze([
+  'mysql-5.7',
+  'mysql-8.0-pre-8.0.22',
+  'mysql-8.0.22-plus',
+  'mysql-8.4',
+  'mysql-9'
+]);
+const REQUIRED_CONNECTOR_DEVICE_TYPES = Object.freeze(['tablet', '2in1']);
+const REQUIRED_VERSION_SCENARIOS = Object.freeze([
+  'connector-tls-auth',
+  'connector-cancellation-races',
+  'table-metadata-compatibility',
+  'server-metrics-overview-processes',
+  'server-metrics-innodb',
+  'server-metrics-query-activity',
+  'server-metrics-replication'
+]);
+const REQUIRED_DEVICE_SCENARIOS = Object.freeze([
+  'table-drilldown-lifecycle',
+  'worker-exit-recovery',
+  'editor-retained-state',
+  'editor-mixed-profile',
+  'editor-large-grid',
+  'editor-screen-reader',
+  'editor-font-scaling',
+  'editor-worker-web-recovery',
+  'server-metrics-lifecycle',
+  'backup-restore-migration',
+  'logging-pii-audit'
+]);
 const SQL_MODE_PROFILES = new Set(['default', 'no-backslash-escapes']);
 const PROCEDURE_PURPOSES = new Set([
   'install-production-hap',
@@ -123,6 +153,82 @@ const CONNECTOR_SCENARIOS = new Set([
   'connector-cancellation-races',
   'table-metadata-compatibility'
 ]);
+const EXPECTED_REQUIREMENTS_BY_SCENARIO = Object.freeze({
+  'connector-tls-auth': ['C4', 'C10'],
+  'connector-negative-tls': ['C4', 'C10'],
+  'connector-rsa-full-auth': ['C10'],
+  'connector-cancellation-races': ['C9', 'C10'],
+  'table-metadata-compatibility': ['O2'],
+  'table-drilldown-lifecycle': ['O1'],
+  'worker-exit-recovery': ['G5'],
+  'editor-retained-state': ['S3'],
+  'editor-mixed-profile': ['S3'],
+  'editor-large-grid': ['S3'],
+  'editor-screen-reader': ['S3'],
+  'editor-font-scaling': ['S3'],
+  'editor-worker-web-recovery': ['S3'],
+  'server-metrics-overview-processes': ['M4'],
+  'server-metrics-innodb': ['M4'],
+  'server-metrics-query-activity': ['M4'],
+  'server-metrics-replication': ['M4'],
+  'server-metrics-lifecycle': ['M4'],
+  'backup-restore-migration': ['S1'],
+  'logging-pii-audit': ['G6']
+});
+const EXPECTED_PROCEDURES_BY_SCENARIO = Object.freeze({
+  'connector-tls-auth': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'connector-negative-tls': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'connector-rsa-full-auth': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'connector-cancellation-races': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'table-metadata-compatibility': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'table-drilldown-lifecycle': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'worker-exit-recovery': procedurePolicy(['install-test-hap', 'run-device-tests']),
+  'editor-retained-state': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'editor-mixed-profile': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'editor-large-grid': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'editor-screen-reader': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'editor-font-scaling': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'editor-worker-web-recovery': procedurePolicy(['install-test-hap', 'run-device-tests']),
+  'server-metrics-overview-processes': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'server-metrics-innodb': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'server-metrics-query-activity': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'server-metrics-replication': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'server-metrics-lifecycle': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests']),
+  'backup-restore-migration': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'create-backup'],
+    ['restore-backup', 'migrate-device']),
+  'logging-pii-audit': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'capture-logs']),
+  'signed-hap-smoke': procedurePolicy(
+    ['install-production-hap', 'launch-application', 'run-device-tests'])
+});
+const EXPECTED_BACKUP_MIGRATION = Object.freeze({
+  connectionProfiles: 'restored-without-passwords',
+  sqlEditorSettings: 'restored',
+  workspaceDrafts: 'absent',
+  queryHistory: 'absent',
+  documentUriBindings: 'absent',
+  results: 'absent',
+  sessions: 'absent',
+  transactions: 'absent',
+  assetStorePasswordsOnDestinationDevice: 'absent'
+});
 const SSL_MODES = new Set([
   'disabled', 'preferred', 'required', 'verify_ca', 'verify_identity'
 ]);
@@ -268,6 +374,20 @@ const STORAGE_KEYS = new Set([
   'secretNames',
   'references'
 ]);
+const ACCEPTANCE_KEYS = new Set([
+  'schemaVersion',
+  'engine',
+  'mariaDbStatus',
+  'supportedVersionFamilies',
+  'requiredConnectorCaseSource',
+  'requiredConnectorDeviceTypes',
+  'connectorFixtureVersionFamilies',
+  'requiredScenariosByVersionFamily',
+  'requiredScenariosByDeviceType',
+  'requiredRequirementsByScenario',
+  'requiredProcedurePurposesByScenario',
+  'backupMigrationExpected'
+]);
 const EXPECTED_MANIFEST_LOCATOR_PATTERN =
   '^[A-Za-z0-9._-]+/(har|hap|test-hap)/manifest\\.json$';
 const ARTIFACT_UPLOAD_KINDS = new Set([
@@ -332,6 +452,7 @@ export function mysqlV1EvidenceViolations(
     return violations;
   }
 
+  validateAcceptanceContract(acceptance, violations);
   const storageContract = validateArtifactStorage(storage, violations);
 
   unexpectedProperties(document, CAMPAIGN_KEYS, 'document', violations);
@@ -425,6 +546,7 @@ export function mysqlV1EvidenceViolations(
     devices,
     servers,
     procedures,
+    acceptance,
     evidenceRoot,
     storageContract,
     options,
@@ -648,6 +770,158 @@ function validateStoredManifestExpectations(manifest, expectations, violations) 
   } else if (manifest.sourceCommit !== expectations.expectedSourceCommit) {
     violations.push('stored manifest.sourceCommit: must match the expected source commit');
   }
+}
+
+function validateAcceptanceContract(acceptance, violations) {
+  if (!plainObject(acceptance)) {
+    violations.push('acceptance contract: expected an object');
+    return;
+  }
+  unexpectedProperties(acceptance, ACCEPTANCE_KEYS, 'acceptance contract', violations);
+  requireExact(acceptance.schemaVersion, 1, 'acceptance contract.schemaVersion', violations);
+  requireExact(acceptance.engine, 'mysql', 'acceptance contract.engine', violations);
+  requireExact(
+    acceptance.mariaDbStatus,
+    'experimental',
+    'acceptance contract.mariaDbStatus',
+    violations
+  );
+  requireExactStringArray(
+    acceptance.supportedVersionFamilies,
+    REQUIRED_MYSQL_VERSION_FAMILIES,
+    'acceptance contract.supportedVersionFamilies',
+    violations
+  );
+  requireExact(
+    acceptance.requiredConnectorCaseSource,
+    'docs/connector/evidence/required-cases.json',
+    'acceptance contract.requiredConnectorCaseSource',
+    violations
+  );
+  requireExactStringArray(
+    acceptance.requiredConnectorDeviceTypes,
+    REQUIRED_CONNECTOR_DEVICE_TYPES,
+    'acceptance contract.requiredConnectorDeviceTypes',
+    violations
+  );
+  if (!plainObject(acceptance.connectorFixtureVersionFamilies)) {
+    violations.push(
+      'acceptance contract.connectorFixtureVersionFamilies: is required and must be an object');
+  } else {
+    for (const [fixtureId, family] of
+      Object.entries(acceptance.connectorFixtureVersionFamilies)) {
+      if (!ID_PATTERN.test(fixtureId) || !REQUIRED_MYSQL_VERSION_FAMILIES.includes(family)) {
+        violations.push(
+          `acceptance contract.connectorFixtureVersionFamilies.${fixtureId}: ` +
+          'must map to a supported MySQL version family');
+      }
+    }
+  }
+  validateScenarioMatrix(
+    acceptance.requiredScenariosByVersionFamily,
+    REQUIRED_MYSQL_VERSION_FAMILIES,
+    REQUIRED_VERSION_SCENARIOS,
+    'acceptance contract.requiredScenariosByVersionFamily',
+    violations
+  );
+  validateScenarioMatrix(
+    acceptance.requiredScenariosByDeviceType,
+    REQUIRED_CONNECTOR_DEVICE_TYPES,
+    REQUIRED_DEVICE_SCENARIOS,
+    'acceptance contract.requiredScenariosByDeviceType',
+    violations
+  );
+  validateExactMap(
+    acceptance.requiredRequirementsByScenario,
+    EXPECTED_REQUIREMENTS_BY_SCENARIO,
+    'acceptance contract.requiredRequirementsByScenario',
+    violations
+  );
+  validateProcedurePolicyMap(
+    acceptance.requiredProcedurePurposesByScenario,
+    violations
+  );
+  if (!plainObject(acceptance.backupMigrationExpected)) {
+    violations.push(
+      'acceptance contract.backupMigrationExpected: is required and must be an object');
+  } else {
+    unexpectedProperties(
+      acceptance.backupMigrationExpected,
+      new Set(Object.keys(EXPECTED_BACKUP_MIGRATION)),
+      'acceptance contract.backupMigrationExpected',
+      violations
+    );
+    for (const [field, expected] of Object.entries(EXPECTED_BACKUP_MIGRATION)) {
+      requireExact(
+        acceptance.backupMigrationExpected[field],
+        expected,
+        `acceptance contract.backupMigrationExpected.${field}`,
+        violations
+      );
+    }
+  }
+}
+
+function validateScenarioMatrix(value, keys, scenarios, path, violations) {
+  if (!plainObject(value)) {
+    violations.push(`${path}: is required and must be an object`);
+    return;
+  }
+  unexpectedProperties(value, new Set(keys), path, violations);
+  for (const key of keys) {
+    if (!Object.hasOwn(value, key)) {
+      violations.push(`${path}.${key}: is required`);
+      continue;
+    }
+    requireExactStringArray(value[key], scenarios, `${path}.${key}`, violations);
+  }
+}
+
+function validateExactMap(value, expectedMap, path, violations) {
+  if (!plainObject(value)) {
+    violations.push(`${path}: is required and must be an object`);
+    return;
+  }
+  unexpectedProperties(value, new Set(Object.keys(expectedMap)), path, violations);
+  for (const [key, expected] of Object.entries(expectedMap)) {
+    if (!Object.hasOwn(value, key)) {
+      violations.push(`${path}.${key}: is required`);
+      continue;
+    }
+    requireExactStringArray(value[key], expected, `${path}.${key}`, violations);
+  }
+}
+
+function validateProcedurePolicyMap(value, violations) {
+  const path = 'acceptance contract.requiredProcedurePurposesByScenario';
+  if (!plainObject(value)) {
+    violations.push(`${path}: is required and must be an object`);
+    return;
+  }
+  unexpectedProperties(
+    value,
+    new Set(Object.keys(EXPECTED_PROCEDURES_BY_SCENARIO)),
+    path,
+    violations
+  );
+  for (const [scenarioId, expected] of Object.entries(EXPECTED_PROCEDURES_BY_SCENARIO)) {
+    const policy = value[scenarioId];
+    const policyPath = `${path}.${scenarioId}`;
+    if (!plainObject(policy)) {
+      violations.push(`${policyPath}: is required and must be an object`);
+      continue;
+    }
+    unexpectedProperties(policy, new Set(['allOf', 'oneOf']), policyPath, violations);
+    requireExactStringArray(policy.allOf, expected.allOf, `${policyPath}.allOf`, violations);
+    requireExactStringArray(policy.oneOf, expected.oneOf, `${policyPath}.oneOf`, violations);
+  }
+}
+
+function procedurePolicy(allOf, oneOf = []) {
+  return Object.freeze({
+    allOf: Object.freeze([...allOf]),
+    oneOf: Object.freeze([...oneOf])
+  });
 }
 
 function validateArtifactStorage(storage, violations, requiredOperation = 'all') {
@@ -1291,6 +1565,13 @@ function validateRuns(
         }
       }
       validateProcedureExecution(value, path, procedures, violations);
+      validateProcedurePurposes(
+        value,
+        path,
+        procedures,
+        acceptance.requiredProcedurePurposesByScenario,
+        violations
+      );
       if (!Array.isArray(value.evidence) || value.evidence.length === 0) {
         violations.push(`${path}.evidence: pass/fail requires artifacts`);
       } else {
@@ -1352,7 +1633,6 @@ function validateRuns(
     }
   }
   for (const source of requiredCases.values()) {
-    if (source.requirements.includes('C5')) continue;
     for (const deviceType of acceptance.requiredConnectorDeviceTypes ?? []) {
       if (!projectedSourceDevice.has(`${source.caseId}\0${deviceType}`)) {
         violations.push(
@@ -1435,6 +1715,32 @@ function validateProcedureReferences(procedureIds, path, procedures, violations)
       violations.push(`${path}.procedureIds: procedure ${procedureId} is not approved`);
     }
   }
+}
+
+function validateProcedurePurposes(run, path, procedures, policies, violations) {
+    const policy = policies?.[run.scenarioId];
+    if (!plainObject(policy)) {
+      violations.push(
+        `${path}.procedureIds: missing procedure-purpose acceptance for ${run.scenarioId}`);
+      return;
+    }
+    const purposes = new Set(run.procedureIds
+      .map((procedureId) => procedures.get(procedureId)?.purpose)
+      .filter((purpose) => typeof purpose === 'string'));
+    const requiredPurposes = Array.isArray(policy.allOf) ? policy.allOf : [];
+    const alternativePurposes = Array.isArray(policy.oneOf) ? policy.oneOf : [];
+    for (const purpose of requiredPurposes) {
+      if (!purposes.has(purpose)) {
+        violations.push(
+          `${path}.procedureIds: ${run.scenarioId} requires procedure purpose ${purpose}`);
+      }
+    }
+    if (alternativePurposes.length > 0 &&
+      !alternativePurposes.some((purpose) => purposes.has(purpose))) {
+      violations.push(
+        `${path}.procedureIds: ${run.scenarioId} requires one procedure purpose from ` +
+        alternativePurposes.join(', '));
+    }
 }
 
 function validateConnectorObservation(run, path, violations) {
@@ -1541,6 +1847,7 @@ function validateSignedRuns(
     devices,
     servers,
     procedures,
+    acceptance,
     evidenceRoot,
     storage,
     options,
@@ -1624,6 +1931,13 @@ function validateSignedRuns(
           violations.push(`${path}.blockedReason: executed signed smoke requires an empty string`);
         }
         validateProcedureExecution(run, path, procedures, violations);
+        validateProcedurePurposes(
+          run,
+          path,
+          procedures,
+          acceptance.requiredProcedurePurposesByScenario,
+          violations
+        );
         if (!Array.isArray(run.evidence) || run.evidence.length === 0) {
           violations.push(`${path}.evidence: pass/fail requires artifacts`);
         } else {
@@ -2253,6 +2567,16 @@ function sameStringArray(left, right) {
     Array.isArray(right) &&
     left.length === right.length &&
     left.every((value, index) => value === right[index]);
+}
+
+function requireExactStringArray(value, expected, path, violations) {
+  if (!Array.isArray(value)) {
+    violations.push(`${path}: is required and must equal ${expected.join(', ')}`);
+    return;
+  }
+  if (!sameStringArray(value, expected)) {
+    violations.push(`${path}: must equal ${expected.join(', ')}`);
+  }
 }
 
 function unexpectedProperties(value, allowed, path, violations) {

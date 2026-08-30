@@ -167,6 +167,177 @@
       "G6"
     ]
   },
+  "requiredProcedurePurposesByScenario": {
+    "connector-tls-auth": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "connector-negative-tls": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "connector-rsa-full-auth": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "connector-cancellation-races": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "table-metadata-compatibility": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "table-drilldown-lifecycle": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "worker-exit-recovery": {
+      "allOf": [
+        "install-test-hap",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "editor-retained-state": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "editor-mixed-profile": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "editor-large-grid": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "editor-screen-reader": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "editor-font-scaling": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "editor-worker-web-recovery": {
+      "allOf": [
+        "install-test-hap",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "server-metrics-overview-processes": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "server-metrics-innodb": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "server-metrics-query-activity": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "server-metrics-replication": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "server-metrics-lifecycle": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    },
+    "backup-restore-migration": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "create-backup"
+      ],
+      "oneOf": [
+        "restore-backup",
+        "migrate-device"
+      ]
+    },
+    "logging-pii-audit": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "capture-logs"
+      ],
+      "oneOf": []
+    },
+    "signed-hap-smoke": {
+      "allOf": [
+        "install-production-hap",
+        "launch-application",
+        "run-device-tests"
+      ],
+      "oneOf": []
+    }
+  },
   "backupMigrationExpected": {
     "connectionProfiles": "restored-without-passwords",
     "sqlEditorSettings": "restored",

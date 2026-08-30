@@ -46,7 +46,8 @@ Root `AppScope/app.json5` and `build-profile.json5` are included as canonicalize
 resource, SDK, product, and module changes still alter the fingerprint. `AppScope/resources/` and
 `orcasql_core/src/main/module.json5` are also hashed as production inputs.
 `orcasql_core/oh-package.json5` is canonicalized with only its planned `version` mutation removed,
-so its entry point and runtime dependencies remain fingerprinted.
+so its entry point and runtime dependencies remain fingerprinted. Root/module `hvigorfile.ts`
+definitions and referenced obfuscation/consumer rule files are included as build inputs.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

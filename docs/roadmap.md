@@ -519,6 +519,6 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
 - Campaign: `mysql-v1-api24-pending` (`blocked`)
 - Passed requirement IDs: none
 - Failed requirement IDs: none
-- Blocked requirement IDs: `C10`, `C4`, `C5`, `C9`, `G5`, `G6`, `M4`, `O1`, `O2`, `S1`, `S3`
+- Blocked requirement IDs: `C10`, `C4`, `C5`, `C9`, `G5`, `G6`, `M4`, `O1`, `O2`, `R12`, `R9`, `S1`, `S3`
 - MariaDB C5 rows are experimental and do not block MySQL v1.
 <!-- mysql-v1-evidence-summary:end -->

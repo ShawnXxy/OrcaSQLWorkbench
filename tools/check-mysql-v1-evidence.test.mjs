@@ -322,6 +322,18 @@ test('does not count non-blocking MariaDB rows toward required device coverage',
   );
 });
 
+test('requires every canonical C5 case for both device types without making it blocking', () => {
+  const campaign = cloneCampaign();
+  campaign.runs = campaign.runs.filter((run) =>
+    !(run.sourceCaseId === 'mariadb-handshake' &&
+      deviceType(campaign, run) === 'tablet'));
+
+  assert.match(
+    violations(campaign),
+    /missing connector source case mariadb-handshake for tablet/
+  );
+});
+
 test('requires scenario requirements to match the acceptance contract before coverage counts',
   () => {
     const campaign = cloneCampaign();
@@ -336,6 +348,41 @@ test('requires scenario requirements to match the acceptance contract before cov
       /requirements: must match the acceptance mapping for editor-retained-state/
     );
     assert.match(result, /missing tablet\/editor-retained-state coverage/);
+  });
+
+test('rejects missing and unrecognized acceptance coverage fields instead of weakening them',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'acceptance-shape');
+    const acceptancePath = join(
+      fixture.root,
+      'docs',
+      'release',
+      'mysql-v1-acceptance.json'
+    );
+
+    const missingFamilies = structuredClone(acceptanceTemplate);
+    delete missingFamilies.supportedVersionFamilies;
+    await writeJson(acceptancePath, missingFamilies);
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /acceptance contract\.supportedVersionFamilies: is required/
+    );
+
+    const missingScenarioList = structuredClone(acceptanceTemplate);
+    delete missingScenarioList.requiredScenariosByVersionFamily['mysql-9'];
+    await writeJson(acceptancePath, missingScenarioList);
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /requiredScenariosByVersionFamily\.mysql-9: is required/
+    );
+
+    const unknownDevice = structuredClone(acceptanceTemplate);
+    unknownDevice.requiredConnectorDeviceTypes = ['tablet', 'phone'];
+    await writeJson(acceptancePath, unknownDevice);
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /requiredConnectorDeviceTypes: must equal tablet, 2in1/
+    );
   });
 
 test('rejects projected connector source mismatches and non-projected source IDs', () => {
@@ -637,6 +684,45 @@ test('requires approved attested fixtures and exact successful procedure results
   assert.match(result, /approved attested server/);
   assert.match(result, /must match approved expectedExitCode/);
   assert.match(result, /finishedAtUtc must not precede startedAtUtc/);
+});
+
+test('requires scenario-specific operator procedure purposes for executed runs', async (t) => {
+  const fixture = await createExecutedFixture(t, 'procedure-purposes');
+  const loggingRun = fixture.campaign.runs.find((run) =>
+    run.scenarioId === 'logging-pii-audit');
+  const deviceTestProcedure = fixture.campaign.procedures.find((procedure) =>
+    procedure.purpose === 'run-device-tests');
+  loggingRun.procedureIds = [deviceTestProcedure.procedureId];
+  loggingRun.procedureResults = [{
+    procedureId: deviceTestProcedure.procedureId,
+    observedExitCode: deviceTestProcedure.expectedExitCode,
+    startedAtUtc: '2026-08-30T00:00:00Z',
+    finishedAtUtc: '2026-08-30T00:00:01Z'
+  }];
+
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /logging-pii-audit requires procedure purpose capture-logs/
+  );
+
+  const backupRun = fixture.campaign.runs.find((run) =>
+    run.scenarioId === 'backup-restore-migration');
+  backupRun.procedureIds = [deviceTestProcedure.procedureId];
+  backupRun.procedureResults = [{
+    procedureId: deviceTestProcedure.procedureId,
+    observedExitCode: deviceTestProcedure.expectedExitCode,
+    startedAtUtc: '2026-08-30T00:00:00Z',
+    finishedAtUtc: '2026-08-30T00:00:01Z'
+  }];
+  const result = mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot
+  ).join('\n');
+  assert.match(result, /backup-restore-migration requires procedure purpose create-backup/);
+  assert.match(
+    result,
+    /backup-restore-migration requires one procedure purpose from restore-backup, migrate-device/
+  );
 });
 
 test('rejects frozen blocked rows that reference absent or unapproved procedures', async (t) => {
@@ -1412,18 +1498,9 @@ async function createFrozenFixture(t, name) {
     'artifacts/server-attestation.txt',
     'fixtureStatus=approved\n'
   );
-  const procedure = campaign.procedures.find((value) =>
-    value.procedureId === 'pending-run-device-tests');
-  procedure.approved = true;
-  procedure.command = '& $env:MYSQL_V1_DEVICE_RUNNER $env:MYSQL_V1_DEVICE_ID';
-  procedure.references = ['internal-test-procedure'];
-  executed.procedureIds = [procedure.procedureId];
-  executed.procedureResults = [{
-    procedureId: procedure.procedureId,
-    observedExitCode: 0,
-    startedAtUtc: '2026-08-30T00:00:00Z',
-    finishedAtUtc: '2026-08-30T00:00:01Z'
-  }];
+  const procedureIds = approveScenarioProcedures(campaign, executed.scenarioId);
+  executed.procedureIds = procedureIds;
+  executed.procedureResults = procedureResults(campaign, procedureIds);
   executed.observed = 'Expected success was observed.';
   executed.connectorCase.observation = {
     result: 'success',
@@ -1462,8 +1539,9 @@ async function createExecutedFixture(t, name) {
     server.approved = true;
     server.attestation = fixtureAttestation;
   }
-  const procedure = fixture.campaign.procedures.find((value) =>
-    value.procedureId === 'pending-run-device-tests');
+  for (const procedure of fixture.campaign.procedures) {
+    approveProcedure(procedure);
+  }
   const runEvidence = await writeArtifact(
     fixture.evidenceRoot,
     'artifacts/executed-run.txt',
@@ -1471,13 +1549,8 @@ async function createExecutedFixture(t, name) {
   );
   for (const run of fixture.campaign.runs) {
     if (run.releaseBlocking !== true) continue;
-    run.procedureIds = [procedure.procedureId];
-    run.procedureResults = [{
-      procedureId: procedure.procedureId,
-      observedExitCode: procedure.expectedExitCode,
-      startedAtUtc: '2026-08-30T00:00:00Z',
-      finishedAtUtc: '2026-08-30T00:00:01Z'
-    }];
+    run.procedureIds = scenarioProcedureIds(fixture.campaign, run.scenarioId);
+    run.procedureResults = procedureResults(fixture.campaign, run.procedureIds);
     run.observed = 'The documented expected behavior was observed.';
     run.verdict = 'pass';
     run.blockedReason = '';
@@ -1498,8 +1571,10 @@ async function createExecutedFixture(t, name) {
 }
 
 async function createSignedRun(fixture, runId, deviceFixture) {
-  const procedure = fixture.campaign.procedures.find((value) =>
-    value.procedureId === 'pending-run-device-tests');
+  const procedureIds = approveScenarioProcedures(
+    fixture.campaign,
+    'signed-hap-smoke'
+  );
   const signedArtifact = {
     ...structuredClone(fixture.campaign.artifacts.hap),
     releaseTag: 'v1.0.0',
@@ -1529,13 +1604,13 @@ async function createSignedRun(fixture, runId, deviceFixture) {
     releaseBlocking: true,
     projectToConnectorMatrix: false,
     repetitions: 1,
-    procedureIds: [procedure.procedureId],
-    procedureResults: [{
-      procedureId: procedure.procedureId,
-      observedExitCode: 0,
-      startedAtUtc: '2026-08-30T00:31:00Z',
-      finishedAtUtc: '2026-08-30T00:31:02Z'
-    }],
+    procedureIds,
+    procedureResults: procedureResults(
+      fixture.campaign,
+      procedureIds,
+      '2026-08-30T00:31:00Z',
+      '2026-08-30T00:31:02Z'
+    ),
     preconditions: ['The final signed HAP and approved fixture are available.'],
     steps: ['Execute the signed-HAP smoke procedure.'],
     expected: 'The signed application completes the release smoke path.',
@@ -1609,6 +1684,50 @@ function createStoredManifest(artifact) {
     signatureVerification: structuredClone(artifact.signatureVerification),
     createdAtUtc: '2026-08-30T00:30:00Z'
   };
+}
+
+function approveScenarioProcedures(campaign, scenarioId) {
+  const ids = scenarioProcedureIds(campaign, scenarioId);
+  for (const procedureId of ids) {
+    approveProcedure(campaign.procedures.find((value) =>
+      value.procedureId === procedureId));
+  }
+  return ids;
+}
+
+function scenarioProcedureIds(campaign, scenarioId) {
+  const policy = acceptanceTemplate.requiredProcedurePurposesByScenario[scenarioId];
+  const purposes = [
+    ...policy.allOf,
+    ...(policy.oneOf.length > 0 ? [policy.oneOf[0]] : [])
+  ];
+  return purposes.map((purpose) =>
+    campaign.procedures.find((procedure) => procedure.purpose === purpose).procedureId);
+}
+
+function approveProcedure(procedure) {
+  procedure.approved = true;
+  const variable = procedure.purpose.replaceAll('-', '_').toUpperCase();
+  procedure.command = `& $env:MYSQL_V1_${variable}`;
+  procedure.references = [`internal-${procedure.purpose}-procedure`];
+}
+
+function procedureResults(
+  campaign,
+  procedureIds,
+  startedAtUtc = '2026-08-30T00:00:00Z',
+  finishedAtUtc = '2026-08-30T00:00:01Z'
+) {
+  return procedureIds.map((procedureId) => {
+    const procedure = campaign.procedures.find((value) =>
+      value.procedureId === procedureId);
+    return {
+      procedureId,
+      observedExitCode: procedure.expectedExitCode,
+      startedAtUtc,
+      finishedAtUtc
+    };
+  });
 }
 
 async function writeArtifact(root, relativePath, content) {

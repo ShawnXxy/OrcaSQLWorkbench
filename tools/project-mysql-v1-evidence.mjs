@@ -231,6 +231,12 @@ function projectServerMetricsMarkdown(document, devices, servers) {
 
 function projectRoadmapSummary(document) {
   const states = new Map();
+  if (document.signedRuns.length === 0) {
+    states.set('R9', ['blocked']);
+  }
+  if (document.publicationRuns.length === 0) {
+    states.set('R12', ['blocked']);
+  }
   const allRuns = [
     ...document.runs,
     ...document.signedRuns,

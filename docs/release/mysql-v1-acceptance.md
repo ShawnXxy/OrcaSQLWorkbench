@@ -113,3 +113,8 @@ factors.
 rows. A scenario contributes to version or device coverage only when its requirement IDs exactly
 match that mapping. Experimental MariaDB rows are the sole exception: they must include C5, point
 to a declared `MariaDB` / `mariadb-experimental` fixture, and remain non-blocking.
+
+`requiredProcedurePurposesByScenario` defines the approved operator procedure purposes that every
+executed row must record. `allOf` purposes are mandatory; `oneOf` requires at least one listed
+alternative. Backup migration therefore requires backup creation plus either restore or device
+migration, while the logging audit requires explicit log capture.

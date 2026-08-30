@@ -16,12 +16,18 @@ const INCLUDED_DIRECTORIES = Object.freeze([
 const INCLUDED_FILES = new Set([
   'AppScope/app.json5',
   'build-profile.json5',
+  'hvigorfile.ts',
   'entry/src/main/module.json5',
   'entry/build-profile.json5',
+  'entry/hvigorfile.ts',
   'entry/oh-package.json5',
+  'entry/obfuscation-rules.txt',
   'orcasql_core/Index.ets',
   'orcasql_core/build-profile.json5',
+  'orcasql_core/consumer-rules.txt',
+  'orcasql_core/hvigorfile.ts',
   'orcasql_core/oh-package.json5',
+  'orcasql_core/obfuscation-rules.txt',
   'orcasql_core/src/main/module.json5'
 ]);
 const TEXT_EXTENSIONS = new Set([

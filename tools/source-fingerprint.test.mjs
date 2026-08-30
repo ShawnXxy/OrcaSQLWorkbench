@@ -179,6 +179,33 @@ test('fingerprint includes AppScope resources and the core module descriptor', a
   assert.notEqual(computeProductionSourceFingerprint(root), original);
 });
 
+test('fingerprint includes Hvigor definitions and referenced rule files', async (t) => {
+  const buildInputs = [
+    ['hvigorfile.ts', 'export default { root: 1 };'],
+    ['entry/hvigorfile.ts', 'export default { entry: 1 };'],
+    ['orcasql_core/hvigorfile.ts', 'export default { core: 1 };'],
+    ['entry/obfuscation-rules.txt', '-keep entry'],
+    ['orcasql_core/obfuscation-rules.txt', '-keep core'],
+    ['orcasql_core/consumer-rules.txt', '-keep consumer']
+  ];
+  const root = await createRepository(t, 'build-definitions', [
+    ['entry/src/main/ets/App.ets', 'stable\n'],
+    ...buildInputs
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  for (const [relativePath, content] of buildInputs) {
+    const path = join(root, ...relativePath.split('/'));
+    await writeFile(path, `${content}\nchanged\n`);
+    assert.notEqual(
+      computeProductionSourceFingerprint(root),
+      original,
+      `${relativePath} must affect the fingerprint`
+    );
+    await writeFile(path, content);
+  }
+});
+
 test('fingerprint includes every specified production path and excludes untracked files', async (t) => {
   const root = await createRepository(t, 'included-paths', [
     ['entry/src/main/ets/App.ets', 'ets\n'],

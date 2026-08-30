@@ -59,6 +59,11 @@ test('projects the blocked campaign into connector, editor, metrics, and roadmap
   assert.match(projections.serverMetricsMarkdown, /\| blocked \|/);
   assert.match(projections.roadmapSummaryMarkdown, /Blocked requirement IDs/);
   assert.match(projections.roadmapSummaryMarkdown, /C4/);
+  const blockedRequirements = projections.roadmapSummaryMarkdown
+    .split('\n')
+    .find((line) => line.startsWith('- Blocked requirement IDs:'));
+  assert.match(blockedRequirements, /`R9`/);
+  assert.match(blockedRequirements, /`R12`/);
   assert.deepEqual(projections.artifactCopies, []);
 });
 
