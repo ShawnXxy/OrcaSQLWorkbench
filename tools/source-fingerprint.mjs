@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve, win32 } from 'node:path';
+import { extname, isAbsolute, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document } from './check-release-readiness.mjs';
 
@@ -23,19 +23,34 @@ const INCLUDED_FILES = new Set([
   'orcasql_core/build-profile.json5',
   'orcasql_core/src/main/module.json5'
 ]);
+const TEXT_EXTENSIONS = new Set([
+  '.css',
+  '.ets',
+  '.html',
+  '.js',
+  '.json',
+  '.json5',
+  '.md',
+  '.mjs',
+  '.svg',
+  '.ts',
+  '.txt',
+  '.xml'
+]);
 
 export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT) {
   const root = resolve(repositoryRoot);
-  const paths = trackedFiles(root)
-    .map(normalizeRepositoryPath)
-    .filter(isProductionSourcePath)
-    .sort(compareOrdinal);
-  return hashProductionFiles(paths, (path) => {
-    const absolutePath = resolve(root, ...path.split('/'));
-    assertRepositoryDescendant(root, absolutePath, path);
+  const entries = trackedEntries(root)
+    .map((entry) => ({ ...entry, path: normalizeRepositoryPath(entry.path) }))
+    .filter((entry) => isProductionSourcePath(entry.path))
+    .sort(compareEntries);
+  return hashProductionFiles(entries, (entry) => {
+    assertRegularGitMode(entry);
+    const absolutePath = resolve(root, ...entry.path.split('/'));
+    assertRepositoryDescendant(root, absolutePath, entry.path);
     const metadata = lstatSync(absolutePath);
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
-      throw new Error(`production source path must be a regular file: ${path}`);
+      throw new Error(`production source path must be a regular file: ${entry.path}`);
     }
     return readFileSync(absolutePath);
   });
@@ -54,34 +69,41 @@ export function computeProductionSourceFingerprintAtCommit(repositoryRoot, commi
   if (resolvedCommit !== commit) {
     throw new Error(`commit does not resolve to the expected object: ${commit}`);
   }
-  const paths = commitFiles(root, commit)
-    .map(normalizeRepositoryPath)
-    .filter(isProductionSourcePath)
-    .sort(compareOrdinal);
-  return hashProductionFiles(paths, (path) =>
-    execFileSync('git', ['show', `${commit}:${path}`], {
+  const entries = commitEntries(root, commit)
+    .map((entry) => ({ ...entry, path: normalizeRepositoryPath(entry.path) }))
+    .filter((entry) => isProductionSourcePath(entry.path))
+    .sort(compareEntries);
+  return hashProductionFiles(entries, (entry) => {
+    assertRegularGitMode(entry);
+    return execFileSync('git', ['show', `${commit}:${entry.path}`], {
       cwd: root,
       encoding: 'buffer',
       maxBuffer: 512 * 1024 * 1024,
       windowsHide: true
-    }));
+    });
+  });
 }
 
-function hashProductionFiles(paths, readContent) {
+function hashProductionFiles(entries, readContent) {
   const hash = createHash('sha256');
 
-  for (const path of paths) {
-    const pathBytes = Buffer.from(path, 'utf8');
-    const content = fingerprintContent(path, readContent(path));
+  for (const entry of entries) {
+    const pathBytes = Buffer.from(entry.path, 'utf8');
+    const modeBytes = Buffer.from(entry.mode, 'ascii');
+    const content = fingerprintContent(entry.path, readContent(entry));
     hash.update(uint64(pathBytes.byteLength));
     hash.update(pathBytes);
+    hash.update(uint64(modeBytes.byteLength));
+    hash.update(modeBytes);
     hash.update(uint64(content.byteLength));
     hash.update(content);
   }
 
   function fingerprintContent(path, rawContent) {
     if (path !== 'AppScope/app.json5' && path !== 'build-profile.json5') {
-      return rawContent;
+      return TEXT_EXTENSIONS.has(extname(path).toLowerCase())
+        ? Buffer.from(rawContent.toString('utf8').replace(/\r\n?/g, '\n'), 'utf8')
+        : rawContent;
     }
     const document = parseJson5Document(rawContent.toString('utf8'));
     if (path === 'AppScope/app.json5' && plainObject(document.app)) {
@@ -116,8 +138,8 @@ function hashProductionFiles(paths, readContent) {
   return hash.digest('hex');
 }
 
-function trackedFiles(root) {
-  const output = execFileSync('git', ['ls-files', '-z'], {
+function trackedEntries(root) {
+  const output = execFileSync('git', ['ls-files', '--stage', '-z'], {
     cwd: root,
     encoding: 'buffer',
     windowsHide: true
@@ -126,13 +148,13 @@ function trackedFiles(root) {
     return [];
   }
 
-  return output.toString('utf8').split('\0').filter((value) => value.length > 0);
+  return parseGitEntries(output, 'index');
 }
 
-function commitFiles(root, commit) {
+function commitEntries(root, commit) {
   const output = execFileSync(
     'git',
-    ['ls-tree', '-r', '-z', '--name-only', commit],
+    ['ls-tree', '-r', '-z', commit],
     {
       cwd: root,
       encoding: 'buffer',
@@ -143,7 +165,26 @@ function commitFiles(root, commit) {
   if (output.length === 0) {
     return [];
   }
-  return output.toString('utf8').split('\0').filter((value) => value.length > 0);
+  return parseGitEntries(output, 'tree');
+}
+
+function parseGitEntries(output, source) {
+  const entries = [];
+  for (const record of output.toString('utf8').split('\0')) {
+    if (record.length === 0) continue;
+    const tab = record.indexOf('\t');
+    const metadata = tab >= 0 ? record.slice(0, tab).split(' ') : [];
+    const path = tab >= 0 ? record.slice(tab + 1) : '';
+    const mode = metadata[0];
+    const type = source === 'tree' ? metadata[1] : 'blob';
+    const mergedIndexEntry = source !== 'index' || metadata[2] === '0';
+    if (!/^[0-9]{6}$/.test(mode) || path.length === 0 ||
+      type !== 'blob' || !mergedIndexEntry) {
+      throw new Error(`unexpected Git ${source} entry: ${record}`);
+    }
+    entries.push({ mode, path });
+  }
+  return entries;
 }
 
 function normalizeRepositoryPath(path) {
@@ -155,8 +196,19 @@ function isProductionSourcePath(path) {
     INCLUDED_DIRECTORIES.some((prefix) => path.startsWith(prefix));
 }
 
+function compareEntries(left, right) {
+  return compareOrdinal(left.path, right.path);
+}
+
 function compareOrdinal(left, right) {
   return Buffer.from(left, 'utf8').compare(Buffer.from(right, 'utf8'));
+}
+
+function assertRegularGitMode(entry) {
+  if (entry.mode !== '100644' && entry.mode !== '100755') {
+    throw new Error(
+      `production source path must be a regular Git blob: ${entry.path} (${entry.mode})`);
+  }
 }
 
 function uint64(value) {

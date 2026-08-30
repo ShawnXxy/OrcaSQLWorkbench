@@ -37,7 +37,10 @@ details.
 
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
-length, the UTF-8 path bytes, an unsigned 64-bit big-endian file length, and the raw file bytes.
+length, the UTF-8 path bytes, the tracked Git mode, an unsigned 64-bit big-endian file length, and
+the file bytes. Text inputs use LF-normalized bytes so a clean commit has the same fingerprint
+across checkout line-ending settings; binary resources remain byte-exact. Production symlink and
+gitlink entries are rejected.
 Root `AppScope/app.json5` and `build-profile.json5` are included as canonicalized JSON5: only
 `versionCode`, `versionName`, `vendor`, and `signingConfigs` are removed, so behavioral identity,
 resource, SDK, product, and module changes still alter the fingerprint. `AppScope/resources/` and

@@ -244,6 +244,76 @@ test('fingerprints the production source of an exact commit', async (t) => {
   );
 });
 
+test('fingerprint includes tracked Git modes and rejects production symlink entries', async (t) => {
+  const root = await createRepository(t, 'git-modes', [
+    ['entry/src/main/ets/App.ets', 'target.txt']
+  ]);
+  execFileSync('git', ['config', 'user.name', 'Fingerprint Test'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'fingerprint@example.invalid'], { cwd: root });
+  execFileSync('git', ['commit', '--quiet', '-m', 'regular'], { cwd: root });
+  const regularCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+  const regularFingerprint =
+    computeProductionSourceFingerprintAtCommit(root, regularCommit);
+
+  execFileSync('git', ['update-index', '--chmod=+x', 'entry/src/main/ets/App.ets'], {
+    cwd: root
+  });
+  execFileSync('git', ['commit', '--quiet', '-m', 'executable'], { cwd: root });
+  const executableCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+  assert.notEqual(
+    computeProductionSourceFingerprintAtCommit(root, executableCommit),
+    regularFingerprint
+  );
+
+  const symlinkBlob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+    cwd: root,
+    encoding: 'utf8',
+    input: 'target.txt'
+  }).trim();
+  execFileSync(
+    'git',
+    ['update-index', '--add', '--cacheinfo', `120000,${symlinkBlob},entry/src/main/ets/App.ets`],
+    { cwd: root }
+  );
+  execFileSync('git', ['commit', '--quiet', '-m', 'symlink'], { cwd: root });
+  const symlinkCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+  assert.throws(
+    () => computeProductionSourceFingerprintAtCommit(root, symlinkCommit),
+    /production source path must be a regular Git blob/
+  );
+});
+
+test('working-tree and commit fingerprints normalize text line endings consistently', async (t) => {
+  const root = await createRepository(t, 'line-endings', [
+    ['entry/src/main/ets/App.ets', 'line one\nline two\n']
+  ]);
+  execFileSync('git', ['config', 'user.name', 'Fingerprint Test'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'fingerprint@example.invalid'], { cwd: root });
+  execFileSync('git', ['commit', '--quiet', '-m', 'line endings'], { cwd: root });
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+  await writeFile(
+    join(root, 'entry', 'src', 'main', 'ets', 'App.ets'),
+    'line one\r\nline two\r\n'
+  );
+
+  assert.equal(
+    computeProductionSourceFingerprint(root),
+    computeProductionSourceFingerprintAtCommit(root, commit)
+  );
+});
+
 async function createRepository(t, name, files) {
   const root = await mkdtemp(join(tmpdir(), `orcasql-fingerprint-${name}-`));
   t.after(() => rm(root, { recursive: true, force: true }));
