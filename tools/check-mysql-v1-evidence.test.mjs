@@ -19,6 +19,10 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const evidenceRoot = join(repoRoot, 'docs', 'release', 'mysql-v1-evidence');
 const campaignPath = join(evidenceRoot, 'campaign.json');
 const campaignTemplate = JSON.parse(await readFile(campaignPath, 'utf8'));
+const acceptanceTemplate = JSON.parse(await readFile(
+  join(repoRoot, 'docs', 'release', 'mysql-v1-acceptance.json'),
+  'utf8'
+));
 const requiredCasesPath = join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json');
 const checkerPath = join(repoRoot, 'tools', 'check-mysql-v1-evidence.mjs');
 const expectedScenarioOutcomes = {
@@ -175,6 +179,9 @@ test('campaign JSON schema contains every campaign phase and release-only record
       `${role} build artifact schema must reject unknown fields`
     );
   }
+  assert.ok(schema.allOf.some((rule) =>
+    rule.if?.properties?.publicationRuns?.minItems === 1 &&
+    rule.then?.properties?.status?.const === 'executed'));
 });
 
 test('blocked campaign preserves explicit acceptance outcomes for every scenario', () => {
@@ -783,7 +790,7 @@ test('rejects signed smoke rows that disagree on release tag or source commit', 
 
 test('AppGallery publication requires passing signed smoke coverage even without the smoke flag',
   async (t) => {
-    const fixture = await createFrozenFixture(t, 'publication-failed-smoke');
+    const fixture = await createExecutedFixture(t, 'publication-failed-smoke');
     const signedRun = await createSignedRun(
       fixture,
       'failed-signed-tablet',
@@ -827,10 +834,8 @@ test('blocked signed smoke rows require empty procedure-result and evidence arra
 });
 
 test('requires one matching R12 AppGallery publication record when requested', async (t) => {
-  const fixture = await createFrozenFixture(t, 'publication');
-  fixture.campaign.signedRuns = [
-    await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending')
-  ];
+  const fixture = await createExecutedFixture(t, 'publication');
+  fixture.campaign.signedRuns = await createPassingSignedRuns(fixture);
 
   assert.match(
     mysqlV1EvidenceViolations(
@@ -884,18 +889,15 @@ test('requires one matching R12 AppGallery publication record when requested', a
 });
 
 test('binds publication evidence to the approved destination and successful status', async (t) => {
-  const fixture = await createFrozenFixture(t, 'publication-contract');
-  const signedRun = await createSignedRun(
-    fixture,
-    'signed-tablet',
-    'tablet-api24-pending'
-  );
+  const fixture = await createExecutedFixture(t, 'publication-contract');
+  const signedRuns = await createPassingSignedRuns(fixture);
+  const signedRun = signedRuns[0];
   const publication = await createPublicationRun(
     fixture,
     signedRun,
     'publication-contract-v1'
   );
-  fixture.campaign.signedRuns = [signedRun];
+  fixture.campaign.signedRuns = signedRuns;
   fixture.campaign.publicationRuns = [publication];
 
   publication.destination = 'unapproved-destination';
@@ -923,16 +925,67 @@ test('binds publication evidence to the approved destination and successful stat
   );
 });
 
-test('requires run IDs to be globally unique across functional, signed, and publication rows',
-  async (t) => {
-    const fixture = await createFrozenFixture(t, 'global-run-ids');
-    const signed = await createSignedRun(
+test('requires an executed campaign before accepting AppGallery publication', async (t) => {
+  const fixture = await createFrozenFixture(t, 'publication-phase');
+  const signedRun = await createSignedRun(
     fixture,
     'signed-tablet',
     'tablet-api24-pending'
-    );
+  );
+  fixture.campaign.signedRuns = [signedRun];
+  fixture.campaign.publicationRuns = [
+    await createPublicationRun(fixture, signedRun, 'publication-too-early')
+  ];
+
+  assert.match(
+    mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot,
+    { requireAppGalleryPublication: true }
+    ).join('\n'),
+    /AppGallery publication requires campaign status executed/
+  );
+});
+
+test('binds AppGallery artifact type and size limits to signed HAP metadata', async (t) => {
+  const fixture = await createExecutedFixture(t, 'publication-artifact-contract');
+  const signedRuns = await createPassingSignedRuns(fixture);
+  const signedRun = signedRuns[0];
+  fixture.campaign.signedRuns = signedRuns;
+  fixture.campaign.publicationRuns = [
+    await createPublicationRun(fixture, signedRun, 'publication-artifact-contract')
+  ];
+
+  fixture.releasePrerequisites.appGallery.acceptedArtifactType = 'har';
+  await writeJson(
+    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'),
+    fixture.releasePrerequisites
+  );
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /acceptedArtifactType: must accept the signed HAP role/
+  );
+
+  fixture.releasePrerequisites.appGallery.acceptedArtifactType = 'hap';
+  fixture.releasePrerequisites.appGallery.artifactSizeLimitBytes =
+    signedRun.signedArtifact.byteLength - 1;
+  await writeJson(
+    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'),
+    fixture.releasePrerequisites
+  );
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /signed HAP exceeds artifactSizeLimitBytes/
+  );
+});
+
+test('requires run IDs to be globally unique across functional, signed, and publication rows',
+  async (t) => {
+    const fixture = await createExecutedFixture(t, 'global-run-ids');
+    const signedRuns = await createPassingSignedRuns(fixture);
+    const signed = signedRuns[0];
     const publication = await createPublicationRun(fixture, signed, 'publication-v1');
-    fixture.campaign.signedRuns = [signed];
+    fixture.campaign.signedRuns = signedRuns;
     fixture.campaign.publicationRuns = [publication];
     const mainRunId = fixture.campaign.runs[0].runId;
 
@@ -1394,6 +1447,56 @@ async function createFrozenFixture(t, name) {
   };
 }
 
+async function createExecutedFixture(t, name) {
+  const fixture = await createFrozenFixture(t, name);
+  const fixtureAttestation = await writeArtifact(
+    fixture.evidenceRoot,
+    'artifacts/executed-fixture-attestation.txt',
+    'fixtureStatus=approved\n'
+  );
+  for (const device of fixture.campaign.devices) {
+    device.approved = true;
+    device.attestation = fixtureAttestation;
+  }
+  for (const server of fixture.campaign.servers) {
+    server.approved = true;
+    server.attestation = fixtureAttestation;
+  }
+  const procedure = fixture.campaign.procedures.find((value) =>
+    value.procedureId === 'pending-run-device-tests');
+  const runEvidence = await writeArtifact(
+    fixture.evidenceRoot,
+    'artifacts/executed-run.txt',
+    'status=pass\n'
+  );
+  for (const run of fixture.campaign.runs) {
+    if (run.releaseBlocking !== true) continue;
+    run.procedureIds = [procedure.procedureId];
+    run.procedureResults = [{
+      procedureId: procedure.procedureId,
+      observedExitCode: procedure.expectedExitCode,
+      startedAtUtc: '2026-08-30T00:00:00Z',
+      finishedAtUtc: '2026-08-30T00:00:01Z'
+    }];
+    run.observed = 'The documented expected behavior was observed.';
+    run.verdict = 'pass';
+    run.blockedReason = '';
+    run.evidence = [runEvidence];
+    if (run.connectorCase !== null) {
+      run.connectorCase.observation = {
+        result: run.connectorCase.expectedOutcome,
+        observedAtUtc: '2026-08-30T00:00:01Z'
+      };
+    }
+    if (run.backupMigrationCase !== null) {
+      run.backupMigrationCase.observation =
+        structuredClone(acceptanceTemplate.backupMigrationExpected);
+    }
+  }
+  fixture.campaign.status = 'executed';
+  return fixture;
+}
+
 async function createSignedRun(fixture, runId, deviceFixture) {
   const procedure = fixture.campaign.procedures.find((value) =>
     value.procedureId === 'pending-run-device-tests');
@@ -1450,6 +1553,16 @@ async function createSignedRun(fixture, runId, deviceFixture) {
     ],
     signedArtifact
   };
+}
+
+async function createPassingSignedRuns(fixture) {
+  return Promise.all(fixture.campaign.devices
+    .filter((device) => device.approved)
+    .map((device) => createSignedRun(
+      fixture,
+      `signed-${device.deviceType}`,
+      device.fixtureId
+    )));
 }
 
 async function createPublicationRun(fixture, signedRun, runId) {

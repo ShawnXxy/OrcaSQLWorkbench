@@ -147,6 +147,25 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "publicationRuns": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "publicationRuns"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "executed"
+          }
+        }
+      }
     }
   ],
   "$defs": {

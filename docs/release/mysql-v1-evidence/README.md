@@ -40,7 +40,8 @@ release plan. For each ordinally sorted normalized path it hashes an unsigned 64
 length, the UTF-8 path bytes, an unsigned 64-bit big-endian file length, and the raw file bytes.
 Root `AppScope/app.json5` and `build-profile.json5` are included as canonicalized JSON5: only
 `versionCode`, `versionName`, `vendor`, and `signingConfigs` are removed, so behavioral identity,
-resource, SDK, product, and module changes still alter the fingerprint.
+resource, SDK, product, and module changes still alter the fingerprint. `AppScope/resources/` and
+`orcasql_core/src/main/module.json5` are also hashed as production inputs.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

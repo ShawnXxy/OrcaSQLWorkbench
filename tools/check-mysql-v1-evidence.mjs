@@ -345,6 +345,10 @@ export function mysqlV1EvidenceViolations(
   if (!BUILD_MODES.has(document.buildMode)) {
     violations.push('document.buildMode: must be pending or release');
   }
+  if (publicationValidationRequested && document.status !== 'executed') {
+    violations.push(
+      'document.status: AppGallery publication requires campaign status executed');
+  }
   requireExact(document.sdkVersion, '6.1.1(24)', 'document.sdkVersion', violations);
   requireExact(document.apiLevel, 24, 'document.apiLevel', violations);
   requirePattern(document.sourceFingerprint, DIGEST_PATTERN, 'document.sourceFingerprint',
@@ -1658,7 +1662,8 @@ function validateSignedRuns(
     }
 
     if (options.requireSignedSmoke === true ||
-      options.requireAppGalleryPublication === true) {
+      options.requireAppGalleryPublication === true ||
+      document.publicationRuns.length > 0) {
       if (document.signedRuns.length === 0) {
         violations.push('document.signedRuns: signed-HAP smoke evidence is required');
       }
@@ -1710,6 +1715,7 @@ function validateSignedArtifact(value, path, evidenceRoot, storage, options, vio
     );
     return {
       fileName: value.fileName,
+      role: value.role,
       byteLength: value.byteLength,
       sha256: value.sha256,
       storageRecordId: value.storageRecordId,
@@ -1748,7 +1754,8 @@ function validateSignatureVerification(
   }
 
 function sameSignedMetadata(left, right) {
-    return left.fileName === right.fileName &&
+    return left.role === right.role &&
+      left.fileName === right.fileName &&
       left.byteLength === right.byteLength &&
       left.sha256 === right.sha256 &&
       left.storageRecordId === right.storageRecordId &&
@@ -1775,7 +1782,7 @@ function validatePublicationRuns(
         'publication validation',
         violations
       );
-      validateAppGalleryPublicationContract(appGallery, violations);
+      validateAppGalleryPublicationContract(appGallery, signedMetadata, violations);
     }
     const seenRunIds = new Set();
     for (const [index, value] of values.entries()) {
@@ -1867,7 +1874,7 @@ function validatePublicationRuns(
     }
 }
 
-function validateAppGalleryPublicationContract(appGallery, violations) {
+function validateAppGalleryPublicationContract(appGallery, signedMetadata, violations) {
   if (!plainObject(appGallery) || appGallery.approved !== true) {
     violations.push('publication validation requires an approved AppGallery contract');
     return;
@@ -1887,6 +1894,24 @@ function validateAppGalleryPublicationContract(appGallery, violations) {
     'AppGallery contract.successVerification',
     violations
   );
+  requireNonEmptyString(
+    appGallery.acceptedArtifactType,
+    'AppGallery contract.acceptedArtifactType',
+    violations
+  );
+  if (signedMetadata !== null &&
+    appGallery.acceptedArtifactType !== signedMetadata.role) {
+    violations.push(
+      'AppGallery contract.acceptedArtifactType: must accept the signed HAP role');
+  }
+  if (!Number.isSafeInteger(appGallery.artifactSizeLimitBytes) ||
+    appGallery.artifactSizeLimitBytes < 1) {
+    violations.push(
+      'AppGallery contract.artifactSizeLimitBytes: must be a positive safe integer');
+  } else if (signedMetadata !== null &&
+    signedMetadata.byteLength > appGallery.artifactSizeLimitBytes) {
+    violations.push('publication validation: signed HAP exceeds artifactSizeLimitBytes');
+  }
 }
 
 function validateStoredManifestBinary(value, path, storage, violations) {

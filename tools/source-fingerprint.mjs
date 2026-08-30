@@ -8,6 +8,7 @@ import { parseJson5Document } from './check-release-readiness.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const INCLUDED_DIRECTORIES = Object.freeze([
+  'AppScope/resources/',
   'entry/src/main/ets/',
   'entry/src/main/resources/',
   'orcasql_core/src/main/ets/'
@@ -19,7 +20,8 @@ const INCLUDED_FILES = new Set([
   'entry/build-profile.json5',
   'entry/oh-package.json5',
   'orcasql_core/Index.ets',
-  'orcasql_core/build-profile.json5'
+  'orcasql_core/build-profile.json5',
+  'orcasql_core/src/main/module.json5'
 ]);
 
 export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT) {

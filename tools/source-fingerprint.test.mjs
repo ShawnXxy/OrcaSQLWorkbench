@@ -140,6 +140,33 @@ test('fingerprint includes behavior-affecting root application and build configu
   assert.notEqual(computeProductionSourceFingerprint(root), original);
 });
 
+test('fingerprint includes AppScope resources and the core module descriptor', async (t) => {
+  const root = await createRepository(t, 'remaining-production-inputs', [
+    ['entry/src/main/ets/App.ets', 'stable\n'],
+    ['AppScope/app.json5',
+      '{"app":{"bundleName":"dev.example.app","icon":"$media:layered_image"}}\n'],
+    ['AppScope/resources/base/media/layered_image.json', '{"foreground":"one"}\n'],
+    ['orcasql_core/src/main/module.json5', '{"module":{"name":"orcasql_core"}}\n']
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  await writeFile(
+    join(root, 'AppScope', 'resources', 'base', 'media', 'layered_image.json'),
+    '{"foreground":"two"}\n'
+  );
+  assert.notEqual(computeProductionSourceFingerprint(root), original);
+
+  await writeFile(
+    join(root, 'AppScope', 'resources', 'base', 'media', 'layered_image.json'),
+    '{"foreground":"one"}\n'
+  );
+  await writeFile(
+    join(root, 'orcasql_core', 'src', 'main', 'module.json5'),
+    '{"module":{"name":"orcasql_core_changed"}}\n'
+  );
+  assert.notEqual(computeProductionSourceFingerprint(root), original);
+});
+
 test('fingerprint includes every specified production path and excludes untracked files', async (t) => {
   const root = await createRepository(t, 'included-paths', [
     ['entry/src/main/ets/App.ets', 'ets\n'],
