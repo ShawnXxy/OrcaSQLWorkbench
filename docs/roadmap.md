@@ -155,11 +155,6 @@ behaviour through the production `ConnectionDialog` → `EngineRpcClient` → Wo
 The repository matrix rows remain blocked until approved physical API-24 devices and
 operator-verified isolated synthetic fixtures are available.
 
-<a id="c6"></a>
-**C6 — Inline validation in the connection form.**
-`ConnectionConfig.validate()` covers the core identity fields, connect timeout, and active TLS
-options. The dialog surfaces failures only on submit; per-field inline feedback is not wired.
-
 <a id="c7"></a>
 **C7 — Promote the connection list to a dedicated page.**
 It currently renders as a card grid inside the home content area

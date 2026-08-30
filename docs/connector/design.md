@@ -395,6 +395,21 @@ export enum SslMode {
   VERIFY_IDENTITY = 'verify_identity', // verify_ca + hostname match
 }
 
+export enum ConnectionConfigField {
+  Name = 'name',
+  Host = 'host',
+  Port = 'port',
+  User = 'user',
+  ConnectTimeoutMs = 'connectTimeoutMs',
+  ClientCredentials = 'clientCredentials',
+  TlsVersions = 'tlsVersions'
+}
+
+export class ConnectionValidationIssue {
+  field: ConnectionConfigField;
+  error: OrcaSqlError;
+}
+
 export class SslConfig {
   mode: SslMode = SslMode.PREFERRED;
   caCertPath?: string;
@@ -435,15 +450,16 @@ export class ConnectionConfig {
 
   /** Universal invariants; capability-gated fields
    *  (e.g. filePath for file engines) are layered by the caller using the driver flags. */
-  validate(): OrcaSqlError[];    // core identity/timeout checks + active TLS options
+  validateIssues(): ConnectionValidationIssue[];
+  validate(): OrcaSqlError[];    // issue errors in the same stable order
   clone(): ConnectionConfig;
 }
 ```
 
-`validate()` (`ConnectionConfig.ets:70-109`) returns one `OrcaSqlError` of kind `Validation` per
-failed invariant, so a caller can map them onto individual form fields. The connection dialog
-currently only surfaces them on submit — per-field inline feedback is
-[roadmap C6](../roadmap.md#c6).
+`validateIssues()` returns every failed invariant in stable form order, pairing the neutral field
+identifier with its `OrcaSqlError`. `validate()` remains backward-compatible by returning those same
+errors in the same order. The connection dialog uses the field identifiers for inline warning
+borders and messages without adding UI concepts to the HAR.
 
 > **`SslMode` is enforced before credentials.** `PREFERRED` uses TLS only when the server offers
 > it; `REQUIRED` and both verification modes fail if `CLIENT_SSL` is absent. `VERIFY_CA` uses the

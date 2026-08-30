@@ -6,7 +6,13 @@
  */
 
 export { OrcaSqlError, OrcaSqlErrorKind } from './src/main/ets/core/model/OrcaSqlError';
-export { SslMode, SslConfig, ConnectionConfig } from './src/main/ets/core/model/ConnectionConfig';
+export {
+  ConnectionConfigField,
+  ConnectionValidationIssue,
+  SslMode,
+  SslConfig,
+  ConnectionConfig
+} from './src/main/ets/core/model/ConnectionConfig';
 export { DatabaseContext } from './src/main/ets/core/model/DatabaseContext';
 export { ConnectionState, ServerFamily, ServerInfo } from './src/main/ets/core/model/ServerInfo';
 export { DbValueKind, ColumnDef, QueryResult } from './src/main/ets/core/model/QueryResult';

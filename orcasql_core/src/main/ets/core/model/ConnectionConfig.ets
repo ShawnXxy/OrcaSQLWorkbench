@@ -9,6 +9,26 @@ export enum SslMode {
   VERIFY_IDENTITY = 'verify_identity' // verify_ca + hostname match
 }
 
+export enum ConnectionConfigField {
+  Name = 'name',
+  Host = 'host',
+  Port = 'port',
+  User = 'user',
+  ConnectTimeoutMs = 'connectTimeoutMs',
+  ClientCredentials = 'clientCredentials',
+  TlsVersions = 'tlsVersions'
+}
+
+export class ConnectionValidationIssue {
+  field: ConnectionConfigField;
+  error: OrcaSqlError;
+
+  constructor(field: ConnectionConfigField, error: OrcaSqlError) {
+    this.field = field;
+    this.error = error;
+  }
+}
+
 /** TLS material + policy. Used only when the selected mode negotiates TLS. */
 export class SslConfig {
   mode: SslMode = SslMode.PREFERRED;
@@ -69,21 +89,34 @@ export class ConnectionConfig {
    */
   validate(): OrcaSqlError[] {
     const errors: OrcaSqlError[] = [];
+    for (const issue of this.validateIssues()) {
+      errors.push(issue.error);
+    }
+    return errors;
+  }
+
+  validateIssues(): ConnectionValidationIssue[] {
+    const issues: ConnectionValidationIssue[] = [];
     if (this.name.trim().length === 0) {
-      errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Connection name is required'));
+      issues.push(new ConnectionValidationIssue(ConnectionConfigField.Name,
+        new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Connection name is required')));
     }
     if (this.host.trim().length === 0) {
-      errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Host is required'));
+      issues.push(new ConnectionValidationIssue(ConnectionConfigField.Host,
+        new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Host is required')));
     }
-    if (this.port < 1 || this.port > 65535 || Math.floor(this.port) !== this.port) {
-      errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Port must be between 1 and 65535'));
+    if (!Number.isSafeInteger(this.port) || this.port < 1 || this.port > 65535) {
+      issues.push(new ConnectionValidationIssue(ConnectionConfigField.Port,
+        new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Port must be between 1 and 65535')));
     }
     if (this.user.trim().length === 0) {
-      errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Username is required'));
+      issues.push(new ConnectionValidationIssue(ConnectionConfigField.User,
+        new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Username is required')));
     }
     if (!Number.isSafeInteger(this.connectTimeoutMs) || this.connectTimeoutMs <= 0) {
-      errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
-        'Connect timeout must be a positive integer'));
+      issues.push(new ConnectionValidationIssue(ConnectionConfigField.ConnectTimeoutMs,
+        new OrcaSqlError(OrcaSqlErrorKind.Validation,
+          'Connect timeout must be a positive integer')));
     }
     if (this.ssl.mode !== SslMode.DISABLED) {
       const hasClientCert = this.ssl.clientCertPath !== undefined &&
@@ -91,21 +124,23 @@ export class ConnectionConfig {
       const hasClientKey = this.ssl.clientKeyPath !== undefined &&
         this.ssl.clientKeyPath.trim().length > 0;
       if (hasClientCert !== hasClientKey) {
-        errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
-          'Client certificate and private key must be configured together'));
+        issues.push(new ConnectionValidationIssue(ConnectionConfigField.ClientCredentials,
+          new OrcaSqlError(OrcaSqlErrorKind.Validation,
+            'Client certificate and private key must be configured together')));
       }
       if (this.ssl.tlsVersions !== undefined) {
         for (const version of this.ssl.tlsVersions) {
           const normalized = version.trim();
           if (normalized.length === 0) continue;
           if (normalized !== 'TLSv1.2' && normalized !== 'TLSv1.3') {
-            errors.push(new OrcaSqlError(OrcaSqlErrorKind.Validation,
-              'Unsupported TLS version: ' + normalized));
+            issues.push(new ConnectionValidationIssue(ConnectionConfigField.TlsVersions,
+              new OrcaSqlError(OrcaSqlErrorKind.Validation,
+                'Unsupported TLS version: ' + normalized)));
           }
         }
       }
     }
-    return errors;
+    return issues;
   }
 
   clone(): ConnectionConfig {
