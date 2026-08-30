@@ -158,7 +158,8 @@ operator-verified isolated synthetic fixtures are available.
 <a id="c7"></a>
 **C7 — Promote the connection list to a dedicated page.**
 It currently renders as a card grid inside the home content area
-(`entry/src/main/ets/app/pages/Index.ets`). A dedicated route would allow search, sort, and grouping.
+(`entry/src/main/ets/app/pages/Index.ets`) with Home-only in-memory search. A dedicated route would
+still allow richer sorting and grouping.
 
 <a id="c8"></a>
 **C8 — Duplicate action on a saved connection.**
@@ -206,11 +207,6 @@ and caches are implemented. Remaining work is isolated live evidence for the MyS
 versions and optional experimental MariaDB observations, restricted-user behavior, quoted/utf8mb4
 identifiers, and both default SQL mode and `NO_BACKSLASH_ESCAPES`
 (`MySqlMetadataProvider.ets`, `MySqlMetadataSql.ets`). Table editing remains deferred.
-
-<a id="o4"></a>
-**O4 — Disconnect action.**
-The connection context menu offers only *Refresh*. There is no way to release a connection from
-the tree without closing the app.
 
 ### 4.3 Logging
 
@@ -283,22 +279,10 @@ no device observation has been recorded.
 
 ### 4.5 UI shell
 
-<a id="u2"></a>
-**U2 — Complete the menu bar.**
-Eleven of sixteen submenu items in `app/shell/MenuBar.ets` are bound to `(): void => {}`.
-
-<a id="u3"></a>
-**U3 — Wire toolbar search.**
-The `Search` control renders but has no change or submit handler.
-
 <a id="u4"></a>
 **U4 — Application dark mode.**
 `Tokens.ets` defines a single light palette. There is no dark variant and no system-appearance
 listener. (The *editor* has its own theme setting; that is separate.)
-
-<a id="u5"></a>
-**U5 — Replace the hardcoded account chip.**
-`Text('shawn ▾')` is a mockup remnant in `app/shell/MenuBar.ets`.
 
 ### 4.6 Build & release
 

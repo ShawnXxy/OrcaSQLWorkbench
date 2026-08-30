@@ -1,8 +1,8 @@
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
-import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection,
-  serverStatusMenuText, ShellPage } from '../shell/NavigatorLayout';
+import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
+  shellPageForConnection, serverStatusMenuText, ShellPage } from '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
@@ -12,6 +12,7 @@ import { ConnectionProfile, endpointIdentityChanged, sslModeLabel, upsertConnect
   '../../features/connections/model/ConnectionProfile';
 import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
   ProfileTeardownOutcome } from '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
+import { connectionMatchesSearch } from '../../features/connections/services/ConnectionSearch';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
   serverIdentityIsLive, ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
@@ -224,6 +225,7 @@ struct Index {
   @State private profileContextError: string = '';
   private forest: TreeNode[] = [];
   @State private shellPage: ShellPage = ShellPage.Home;
+  @State private connectionSearch: string = '';
   @State private sideBarShown: boolean = true;
   @State private shellWidth: number = 0;
   @State private shellHeight: number = 0;
@@ -423,6 +425,33 @@ struct Index {
       !this.connectionLifecycle.isProfileSavePending(profile.id) && !this.engineFailureVisible &&
       metricsMenuEnabled(profile.id, this.activeConnState === 'connected',
         this.browserMetricsCapability.get(profile.id) === true);
+  }
+
+  private canOpenQueryEditor(): boolean {
+    const profile = this.activeProfile();
+    if (profile === null) return false;
+    const profileOperationActive = this.profileContextAction !== ProfileContextAction.None ||
+      this.connectionLifecycle.isProfileTeardownPending(profile.id) ||
+      this.connectionLifecycle.isProfileSavePending(profile.id) ||
+      this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id);
+    return queryEditorMenuEnabled(profile.id, this.connStateOf(profile.id) === 'connected',
+      profileOperationActive);
+  }
+
+  private openQueryEditor(): void {
+    const profile = this.activeProfile();
+    if (profile === null || !this.canOpenQueryEditor()) return;
+    this.objectActionKind = ObjectBrowserAction.NewQuery;
+    this.objectActionProfileId = profile.id;
+    this.objectActionSchema = profile.schema;
+    this.objectActionText = '';
+    this.activeConnId = profile.id;
+    this.selectedId = profile.id;
+    this.selectedKey = profile.id;
+    this.transitionToShellPage(ShellPage.Workspace, profile.id);
+    this.objectActionRevision++;
+    this.navigatorActionStatus = profile.schema.length > 0 ?
+      'Preparing new query in ' + profile.schema : 'Preparing new query';
   }
 
   private openServerMetrics(): void {
@@ -1255,6 +1284,11 @@ struct Index {
       this.navigatorActionStatus = 'Saved connection is no longer available';
       return;
     }
+    if (action === ObjectBrowserAction.Disconnect) {
+      this.disconnectProfile(profile);
+      this.navigatorActionStatus = 'Disconnect requested for ' + row.label;
+      return;
+    }
     try {
       const dialect = requireSqlDialectProfile(profile.driverId);
       if (action === ObjectBrowserAction.CopyQualifiedName) {
@@ -1497,6 +1531,14 @@ struct Index {
     return null;
   }
 
+  private filteredConnections(): ConnectionProfile[] {
+    const filtered: ConnectionProfile[] = [];
+    for (const profile of this.connections) {
+      if (connectionMatchesSearch(profile, this.connectionSearch)) filtered.push(profile);
+    }
+    return filtered;
+  }
+
   @Builder
   addCard() {
     Column({ space: 8 }) {
@@ -1528,7 +1570,7 @@ struct Index {
 
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start }) {
           Column() { this.addCard() }.width('33.33%').padding(8)
-          ForEach(this.connections, (item: ConnectionProfile) => {
+          ForEach(this.filteredConnections(), (item: ConnectionProfile) => {
             Column() {
               ConnectionCard({ profile: item, onOpen: (id: string): void => { this.onCardTap(id); } })
             }.width('33.33%').padding(8)
@@ -1997,7 +2039,9 @@ struct Index {
         onToggleSidebar: (): void => { this.sideBarShown = !this.sideBarShown; },
         onRefresh: (): void => { this.refreshServerMetrics(); },
         onPreferences: (): void => { this.preferencesController.open(); },
+        onQueryEditor: (): void => this.openQueryEditor(),
         onServerStatus: (): void => this.openServerMetrics(),
+        queryEditorEnabled: this.canOpenQueryEditor(),
         serverStatusEnabled: this.canOpenServerMetrics(),
         serverStatusText: serverStatusMenuText(this.canOpenServerMetrics())
       })
@@ -2006,6 +2050,9 @@ struct Index {
         onNewConnection: (): void => { this.openNewDialog(); },
         onRefresh: (): void => { this.refreshServerMetrics(); },
         homeActive: this.shellPage === ShellPage.Home,
+        searchValue: this.connectionSearch,
+        searchVisible: this.shellPage === ShellPage.Home,
+        onSearchChange: (value: string): void => { this.connectionSearch = value; },
         showNavigatorToggle: this.navigatorDrawer(),
         navigatorShown: this.sideBarShown,
         onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; },

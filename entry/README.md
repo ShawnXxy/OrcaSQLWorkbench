@@ -23,7 +23,7 @@ src/main/
 │  │  │  ├─ components/         ConnectionCard
 │  │  │  ├─ dialog/             ConnectionDialog
 │  │  │  ├─ model/              ConnectionProfile, UI driver descriptors, profile mapper
-│  │  │  ├─ services/           Connection save and profile teardown lifecycle
+│  │  │  ├─ services/           Connection search, save, and profile teardown lifecycle
 │  │  │  └─ data/               Driver list and Preferences/Asset stores
 │  │  ├─ object-browser/
 │  │  │  ├─ components/         SideNav
@@ -71,11 +71,11 @@ intentionally excluded.
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
 | `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
-| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary, including capability-gated Tools → Server Status navigation. |
-| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, and Server Metrics layout. |
+| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for the working v1 actions, including lifecycle-gated Query Editor and capability-gated Server Status navigation. |
+| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, Query Editor eligibility, and Server Metrics layout. |
 | `src/main/ets/app/shell/StatusBar.ets` | Bottom status surface for connection, server, transaction, and transport state. |
 | `src/main/ets/app/shell/TitleBar.ets` | Application title chrome and branding. |
-| `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions plus optional connection and schema selectors. |
+| `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions, Home-only search, and optional connection and schema selectors. |
 
 ### Connections
 
@@ -90,14 +90,15 @@ intentionally excluded.
 | `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Converts a saved profile into the connector's `ConnectionConfig` and `SslConfig`. |
 | `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
 | `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
+| `src/main/ets/features/connections/services/ConnectionSearch.ets` | Pure allow-listed matching for the Home connection-card search. |
 | `src/main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator.ets` | Sequences profile teardown, password storage, profile persistence, and optional reconnect with per-profile pending state. |
 
 ### Object browser
 
 | File | Purpose |
 |---|---|
-| `src/main/ets/features/object-browser/components/SideNav.ets` | Renders the flattened navigator tree, table-detail rows, loading/error states, selection, accessibility text, and row actions. |
-| `src/main/ets/features/object-browser/model/ObjectBrowserActions.ets` | Restricts SQL, copy, and refresh actions by navigator row kind. |
+| `src/main/ets/features/object-browser/components/SideNav.ets` | Renders the flattened navigator tree, table-detail rows, loading/error states, selection, accessibility text, and row actions including connected-profile disconnect. |
+| `src/main/ets/features/object-browser/model/ObjectBrowserActions.ets` | Restricts SQL, copy, disconnect, and refresh actions by navigator row kind and connection state. |
 | `src/main/ets/features/object-browser/model/ObjectTree.ets` | Owns tree nodes, object/table-detail builders, lazy-load guards, targeted staleness tracking, and flattening. |
 
 ### SQL editor components and dialog

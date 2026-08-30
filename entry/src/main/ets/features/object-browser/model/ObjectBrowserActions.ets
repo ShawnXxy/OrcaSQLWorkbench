@@ -5,12 +5,18 @@ export enum ObjectBrowserAction {
   SelectFirstRows = 'selectFirstRows',
   InsertQualifiedName = 'insertQualifiedName',
   CopyQualifiedName = 'copyQualifiedName',
+  Disconnect = 'disconnect',
   Refresh = 'refresh'
 }
 
-export function objectBrowserActions(row: TreeRow, canInsert: boolean): ObjectBrowserAction[] {
+export function objectBrowserActions(row: TreeRow, canInsert: boolean,
+  canDisconnect: boolean): ObjectBrowserAction[] {
   const actions: ObjectBrowserAction[] = [];
-  if (row.kind === TreeKind.Connection) return [ObjectBrowserAction.Refresh];
+  if (row.kind === TreeKind.Connection) {
+    if (canDisconnect) actions.push(ObjectBrowserAction.Disconnect);
+    actions.push(ObjectBrowserAction.Refresh);
+    return actions;
+  }
   if (row.kind === TreeKind.SystemGroup) return actions;
   if (row.kind === TreeKind.TableDetailGroup) return [ObjectBrowserAction.Refresh];
   if (row.kind === TreeKind.Column || row.kind === TreeKind.Index || row.kind === TreeKind.ForeignKey) {

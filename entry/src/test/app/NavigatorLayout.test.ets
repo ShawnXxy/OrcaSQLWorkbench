@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection, ShellPage } from
-  '../../main/ets/app/shell/NavigatorLayout';
+import { navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
+  shellPageForConnection, ShellPage } from '../../main/ets/app/shell/NavigatorLayout';
 
 export default function navigatorLayoutTest() {
   describe('NavigatorLayout', () => {
@@ -22,6 +22,13 @@ export default function navigatorLayoutTest() {
     it('opensConnectedProfilesInTheirRetainedWorkspace', 0, () => {
       expect(shellPageForConnection(true)).assertEqual(ShellPage.Workspace);
       expect(shellPageForConnection(false)).assertEqual(ShellPage.Detail);
+    });
+
+    it('enablesQueryEditorOnlyForAnIdleConnectedProfile', 0, () => {
+      expect(queryEditorMenuEnabled('profile', true, false)).assertTrue();
+      expect(queryEditorMenuEnabled('', true, false)).assertFalse();
+      expect(queryEditorMenuEnabled('profile', false, false)).assertFalse();
+      expect(queryEditorMenuEnabled('profile', true, true)).assertFalse();
     });
   });
 }

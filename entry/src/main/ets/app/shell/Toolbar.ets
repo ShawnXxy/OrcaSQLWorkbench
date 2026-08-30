@@ -1,12 +1,15 @@
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 
-/** Action toolbar — Home, primary "New Connection", refresh, and a search box. */
+/** Shell toolbar with primary actions, editor selectors, and Home-only search. */
 @Component
 export struct Toolbar {
   onHome: () => void = () => {};
   onNewConnection: () => void = () => {};
   onRefresh: () => void = () => {};
+  onSearchChange: (value: string) => void = (value: string): void => {};
   @Prop homeActive: boolean = false;
+  @Prop searchValue: string = '';
+  @Prop searchVisible: boolean = false;
   /** True while the navigator is an overlay drawer (portrait/narrow shells). */
   @Prop showNavigatorToggle: boolean = false;
   @Prop navigatorShown: boolean = false;
@@ -100,14 +103,30 @@ export struct Toolbar {
           .onSelect((index: number, value: string): void => this.onConnectionSelected(index))
       }
 
+      if (this.sqlEditorVisible && this.schemaLabels.length > 0) {
+        Select(this.options(this.schemaLabels))
+          .selected(this.selectedIndex(this.schemaLabels, this.schemaIndex))
+          .value(this.schemaDisplay)
+          .width(170)
+          .height(40)
+          .font({ size: AppFonts.xs })
+          .enabled(this.schemaEnabled)
+          .accessibilityText('Active database schema')
+          .onSelect((index: number, value: string): void => this.onSchemaSelected(index))
+      }
+
       Blank()
 
-      Search({ placeholder: 'Search connections…' })
-        .width(240)
-        .height(34)
-        .backgroundColor(AppColors.panel)
-        .borderRadius(AppDimens.radiusSm)
-        .border({ width: 1, color: AppColors.border })
+      if (this.searchVisible) {
+        Search({ value: this.searchValue, placeholder: 'Search connections…' })
+          .width(240)
+          .height(34)
+          .backgroundColor(AppColors.panel)
+          .borderRadius(AppDimens.radiusSm)
+          .border({ width: 1, color: AppColors.border })
+          .accessibilityText('Search saved connections')
+          .onChange((value: string): void => this.onSearchChange(value))
+      }
       }
       .width('100%')
       .height(AppDimens.toolbarH)

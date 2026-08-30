@@ -31,6 +31,11 @@ export function metricsMenuEnabled(profileId: string, connected: boolean,
     connected && supportsServerMetrics;
 }
 
+export function queryEditorMenuEnabled(profileId: string, connected: boolean,
+  profileOperationActive: boolean): boolean {
+  return profileId.length > 0 && connected && !profileOperationActive;
+}
+
 export function serverStatusMenuText(enabled: boolean): string {
   return enabled ? 'Server Status' :
     'Server Status — requires a connected metrics-capable profile';

@@ -14,7 +14,9 @@ export struct MenuBar {
   onToggleSidebar: () => void = () => {};
   onRefresh: () => void = () => {};
   onPreferences: () => void = () => {};
+  onQueryEditor: () => void = () => {};
   onServerStatus: () => void = () => {};
+  @Prop queryEditorEnabled: boolean = false;
   @Prop serverStatusEnabled: boolean = false;
   @Prop serverStatusText: string = 'Server Status';
 
@@ -23,17 +25,12 @@ export struct MenuBar {
       Text('File')
         .menuItemStyle()
         .bindMenu([
-          { value: 'New Connection…', action: (): void => this.onNewConnection() },
-          { value: 'Open Recent', action: (): void => {} },
-          { value: 'Import Connections…', action: (): void => {} },
-          { value: 'Exit', action: (): void => {} }
+          { value: 'New Connection…', action: (): void => this.onNewConnection() }
         ])
 
       Text('Edit')
         .menuItemStyle()
         .bindMenu([
-          { value: 'Copy', action: (): void => {} },
-          { value: 'Paste', action: (): void => {} },
           { value: 'Preferences…', action: (): void => this.onPreferences() }
         ])
 
@@ -47,27 +44,13 @@ export struct MenuBar {
       Text('Tools')
         .menuItemStyle()
         .bindMenu([
-          { value: 'Query Editor', action: (): void => {} },
+          { value: 'Query Editor', enabled: this.queryEditorEnabled,
+            action: (): void => this.onQueryEditor() },
           { value: this.serverStatusText, enabled: this.serverStatusEnabled,
-            action: (): void => this.onServerStatus() },
-          { value: 'Users & Privileges', action: (): void => {} }
-        ])
-
-      Text('Help')
-        .menuItemStyle()
-        .bindMenu([
-          { value: 'Documentation', action: (): void => {} },
-          { value: 'About OrcaSQL', action: (): void => {} }
+            action: (): void => this.onServerStatus() }
         ])
 
       Blank()
-
-      Text('shawn ▾')
-        .menuItemStyle()
-        .bindMenu([
-          { value: 'Profile', action: (): void => {} },
-          { value: 'Sign Out', action: (): void => {} }
-        ])
     }
     .width('100%')
     .height(AppDimens.menuBarH)
