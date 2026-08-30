@@ -340,8 +340,8 @@ The disconnect item has an explicit accessible label and routes through `disconn
 detail pane and workspace header. Invocation re-resolves the current profile and tree node, then
 rejects a stale menu action unless that current node is still connected. It also selects that
 profile before teardown so the detail pane cannot display a previously selected connection while
-the target disconnects. Table-detail groups offer **Refresh**; column, index, and foreign-key
-leaves expose no SQL/edit action.
+the target disconnects, and reports the request only when the lifecycle accepts it. Table-detail
+groups offer **Refresh**; column, index, and foreign-key leaves expose no SQL/edit action.
 
 ---
 

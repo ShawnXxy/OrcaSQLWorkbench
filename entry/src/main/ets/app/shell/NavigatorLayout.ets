@@ -37,7 +37,9 @@ export function queryEditorMenuEnabled(profileId: string, connected: boolean,
   return profileId.length > 0 && connected && !profileOperationActive;
 }
 
-export function shellRefreshEnabled(page: ShellPage, node: TreeNode | null): boolean {
+export function shellRefreshEnabled(page: ShellPage, node: TreeNode | null,
+  profileOperationActive: boolean): boolean {
+  if (profileOperationActive) return false;
   if (page === ShellPage.Home) return false;
   if (page === ShellPage.ServerMetrics) return true;
   if (node === null || node.kind === TreeKind.SystemGroup) return false;

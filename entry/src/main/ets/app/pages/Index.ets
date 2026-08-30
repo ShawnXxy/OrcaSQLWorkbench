@@ -432,12 +432,15 @@ struct Index {
   private canOpenQueryEditor(): boolean {
     const profile = this.activeProfile();
     if (profile === null) return false;
-    const profileOperationActive = this.profileContextAction !== ProfileContextAction.None ||
-      this.connectionLifecycle.isProfileTeardownPending(profile.id) ||
-      this.connectionLifecycle.isProfileSavePending(profile.id) ||
-      this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id);
     return queryEditorMenuEnabled(profile.id, this.connStateOf(profile.id) === 'connected',
-      profileOperationActive);
+      this.profileLifecycleOperationActive(profile.id));
+  }
+
+  private profileLifecycleOperationActive(profileId: string): boolean {
+    return this.profileContextAction !== ProfileContextAction.None ||
+      this.connectionLifecycle.isProfileTeardownPending(profileId) ||
+      this.connectionLifecycle.isProfileSavePending(profileId) ||
+      this.executionRegistry.hasPendingForceDisconnectForProfile(profileId);
   }
 
   private openQueryEditor(): void {
@@ -481,7 +484,14 @@ struct Index {
   }
 
   private canRefreshShell(): boolean {
-    return shellRefreshEnabled(this.shellPage, findNode(this.forest, this.selectedKey));
+    const node = findNode(this.forest, this.selectedKey);
+    let profileId = node !== null ? node.connId : '';
+    if (this.shellPage === ShellPage.ServerMetrics) {
+      const profile = this.activeProfile();
+      profileId = profile !== null ? profile.id : '';
+    }
+    return shellRefreshEnabled(this.shellPage, node,
+      this.profileLifecycleOperationActive(profileId));
   }
 
   private toggleServerMetricsPolling(): void {
@@ -1020,14 +1030,14 @@ struct Index {
     this.refreshRows();
   }
 
-  private disconnectProfile(p: ConnectionProfile): void {
-    this.requestProfileContextAction(p, ProfileContextAction.Disconnect);
+  private disconnectProfile(p: ConnectionProfile): boolean {
+    return this.requestProfileContextAction(p, ProfileContextAction.Disconnect);
   }
 
-  private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): void {
-    if (this.profileContextAction !== ProfileContextAction.None) return;
+  private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): boolean {
+    if (this.profileContextAction !== ProfileContextAction.None) return false;
     if (this.profileActionBlockedByForceDisconnect(p.id, action === ProfileContextAction.Delete ?
-      'deleting this connection' : 'disconnecting this profile')) return;
+      'deleting this connection' : 'disconnecting this profile')) return false;
     const decision = this.workspaceModel.profileDisconnectDecision(p.id);
     if (decision === WorkspaceCloseDecision.ResolveTransaction) {
       this.profileContextEpoch++;
@@ -1036,18 +1046,19 @@ struct Index {
       this.profileContextProfileName = p.name;
       this.profileContextPending = false;
       this.profileContextError = '';
-      return;
+      return true;
     }
     if (decision !== WorkspaceCloseDecision.Close) {
       this.showWorkspaceChangeBlocked(action === ProfileContextAction.Delete ?
         'deleting this connection' : 'disconnecting this profile', decision);
-      return;
+      return false;
     }
     if (action === ProfileContextAction.Disconnect) {
       this.performDisconnectProfile(p);
     } else if (action === ProfileContextAction.Delete) {
       this.performDeleteConn(p);
     }
+    return true;
   }
 
   private resolvePendingProfileContext(commit: boolean): void {
@@ -1299,8 +1310,9 @@ struct Index {
       this.selectedId = currentProfile.id;
       this.selectedKey = currentProfile.id;
       this.selectedConnState = 'connected';
-      this.disconnectProfile(currentProfile);
-      this.navigatorActionStatus = 'Disconnect requested for ' + row.label;
+      if (this.disconnectProfile(currentProfile)) {
+        this.navigatorActionStatus = 'Disconnect requested for ' + row.label;
+      }
       return;
     }
     const profile = this.profileById(row.connId);

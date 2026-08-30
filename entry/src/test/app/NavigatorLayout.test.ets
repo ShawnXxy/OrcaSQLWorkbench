@@ -34,13 +34,15 @@ export default function navigatorLayoutTest() {
     });
 
     it('enablesRefreshOnlyForMetricsOrARefreshableNavigatorTarget', 0, () => {
-      expect(shellRefreshEnabled(ShellPage.Home, null)).assertFalse();
-      expect(shellRefreshEnabled(ShellPage.Home, connectionNode('connected'))).assertFalse();
-      expect(shellRefreshEnabled(ShellPage.ServerMetrics, null)).assertTrue();
-      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('connected'))).assertTrue();
-      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('disconnected'))).assertFalse();
-      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.SystemGroup))).assertFalse();
-      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.Database))).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Home, null, false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Home, connectionNode('connected'), false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.ServerMetrics, null, false)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('connected'), false)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('disconnected'), false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.SystemGroup), false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.Database), false)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.ServerMetrics, null, true)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('connected'), true)).assertFalse();
     });
   });
 }
