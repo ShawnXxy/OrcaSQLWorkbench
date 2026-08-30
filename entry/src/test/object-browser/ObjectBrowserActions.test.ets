@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { TreeKind, TreeNode, TreeRow } from '../../main/ets/features/object-browser/model/ObjectTree';
-import { canDispatchDisconnect, ObjectBrowserAction, objectBrowserActions } from
+import { canDispatchDisconnect, ObjectBrowserAction, objectBrowserActions, objectBrowserQueryStatus } from
   '../../main/ets/features/object-browser/model/ObjectBrowserActions';
 import { qualifiedObjectName, selectFirstRowsSql } from
   '../../main/ets/features/sql-editor/services/ObjectBrowserSql';
@@ -46,6 +46,12 @@ export default function objectBrowserActionsTest() {
       expect(canDispatchDisconnect(connectionNode('disconnected'), 'profile')).assertFalse();
       expect(canDispatchDisconnect(null, 'profile')).assertFalse();
       expect(canDispatchDisconnect(connectionNode('connected'), 'replacement-profile')).assertFalse();
+    });
+
+    it('formatsNewQueryStatusWithoutAnEmptySchemaSuffix', 0, () => {
+      expect(objectBrowserQueryStatus(false, 'sales')).assertEqual('New query in sales');
+      expect(objectBrowserQueryStatus(false, '')).assertEqual('New query');
+      expect(objectBrowserQueryStatus(true, '')).assertEqual('Running first 100 rows');
     });
 
     it('quotesQualifiedNamesAndGeneratesABoundedSelect', 0, () => {

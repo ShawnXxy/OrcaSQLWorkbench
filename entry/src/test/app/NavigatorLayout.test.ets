@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
-  shellPageForConnection, ShellPage } from '../../main/ets/app/shell/NavigatorLayout';
+  shellPageForConnection, shellRefreshEnabled, ShellPage } from
+  '../../main/ets/app/shell/NavigatorLayout';
+import { TreeKind, TreeNode } from '../../main/ets/features/object-browser/model/ObjectTree';
 
 export default function navigatorLayoutTest() {
   describe('NavigatorLayout', () => {
@@ -30,5 +32,27 @@ export default function navigatorLayoutTest() {
       expect(queryEditorMenuEnabled('profile', false, false)).assertFalse();
       expect(queryEditorMenuEnabled('profile', true, true)).assertFalse();
     });
+
+    it('enablesRefreshOnlyForMetricsOrARefreshableNavigatorTarget', 0, () => {
+      expect(shellRefreshEnabled(ShellPage.Home, null)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Home, connectionNode('connected'))).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.ServerMetrics, null)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('connected'))).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('disconnected'))).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.SystemGroup))).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.Database))).assertTrue();
+    });
   });
+}
+
+function connectionNode(state: string): TreeNode {
+  const value = node(TreeKind.Connection);
+  value.connState = state;
+  return value;
+}
+
+function node(kind: TreeKind): TreeNode {
+  const value = new TreeNode();
+  value.kind = kind;
+  return value;
 }

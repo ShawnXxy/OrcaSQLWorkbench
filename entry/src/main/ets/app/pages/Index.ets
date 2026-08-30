@@ -2,7 +2,8 @@ import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
 import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
-  shellPageForConnection, serverStatusMenuText, ShellPage } from '../shell/NavigatorLayout';
+  shellPageForConnection, shellRefreshEnabled, serverStatusMenuText, ShellPage } from
+  '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
@@ -477,6 +478,10 @@ struct Index {
     }
     if (this.metricsController === null) return;
     this.metricsController.refresh();
+  }
+
+  private canRefreshShell(): boolean {
+    return shellRefreshEnabled(this.shellPage, findNode(this.forest, this.selectedKey));
   }
 
   private toggleServerMetricsPolling(): void {
@@ -2055,6 +2060,7 @@ struct Index {
         onPreferences: (): void => { this.preferencesController.open(); },
         onQueryEditor: (): void => this.openQueryEditor(),
         onServerStatus: (): void => this.openServerMetrics(),
+        refreshEnabled: this.canRefreshShell(),
         queryEditorEnabled: this.canOpenQueryEditor(),
         serverStatusEnabled: this.canOpenServerMetrics(),
         serverStatusText: serverStatusMenuText(this.canOpenServerMetrics())
@@ -2064,6 +2070,7 @@ struct Index {
         onNewConnection: (): void => { this.openNewDialog(); },
         onRefresh: (): void => { this.refreshServerMetrics(); },
         homeActive: this.shellPage === ShellPage.Home,
+        refreshEnabled: this.canRefreshShell(),
         searchValue: this.connectionSearch,
         searchVisible: this.shellPage === ShellPage.Home,
         onSearchChange: (value: string): void => { this.connectionSearch = value; },

@@ -39,3 +39,8 @@ export function canDispatchDisconnect(node: TreeNode | null, profileId: string):
   return profileId.length > 0 && node !== null && node.kind === TreeKind.Connection &&
     node.connId === profileId && node.connState === 'connected';
 }
+
+export function objectBrowserQueryStatus(execute: boolean, schema: string): string {
+  if (execute) return 'Running first 100 rows';
+  return schema.length > 0 ? 'New query in ' + schema : 'New query';
+}

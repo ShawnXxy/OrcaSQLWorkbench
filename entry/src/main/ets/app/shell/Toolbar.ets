@@ -8,6 +8,7 @@ export struct Toolbar {
   onRefresh: () => void = () => {};
   onSearchChange: (value: string) => void = (value: string): void => {};
   @Prop homeActive: boolean = false;
+  @Prop refreshEnabled: boolean = false;
   @Prop searchValue: string = '';
   @Prop searchVisible: boolean = false;
   /** True while the navigator is an overlay drawer (portrait/narrow shells). */
@@ -87,6 +88,7 @@ export struct Toolbar {
       .borderRadius(AppDimens.radiusSm)
       .backgroundColor(AppColors.panel)
       .border({ width: 1, color: AppColors.border })
+      .enabled(this.refreshEnabled)
       .onClick((): void => this.onRefresh())
 
       if (this.sqlEditorVisible && this.connectionLabels.length > 0) {

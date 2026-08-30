@@ -16,6 +16,7 @@ export struct MenuBar {
   onPreferences: () => void = () => {};
   onQueryEditor: () => void = () => {};
   onServerStatus: () => void = () => {};
+  @Prop refreshEnabled: boolean = false;
   @Prop queryEditorEnabled: boolean = false;
   @Prop serverStatusEnabled: boolean = false;
   @Prop serverStatusText: string = 'Server Status';
@@ -38,7 +39,7 @@ export struct MenuBar {
         .menuItemStyle()
         .bindMenu([
           { value: 'Toggle Sidebar', action: (): void => this.onToggleSidebar() },
-          { value: 'Refresh', action: (): void => this.onRefresh() }
+          { value: 'Refresh', enabled: this.refreshEnabled, action: (): void => this.onRefresh() }
         ])
 
       Text('Tools')

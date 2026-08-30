@@ -71,11 +71,11 @@ intentionally excluded.
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
 | `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
-| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for the working v1 actions, including lifecycle-gated Query Editor and capability-gated Server Status navigation. |
-| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, Query Editor eligibility, and Server Metrics layout. |
+| `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for the working v1 actions, including refresh, lifecycle-gated Query Editor, and capability-gated Server Status navigation. |
+| `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, refresh and Query Editor eligibility, and Server Metrics layout. |
 | `src/main/ets/app/shell/StatusBar.ets` | Bottom status surface for connection, server, transaction, and transport state. |
 | `src/main/ets/app/shell/TitleBar.ets` | Application title chrome and branding. |
-| `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions, Home-only search, and optional connection and schema selectors. |
+| `src/main/ets/app/shell/Toolbar.ets` | Primary connection actions with refresh eligibility, Home-only search, and optional connection and schema selectors. |
 
 ### Connections
 

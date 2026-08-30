@@ -48,6 +48,8 @@ The menu bar exposes only working v1 actions: New Connection, Preferences, Toggl
 Refresh, Query Editor, and capability-gated Server Status. Query Editor targets the active
 connected profile and reuses the workspace object-action path that opens a new query tab; it is
 disabled while no eligible profile exists or a profile lifecycle operation is blocking tab work.
+Refresh is enabled only on Server Metrics or when the current navigator selection has a supported
+refresh path; Home, disconnected connections, and the System Databases grouping disable it.
 The toolbar renders connection and schema selectors only while the SQL editor is visible. Its
 search field is Home-only and filters the saved card list in memory by profile name, configured
 engine display name, and, for network drivers, host, port, or username. File-based profiles never
