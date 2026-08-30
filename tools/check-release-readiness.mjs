@@ -198,6 +198,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
       ['retryableStatuses', 'non-empty array'],
       ['maximumRetries', 'positive integer'],
       ['idempotencyRule', 'non-empty string'],
+      ['successStatus', 'non-empty string'],
       ['successVerification', 'non-empty string'],
       ['references', 'non-empty string array']
     ],

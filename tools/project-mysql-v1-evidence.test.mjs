@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  checkMysqlV1EvidenceProjections,
   projectMysqlV1Evidence,
   writeMysqlV1EvidenceProjections
 } from './project-mysql-v1-evidence.mjs';
@@ -154,6 +155,10 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
       'utf8');
 
     await writeMysqlV1EvidenceProjections(campaign, root);
+    assert.deepEqual(
+      await checkMysqlV1EvidenceProjections(campaign, root),
+      []
+    );
 
     for (const relativePath of [
       'docs/connector/evidence/artifacts/connector-pass/run.txt',
@@ -168,6 +173,51 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     const roadmap = await readFile(join(root, 'docs', 'roadmap.md'), 'utf8');
     assert.match(roadmap, /Keep this text\./);
     assert.match(roadmap, /mysql-v1-evidence-summary:start/);
+
+    for (const [path, expected, mutate] of [
+      [
+        join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
+        /connector projection is stale/,
+        (value) => `${value}\n`
+      ],
+      [
+        join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
+        /editor projection is stale/,
+        (value) => `${value}\n`
+      ],
+      [
+        join(root, 'docs', 'server-metrics', 'evidence.md'),
+        /server-metrics projection is stale/,
+        (value) => value.replace('Generated from', 'Stale projection from')
+      ],
+      [
+        join(root, 'docs', 'roadmap.md'),
+        /roadmap projection is stale/,
+        (value) => value.replace('### MySQL v1 evidence summary', '### Stale summary')
+      ]
+    ]) {
+      await writeFile(path, mutate(await readFile(path, 'utf8')), 'utf8');
+      assert.match(
+        (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
+        expected
+      );
+      await writeMysqlV1EvidenceProjections(campaign, root);
+    }
+
+    const copiedArtifact = join(
+      root,
+      'docs',
+      'connector',
+      'evidence',
+      'artifacts',
+      'connector-pass',
+      'run.txt'
+    );
+    await writeFile(copiedArtifact, 'tampered\n', 'utf8');
+    assert.match(
+      (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
+      /projected artifact SHA-256 mismatch/
+    );
   });
 
 test('cli resolves repository paths without depending on cwd', () => {
@@ -177,6 +227,13 @@ test('cli resolves repository paths without depending on cwd', () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /MySQL v1 evidence projections are valid\./);
+
+  const check = spawnSync(process.execPath, [toolPath, '--check'], {
+    cwd: join(repoRoot, 'docs'),
+    encoding: 'utf8'
+  });
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /MySQL v1 evidence projections are current\./);
 });
 
 function createProjectionCampaign() {

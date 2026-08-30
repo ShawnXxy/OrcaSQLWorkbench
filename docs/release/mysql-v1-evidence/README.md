@@ -14,7 +14,9 @@ This directory is the source of truth for the consolidated API-24 release campai
 Run `npm run check:mysql-v1-evidence` to validate the campaign. The normal command permits a fully
 blocked scaffold and does not require built binaries. `--require-signed-smoke` and
 `--require-appgallery-publication` are later release gates and remain optional until their
-respective tasks.
+respective tasks. The gate also checks every committed connector, editor, server-metrics, and
+roadmap projection byte-for-byte and verifies projected artifact copies against their source
+digests.
 
 Blocked runs contain no observations, procedure results, or artifacts. Executed evidence must use
 approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
@@ -35,3 +37,10 @@ details.
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
 length, the UTF-8 path bytes, an unsigned 64-bit big-endian file length, and the raw file bytes.
+
+`campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
+Later signed records identify the peeled release-tag commit, which may differ because version and
+release-only files are intentionally excluded from `sourceFingerprint`. Final release closure must
+compare the tagged release tree fingerprint with the campaign fingerprint before accepting signed
+smoke evidence; `--require-signed-smoke` performs that comparison. Commit equality would incorrectly
+reject the planned versioning step.

@@ -25,17 +25,49 @@ export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT
     .map(normalizeRepositoryPath)
     .filter(isProductionSourcePath)
     .sort(compareOrdinal);
-  const hash = createHash('sha256');
-
-  for (const path of paths) {
+  return hashProductionFiles(paths, (path) => {
     const absolutePath = resolve(root, ...path.split('/'));
     assertRepositoryDescendant(root, absolutePath, path);
     const metadata = lstatSync(absolutePath);
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`production source path must be a regular file: ${path}`);
     }
+    return readFileSync(absolutePath);
+  });
+}
+
+export function computeProductionSourceFingerprintAtCommit(repositoryRoot, commit) {
+  if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) {
+    throw new Error('commit must be exactly 40 lowercase hexadecimal characters');
+  }
+  const root = resolve(repositoryRoot);
+  const resolvedCommit = execFileSync(
+    'git',
+    ['rev-parse', '--verify', `${commit}^{commit}`],
+    { cwd: root, encoding: 'utf8', windowsHide: true }
+  ).trim();
+  if (resolvedCommit !== commit) {
+    throw new Error(`commit does not resolve to the expected object: ${commit}`);
+  }
+  const paths = commitFiles(root, commit)
+    .map(normalizeRepositoryPath)
+    .filter(isProductionSourcePath)
+    .sort(compareOrdinal);
+  return hashProductionFiles(paths, (path) =>
+    execFileSync('git', ['show', `${commit}:${path}`], {
+      cwd: root,
+      encoding: 'buffer',
+      maxBuffer: 512 * 1024 * 1024,
+      windowsHide: true
+    }));
+}
+
+function hashProductionFiles(paths, readContent) {
+  const hash = createHash('sha256');
+
+  for (const path of paths) {
     const pathBytes = Buffer.from(path, 'utf8');
-    const content = readFileSync(absolutePath);
+    const content = readContent(path);
     hash.update(uint64(pathBytes.byteLength));
     hash.update(pathBytes);
     hash.update(uint64(content.byteLength));
@@ -51,6 +83,24 @@ function trackedFiles(root) {
     encoding: 'buffer',
     windowsHide: true
   });
+  if (output.length === 0) {
+    return [];
+  }
+
+  return output.toString('utf8').split('\0').filter((value) => value.length > 0);
+}
+
+function commitFiles(root, commit) {
+  const output = execFileSync(
+    'git',
+    ['ls-tree', '-r', '-z', '--name-only', commit],
+    {
+      cwd: root,
+      encoding: 'buffer',
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true
+    }
+  );
   if (output.length === 0) {
     return [];
   }

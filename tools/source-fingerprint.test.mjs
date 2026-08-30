@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { computeProductionSourceFingerprint } from './source-fingerprint.mjs';
+import {
+  computeProductionSourceFingerprint,
+  computeProductionSourceFingerprintAtCommit
+} from './source-fingerprint.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const toolPath = join(repoRoot, 'tools', 'source-fingerprint.mjs');
@@ -120,6 +123,35 @@ test('cli prints one lowercase SHA-256 digest and is independent of cwd', () => 
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^[0-9a-f]{64}\r?\n$/);
+});
+
+test('fingerprints the production source of an exact commit', async (t) => {
+  const root = await createRepository(t, 'commit-source', [
+    ['entry/src/main/ets/App.ets', 'first version\n'],
+    ['AppScope/app.json5', '{"app":{"versionName":"1.0.0"}}\n']
+  ]);
+  execFileSync('git', ['config', 'user.name', 'Fingerprint Test'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'fingerprint@example.invalid'], { cwd: root });
+  execFileSync('git', ['commit', '--quiet', '-m', 'first'], { cwd: root });
+  const firstCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+  assert.equal(
+    computeProductionSourceFingerprintAtCommit(root, firstCommit),
+    computeProductionSourceFingerprint(root)
+  );
+
+  await writeTrackedFile(root, 'entry/src/main/ets/App.ets', 'second version\n');
+  execFileSync('git', ['commit', '--quiet', '-m', 'second'], { cwd: root });
+  const secondCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+  assert.notEqual(
+    computeProductionSourceFingerprintAtCommit(root, firstCommit),
+    computeProductionSourceFingerprintAtCommit(root, secondCommit)
+  );
 });
 
 async function createRepository(t, name, files) {

@@ -1,300 +1,762 @@
 {
   "schemaVersion": 1,
-  "campaignId": "mysql-tls-api24-001",
+  "campaignId": "mysql-v1-api24-pending",
   "gitCommit": "0000000000000000000000000000000000000000",
-  "buildMode": "debug",
+  "buildMode": "pending",
   "sdkVersion": "6.1.1(24)",
   "apiLevel": 24,
   "cases": [
     {
-      "caseId": "tls-system-ca-fast-auth",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-system-ca-fast-auth-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-system-ca-fast",
       "sslMode": "verify_identity",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-private-ca-verify-ca",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-system-ca-fast-auth-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "sslMode": "verify_identity",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-private-ca-verify-ca-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-private-ca-fast",
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-private-ca-verify-identity",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-private-ca-verify-ca-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-private-ca-verify-identity-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-private-ca-fast",
       "sslMode": "verify_identity",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-private-ca-full-auth",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-private-ca-verify-identity-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_identity",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-private-ca-full-auth-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-private-ca-full",
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "mysql57-native-tls",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-private-ca-full-auth-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-full",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mysql57-native-tls-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql57-native-tls",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-mtls-client-cert",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "mysql57-native-tls-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-mtls-client-cert-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-mtls",
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls12-only",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-mtls-client-cert-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-mtls",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls12-only-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-tls12",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls13-only",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls12-only-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-tls12",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls13-only-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-tls13",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-hostname-mismatch",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls13-only-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-tls13",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-hostname-mismatch-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-host-mismatch",
       "sslMode": "verify_identity",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-required-no-tls",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-hostname-mismatch-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-host-mismatch",
+      "sslMode": "verify_identity",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-required-no-tls-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-no-tls",
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-untrusted-private-ca",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-required-no-tls-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-no-tls",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-untrusted-private-ca-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-private-ca-fast",
       "sslMode": "verify_ca",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-mtls-missing-client-cert",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-untrusted-private-ca-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-mtls-missing-client-cert-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-mtls",
       "sslMode": "verify_ca",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-unsupported-version",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-mtls-missing-client-cert-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-mtls",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-unsupported-version-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-tls12",
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "tls-picker-uri-restart",
-      "requirements": ["C4", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-unsupported-version-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-tls12",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "tls-picker-uri-restart-tablet",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-private-ca-fast",
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "rsa-full-auth-plaintext",
-      "requirements": ["C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "tls-picker-uri-restart-2in1",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "sslMode": "verify_ca",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "rsa-full-auth-plaintext-tablet",
+      "requirements": [
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-rsa-full",
       "sslMode": "disabled",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "mariadb-handshake",
-      "requirements": ["C5", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "rsa-full-auth-plaintext-2in1",
+      "requirements": [
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "sslMode": "disabled",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-handshake-tablet",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mariadb-tls",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "mariadb-tls",
-      "requirements": ["C5", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "mariadb-handshake-2in1",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
       "serverFixture": "mariadb-tls",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "mariadb-metadata",
-      "requirements": ["C5", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "mariadb-tls-tablet",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mariadb-tls",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "mariadb-query-transaction",
-      "requirements": ["C5", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "mariadb-tls-2in1",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
       "serverFixture": "mariadb-tls",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "mariadb-cancel",
-      "requirements": ["C5", "C10"],
-      "deviceFixture": "api24-device-pending",
-      "serverFixture": "mariadb-tls",
-      "sslMode": "required",
-      "expectedOutcome": "failure",
-      "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
-    },
-    {
-      "caseId": "mariadb-session-reuse",
-      "requirements": ["C5", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "mariadb-metadata-tablet",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mariadb-tls",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-before-completion",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "mariadb-metadata-2in1",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-query-transaction-tablet",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-query-transaction-2in1",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-cancel-tablet",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-cancel-2in1",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-session-reuse-tablet",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "mariadb-session-reuse-2in1",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-before-completion-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-after-completion",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "cancel-before-completion-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-after-completion-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-during-drain",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
-      "serverFixture": "mysql8-cancel",
-      "sslMode": "required",
-      "expectedOutcome": "failure",
-      "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
-    },
-    {
-      "caseId": "cancel-reuse-after-1317",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "cancel-after-completion-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-timeout-classification",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "cancel-during-drain-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-user-stop-classification",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "cancel-during-drain-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-standalone-sleep",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "cancel-reuse-after-1317-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "caseId": "cancel-delayed-predicate",
-      "requirements": ["C9", "C10"],
-      "deviceFixture": "api24-device-pending",
+      "caseId": "cancel-reuse-after-1317-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-timeout-classification-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
       "serverFixture": "mysql8-cancel",
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Physical API-24 device and operator-verified isolated server configuration are not available."
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-timeout-classification-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-user-stop-classification-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-user-stop-classification-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-standalone-sleep-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-standalone-sleep-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "success",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-delayed-predicate-tablet",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+    },
+    {
+      "caseId": "cancel-delayed-predicate-2in1",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "sslMode": "required",
+      "expectedOutcome": "failure",
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     }
   ]
 }

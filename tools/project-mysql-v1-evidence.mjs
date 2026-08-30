@@ -15,6 +15,8 @@ import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ROADMAP_START = '<!-- mysql-v1-evidence-summary:start -->';
 const ROADMAP_END = '<!-- mysql-v1-evidence-summary:end -->';
+const SERVER_METRICS_START = '<!-- mysql-v1-evidence-projection:start -->';
+const SERVER_METRICS_END = '<!-- mysql-v1-evidence-projection:end -->';
 const EDITOR_SCENARIO_MAP = new Map([
   ['editor-retained-state', 'retained-web-state'],
   ['editor-mixed-profile', 'mixed-profile-activation'],
@@ -69,15 +71,60 @@ export async function writeMysqlV1EvidenceProjections(document, repositoryRoot =
     join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
     projections.editor
   );
-  await writeText(
+  await writeMarkedSection(
     join(root, 'docs', 'server-metrics', 'evidence.md'),
-    projections.serverMetricsMarkdown
+    projections.serverMetricsMarkdown,
+    SERVER_METRICS_START,
+    SERVER_METRICS_END
   );
-  await writeRoadmapSummary(
+  await writeMarkedSection(
     join(root, 'docs', 'roadmap.md'),
-    projections.roadmapSummaryMarkdown
+    projections.roadmapSummaryMarkdown,
+    ROADMAP_START,
+    ROADMAP_END
   );
   return projections;
+}
+
+export async function checkMysqlV1EvidenceProjections(
+  document,
+  repositoryRoot = DEFAULT_ROOT
+) {
+  const root = resolve(repositoryRoot);
+  const projections = projectMysqlV1Evidence(document);
+  const violations = [];
+  await compareProjectionFile(
+    join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
+    `${JSON.stringify(projections.connector, null, 2)}\n`,
+    'connector projection',
+    violations
+  );
+  await compareProjectionFile(
+    join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
+    `${JSON.stringify(projections.editor, null, 2)}\n`,
+    'editor projection',
+    violations
+  );
+  await compareMarkedProjection(
+    join(root, 'docs', 'server-metrics', 'evidence.md'),
+    projections.serverMetricsMarkdown,
+    SERVER_METRICS_START,
+    SERVER_METRICS_END,
+    'server-metrics projection',
+    violations
+  );
+  await compareMarkedProjection(
+    join(root, 'docs', 'roadmap.md'),
+    projections.roadmapSummaryMarkdown,
+    ROADMAP_START,
+    ROADMAP_END,
+    'roadmap projection',
+    violations
+  );
+  for (const copy of projections.artifactCopies) {
+    await validateProjectedArtifact(root, copy, violations);
+  }
+  return violations;
 }
 
 function projectConnectorRun(run, document, devices, copies) {
@@ -107,7 +154,7 @@ function projectConnectorRun(run, document, devices, copies) {
 function projectEditorRun(run, document, devices, copies) {
   const device = requireDevice(devices, run.deviceFixture);
   const value = {
-    runId: run.runId,
+    runId: `${document.campaignId}-${device.deviceType}`,
     gitCommit: document.gitCommit,
     buildMode: document.buildMode,
     deviceFixture: run.deviceFixture,
@@ -151,7 +198,8 @@ function projectEvidence(run, destinationRoot, copies) {
 function projectServerMetricsMarkdown(document, devices, servers) {
   const rows = document.runs.filter((run) => run.scenarioId.startsWith('server-metrics-'));
   const lines = [
-    '# Server metrics live compatibility evidence',
+    SERVER_METRICS_START,
+    '## Unified MySQL v1 campaign projection',
     '',
     'Generated from `docs/release/mysql-v1-evidence/campaign.json`.',
     'The summary intentionally excludes observations, artifact text, device models, server versions,',
@@ -172,7 +220,7 @@ function projectServerMetricsMarkdown(document, devices, servers) {
       `${run.requirements.join(', ')} | ${run.verdict} |`
     );
   }
-  lines.push('');
+  lines.push(SERVER_METRICS_END, '');
   return `${lines.join('\n')}`;
 }
 
@@ -312,6 +360,117 @@ async function copyArtifact(root, copy) {
   }
 }
 
+async function validateProjectedArtifact(root, copy, violations) {
+  let sourceBytes;
+  try {
+    sourceBytes = await readContainedRegularFile(
+      root,
+      copy.sourcePath,
+      resolve(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts'),
+      'projection source'
+    );
+  } catch (error) {
+    violations.push(error instanceof Error ? error.message : String(error));
+    return;
+  }
+  const sourceDigest = createHash('sha256').update(sourceBytes).digest('hex');
+  if (sourceDigest !== copy.sha256) {
+    violations.push(`projection source SHA-256 mismatch: ${copy.sourcePath}`);
+    return;
+  }
+
+  let destinationBytes;
+  try {
+    const destination = safeRepositoryPath(root, copy.destinationPath);
+    const allowedRoots = [
+      resolve(root, 'docs', 'connector', 'evidence', 'artifacts'),
+      resolve(root, 'docs', 'sql-editor', 'device-evidence', 'artifacts')
+    ];
+    const allowedRoot = allowedRoots.find((value) =>
+      isStrictDescendant(value, destination));
+    if (allowedRoot === undefined) {
+      throw new Error(
+        `projection destination is outside a canonical artifact root: ${copy.destinationPath}`);
+    }
+    destinationBytes = await readContainedRegularFile(
+      root,
+      copy.destinationPath,
+      allowedRoot,
+      'projection destination'
+    );
+  } catch (error) {
+    violations.push(error instanceof Error ? error.message : String(error));
+    return;
+  }
+  const destinationDigest = createHash('sha256').update(destinationBytes).digest('hex');
+  if (destinationDigest !== copy.sha256) {
+    violations.push(`projected artifact SHA-256 mismatch: ${copy.destinationPath}`);
+  } else if (!sourceBytes.equals(destinationBytes)) {
+    violations.push(`projected artifact bytes differ from source: ${copy.destinationPath}`);
+  }
+}
+
+async function readContainedRegularFile(root, relativePath, allowedRoot, label) {
+  const path = safeRepositoryPath(root, relativePath);
+  if (!isStrictDescendant(allowedRoot, path)) {
+    throw new Error(`${label} is outside its canonical root: ${relativePath}`);
+  }
+  const metadata = await lstat(path);
+  if (!metadata.isFile() || metadata.isSymbolicLink()) {
+    throw new Error(`${label} must be a regular file: ${relativePath}`);
+  }
+  const parent = dirname(path);
+  if (await pathContainsLink(allowedRoot, relative(allowedRoot, parent))) {
+    throw new Error(`${label} path must not contain symbolic links or junctions: ${relativePath}`);
+  }
+  const canonicalRoot = await realpath(allowedRoot);
+  const canonicalPath = await realpath(path);
+  if (!isStrictDescendant(canonicalRoot, canonicalPath)) {
+    throw new Error(`${label} escapes its canonical root: ${relativePath}`);
+  }
+  return readFile(canonicalPath);
+}
+
+async function compareProjectionFile(path, expected, label, violations) {
+  let actual;
+  try {
+    actual = await readFile(path, 'utf8');
+  } catch (error) {
+    violations.push(`${label} is missing: ${error.message}`);
+    return;
+  }
+  if (actual !== expected) {
+    violations.push(`${label} is stale`);
+  }
+}
+
+async function compareMarkedProjection(
+  path,
+  section,
+  startMarker,
+  endMarker,
+  label,
+  violations
+) {
+  let actual;
+  try {
+    actual = await readFile(path, 'utf8');
+  } catch (error) {
+    violations.push(`${label} is missing: ${error.message}`);
+    return;
+  }
+  let expected;
+  try {
+    expected = replaceMarkedSection(actual, section, startMarker, endMarker);
+  } catch (error) {
+    violations.push(`${label}: ${error.message}`);
+    return;
+  }
+  if (actual !== expected) {
+    violations.push(`${label} is stale`);
+  }
+}
+
 function safeRepositoryPath(root, relativePath) {
   const normalized = relativePath.replaceAll('\\', '/');
   if (isAbsolute(relativePath) || win32.isAbsolute(relativePath) ||
@@ -359,39 +518,48 @@ async function writeText(path, value) {
   await writeFile(path, value, 'utf8');
 }
 
-async function writeRoadmapSummary(path, summary) {
+async function writeMarkedSection(path, summary, startMarker, endMarker) {
   let existing = '';
   try {
     existing = await readFile(path, 'utf8');
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  const start = existing.indexOf(ROADMAP_START);
-  const end = existing.indexOf(ROADMAP_END);
-  let updated;
-  if (start >= 0 && end >= start) {
-    updated = existing.slice(0, start) +
-      summary +
-      existing.slice(end + ROADMAP_END.length).replace(/^\r?\n?/, '');
-  } else {
-    const separator = existing.length === 0 || existing.endsWith('\n\n') ? '' : '\n';
-    updated = `${existing}${separator}${summary}`;
+  await writeText(path, replaceMarkedSection(existing, summary, startMarker, endMarker));
+}
+
+function replaceMarkedSection(existing, section, startMarker, endMarker) {
+  const start = existing.indexOf(startMarker);
+  const end = existing.indexOf(endMarker);
+  if ((start >= 0) !== (end >= 0) || (start >= 0 && end < start)) {
+    throw new Error(`projection markers are incomplete or out of order`);
   }
-  await writeText(path, updated);
+  if (start >= 0) {
+    return existing.slice(0, start) +
+      section +
+      existing.slice(end + endMarker.length).replace(/^\r?\n?/, '');
+  }
+  const separator = existing.length === 0 || existing.endsWith('\n\n') ? '' : '\n';
+  return `${existing}${separator}${section}`;
 }
 
 function parseArguments(args) {
-  const options = { root: DEFAULT_ROOT, dryRun: false };
+  const options = { root: DEFAULT_ROOT, dryRun: false, check: false };
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === '--root' && args[index + 1]) {
       options.root = args[index + 1];
       index += 1;
     } else if (args[index] === '--dry-run') {
       options.dryRun = true;
+    } else if (args[index] === '--check') {
+      options.check = true;
     } else {
       throw new Error(
-        'usage: node tools/project-mysql-v1-evidence.mjs [--root PATH] [--dry-run]');
+        'usage: node tools/project-mysql-v1-evidence.mjs [--root PATH] [--dry-run|--check]');
     }
+  }
+  if (options.dryRun && options.check) {
+    throw new Error('--dry-run and --check are mutually exclusive');
   }
   return options;
 }
@@ -416,6 +584,17 @@ async function main(args) {
     if (options.dryRun) {
       projectMysqlV1Evidence(campaign);
       process.stdout.write('MySQL v1 evidence projections are valid.\n');
+      return 0;
+    }
+    if (options.check) {
+      const projectionViolations = await checkMysqlV1EvidenceProjections(campaign, root);
+      if (projectionViolations.length > 0) {
+        throw new Error(
+          `MySQL v1 evidence projections are stale:\n${projectionViolations
+            .map((value) => `- ${value}`)
+            .join('\n')}`);
+      }
+      process.stdout.write('MySQL v1 evidence projections are current.\n');
       return 0;
     }
     await writeMysqlV1EvidenceProjections(campaign, root);

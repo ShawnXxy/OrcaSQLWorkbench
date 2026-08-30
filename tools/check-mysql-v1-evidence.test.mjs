@@ -137,7 +137,8 @@ test('package scripts expose the evidence gate without adding it to npm run chec
   );
   assert.equal(
     packageJson.scripts['check:mysql-v1-evidence'],
-    'npm run test:mysql-v1-evidence && node tools/check-mysql-v1-evidence.mjs'
+    'npm run test:mysql-v1-evidence && node tools/check-mysql-v1-evidence.mjs && ' +
+      'node tools/project-mysql-v1-evidence.mjs --check'
   );
   assert.doesNotMatch(packageJson.scripts.check, /check:mysql-v1-evidence/);
 });
@@ -229,6 +230,30 @@ test('rejects missing device, version-family, scenario, and connector-source cov
       deviceType(missingSource, run) === 'tablet'));
   assert.match(violations(missingSource),
     /missing connector source case tls-system-ca-fast-auth for tablet/);
+});
+
+test('does not count non-blocking MariaDB rows toward required device coverage', () => {
+  const campaign = cloneCampaign();
+  campaign.runs = campaign.runs.filter((run) =>
+    !(run.scenarioId === 'editor-retained-state' &&
+      deviceType(campaign, run) === 'tablet'));
+  const mariaDbTemplate = campaign.runs.find((run) =>
+    run.requirements.includes('C5') &&
+    deviceType(campaign, run) === 'tablet');
+  campaign.runs.push({
+    ...structuredClone(mariaDbTemplate),
+    runId: 'mariadb-editor-retained-state-tablet',
+    sourceCaseId: null,
+    scenarioId: 'editor-retained-state',
+    requirements: ['C5', 'C10'],
+    projectToConnectorMatrix: false,
+    connectorCase: null
+  });
+
+  assert.match(
+    violations(campaign),
+    /missing tablet\/editor-retained-state coverage/
+  );
 });
 
 test('rejects projected connector source mismatches and non-projected source IDs', () => {
@@ -591,6 +616,19 @@ test('validates signed-HAP smoke rows and requires one passing row per approved 
       ),
       []
     );
+    assert.match(
+      mysqlV1EvidenceViolations(
+        fixture.campaign,
+        fixture.evidenceRoot,
+        {
+          requireSignedSmoke: true,
+          expectedReleaseTag: 'v1.0.0',
+          expectedSourceCommit: 'd'.repeat(40),
+          expectedSourceFingerprint: '2'.repeat(64)
+        }
+      ).join('\n'),
+      /sourceFingerprint: must match the requested signed source commit/
+    );
 
     fixture.campaign.signedRuns[0].signedArtifact.signatureVerification.verdict = 'fail';
     assert.match(
@@ -682,6 +720,46 @@ test('requires one matching R12 AppGallery publication record when requested', a
       { requireAppGalleryPublication: true }
     ).join('\n'),
     /publication signed HAP hash must match signed smoke/
+  );
+});
+
+test('binds publication evidence to the approved destination and successful status', async (t) => {
+  const fixture = await createFrozenFixture(t, 'publication-contract');
+  const signedRun = await createSignedRun(
+    fixture,
+    'signed-tablet',
+    'tablet-api24-pending'
+  );
+  const publication = await createPublicationRun(
+    fixture,
+    signedRun,
+    'publication-contract-v1'
+  );
+  fixture.campaign.signedRuns = [signedRun];
+  fixture.campaign.publicationRuns = [publication];
+
+  publication.destination = 'unapproved-destination';
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /destination: must match the approved AppGallery destination/
+  );
+
+  publication.destination = 'appgallery-production';
+  publication.resultStatus = 'failed';
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /resultStatus: must equal the approved success status/
+  );
+
+  publication.resultStatus = 'published';
+  fixture.releasePrerequisites.appGallery.approved = false;
+  await writeJson(
+    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'),
+    fixture.releasePrerequisites
+  );
+  assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /publication validation requires an approved AppGallery contract/
   );
 });
 
@@ -1049,6 +1127,32 @@ async function createFrozenFixture(t, name) {
     references: ['internal-test-contract']
   };
   await writeJson(join(root, 'docs', 'release', 'artifact-storage.json'), storage);
+  const releasePrerequisites = JSON.parse(await readFile(
+    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'),
+    'utf8'
+  ));
+  releasePrerequisites.appGallery = {
+    approved: true,
+    applicationId: 'test-application',
+    vendor: 'test-vendor',
+    destination: 'appgallery-production',
+    acceptedArtifactType: 'hap',
+    secretNames: ['AGC_CLIENT_SECRET'],
+    clientIdentity: 'test-client',
+    authenticationProcedure: 'test-authentication',
+    endpoints: ['appgallery-api'],
+    artifactSizeLimitBytes: 1000000,
+    retryableStatuses: [429, 503],
+    maximumRetries: 3,
+    idempotencyRule: 'one publication per release tag',
+    successStatus: 'published',
+    successVerification: 'verify the published terminal state',
+    references: ['internal-appgallery-contract']
+  };
+  await writeJson(
+    join(root, 'docs', 'release', 'release-prerequisites.json'),
+    releasePrerequisites
+  );
 
   const campaign = cloneCampaign();
   campaign.gitCommit = '0123456789abcdef0123456789abcdef01234567';
@@ -1121,7 +1225,13 @@ async function createFrozenFixture(t, name) {
     await writeArtifact(temporaryEvidenceRoot, 'artifacts/run-result.txt', 'status=pass\n')
   ];
 
-  return { campaign, evidenceRoot: temporaryEvidenceRoot, root, storage };
+  return {
+    campaign,
+    evidenceRoot: temporaryEvidenceRoot,
+    releasePrerequisites,
+    root,
+    storage
+  };
 }
 
 async function createSignedRun(fixture, runId, deviceFixture) {

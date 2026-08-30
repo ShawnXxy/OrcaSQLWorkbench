@@ -103,3 +103,36 @@ SHA-256 only after privacy review, following `docs/connector/evidence/README.md`
 Accepted artifacts contain no metric values, process details, connection locations, credentials,
 schemas, replication source details, or customer identifiers. Executed-row artifacts stay separate
 from deterministic source coverage.
+
+<!-- mysql-v1-evidence-projection:start -->
+## Unified MySQL v1 campaign projection
+
+Generated from `docs/release/mysql-v1-evidence/campaign.json`.
+The summary intentionally excludes observations, artifact text, device models, server versions,
+authentication profiles, TLS profiles, endpoints, and process or metric values.
+
+| Scenario | Coverage | Requirements | Status |
+|---|---|---|---|
+| server-metrics-overview-processes | tablet / mysql-5.7 | M4 | blocked |
+| server-metrics-innodb | tablet / mysql-5.7 | M4 | blocked |
+| server-metrics-query-activity | tablet / mysql-5.7 | M4 | blocked |
+| server-metrics-replication | tablet / mysql-5.7 | M4 | blocked |
+| server-metrics-overview-processes | tablet / mysql-8.0-pre-8.0.22 | M4 | blocked |
+| server-metrics-innodb | tablet / mysql-8.0-pre-8.0.22 | M4 | blocked |
+| server-metrics-query-activity | tablet / mysql-8.0-pre-8.0.22 | M4 | blocked |
+| server-metrics-replication | tablet / mysql-8.0-pre-8.0.22 | M4 | blocked |
+| server-metrics-overview-processes | tablet / mysql-8.0.22-plus | M4 | blocked |
+| server-metrics-innodb | tablet / mysql-8.0.22-plus | M4 | blocked |
+| server-metrics-query-activity | tablet / mysql-8.0.22-plus | M4 | blocked |
+| server-metrics-replication | tablet / mysql-8.0.22-plus | M4 | blocked |
+| server-metrics-overview-processes | tablet / mysql-8.4 | M4 | blocked |
+| server-metrics-innodb | tablet / mysql-8.4 | M4 | blocked |
+| server-metrics-query-activity | tablet / mysql-8.4 | M4 | blocked |
+| server-metrics-replication | tablet / mysql-8.4 | M4 | blocked |
+| server-metrics-overview-processes | tablet / mysql-9 | M4 | blocked |
+| server-metrics-innodb | tablet / mysql-9 | M4 | blocked |
+| server-metrics-query-activity | tablet / mysql-9 | M4 | blocked |
+| server-metrics-replication | tablet / mysql-9 | M4 | blocked |
+| server-metrics-lifecycle | tablet / mysql-8.4 | M4 | blocked |
+| server-metrics-lifecycle | 2in1 / mysql-8.4 | M4 | blocked |
+<!-- mysql-v1-evidence-projection:end -->

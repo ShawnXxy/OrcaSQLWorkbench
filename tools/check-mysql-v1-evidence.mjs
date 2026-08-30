@@ -11,6 +11,7 @@ import {
 import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { computeProductionSourceFingerprintAtCommit } from './source-fingerprint.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ZERO_COMMIT = '0'.repeat(40);
@@ -316,7 +317,18 @@ export function mysqlV1EvidenceViolations(
     'artifact storage contract',
     violations
   );
-  if (acceptance === null || requiredCasesDocument === null || storage === null) {
+  const publicationValidationRequested =
+    (Array.isArray(document.publicationRuns) && document.publicationRuns.length > 0) ||
+    options.requireAppGalleryPublication === true;
+  const releasePrerequisites = publicationValidationRequested
+    ? readJsonContract(
+      join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
+      'release prerequisites',
+      violations
+    )
+    : {};
+  if (acceptance === null || requiredCasesDocument === null ||
+    storage === null || releasePrerequisites === null) {
     return violations;
   }
 
@@ -414,9 +426,17 @@ export function mysqlV1EvidenceViolations(
     signedMetadata,
     evidenceRoot,
     storageContract,
+    releasePrerequisites.appGallery,
     options,
     violations
   );
+  if (Array.isArray(document.signedRuns) &&
+    document.signedRuns.length > 0 &&
+    options.expectedSourceFingerprint !== undefined &&
+    document.sourceFingerprint !== options.expectedSourceFingerprint) {
+    violations.push(
+      'document.sourceFingerprint: must match the requested signed source commit');
+  }
 
   return violations;
 }
@@ -1288,7 +1308,7 @@ function validateRuns(
       versionScenario.add(`${server.versionFamily}\0${value.scenarioId}`);
     }
     const device = devices.get(value.deviceFixture);
-    if (device !== undefined) {
+    if (device !== undefined && value.releaseBlocking === true) {
       deviceScenario.add(`${device.deviceType}\0${value.scenarioId}`);
     }
   }
@@ -1715,17 +1735,21 @@ function validatePublicationRuns(
   signedMetadata,
   evidenceRoot,
   storage,
+  appGallery,
   options,
   violations
 ) {
     if (!Array.isArray(values)) return;
-    if (values.length > 0) {
+    const publicationRequired =
+      values.length > 0 || options.requireAppGalleryPublication === true;
+    if (publicationRequired) {
       requireStorageOperation(
         storage,
         'operational',
         'publication validation',
         violations
       );
+      validateAppGalleryPublicationContract(appGallery, violations);
     }
     const seenRunIds = new Set();
     for (const [index, value] of values.entries()) {
@@ -1755,6 +1779,17 @@ function validatePublicationRuns(
       for (const field of ['destination', 'resultIdentifier', 'resultStatus']) {
         requireNonEmptyString(value[field], `${path}.${field}`, violations);
       }
+      if (plainObject(appGallery) && appGallery.approved === true) {
+        if (value.destination !== appGallery.destination) {
+          violations.push(
+            `${path}.destination: must match the approved AppGallery destination`);
+        }
+        if (value.resultStatus !== appGallery.successStatus) {
+          violations.push(
+            `${path}.resultStatus: must equal the approved success status ` +
+            `${String(appGallery.successStatus)}`);
+        }
+      }
       parseUtcTimestamp(value.observedAtUtc, `${path}.observedAtUtc`, violations);
       requireExact(value.verdict, 'pass', `${path}.verdict`, violations);
       if (!Array.isArray(value.evidence) || value.evidence.length === 0) {
@@ -1769,6 +1804,7 @@ function validatePublicationRuns(
           );
         }
       }
+
       if (signedMetadata === null) {
         violations.push(`${path}: publication requires signed-HAP smoke metadata`);
       } else {
@@ -1803,6 +1839,28 @@ function validatePublicationRuns(
           'document.publicationRuns: exactly one AppGallery publication record is required');
       }
     }
+}
+
+function validateAppGalleryPublicationContract(appGallery, violations) {
+  if (!plainObject(appGallery) || appGallery.approved !== true) {
+    violations.push('publication validation requires an approved AppGallery contract');
+    return;
+  }
+  requireNonEmptyString(
+    appGallery.destination,
+    'AppGallery contract.destination',
+    violations
+  );
+  requireNonEmptyString(
+    appGallery.successStatus,
+    'AppGallery contract.successStatus',
+    violations
+  );
+  requireNonEmptyString(
+    appGallery.successVerification,
+    'AppGallery contract.successVerification',
+    violations
+  );
 }
 
 function validateStoredManifestBinary(value, path, storage, violations) {
@@ -2226,6 +2284,10 @@ function main(args) {
         ['rev-parse', `${releaseTag}^{commit}`],
         { cwd: resolve(options.root), encoding: 'utf8', windowsHide: true }
       ).trim();
+      options.expectedSourceFingerprint = computeProductionSourceFingerprintAtCommit(
+        resolve(options.root),
+        options.expectedSourceCommit
+      );
     } catch {
       process.stderr.write(
         `MySQL v1 evidence failed:\n- unable to resolve annotated tag ${releaseTag}\n`);

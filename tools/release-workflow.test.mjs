@@ -173,6 +173,38 @@ test('rejects fallback and AppGallery clients before their contracts are approve
   assert.match(result.stderr, /agc-publish\.mjs requires an approved AppGallery contract/);
 });
 
+test('requires an exact AppGallery success status when publication is approved', async (t) => {
+  const root = await createBlockedFixture(t);
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.appGallery = {
+    approved: true,
+    applicationId: 'test-application',
+    vendor: 'test-vendor',
+    destination: 'appgallery-production',
+    acceptedArtifactType: 'hap',
+    secretNames: ['AGC_CLIENT_SECRET'],
+    clientIdentity: 'test-client',
+    authenticationProcedure: 'test-authentication',
+    endpoints: ['appgallery-api'],
+    artifactSizeLimitBytes: 1000000,
+    retryableStatuses: [429, 503],
+    maximumRetries: 3,
+    idempotencyRule: 'one publication per release tag',
+    successStatus: null,
+    successVerification: 'verify the published terminal state',
+    references: ['internal-appgallery-contract']
+  };
+  await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /AppGallery contract: successStatus must be a non-empty string when approved/
+  );
+});
+
 test('rejects alternate release tool filenames while their prerequisites are blocked',
   async (t) => {
     const root = await createBlockedFixture(t);

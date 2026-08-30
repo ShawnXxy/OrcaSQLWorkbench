@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "rows": [
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-tablet",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "tablet-api24-pending",
@@ -12,20 +12,19 @@
       "scenarioId": "retained-web-state",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Installable production HAP and approved target-device install/run command"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Run the retained Web state scenario on the approved fixture"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 tablet with confirmed HarmonyOS build, installable production HAP, and target-device install/run command is not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-tablet",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "tablet-api24-pending",
@@ -35,20 +34,19 @@
       "scenarioId": "mixed-profile-activation",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Operator-verified isolated synthetic multi-profile fixtures"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Run mixed-profile activation and explicit history rerun on the approved fixture"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 tablet and operator-verified isolated synthetic multi-profile fixtures are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-tablet",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "tablet-api24-pending",
@@ -58,20 +56,19 @@
       "scenarioId": "large-grid-interaction",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Operator-verified isolated synthetic large and multi-result fixtures"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Exercise bounded large-grid navigation, selection, loaded-row operations, export, and retention pressure"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 tablet and isolated synthetic 10,000/50,000-row, wide, and multi-result fixtures are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-tablet",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "tablet-api24-pending",
@@ -81,20 +78,19 @@
       "scenarioId": "screen-reader-order",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Approved screen-reader and accessibility configuration"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Observe focus order, semantic names, grid coordinates, and lifecycle announcements"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 tablet, enabled screen reader, accessibility configuration, and human observation are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-tablet",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "tablet-api24-pending",
@@ -104,20 +100,19 @@
       "scenarioId": "font-scaling",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Operator-approved system font scale values"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Inspect the shell, tabs, editor, grid, dialogs, prompts, and recovery surfaces at each approved scale"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Required controls and text remain usable without clipping, overlap, or loss of access.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 tablet and operator-approved system font scale values are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-tablet",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "tablet-api24-pending",
@@ -127,20 +122,19 @@
       "scenarioId": "worker-web-recovery",
       "repetitions": 3,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Approved test-only Worker and Web fault injection"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Repeat pending-operation Worker exit, Web reload, stale callback, and explicit recovery"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 tablet and test-only Worker/Web fault injection are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-2in1",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "2in1-api24-pending",
@@ -150,20 +144,19 @@
       "scenarioId": "retained-web-state",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Installable production HAP and approved target-device install/run command"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Run the retained Web state scenario on the approved fixture"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 2in1 with confirmed HarmonyOS build, installable production HAP, and target-device install/run command is not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-2in1",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "2in1-api24-pending",
@@ -173,20 +166,19 @@
       "scenarioId": "mixed-profile-activation",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Operator-verified isolated synthetic multi-profile fixtures"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Run mixed-profile activation and explicit history rerun on the approved fixture"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 2in1 and operator-verified isolated synthetic multi-profile fixtures are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-2in1",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "2in1-api24-pending",
@@ -196,20 +188,19 @@
       "scenarioId": "large-grid-interaction",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Operator-verified isolated synthetic large and multi-result fixtures"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Exercise bounded large-grid navigation, selection, loaded-row operations, export, and retention pressure"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 2in1 and isolated synthetic 10,000/50,000-row, wide, and multi-result fixtures are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-2in1",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "2in1-api24-pending",
@@ -219,20 +210,19 @@
       "scenarioId": "screen-reader-order",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Approved screen-reader and accessibility configuration"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Observe focus order, semantic names, grid coordinates, and lifecycle announcements"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 2in1, enabled screen reader, accessibility configuration, and human observation are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-2in1",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "2in1-api24-pending",
@@ -242,20 +232,19 @@
       "scenarioId": "font-scaling",
       "repetitions": 1,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Operator-approved system font scale values"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Inspect the shell, tabs, editor, grid, dialogs, prompts, and recovery surfaces at each approved scale"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Required controls and text remain usable without clipping, overlap, or loss of access.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 2in1 and operator-approved system font scale values are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     },
     {
-      "runId": "editor-device-readiness-pending",
+      "runId": "mysql-v1-api24-pending-2in1",
       "gitCommit": "0000000000000000000000000000000000000000",
       "buildMode": "pending",
       "deviceFixture": "2in1-api24-pending",
@@ -265,17 +254,16 @@
       "scenarioId": "worker-web-recovery",
       "repetitions": 3,
       "preconditions": [
-        "Approved physical fixture with confirmed OS build",
-        "Approved test-only Worker and Web fault injection"
+        "Approved release-candidate fixtures and procedures are available."
       ],
       "steps": [
-        "Repeat pending-operation Worker exit, Web reload, stale callback, and explicit recovery"
+        "Execute the documented scenario through the production application path."
       ],
-      "expected": "Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.",
+      "expected": "The release acceptance behavior is satisfied.",
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
-      "blockedReason": "Approved physical API-24 2in1 and test-only Worker/Web fault injection are not available.",
-      "evidence": []
+      "evidence": [],
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
     }
   ]
 }

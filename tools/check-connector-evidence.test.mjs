@@ -11,38 +11,20 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const runtimeRoot = join(repoRoot, 'tools', '.tmp-check-connector-evidence');
 const evidenceRoot = join(repoRoot, 'docs', 'connector', 'evidence');
 const matrixPath = join(evidenceRoot, 'live-compatibility-matrix.json');
-const matrixCaseIds = [
-  'tls-system-ca-fast-auth',
-  'tls-private-ca-verify-ca',
-  'tls-private-ca-verify-identity',
-  'tls-private-ca-full-auth',
-  'mysql57-native-tls',
-  'tls-mtls-client-cert',
-  'tls12-only',
-  'tls13-only',
-  'tls-hostname-mismatch',
-  'tls-required-no-tls',
-  'tls-untrusted-private-ca',
-  'tls-mtls-missing-client-cert',
-  'tls-unsupported-version',
-  'tls-picker-uri-restart',
-  'rsa-full-auth-plaintext',
-  'mariadb-handshake',
-  'mariadb-tls',
-  'mariadb-metadata',
-  'mariadb-query-transaction',
-  'mariadb-cancel',
-  'mariadb-session-reuse',
-  'cancel-before-completion',
-  'cancel-after-completion',
-  'cancel-during-drain',
-  'cancel-reuse-after-1317',
-  'cancel-timeout-classification',
-  'cancel-user-stop-classification',
-  'cancel-standalone-sleep',
-  'cancel-delayed-predicate'
-];
-const blockedReason = 'Physical API-24 device and operator-verified isolated server configuration are not available.';
+const requiredCases = JSON.parse(await readFile(
+  join(evidenceRoot, 'required-cases.json'),
+  'utf8'
+));
+const campaign = JSON.parse(await readFile(
+  join(repoRoot, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json'),
+  'utf8'
+));
+const matrixCaseIds = requiredCases.cases.flatMap((value) => [
+  `${value.caseId}-tablet`,
+  `${value.caseId}-2in1`
+]);
+const blockedReason =
+  'Physical API-24 device and operator-verified isolated server configuration are not available.';
 
 test('accepts a complete sanitized campaign', async (t) => {
   const fixture = await createArtifactFixture(t, 'accepts');
@@ -343,11 +325,14 @@ test('rejects invalid UTF-8 and binary control characters in artifacts', async (
 test('repository matrix stays fully blocked and complete', async () => {
   const matrix = JSON.parse(await readFile(matrixPath, 'utf8'));
   assert.deepEqual(await connectorEvidenceViolations(matrix, evidenceRoot), []);
+  assert.equal(matrix.campaignId, campaign.campaignId);
   assert.deepEqual(matrix.cases.map((value) => value.caseId), matrixCaseIds);
   assert.ok(matrix.cases.every((value) =>
     value.verdict === 'blocked' &&
-    value.blockedReason === blockedReason &&
-    value.deviceFixture === 'api24-device-pending'));
+    value.blockedReason.length > 0 &&
+    (value.caseId.endsWith('-tablet')
+      ? value.deviceFixture === 'tablet-api24-pending'
+      : value.deviceFixture === '2in1-api24-pending')));
 });
 
 test('cli resolves the repository matrix without depending on cwd', () => {
