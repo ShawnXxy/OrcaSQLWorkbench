@@ -70,13 +70,19 @@ This is the **v1 milestone surface** — rendered visually in [mockup.html](./mo
 - **New / Edit Connection dialog** — a `@CustomDialog` with **two steps**:
   - **Step 1 — engine picker.** A grid of available driver cards. Only **MySQL** is currently available, so unavailable registry entries are filtered out. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
   - **Step 2 — settings form**, with a hand-rolled tab strip:
-    - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema.
-    - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), native document pickers for CA/client certificate/private key, a TLS Version dropdown (`TLSv1.2 / TLSv1.3`), and optional cipher suites. TLS-only controls are hidden when SSL is disabled.
-    - **Advanced:** Connect timeout and Autocommit.
+    - **General:** Connection Name, Host, Port (3306), Username, Password, Default Schema. Invalid identity or port values receive an inline warning border and field-local message.
+    - **SSL / TLS:** SSL Mode (`Disabled / Preferred / Required / Verify CA / Verify Identity`), native document pickers for CA/client certificate/private key, a TLS Version dropdown (`TLSv1.2 / TLSv1.3`), and optional cipher suites. TLS-only controls are hidden when SSL is disabled; client credential pairing and TLS-version failures are shown beside those controls.
+    - **Advanced:** Connect timeout and Autocommit. Timeout input uses the same strict positive-integer parsing as Port.
     - **Actions:** **Test Connection** (shows success/failure, server identity, and negotiated transport), **Cancel**, **Save**, **Save & Connect**.
 - **Test Connection states:** idle → testing (spinner) → success (server product/version and transport badge) | failure (the surfaced connection error message).
 
-The dialog binds to a `ConnectionConfig` view-model; the canonical config and error shapes are owned by the connector ([../connector/design.md](../connector/design.md#9-configuration-model)). Passwords are stored via the Asset Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
+The dialog binds to a `ConnectionConfig` view-model; the canonical config and field-addressable
+error shapes are owned by the connector
+([../connector/design.md](../connector/design.md#9-configuration-model)). Port and timeout text must
+parse as complete, safe decimal integers in range; invalid text is never replaced with a default.
+Field edits clear only that field's stale validation message. Network, TLS, picker, Asset Store, and
+persistence failures remain in the asynchronous status banner. Passwords are stored via the Asset
+Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
 Save remains open while its request is pending and cannot be dismissed outside the dialog. The
 explicit Cancel and Back controls are disabled while saving. An endpoint identity edit disposes

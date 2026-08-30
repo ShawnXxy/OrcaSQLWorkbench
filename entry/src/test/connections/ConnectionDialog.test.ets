@@ -1,5 +1,15 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { invokeConnectionSave } from '../../main/ets/features/connections/dialog/ConnectionDialog';
+import { ConnectionConfig, ConnectionConfigField } from '@arkdb/mysql';
+import {
+  connectionValidationMessageForField,
+  invokeConnectionSave
+} from '../../main/ets/features/connections/dialog/ConnectionDialog';
+import {
+  ConnectionFormFeedbackState,
+  clearEditedConnectionFieldFeedback,
+  dispatchConnectionActionIfValid,
+  firstInvalidConnectionTab
+} from '../../main/ets/features/connections/services/ConnectionFormValidation';
 
 export default function connectionDialogTest(): void {
   describe('ConnectionDialog', () => {
@@ -30,5 +40,95 @@ export default function connectionDialogTest(): void {
 
       expect(rejected).assertTrue();
     });
+
+    it('mapsValidationIssuesToFieldLocalMessages', 0, () => {
+      const config = new ConnectionConfig();
+      config.port = 0;
+      config.connectTimeoutMs = 0;
+      config.ssl.clientCertPath = '/data/client.pem';
+      config.ssl.tlsVersions = ['TLSv1.1'];
+
+      const issues = config.validateIssues();
+
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.Name))
+        .assertEqual('Connection name is required');
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.Host))
+        .assertEqual('Host is required');
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.Port))
+        .assertEqual('Port must be between 1 and 65535');
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.User))
+        .assertEqual('Username is required');
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.ConnectTimeoutMs))
+        .assertEqual('Connect timeout must be a positive integer');
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.ClientCredentials))
+        .assertEqual('Client certificate and private key must be configured together');
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.TlsVersions))
+        .assertEqual('Unsupported TLS version: TLSv1.1');
+    });
+
+    it('preventsInvalidValidationFromDispatchingConnectionActions', 0, () => {
+      const invalidIssues = new ConnectionConfig().validateIssues();
+      let testCalls = 0;
+      let saveCalls = 0;
+
+      const testDispatched = dispatchConnectionActionIfValid(invalidIssues, (): void => {
+        testCalls += 1;
+      });
+      const saveDispatched = dispatchConnectionActionIfValid(invalidIssues, (): void => {
+        saveCalls += 1;
+      });
+
+      expect(testDispatched).assertFalse();
+      expect(saveDispatched).assertFalse();
+      expect(testCalls).assertEqual(0);
+      expect(saveCalls).assertEqual(0);
+
+      let validCalls = 0;
+      const validDispatched = dispatchConnectionActionIfValid(validConfig().validateIssues(), (): void => {
+        validCalls += 1;
+      });
+      expect(validDispatched).assertTrue();
+      expect(validCalls).assertEqual(1);
+    });
+
+    it('clearsOnlyTheEditedFieldErrorAndPreservesAsyncFeedback', 0, () => {
+      const current = new ConnectionFormFeedbackState();
+      current.nameError = 'Connection name is required';
+      current.hostError = 'Host is required';
+      current.portError = 'Port must be between 1 and 65535';
+      current.testMessage = 'TLS handshake failed';
+
+      const next = clearEditedConnectionFieldFeedback(current, ConnectionConfigField.Name);
+
+      expect(next.nameError).assertEqual('');
+      expect(next.hostError).assertEqual('Host is required');
+      expect(next.portError).assertEqual('Port must be between 1 and 65535');
+      expect(next.testMessage).assertEqual('TLS handshake failed');
+      expect(current.nameError).assertEqual('Connection name is required');
+    });
+
+    it('selectsTheTabForTheFirstInvalidField', 0, () => {
+      const general = new ConnectionConfig();
+
+      const ssl = validConfig();
+      ssl.ssl.clientCertPath = '/data/client.pem';
+
+      const advanced = validConfig();
+      advanced.connectTimeoutMs = 0;
+      advanced.ssl.clientCertPath = '/data/client.pem';
+
+      expect(firstInvalidConnectionTab(general.validateIssues())).assertEqual('general');
+      expect(firstInvalidConnectionTab(ssl.validateIssues())).assertEqual('ssl');
+      expect(firstInvalidConnectionTab(advanced.validateIssues())).assertEqual('advanced');
+      expect(firstInvalidConnectionTab(validConfig().validateIssues())).assertEqual('');
+    });
   });
+}
+
+function validConfig(): ConnectionConfig {
+  const config = new ConnectionConfig();
+  config.name = 'Local MySQL';
+  config.host = '127.0.0.1';
+  config.user = 'root';
+  return config;
 }

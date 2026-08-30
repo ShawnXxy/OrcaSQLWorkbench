@@ -3,9 +3,21 @@ import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../data/DbDrivers';
 import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
-import { ConnectionConfig, SslConfig } from '@arkdb/mysql';
+import {
+  ConnectionConfig,
+  ConnectionConfigField,
+  ConnectionValidationIssue,
+  SslConfig
+} from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { fileShare, picker } from '@kit.CoreFileKit';
+import {
+  ConnectionFormFeedbackState,
+  clearEditedConnectionFieldFeedback,
+  dispatchConnectionActionIfValid,
+  firstInvalidConnectionTab,
+  parseConnectionInteger
+} from '../services/ConnectionFormValidation';
 
 @Extend(TextInput) function inputBox() {
   .height(36)
@@ -24,6 +36,16 @@ function optionalText(value: string): string | undefined {
 
 export function invokeConnectionSave(action: () => Promise<void>): Promise<void> {
   return Promise.resolve().then((): Promise<void> => action());
+}
+
+export function connectionValidationMessageForField(
+  issues: ConnectionValidationIssue[],
+  field: ConnectionConfigField
+): string {
+  for (const issue of issues) {
+    if (issue.field === field) return issue.error.message;
+  }
+  return '';
 }
 
 @Extend(Text) function fieldLabel() {
@@ -63,12 +85,12 @@ export struct ConnectionDialog {
   @State private activeTab: string = 'general';
   @State private connName: string = '';
   @State private host: string = '';
-  @State private port: string = '3306';
+  @State private port: string = '';
   @State private user: string = '';
   @State private password: string = '';
   @State private schema: string = '';
   @State private autocommit: boolean = true;
-  @State private connectTimeout: string = '10000';
+  @State private connectTimeout: string = '';
   @State private sslIndex: number = 1;
   @State private caCertPath: string = '';
   @State private clientCertPath: string = '';
@@ -78,6 +100,13 @@ export struct ConnectionDialog {
   @State private testState: number = 0; // 0 idle · 1 testing · 2 success · 3 failure
   @State private testMessage: string = '';
   @State private savePending: boolean = false;
+  @State private nameError: string = '';
+  @State private hostError: string = '';
+  @State private portError: string = '';
+  @State private userError: string = '';
+  @State private timeoutError: string = '';
+  @State private clientCredentialsError: string = '';
+  @State private tlsVersionsError: string = '';
 
   private sslOptions: SelectOption[] = [
     { value: 'Disabled' },
@@ -99,6 +128,7 @@ export struct ConnectionDialog {
     this.testState = 0;
     this.testMessage = '';
     this.savePending = false;
+    this.clearFieldErrors();
     const target = this.editTarget;
     if (target !== null) {
       this.editingId = target.id;
@@ -146,6 +176,8 @@ export struct ConnectionDialog {
   goToForm(): void {
     this.port = this.currentDriver().defaultPort.toString();
     this.testState = 0;
+    this.testMessage = '';
+    this.clearFieldErrors();
     this.step = 1;
   }
 
@@ -155,11 +187,12 @@ export struct ConnectionDialog {
     cfg.driverId = this.currentDriver().id;
     cfg.name = this.connName;
     cfg.host = this.host.trim();
-    const parsed = parseInt(this.port, 10);
-    cfg.port = parsed > 0 ? parsed : this.currentDriver().defaultPort;
+    const parsedPort = parseConnectionInteger(this.port, 1, 65535);
+    cfg.port = parsedPort === null ? Number.NaN : parsedPort;
     cfg.user = this.user;
     cfg.autocommit = this.autocommit;
-    cfg.connectTimeoutMs = Number(this.connectTimeout);
+    const parsedTimeout = parseConnectionInteger(this.connectTimeout, 1, Number.MAX_SAFE_INTEGER);
+    cfg.connectTimeoutMs = parsedTimeout === null ? Number.NaN : parsedTimeout;
     if (this.schema.length > 0) {
       cfg.defaultSchema = this.schema;
     }
@@ -175,10 +208,16 @@ export struct ConnectionDialog {
   }
 
   runTest(): void {
+    this.beginValidationAttempt();
     const config = this.buildConfig();
-    if (!this.validateConfig(config)) return;
+    const issues = this.validateConfig(config);
+    dispatchConnectionActionIfValid(issues, (): void => {
+      this.startConnectionTest(config);
+    });
+  }
+
+  private startConnectionTest(config: ConnectionConfig): void {
     this.testState = 1;
-    this.testMessage = '';
     this.onTest(config, this.password)
       .then((r: TestResult): void => {
         if (r.ok) {
@@ -199,11 +238,16 @@ export struct ConnectionDialog {
 
   private saveConnection(connect: boolean): void {
     if (this.savePending) return;
+    this.beginValidationAttempt();
     const config = this.buildConfig();
-    if (!this.validateConfig(config)) return;
+    const issues = this.validateConfig(config);
+    dispatchConnectionActionIfValid(issues, (): void => {
+      this.startConnectionSave(config, connect);
+    });
+  }
+
+  private startConnectionSave(config: ConnectionConfig, connect: boolean): void {
     this.savePending = true;
-    this.testState = 0;
-    this.testMessage = '';
     invokeConnectionSave(
       (): Promise<void> => this.onSaved(config, this.password, connect)
     ).then(
@@ -219,12 +263,65 @@ export struct ConnectionDialog {
     );
   }
 
-  private validateConfig(config: ConnectionConfig): boolean {
-    const errors = config.validate();
-    if (errors.length === 0) return true;
-    this.testState = 3;
-    this.testMessage = errors[0].message;
-    return false;
+  private validateConfig(config: ConnectionConfig): ConnectionValidationIssue[] {
+    const issues: ConnectionValidationIssue[] = config.validateIssues();
+    this.nameError = connectionValidationMessageForField(issues, ConnectionConfigField.Name);
+    this.hostError = connectionValidationMessageForField(issues, ConnectionConfigField.Host);
+    this.portError = connectionValidationMessageForField(issues, ConnectionConfigField.Port);
+    this.userError = connectionValidationMessageForField(issues, ConnectionConfigField.User);
+    this.timeoutError =
+      connectionValidationMessageForField(issues, ConnectionConfigField.ConnectTimeoutMs);
+    this.clientCredentialsError =
+      connectionValidationMessageForField(issues, ConnectionConfigField.ClientCredentials);
+    this.tlsVersionsError =
+      connectionValidationMessageForField(issues, ConnectionConfigField.TlsVersions);
+    const invalidTab = firstInvalidConnectionTab(issues);
+    if (invalidTab.length > 0) this.activeTab = invalidTab;
+    return issues;
+  }
+
+  private beginValidationAttempt(): void {
+    this.testState = 0;
+    this.testMessage = '';
+    this.clearFieldErrors();
+  }
+
+  private clearFieldErrors(): void {
+    this.nameError = '';
+    this.hostError = '';
+    this.portError = '';
+    this.userError = '';
+    this.timeoutError = '';
+    this.clientCredentialsError = '';
+    this.tlsVersionsError = '';
+  }
+
+  private currentFeedbackState(): ConnectionFormFeedbackState {
+    const state = new ConnectionFormFeedbackState();
+    state.nameError = this.nameError;
+    state.hostError = this.hostError;
+    state.portError = this.portError;
+    state.userError = this.userError;
+    state.timeoutError = this.timeoutError;
+    state.clientCredentialsError = this.clientCredentialsError;
+    state.tlsVersionsError = this.tlsVersionsError;
+    state.testMessage = this.testMessage;
+    return state;
+  }
+
+  private applyFeedbackState(state: ConnectionFormFeedbackState): void {
+    this.nameError = state.nameError;
+    this.hostError = state.hostError;
+    this.portError = state.portError;
+    this.userError = state.userError;
+    this.timeoutError = state.timeoutError;
+    this.clientCredentialsError = state.clientCredentialsError;
+    this.tlsVersionsError = state.tlsVersionsError;
+    this.testMessage = state.testMessage;
+  }
+
+  private clearEditedField(field: ConnectionConfigField): void {
+    this.applyFeedbackState(clearEditedConnectionFieldFeedback(this.currentFeedbackState(), field));
   }
 
   private selectTlsFile(target: string): void {
@@ -245,8 +342,10 @@ export struct ConnectionDialog {
               this.caCertPath = uris[0];
             } else if (target === 'cert') {
               this.clientCertPath = uris[0];
+              this.clearEditedField(ConnectionConfigField.ClientCredentials);
             } else {
               this.clientKeyPath = uris[0];
+              this.clearEditedField(ConnectionConfigField.ClientCredentials);
             }
           },
           (error: Object): void => {
@@ -276,26 +375,74 @@ export struct ConnectionDialog {
   }
 
   @Builder
+  validationMessage(message: string) {
+    Text(message)
+      .fontSize(AppFonts.xs)
+      .fontColor(AppColors.warn)
+      .width('100%')
+      .margin({ top: 4 })
+  }
+
+  @Builder
   generalPane() {
     Column() {
       Text('Connection Name').fieldLabel()
-      TextInput({ text: this.connName }).inputBox().onChange((v: string): void => { this.connName = v; }).margin({ bottom: 14 })
+      TextInput({ text: this.connName })
+        .inputBox()
+        .border({ width: 1, color: this.nameError.length > 0 ? AppColors.warn : AppColors.border })
+        .onChange((value: string): void => {
+          this.connName = value;
+          this.clearEditedField(ConnectionConfigField.Name);
+        })
+        .margin({ bottom: this.nameError.length > 0 ? 0 : 14 })
+      if (this.nameError.length > 0) {
+        this.validationMessage(this.nameError)
+        Blank().height(10)
+      }
 
       Row({ space: 14 }) {
         Column() {
           Text('Host').fieldLabel()
-          TextInput({ text: this.host }).inputBox().onChange((v: string): void => { this.host = v; })
+          TextInput({ text: this.host })
+            .inputBox()
+            .border({ width: 1, color: this.hostError.length > 0 ? AppColors.warn : AppColors.border })
+            .onChange((value: string): void => {
+              this.host = value;
+              this.clearEditedField(ConnectionConfigField.Host);
+            })
+          if (this.hostError.length > 0) {
+            this.validationMessage(this.hostError)
+          }
         }.layoutWeight(3).alignItems(HorizontalAlign.Start)
         Column() {
           Text('Port').fieldLabel()
-          TextInput({ text: this.port }).type(InputType.Number).inputBox().onChange((v: string): void => { this.port = v; })
+          TextInput({ text: this.port })
+            .type(InputType.Number)
+            .inputBox()
+            .border({ width: 1, color: this.portError.length > 0 ? AppColors.warn : AppColors.border })
+            .onChange((value: string): void => {
+              this.port = value;
+              this.clearEditedField(ConnectionConfigField.Port);
+            })
+          if (this.portError.length > 0) {
+            this.validationMessage(this.portError)
+          }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').margin({ bottom: 14 })
 
       Row({ space: 14 }) {
         Column() {
           Text('Username').fieldLabel()
-          TextInput({ text: this.user }).inputBox().onChange((v: string): void => { this.user = v; })
+          TextInput({ text: this.user })
+            .inputBox()
+            .border({ width: 1, color: this.userError.length > 0 ? AppColors.warn : AppColors.border })
+            .onChange((value: string): void => {
+              this.user = value;
+              this.clearEditedField(ConnectionConfigField.User);
+            })
+          if (this.userError.length > 0) {
+            this.validationMessage(this.userError)
+          }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Column() {
           Text('Password').fieldLabel()
@@ -319,7 +466,11 @@ export struct ConnectionDialog {
         .value(this.sslLabels[this.sslIndex])
         .font({ size: AppFonts.md })
         .width('100%')
-        .onSelect((index: number, value: string): void => { this.sslIndex = index; })
+        .onSelect((index: number, value: string): void => {
+          this.sslIndex = index;
+          this.clearEditedField(ConnectionConfigField.ClientCredentials);
+          this.clearEditedField(ConnectionConfigField.TlsVersions);
+        })
       Text('Preferred uses TLS when the server offers it. Verify CA/Identity also validate the server certificate.')
         .fontSize(AppFonts.xs)
         .fontColor(AppColors.muted)
@@ -349,8 +500,15 @@ export struct ConnectionDialog {
         Row({ space: 8 }) {
           TextInput({ placeholder: 'client-cert.pem', text: this.clientCertPath })
             .inputBox()
+            .border({
+              width: 1,
+              color: this.clientCredentialsError.length > 0 ? AppColors.warn : AppColors.border
+            })
             .layoutWeight(1)
-            .onChange((value: string): void => { this.clientCertPath = value; })
+            .onChange((value: string): void => {
+              this.clientCertPath = value;
+              this.clearEditedField(ConnectionConfigField.ClientCredentials);
+            })
           Button('Browse')
             .dlgBtn()
             .height(36)
@@ -364,8 +522,15 @@ export struct ConnectionDialog {
         Row({ space: 8 }) {
           TextInput({ placeholder: 'client-key.pem', text: this.clientKeyPath })
             .inputBox()
+            .border({
+              width: 1,
+              color: this.clientCredentialsError.length > 0 ? AppColors.warn : AppColors.border
+            })
             .layoutWeight(1)
-            .onChange((value: string): void => { this.clientKeyPath = value; })
+            .onChange((value: string): void => {
+              this.clientKeyPath = value;
+              this.clearEditedField(ConnectionConfigField.ClientCredentials);
+            })
           Button('Browse')
             .dlgBtn()
             .height(36)
@@ -373,7 +538,11 @@ export struct ConnectionDialog {
             .fontColor(AppColors.text)
             .border({ width: 1, color: AppColors.border })
             .onClick((): void => { this.selectTlsFile('key'); })
-        }.width('100%').margin({ bottom: 14 })
+        }.width('100%').margin({ bottom: this.clientCredentialsError.length > 0 ? 0 : 14 })
+        if (this.clientCredentialsError.length > 0) {
+          this.validationMessage(this.clientCredentialsError)
+          Blank().height(10)
+        }
 
         Text('TLS Version').fieldLabel()
         Select(this.tlsVersionOptions)
@@ -381,8 +550,19 @@ export struct ConnectionDialog {
           .value(this.tlsVersionLabels[this.tlsVersionIndex])
           .font({ size: AppFonts.md })
           .width('100%')
-          .onSelect((index: number, value: string): void => { this.tlsVersionIndex = index; })
-          .margin({ bottom: 14 })
+          .border({
+            width: 1,
+            color: this.tlsVersionsError.length > 0 ? AppColors.warn : AppColors.border
+          })
+          .onSelect((index: number, value: string): void => {
+            this.tlsVersionIndex = index;
+            this.clearEditedField(ConnectionConfigField.TlsVersions);
+          })
+          .margin({ bottom: this.tlsVersionsError.length > 0 ? 0 : 14 })
+        if (this.tlsVersionsError.length > 0) {
+          this.validationMessage(this.tlsVersionsError)
+          Blank().height(10)
+        }
 
         Text('Cipher Suites (optional OpenSSL list)').fieldLabel()
         TextInput({ placeholder: 'Use platform defaults when empty', text: this.cipherSuites })
@@ -401,8 +581,16 @@ export struct ConnectionDialog {
       TextInput({ text: this.connectTimeout })
         .type(InputType.Number)
         .inputBox()
-        .onChange((value: string): void => { this.connectTimeout = value; })
-        .margin({ bottom: 14 })
+        .border({ width: 1, color: this.timeoutError.length > 0 ? AppColors.warn : AppColors.border })
+        .onChange((value: string): void => {
+          this.connectTimeout = value;
+          this.clearEditedField(ConnectionConfigField.ConnectTimeoutMs);
+        })
+        .margin({ bottom: this.timeoutError.length > 0 ? 0 : 14 })
+      if (this.timeoutError.length > 0) {
+        this.validationMessage(this.timeoutError)
+        Blank().height(10)
+      }
 
       Text('Autocommit').fieldLabel()
       Row({ space: 10 }) {
