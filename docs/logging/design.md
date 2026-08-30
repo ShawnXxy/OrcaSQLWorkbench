@@ -245,8 +245,8 @@ MySQL call sites apply three bounded formatters/contracts:
 - `authPluginLogValue()` preserves only `mysql_native_password` and
   `caching_sha2_password`; every other plugin string becomes a `Logger.mask()` token.
 - `queryFailureDiagnostic()` emits only error kind, a valid optional numeric code, a valid optional
-  5-character SQLSTATE, a bounded non-negative integer duration, and `Logger.errorToken(error)`.
-  SQL text and server-message text are excluded.
+  uppercase alphanumeric 5-character SQLSTATE, a bounded non-negative integer duration, and
+  `Logger.errorToken(error)`. SQL text and server-message text are excluded.
 - `PacketChannel` sequence and logical-size anomaly records contain numeric
   expected/actual or current/next/maximum fields only; payload bytes and decoded text are excluded.
 

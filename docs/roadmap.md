@@ -237,9 +237,9 @@ configured limit would be exceeded; exact-limit and valid fragmented packets rem
 
 <a id="g4"></a>
 **G4 — Complete: bounded query failure diagnostics.**
-Buffered and streaming query failures log kind, optional numeric code, optional 5-character
-SQLSTATE, non-negative integer duration measured from command write, and a pseudonymous error
-token. SQL and server-message text remain excluded
+Buffered and streaming query failures log kind, optional numeric code, optional uppercase
+alphanumeric 5-character SQLSTATE, non-negative integer duration measured from command write, and
+a pseudonymous error token. SQL and server-message text remain excluded
 (`MySqlConnection.ets`, `ConnectionDiagnostics.test.ets`).
 
 <a id="g5"></a>

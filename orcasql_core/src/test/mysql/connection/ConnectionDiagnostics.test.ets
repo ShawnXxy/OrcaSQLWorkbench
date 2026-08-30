@@ -45,5 +45,19 @@ export default function connectionDiagnosticsTest(): void {
       expect(queryFailureDiagnostic(error, Number.POSITIVE_INFINITY)
         .includes('dur=0ms')).assertTrue();
     });
+
+    it('omitsSqlStateValuesOutsideTheSafeProtocolAlphabet', 0, () => {
+      const controlCharacterState = OrcaSqlError.server(
+        'server-message-canary', 1064, '42\n00');
+      const lowercaseState = OrcaSqlError.server(
+        'server-message-canary', 1064, '42a00');
+
+      expect(queryFailureDiagnostic(controlCharacterState, 1)
+        .includes(' sqlState=')).assertFalse();
+      expect(queryFailureDiagnostic(controlCharacterState, 1)
+        .includes('\n')).assertFalse();
+      expect(queryFailureDiagnostic(lowercaseState, 1)
+        .includes(' sqlState=')).assertFalse();
+    });
   });
 }

@@ -430,7 +430,7 @@ export function queryFailureDiagnostic(error: OrcaSqlError, durationMs: number):
     Math.floor(error.code) === error.code) {
     diagnostic += ' code=' + error.code;
   }
-  if (error.sqlState !== undefined && error.sqlState.length === 5) {
+  if (error.sqlState !== undefined && isSafeSqlState(error.sqlState)) {
     diagnostic += ' sqlState=' + error.sqlState;
   }
   return diagnostic + ' dur=' + diagnosticDurationMs(durationMs) +
@@ -472,6 +472,17 @@ function firstByte(payload: Uint8Array): number {
 function diagnosticDurationMs(durationMs: number): number {
   if (!Number.isFinite(durationMs) || durationMs <= 0) return 0;
   return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(durationMs));
+}
+
+function isSafeSqlState(sqlState: string): boolean {
+  if (sqlState.length !== 5) return false;
+  for (let index = 0; index < sqlState.length; index += 1) {
+    const code = sqlState.charCodeAt(index);
+    const isDigit = code >= 0x30 && code <= 0x39;
+    const isUppercaseLetter = code >= 0x41 && code <= 0x5a;
+    if (!isDigit && !isUppercaseLetter) return false;
+  }
+  return true;
 }
 
 function errorKindLogValue(kind: OrcaSqlErrorKind): string {

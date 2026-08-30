@@ -475,8 +475,9 @@ every later result.
 - Server `ERR` packets carry the MySQL error code + 5-char SQLSTATE + message, surfaced verbatim
   to the user.
 - Buffered and streaming query failures log the typed error kind, optional numeric code, optional
-  5-char SQLSTATE, non-negative integer duration measured from immediately before command write,
-  and a pseudonymous error token. They do not log SQL text or the server message.
+  uppercase alphanumeric 5-char SQLSTATE, non-negative integer duration measured from immediately
+  before command write, and a pseudonymous error token. They do not log SQL text or the server
+  message.
 - Error **1317** is special-cased by `DbExecutionController.isInterruptionError()` so a killed
   statement is reported as cancelled or timed out rather than as a server fault (§8.3).
 - Connection state transitions to `Error` only on fatal faults, per §10; the UI offers reconnect.
