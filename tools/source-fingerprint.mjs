@@ -21,6 +21,7 @@ const INCLUDED_FILES = new Set([
   'entry/oh-package.json5',
   'orcasql_core/Index.ets',
   'orcasql_core/build-profile.json5',
+  'orcasql_core/oh-package.json5',
   'orcasql_core/src/main/module.json5'
 ]);
 const TEXT_EXTENSIONS = new Set([
@@ -100,7 +101,9 @@ function hashProductionFiles(entries, readContent) {
   }
 
   function fingerprintContent(path, rawContent) {
-    if (path !== 'AppScope/app.json5' && path !== 'build-profile.json5') {
+    if (path !== 'AppScope/app.json5' &&
+      path !== 'build-profile.json5' &&
+      path !== 'orcasql_core/oh-package.json5') {
       return TEXT_EXTENSIONS.has(extname(path).toLowerCase())
         ? Buffer.from(rawContent.toString('utf8').replace(/\r\n?/g, '\n'), 'utf8')
         : rawContent;
@@ -113,6 +116,9 @@ function hashProductionFiles(entries, readContent) {
     }
     if (path === 'build-profile.json5' && plainObject(document.app)) {
       delete document.app.signingConfigs;
+    }
+    if (path === 'orcasql_core/oh-package.json5') {
+      delete document.version;
     }
     return Buffer.from(JSON.stringify(sortJsonValue(document)), 'utf8');
   }

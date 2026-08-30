@@ -146,7 +146,9 @@ test('fingerprint includes AppScope resources and the core module descriptor', a
     ['AppScope/app.json5',
       '{"app":{"bundleName":"dev.example.app","icon":"$media:layered_image"}}\n'],
     ['AppScope/resources/base/media/layered_image.json', '{"foreground":"one"}\n'],
-    ['orcasql_core/src/main/module.json5', '{"module":{"name":"orcasql_core"}}\n']
+    ['orcasql_core/src/main/module.json5', '{"module":{"name":"orcasql_core"}}\n'],
+    ['orcasql_core/oh-package.json5',
+      '{"name":"@arkdb/mysql","version":"1.0.0","main":"Index.ets"}\n']
   ]);
   const original = computeProductionSourceFingerprint(root);
 
@@ -163,6 +165,16 @@ test('fingerprint includes AppScope resources and the core module descriptor', a
   await writeFile(
     join(root, 'orcasql_core', 'src', 'main', 'module.json5'),
     '{"module":{"name":"orcasql_core_changed"}}\n'
+  );
+  assert.notEqual(computeProductionSourceFingerprint(root), original);
+
+  await writeFile(
+    join(root, 'orcasql_core', 'src', 'main', 'module.json5'),
+    '{"module":{"name":"orcasql_core"}}\n'
+  );
+  await writeFile(
+    join(root, 'orcasql_core', 'oh-package.json5'),
+    '{"name":"@arkdb/mysql","version":"1.0.0","main":"Alternate.ets"}\n'
   );
   assert.notEqual(computeProductionSourceFingerprint(root), original);
 });
