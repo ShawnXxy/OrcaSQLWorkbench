@@ -50,8 +50,9 @@ connected profile and reuses the workspace object-action path that opens a new q
 disabled while no eligible profile exists or a profile lifecycle operation is blocking tab work.
 The toolbar renders connection and schema selectors only while the SQL editor is visible. Its
 search field is Home-only and filters the saved card list in memory by profile name, configured
-engine display name, host, port, or username. Search text is neither persisted nor logged and does
-not inspect schema, history, TLS paths/material, passwords, or live server values.
+engine display name, and, for network drivers, host, port, or username. File-based profiles never
+match their path-like host, port, or username fields. Search text is neither persisted nor logged
+and does not inspect schema, history, TLS paths/material, passwords, or live server values.
 
 | Region | ArkUI building block |
 |---|---|

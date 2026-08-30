@@ -28,7 +28,8 @@ import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancel
   markSchemaStale, markTableStale, objectGroupNodeKey, objectGroupNodes, leafNodes,
   tableDetailGroupNodes, tableObjectNodeKey } from
   '../../features/object-browser/model/ObjectTree';
-import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
+import { canDispatchDisconnect, ObjectBrowserAction } from
+  '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
 import { SqlEditorContext, SqlEditorContextHandlers } from '../../features/sql-editor/model/SqlEditorContext';
@@ -1279,14 +1280,27 @@ struct Index {
       this.navigatorActionStatus = 'Refresh requested for ' + row.label;
       return;
     }
+    if (action === ObjectBrowserAction.Disconnect) {
+      const currentNode = findNode(this.forest, row.connId);
+      const currentProfile = this.profileById(row.connId);
+      if (currentProfile === null) {
+        this.navigatorActionStatus = 'Saved connection is no longer available';
+        return;
+      }
+      if (!canDispatchDisconnect(currentNode, currentProfile.id)) {
+        this.navigatorActionStatus = 'Connection is no longer connected';
+        return;
+      }
+      this.selectedId = currentProfile.id;
+      this.selectedKey = currentProfile.id;
+      this.selectedConnState = 'connected';
+      this.disconnectProfile(currentProfile);
+      this.navigatorActionStatus = 'Disconnect requested for ' + row.label;
+      return;
+    }
     const profile = this.profileById(row.connId);
     if (profile === null) {
       this.navigatorActionStatus = 'Saved connection is no longer available';
-      return;
-    }
-    if (action === ObjectBrowserAction.Disconnect) {
-      this.disconnectProfile(profile);
-      this.navigatorActionStatus = 'Disconnect requested for ' + row.label;
       return;
     }
     try {

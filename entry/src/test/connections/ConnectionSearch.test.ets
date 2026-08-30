@@ -6,7 +6,7 @@ import { ConnectionProfile, DbKind } from '../../main/ets/features/connections/m
 export default function connectionSearchTest(): void {
   describe('ConnectionSearch', () => {
     it('matchesOnlyTheAllowedConfiguredFields', 0, () => {
-      const value = profile();
+      const value = networkProfile();
 
       expect(connectionMatchesSearch(value, '')).assertTrue();
       expect(connectionMatchesSearch(value, '   ')).assertTrue();
@@ -19,7 +19,7 @@ export default function connectionSearchTest(): void {
     });
 
     it('doesNotInspectIdentifiersHistorySchemasOrTlsMaterial', 0, () => {
-      const value = profile();
+      const value = networkProfile();
 
       expect(connectionMatchesSearch(value, 'profile-private-id')).assertFalse();
       expect(connectionMatchesSearch(value, 'history-private-token')).assertFalse();
@@ -31,10 +31,20 @@ export default function connectionSearchTest(): void {
       expect(connectionMatchesSearch(value, 'cipher-private-token')).assertFalse();
       expect(connectionMatchesSearch(value, 'sqlserver')).assertFalse();
     });
+
+    it('matchesOnlyDisplayFieldsForFileBasedDrivers', 0, () => {
+      const value = fileProfile();
+
+      expect(connectionMatchesSearch(value, 'local archive')).assertTrue();
+      expect(connectionMatchesSearch(value, 'sqlite')).assertTrue();
+      expect(connectionMatchesSearch(value, 'file-path-token')).assertFalse();
+      expect(connectionMatchesSearch(value, '9876')).assertFalse();
+      expect(connectionMatchesSearch(value, 'file-user-token')).assertFalse();
+    });
   });
 }
 
-function profile(): ConnectionProfile {
+function networkProfile(): ConnectionProfile {
   return {
     id: 'profile-private-id',
     name: 'Analytics Warehouse',
@@ -52,5 +62,21 @@ function profile(): ConnectionProfile {
     clientKeyPath: 'key-private-token',
     tlsVersions: 'tls-private-token',
     cipherSuites: 'cipher-private-token'
+  };
+}
+
+function fileProfile(): ConnectionProfile {
+  return {
+    id: 'file-profile',
+    name: 'Local Archive',
+    host: 'C:\\private\\file-path-token.db',
+    port: 9876,
+    user: 'file-user-token',
+    kind: DbKind.SQLite,
+    ssl: SslMode.DISABLED,
+    lastUsed: '',
+    glyph: 'DB',
+    driverId: 'sqlite',
+    schema: ''
   };
 }

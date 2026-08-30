@@ -1,4 +1,4 @@
-import { TreeKind, TreeRow } from './ObjectTree';
+import { TreeKind, TreeNode, TreeRow } from './ObjectTree';
 
 export enum ObjectBrowserAction {
   NewQuery = 'newQuery',
@@ -17,6 +17,7 @@ export function objectBrowserActions(row: TreeRow, canInsert: boolean,
     actions.push(ObjectBrowserAction.Refresh);
     return actions;
   }
+
   if (row.kind === TreeKind.SystemGroup) return actions;
   if (row.kind === TreeKind.TableDetailGroup) return [ObjectBrowserAction.Refresh];
   if (row.kind === TreeKind.Column || row.kind === TreeKind.Index || row.kind === TreeKind.ForeignKey) {
@@ -32,4 +33,9 @@ export function objectBrowserActions(row: TreeRow, canInsert: boolean,
   }
   actions.push(ObjectBrowserAction.Refresh);
   return actions;
+}
+
+export function canDispatchDisconnect(node: TreeNode | null, profileId: string): boolean {
+  return profileId.length > 0 && node !== null && node.kind === TreeKind.Connection &&
+    node.connId === profileId && node.connState === 'connected';
 }

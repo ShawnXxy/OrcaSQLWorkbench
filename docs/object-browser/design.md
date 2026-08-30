@@ -337,8 +337,11 @@ A connection row reflects state: **greyed** when disconnected, normal when conne
 **Disconnect** and **Refresh**; connecting, disconnected, and error rows offer only **Refresh**.
 The disconnect item has an explicit accessible label and routes through `disconnectProfile` in
 `Index.ets`, the same transaction-resolution and profile-teardown lifecycle used by the connection
-detail pane and workspace header. Table-detail groups offer **Refresh**; column, index, and
-foreign-key leaves expose no SQL/edit action.
+detail pane and workspace header. Invocation re-resolves the current profile and tree node, then
+rejects a stale menu action unless that current node is still connected. It also selects that
+profile before teardown so the detail pane cannot display a previously selected connection while
+the target disconnects. Table-detail groups offer **Refresh**; column, index, and foreign-key
+leaves expose no SQL/edit action.
 
 ---
 

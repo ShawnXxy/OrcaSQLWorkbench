@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { TreeKind, TreeRow } from '../../main/ets/features/object-browser/model/ObjectTree';
-import { ObjectBrowserAction, objectBrowserActions } from
+import { TreeKind, TreeNode, TreeRow } from '../../main/ets/features/object-browser/model/ObjectTree';
+import { canDispatchDisconnect, ObjectBrowserAction, objectBrowserActions } from
   '../../main/ets/features/object-browser/model/ObjectBrowserActions';
 import { qualifiedObjectName, selectFirstRowsSql } from
   '../../main/ets/features/sql-editor/services/ObjectBrowserSql';
@@ -41,6 +41,13 @@ export default function objectBrowserActionsTest() {
         .assertEqual('newQuery,insertQualifiedName,copyQualifiedName,refresh');
     });
 
+    it('dispatchesDisconnectOnlyForTheCurrentConnectedProfileNode', 0, () => {
+      expect(canDispatchDisconnect(connectionNode('connected'), 'profile')).assertTrue();
+      expect(canDispatchDisconnect(connectionNode('disconnected'), 'profile')).assertFalse();
+      expect(canDispatchDisconnect(null, 'profile')).assertFalse();
+      expect(canDispatchDisconnect(connectionNode('connected'), 'replacement-profile')).assertFalse();
+    });
+
     it('quotesQualifiedNamesAndGeneratesABoundedSelect', 0, () => {
       const table = row(TreeKind.Table);
       table.schema = 'sales`archive';
@@ -69,6 +76,14 @@ function row(kind: TreeKind): TreeRow {
 
 function connectionRow(state: string): TreeRow {
   const value = row(TreeKind.Connection);
+  value.connState = state;
+  return value;
+}
+
+function connectionNode(state: string): TreeNode {
+  const value = new TreeNode();
+  value.kind = TreeKind.Connection;
+  value.connId = 'profile';
   value.connState = state;
   return value;
 }
