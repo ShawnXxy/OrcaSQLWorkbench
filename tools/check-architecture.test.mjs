@@ -305,10 +305,16 @@ test('finds Logger calls through trivia and Logger aliases', () => {
   assert.match(fileArchitectureViolations(path,
     "import { Logger as AppLogger } from '@arkdb/mysql';\n" +
       "AppLogger.e(LogTag.App, JSON.stringify(error));")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    '(Logger).e(LogTag.App, error.message);')[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    '(Logger as LoggerFacade).e(LogTag.App, error.message);')[0] ?? '', /raw exception/);
 
   const safePath = 'entry/src/main/ets/workers/good.ets';
   assert.deepEqual(fileArchitectureViolations(safePath,
     "const L = Logger;\nL.e(LogTag.App, 'failed error=' + L.errorToken(error));"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    '(Logger).e(LogTag.App, (Logger).errorToken(error));'), []);
   assert.deepEqual(fileArchitectureViolations(safePath,
     "const L = OtherLogger;\nL.e(LogTag.App, 'failed: ' + error.message);"), []);
 });
@@ -354,6 +360,12 @@ test('rejects mutable Logger aliases', () => {
   }
   assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
     "let L = OtherLogger;\nL.e(LogTag.App, error.message);"), []);
+  assert.match(fileArchitectureViolations(path,
+    "let L = OtherLogger;\nL = Logger;\nL.e(LogTag.App, error.message);")[0] ?? '',
+  /mutable Logger alias/);
+  assert.match(fileArchitectureViolations(path,
+    "let L: LoggerFacade;\nL = Logger;\nL.e(LogTag.App, error.message);")[0] ?? '',
+  /mutable Logger alias/);
 });
 
 test('does not trust shadowed Logger aliases', () => {
@@ -371,6 +383,14 @@ test('does not trust shadowed Logger aliases', () => {
   assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nfunction write(): void {\n  const L = OtherLogger;\n" +
       "  Logger.e(LogTag.App, L.errorToken(error));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  class L { static mask(value: string): string { return value; } }\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  function L(value: string): string { return value; }\n" +
+      "  Logger.e(LogTag.App, L(error.message));\n}")[0] ?? '', /raw exception/);
   assert.match(fileArchitectureViolations(path,
     "const L = Logger;\nconst write = (L: Formatter): void => " +
       "Logger.e(LogTag.App, L.mask(error.message));")[0] ?? '', /raw exception/);

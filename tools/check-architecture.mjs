@@ -713,14 +713,18 @@ function variableDeclarators(source) {
     const body = source.slice(bodyStart, bodyEnd);
     for (const segment of declaratorSegments(body)) {
       const assignment = declaratorAssignment(segment.source);
-      if (assignment < 0) continue;
-      const name = /^\s*([A-Za-z_$][\w$]*)\b/.exec(segment.source.slice(0, assignment));
+      const declarationSource =
+        assignment < 0 ? segment.source : segment.source.slice(0, assignment);
+      const name = /^\s*([A-Za-z_$][\w$]*)\b/.exec(declarationSource);
       if (name === null) continue;
       declarations.push({
         kind: statement[1],
         name: name[1],
-        assigned: unwrappedIdentifier(segment.source.slice(assignment + 1)),
-        start: bodyStart + segment.start
+        assigned: assignment < 0 ? null :
+          unwrappedIdentifier(segment.source.slice(assignment + 1)),
+        start: bodyStart + segment.start,
+        assignmentStart: assignment < 0 ? -1 :
+          bodyStart + segment.start + assignment
       });
     }
   }
@@ -898,18 +902,19 @@ function enclosingBraceRange(ranges, index, fallback) {
   return enclosing ?? { start: 0, end: fallback };
 }
 
-function addLoggerBinding(bindings, name, start, end, scopeStart, logger) {
+function addLoggerBinding(bindings, name, start, end, scopeStart, logger, mutable = false) {
   const existing = bindings.get(name) ?? [];
   existing.push({
     start: start,
     end: end,
     scopeStart: scopeStart,
-    logger: logger
+    logger: logger,
+    mutable: mutable
   });
   bindings.set(name, existing);
 }
 
-function receiverIsLoggerAt(context, name, index) {
+function loggerBindingAt(context, name, index) {
   const candidates = context.bindings.get(name) ?? [];
   let active = null;
   for (const candidate of candidates) {
@@ -919,7 +924,33 @@ function receiverIsLoggerAt(context, name, index) {
       active = candidate;
     }
   }
+  return active;
+}
+
+function receiverIsLoggerAt(context, name, index) {
+  const active = loggerBindingAt(context, name, index);
   return active === null ? context.roots.has(name) : active.logger;
+}
+
+function simpleAssignments(source) {
+  const assignments = [];
+  for (const match of source.matchAll(/\b([A-Za-z_$][\w$]*)\s*=\s*/g)) {
+    const start = match.index ?? 0;
+    const assignmentStart = start + match[0].lastIndexOf('=');
+    const before = source[assignmentStart - 1] ?? '';
+    const after = source[assignmentStart + 1] ?? '';
+    if ('=!<>+-*/%&|^?'.includes(before) || after === '=' || after === '>') continue;
+    const value = /^\s*((?:\(\s*)*[A-Za-z_$][\w$]*(?:\s*\))*)/
+      .exec(source.slice(assignmentStart + 1));
+    if (value === null) continue;
+    assignments.push({
+      name: match[1],
+      assigned: unwrappedIdentifier(value[1]),
+      start: start,
+      assignmentStart: assignmentStart
+    });
+  }
+  return assignments;
 }
 
 function loggerBindingContext(code, source, relativePath) {
@@ -943,6 +974,12 @@ function loggerBindingContext(code, source, relativePath) {
   const braceEnds = new Map(braceRanges.map(range => [range.start, range.end]));
   const parenthesisEnds =
     new Map(parenthesisRanges.map(range => [range.start, range.end]));
+  for (const declaration of code.matchAll(
+    /\b(?:class|enum|function\s*\*?)\s+([A-Za-z_$][\w$]*)\b/g)) {
+    const start = declaration.index ?? 0;
+    const scope = enclosingBraceRange(braceRanges, start, code.length);
+    addLoggerBinding(bindings, declaration[1], scope.start, scope.end, scope.start, false);
+  }
   for (const parenthesis of parenthesisRanges) {
     const open = parenthesis.start;
     const close = parenthesis.end;
@@ -1002,7 +1039,20 @@ function loggerBindingContext(code, source, relativePath) {
     const logger = declaration.kind === 'const' && assignedLogger;
     addLoggerBinding(
       bindings, declaration.name, start, loopEnd ?? scope.end,
-      loopEnd === null ? scope.start : start, logger);
+      loopEnd === null ? scope.start : start, logger, declaration.kind !== 'const');
+  }
+
+  const declarationAssignments =
+    new Set(declarations
+      .filter(declaration => declaration.assignmentStart >= 0)
+      .map(declaration => declaration.assignmentStart));
+  for (const assignment of simpleAssignments(code)) {
+    if (declarationAssignments.has(assignment.assignmentStart)) continue;
+    const binding = loggerBindingAt(context, assignment.name, assignment.start);
+    if (binding?.mutable !== true || assignment.assigned === null) continue;
+    if (receiverIsLoggerAt(context, assignment.assigned, assignment.start)) {
+      mutableAliases.push(assignment);
+    }
   }
   return context;
 }
@@ -1020,11 +1070,16 @@ function loggerCalls(source, relativePath) {
   const code = codeOnly(source);
   const context = loggerBindingContext(code, source, relativePath);
   const calls = [];
-  for (const match of code.matchAll(/\b([A-Za-z_$][\w$]*)\s*\.\s*[diwef]\s*\(/g)) {
+  const callPattern =
+    /((?:\(\s*)*([A-Za-z_$][\w$]*)(?:\s+as\s+[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)?(?:\s*\))*)\s*\.\s*[diwef]\s*\(/g;
+  for (const match of code.matchAll(callPattern)) {
     const start = match.index ?? 0;
+    const opens = (match[1].match(/\(/g) ?? []).length;
+    const closes = (match[1].match(/\)/g) ?? []).length;
+    if (opens !== closes) continue;
     if (receiverFollowsMemberAccess(code, start) ||
-      !receiverIsLoggerAt(context, match[1], start)) continue;
-    const open = code.indexOf('(', start);
+      !receiverIsLoggerAt(context, match[2], start)) continue;
+    const open = start + match[0].lastIndexOf('(');
     const end = closingParenthesis(code, open);
     if (end >= 0) {
       calls.push({
@@ -1041,17 +1096,19 @@ function loggerCalls(source, relativePath) {
 function withoutSafeLoggerValues(source, codeOffset, context) {
   let result = source;
   const safeCall =
-    /\b([A-Za-z_$][\w$]*)\s*\.\s*(?:errorToken|mask)\s*\(/g;
+    /((?:\(\s*)*([A-Za-z_$][\w$]*)(?:\s+as\s+[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)?(?:\s*\))*)\s*\.\s*(?:errorToken|mask)\s*\(/g;
   let match = safeCall.exec(result);
   while (match !== null) {
     const absoluteIndex = codeOffset + (match.index ?? 0);
+    const opens = (match[1].match(/\(/g) ?? []).length;
+    const closes = (match[1].match(/\)/g) ?? []).length;
     if (receiverFollowsMemberAccess(result, match.index ?? 0) ||
-      !receiverIsLoggerAt(context, match[1], absoluteIndex)) {
+      opens !== closes || !receiverIsLoggerAt(context, match[2], absoluteIndex)) {
       match = safeCall.exec(result);
       continue;
     }
     const start = match.index;
-    const open = result.indexOf('(', start);
+    const open = start + match[0].lastIndexOf('(');
     const end = closingParenthesis(result, open);
     if (end < 0) break;
     result = result.slice(0, start) + ' '.repeat(end - start + 1) + result.slice(end + 1);
