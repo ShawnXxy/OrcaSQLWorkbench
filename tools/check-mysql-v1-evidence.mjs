@@ -22,7 +22,7 @@ const ID_PATTERN = /^[a-z0-9-]+$/;
 const FILE_NAME_PATTERN = /^[^/\\]+$/;
 const RELEASE_TAG_PATTERN = /^[A-Za-z0-9._-]+$/;
 const RFC3339_UTC_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 const BINARY_CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const SQL_STATEMENT =
@@ -625,10 +625,15 @@ export function artifactUploadResultViolations(result, storageDocument) {
   return violations;
 }
 
-export function manifestResolutionResultViolations(result, storageDocument) {
+export function manifestResolutionResultViolations(
+  result,
+  storageDocument,
+  request = {}
+) {
   const violations = [];
   const storage = validateArtifactStorage(storageDocument, violations, 'resolution');
   requireStorageOperation(storage, 'resolution', 'manifest resolution', violations);
+  const expectedLocator = validateManifestResolutionRequest(request, violations);
   if (!plainObject(result)) {
     violations.push('manifest resolution result: expected an object');
     return violations;
@@ -646,7 +651,44 @@ export function manifestResolutionResultViolations(result, storageDocument) {
     storage,
     violations
   );
+  if (typeof result.manifestStorageRecordId === 'string' &&
+    storage.manifestLocatorPattern instanceof RegExp &&
+    !storage.manifestLocatorPattern.test(result.manifestStorageRecordId)) {
+    violations.push(
+      'manifest resolution result.manifestStorageRecordId: must match manifestLocatorPattern');
+  }
+  if (expectedLocator !== null &&
+    result.manifestStorageRecordId !== expectedLocator) {
+    violations.push(
+      `manifest resolution result.manifestStorageRecordId: must equal ${expectedLocator}`);
+  }
   return violations;
+}
+
+function validateManifestResolutionRequest(request, violations) {
+  if (!plainObject(request)) {
+    violations.push('manifest resolution request: expected an object');
+    return null;
+  }
+  unexpectedProperties(
+    request,
+    new Set(['releaseTag', 'role']),
+    'manifest resolution request',
+    violations
+  );
+  if (typeof request.releaseTag !== 'string' ||
+    !RELEASE_TAG_PATTERN.test(request.releaseTag)) {
+    violations.push(
+      'manifest resolution request.releaseTag: must match ^[A-Za-z0-9._-]+$');
+  }
+  if (!new Set(['har', 'hap', 'test-hap']).has(request.role)) {
+    violations.push('manifest resolution request.role: must be har, hap, or test-hap');
+  }
+  return typeof request.releaseTag === 'string' &&
+    RELEASE_TAG_PATTERN.test(request.releaseTag) &&
+    new Set(['har', 'hap', 'test-hap']).has(request.role)
+    ? `${request.releaseTag}/${request.role}/manifest.json`
+    : null;
 }
 
 export function artifactDownloadRequestViolations(request, storageDocument) {
@@ -985,6 +1027,15 @@ function validateArtifactStorage(storage, violations, requiredOperation = 'all')
       violations.push('artifact storage contract.recordIdPattern: must be a valid regular expression');
     }
   }
+  let manifestLocatorPattern = null;
+  if (typeof storage.manifestLocatorPattern === 'string') {
+    try {
+      manifestLocatorPattern = new RegExp(storage.manifestLocatorPattern);
+    } catch {
+      violations.push(
+        'artifact storage contract.manifestLocatorPattern: must be a valid regular expression');
+    }
+  }
   for (const [operation, field, requiredVariables] of [
     ['upload', 'uploadCommand', [
       'MYSQL_V1_ARTIFACT_PATH',
@@ -1055,6 +1106,7 @@ function validateArtifactStorage(storage, violations, requiredOperation = 'all')
     nonEmptyString(storage.provider) &&
     authenticationReady &&
     recordIdPattern !== null &&
+    manifestLocatorPattern !== null &&
     storage.manifestLocatorPattern === EXPECTED_MANIFEST_LOCATOR_PATTERN &&
     Number.isSafeInteger(storage.retentionDays) &&
     storage.retentionDays > 0 &&
@@ -1083,6 +1135,7 @@ function validateArtifactStorage(storage, violations, requiredOperation = 'all')
   return {
     approved: true,
     recordIdPattern,
+    manifestLocatorPattern,
     uploadReady,
     downloadReady,
     resolutionReady,
@@ -1094,6 +1147,7 @@ function unavailableStorageContract() {
   return {
     approved: false,
     recordIdPattern: null,
+    manifestLocatorPattern: null,
     uploadReady: false,
     downloadReady: false,
     resolutionReady: false,
@@ -2416,8 +2470,32 @@ function validateStorageRecordId(value, path, storage, violations) {
 }
 
 function parseUtcTimestamp(value, path, violations) {
-  if (typeof value !== 'string' || !RFC3339_UTC_PATTERN.test(value)) {
+  const match = typeof value === 'string'
+    ? RFC3339_UTC_PATTERN.exec(value)
+    : null;
+  if (match === null) {
     violations.push(`${path}: must be an RFC 3339 UTC timestamp`);
+    return null;
+  }
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+  const expected = {
+    year: Number(yearText),
+    month: Number(monthText),
+    day: Number(dayText),
+    hour: Number(hourText),
+    minute: Number(minuteText),
+    second: Number(secondText)
+  };
+  const roundTrip = new Date(0);
+  roundTrip.setUTCFullYear(expected.year, expected.month - 1, expected.day);
+  roundTrip.setUTCHours(expected.hour, expected.minute, expected.second, 0);
+  if (roundTrip.getUTCFullYear() !== expected.year ||
+    roundTrip.getUTCMonth() !== expected.month - 1 ||
+    roundTrip.getUTCDate() !== expected.day ||
+    roundTrip.getUTCHours() !== expected.hour ||
+    roundTrip.getUTCMinutes() !== expected.minute ||
+    roundTrip.getUTCSeconds() !== expected.second) {
+    violations.push(`${path}: must be a valid RFC 3339 UTC timestamp`);
     return null;
   }
   const timestamp = Date.parse(value);

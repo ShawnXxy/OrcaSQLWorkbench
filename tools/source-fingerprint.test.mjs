@@ -140,6 +140,21 @@ test('fingerprint includes behavior-affecting root application and build configu
   assert.notEqual(computeProductionSourceFingerprint(root), original);
 });
 
+test('JSON5 canonicalization preserves a __proto__ data property', async (t) => {
+  const root = await createRepository(t, 'proto-key', [
+    ['entry/src/main/ets/App.ets', 'stable\n'],
+    ['AppScope/app.json5',
+      '{"app":{"bundleName":"dev.example.app","__proto__":{"marker":"one"}}}\n']
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  await writeFile(
+    join(root, 'AppScope', 'app.json5'),
+    '{"app":{"bundleName":"dev.example.app","__proto__":{"marker":"two"}}}\n'
+  );
+  assert.notEqual(computeProductionSourceFingerprint(root), original);
+});
+
 test('fingerprint includes AppScope resources and the core module descriptor', async (t) => {
   const root = await createRepository(t, 'remaining-production-inputs', [
     ['entry/src/main/ets/App.ets', 'stable\n'],

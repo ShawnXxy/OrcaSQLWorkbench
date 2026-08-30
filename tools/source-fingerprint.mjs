@@ -136,7 +136,7 @@ function hashProductionFiles(entries, readContent) {
     if (!plainObject(value)) {
       return value;
     }
-    const sorted = {};
+    const sorted = Object.create(null);
     for (const key of Object.keys(value).sort(compareOrdinal)) {
       sorted[key] = sortJsonValue(value[key]);
     }

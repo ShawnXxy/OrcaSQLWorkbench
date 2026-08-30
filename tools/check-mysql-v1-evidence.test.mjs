@@ -725,6 +725,35 @@ test('requires scenario-specific operator procedure purposes for executed runs',
   );
 });
 
+test('rejects impossible RFC 3339 calendar dates in every evidence phase', async (t) => {
+  const fixture = await createExecutedFixture(t, 'invalid-calendar-dates');
+  const signedRuns = await createPassingSignedRuns(fixture);
+  fixture.campaign.signedRuns = signedRuns;
+  fixture.campaign.publicationRuns = [
+    await createPublicationRun(fixture, signedRuns[0], 'invalid-date-publication')
+  ];
+  fixture.campaign.runs[0].procedureResults[0].startedAtUtc =
+    '2026-02-30T00:00:00Z';
+  fixture.campaign.signedRuns[0].signedArtifact.signatureVerification.observedAtUtc =
+    '2026-02-30T00:00:00Z';
+  fixture.campaign.publicationRuns[0].observedAtUtc =
+    '2026-02-30T00:00:00Z';
+
+  const result = mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot
+  ).join('\n');
+  assert.match(result, /runs\[0\]\.procedureResults\[0\]\.startedAtUtc: must be a valid/);
+  assert.match(
+    result,
+    /signedRuns\[0\]\.signedArtifact\.signatureVerification\.observedAtUtc: must be a valid/
+  );
+  assert.match(
+    result,
+    /publicationRuns\[0\]\.observedAtUtc: must be a valid/
+  );
+});
+
 test('rejects frozen blocked rows that reference absent or unapproved procedures', async (t) => {
   const fixture = await createFrozenFixture(t, 'frozen-procedure');
   const blocked = fixture.campaign.runs.find((run) => run.verdict === 'blocked');
@@ -1121,17 +1150,47 @@ test('validates artifact-store upload kinds and upload results', async (t) => {
   );
   assert.deepEqual(
     manifestResolutionResultViolations(
-      { manifestStorageRecordId: 'records/manifest-1' },
-      fixture.storage
+      { manifestStorageRecordId: 'v1.0.0/hap/manifest.json' },
+      fixture.storage,
+      { releaseTag: 'v1.0.0', role: 'hap' }
     ),
     []
   );
   assert.match(
     manifestResolutionResultViolations(
       { manifestStorageRecordId: '' },
-      fixture.storage
+      fixture.storage,
+      { releaseTag: 'v1.0.0', role: 'hap' }
     ).join('\n'),
     /manifestStorageRecordId/
+  );
+});
+
+test('binds manifest resolution to the requested tag and artifact role', async (t) => {
+  const fixture = await createFrozenFixture(t, 'manifest-resolution');
+  assert.match(
+    manifestResolutionResultViolations(
+      { manifestStorageRecordId: 'records/manifest-1' },
+      fixture.storage,
+      { releaseTag: 'v1.0.0', role: 'hap' }
+    ).join('\n'),
+    /must equal v1\.0\.0\/hap\/manifest\.json/
+  );
+  assert.match(
+    manifestResolutionResultViolations(
+      { manifestStorageRecordId: 'v2.0.0/hap/manifest.json' },
+      fixture.storage,
+      { releaseTag: 'v1.0.0', role: 'hap' }
+    ).join('\n'),
+    /must equal v1\.0\.0\/hap\/manifest\.json/
+  );
+  assert.match(
+    manifestResolutionResultViolations(
+      { manifestStorageRecordId: 'v1.0.0/har/manifest.json' },
+      fixture.storage,
+      { releaseTag: 'v1.0.0', role: 'hap' }
+    ).join('\n'),
+    /must equal v1\.0\.0\/hap\/manifest\.json/
   );
   assert.deepEqual(
     artifactDownloadRequestViolations(
