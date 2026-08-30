@@ -12,10 +12,10 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 > **Status: implemented.** The “baseline / today” descriptions in §2 are the
 > **pre-implementation state** that motivated this design — the unified `Logger`,
 > `hilog`/rotating file sinks across both threads, typed bridge errors, silent-catch handling, and
-> architecture guards are present. Raw-value redaction is incomplete: four exception paths still
-> write raw text, deterministic mask values are pseudonymous correlation tokens, and device audit is
-> pending. The gaps remain in
-> [../roadmap.md §4.3](../roadmap.md#43-logging).
+> architecture guards are present. Known transport and ability exception paths use
+> `Logger.errorToken()`, and the guard rejects raw error extraction or interpolation inside
+> `Logger.*` calls. Deterministic mask values remain pseudonymous correlation tokens, and the
+> on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
 
 > **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): one `design.md` per area describing the shipped system.
 
@@ -93,7 +93,7 @@ LW --> FSW["FileSink → engine.log"]
 |---|---|---|
 | Mechanism | **`hilog`** primary | Native levels/domains/tags, `%{private}` redaction, cross-thread merge, no new dependency (§6.1). *(User-confirmed.)* |
 | Logger home | **`orcasql_core`, exported** | One implementation for both modules/threads; the engine ships with real logging yet stays portable (`hilog`-only unless a file path is supplied) (§8). |
-| On-disk logs | **Rotating file sink, opt-in** | Field troubleshooting without DevEco; designed to exclude raw sensitive values, with known gaps and device audit pending (§6.2, §7). |
+| On-disk logs | **Rotating file sink, opt-in** | Field troubleshooting without DevEco; designed to exclude raw sensitive values, with device audit pending (§6.2, §7). |
 | File coverage | **Both threads** (per-thread files) | The engine's protocol/auth traces are exactly the on-disk signal we want; per-thread files avoid cross-thread contention (§8). |
 | Verbosity | **Build-aware default + runtime override** | Verbose locally, quiet in release, tunable live (§9). *(User-confirmed.)* |
 | In-app capture | **Not implemented** | The current sinks are HiLog and rotating files; see [roadmap L24](../roadmap.md#l24). |
@@ -105,7 +105,7 @@ LW --> FSW["FileSink → engine.log"]
 A small static facade. Each call composes a **single intended-redacted message string** (no `printf`
 varargs — that keeps the file and `hilog` content byte-identical and sidesteps ArkTS format-typing
 friction). Sensitive values use `mask()` and exception text uses `errorToken()` at the call site
-where current coverage is complete (§7).
+under the architecture guard (§7).
 
 ```typescript
 export enum LogLevel { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4, OFF = 5 }
@@ -129,6 +129,7 @@ export class Logger {
 
   static setLevel(l: LogLevel): void { Logger.level = l; }
   static addSink(s: LogSink): void { /* register */ }
+  static removeSink(s: LogSink): void { /* unregister */ }
   private static emit(l: LogLevel, tag: string, message: string): void { /* gate → fan out */ }
 }
 ```
@@ -150,7 +151,7 @@ Logger.e('Orcas.App', `loadDatabases failed conn=${connId} host=${Logger.mask(ho
 > **Why no varargs / `%{public}s` at the call site.** hilog's privacy formatting is powerful but
 > only redacts inside *its* output. Persisted files still need source redaction, so call sites are
 > designed to use `mask()` / `errorToken()` and hand both sinks the same intended-redacted string.
-> Four known raw exception calls mean that coverage is not complete; the on-device audit must verify
+> The architecture guard enforces known raw-error forms; the on-device audit must still verify
 > raw-value exclusion before release.
 
 ---
@@ -237,11 +238,11 @@ rules:
 | connId, op, rpc id, counts, durations, error kind/code/sqlState, state | clear | public token |
 | Server version | clear (configurable) | public token |
 
-> **Known deviations.** `TcpTransport.ets` passes raw OS error text into three `Logger.w` calls, and
-> `EntryAbility.ets` passes `JSON.stringify(err)` into `Logger.e`. These paths bypass
-> `errorToken()`, so platform-supplied identifiers can enter the log. The architecture guard rejects
-> direct `.message` / `.errorMessage` access but does not yet reject `asMessage(...)` or
-> `JSON.stringify(...)` inside a Logger call. Tracked in [../roadmap.md](../roadmap.md#l25).
+> **Guarded call-site policy.** `check-architecture.mjs` inspects `Logger.d/i/w/e/f` calls and rejects
+> raw `.message` / `.errorMessage` access, `asMessage(error)`, `JSON.stringify(error)`,
+> `String(error)`, and direct interpolation of `error`, `err`, or `e`. It permits
+> `Logger.errorToken()`, `Logger.mask()`, typed error kind/code/SQLSTATE metadata, durations, counts,
+> and raw detail in surfaced `OrcaSqlError` values that are not persisted as diagnostics.
 
 > The model is **redact-at-source**: the same intended-redacted string feeds both sinks, so the design
 > does not rely on a sink's formatting flags. The zero-sensitive-log device audit must confirm that

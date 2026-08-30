@@ -271,13 +271,326 @@ test('keeps all workspace retention pressure decisions available', () => {
     ".height(this.resultTrackHidden() ? 0 : '100%')"), []);
 });
 
-test('rejects raw exception messages in logs', () => {
-  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
-    "Logger.e(LogTag.Worker, 'failed: ' + error.message);")[0] ?? '', /raw exception message/);
-  assert.match(fileArchitectureViolations('entry/src/main/ets/workers/bad.ets',
-    "Logger.e(LogTag.Worker, 'failed: ' + response.errorMessage);")[0] ?? '', /raw exception message/);
+test('rejects raw exception data in Logger calls', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeCalls = [
+    "Logger.e(LogTag.Worker, 'failed: ' + error.message);",
+    "Logger.e(LogTag.Worker, 'failed: ' + response.errorMessage);",
+    "Logger.w(LogTag.Net, 'failed: ' + asMessage(error));",
+    'Logger.e(LogTag.App, JSON.stringify(error));',
+    'Logger.w(LogTag.Net, `failed ${error}`);',
+    "Logger.e(LogTag.App, 'failed: ' + String(err));",
+    "Logger.e(LogTag.App, 'failed: ' + e);",
+    "Logger.e(LogTag.App, 'failed: ' + (error as OrcaSqlError).message);",
+    "Logger.e(LogTag.App, 'failed: ' + (error as OrcaSqlError));",
+    "Logger.e(LogTag.App, 'failed: ' + asMessage(error as Object));",
+    'Logger.e(LogTag.App, JSON.stringify(error as OrcaSqlError));',
+    'Logger.w(LogTag.Net, `failed ${error as OrcaSqlError}`);',
+    "Logger.e(LogTag.App, 'failed: ' + String(error as Object));"
+  ];
+  for (const call of unsafeCalls) {
+    assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
+  }
+});
+
+test('finds Logger calls through trivia and Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  assert.match(fileArchitectureViolations(path,
+    "Logger /* receiver */ . /* level */ e /* call */ (LogTag.App, error.message);")[0] ?? '',
+  /raw exception/);
+  for (const level of ['d', 'i', 'w', 'e', 'f']) {
+    const source = "const L = Logger;\nL." + level + "(LogTag.App, 'failed: ' + error.message);";
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /raw exception/);
+  }
+  assert.match(fileArchitectureViolations(path,
+    "import { Logger as AppLogger } from '@arkdb/mysql';\n" +
+      "AppLogger.e(LogTag.App, JSON.stringify(error));")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    '(Logger).e(LogTag.App, error.message);')[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    '(Logger as LoggerFacade).e(LogTag.App, error.message);')[0] ?? '', /raw exception/);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nL.e(LogTag.App, 'failed error=' + L.errorToken(error));"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    '(Logger).e(LogTag.App, (Logger).errorToken(error));'), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = OtherLogger;\nL.e(LogTag.App, 'failed: ' + error.message);"), []);
+});
+
+test('recognizes parenthesized and multi-declarator Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeSources = [
+    "const L = (Logger);\nL.e(LogTag.App, error.message);",
+    "const L = Logger, marker = 0;\nL.e(LogTag.App, error.message);",
+    "const marker = 0, L = (Logger);\nL.e(LogTag.App, error.message);",
+    "const marker: Map<string, number> = values, L = Logger;\n" +
+      'L.e(LogTag.App, error.message);',
+    "const marker = a<b, L = Logger;\nL.e(LogTag.App, error.message);",
+    "const L = (Logger)\nL.e(LogTag.App, error.message);"
+  ];
+  for (const source of unsafeSources) {
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /raw exception/);
+  }
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = (Logger), marker = 0;\nL.e(LogTag.App, L.errorToken(error));"), []);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  const value: Map<string, L> = values;\n  L.e(LogTag.App, error.message);\n}")[0] ?? '',
+  /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = OtherLogger;\nfunction write(): void {\n" +
+      "  const L = Logger;\n  L.e(LogTag.App, error.message);\n}")[0] ?? '', /raw exception/);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = OtherLogger;\nfunction write(): void {\n" +
+      "  const L = Logger;\n  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+});
+
+test('rejects mutable Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const mutableAliases = [
+    "let L = Logger;\nL.e(LogTag.App, error.message);",
+    "var L = (Logger);\nL.e(LogTag.App, L.errorToken(error));"
+  ];
+  for (const source of mutableAliases) {
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /mutable Logger alias/);
+  }
   assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
-    "Logger.e(LogTag.Worker, 'failed error=' + Logger.errorToken(error));"), []);
+    "let L = OtherLogger;\nL.e(LogTag.App, error.message);"), []);
+  assert.match(fileArchitectureViolations(path,
+    "let L = OtherLogger;\nL = Logger;\nL.e(LogTag.App, error.message);")[0] ?? '',
+  /mutable Logger alias/);
+  assert.match(fileArchitectureViolations(path,
+    "let L: LoggerFacade;\nL = Logger;\nL.e(LogTag.App, error.message);")[0] ?? '',
+  /mutable Logger alias/);
+});
+
+test('does not trust shadowed Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const longReturnType = 'Promise<' + 'A'.repeat(300) + '>';
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write<T>(L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.errorToken(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nclass Writer {\n  write<T>(L: Formatter): void {\n" +
+      "    Logger.e(LogTag.App, L.mask(error.message));\n  }\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n  const L = OtherLogger;\n" +
+      "  Logger.e(LogTag.App, L.errorToken(error));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  class L { static mask(value: string): string { return value; } }\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  function L(value: string): string { return value; }\n" +
+      "  Logger.e(LogTag.App, L(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nconst write = (L: Formatter): void => " +
+      "Logger.e(LogTag.App, L.mask(error.message));")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(L: Formatter): " + longReturnType + " {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nconst write = (L: Formatter): " + longReturnType + ' => ' +
+      "Logger.e(LogTag.App, L.mask(error.message));")[0] ?? '', /raw exception/);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nfunction write(L: Formatter): void {\n" +
+      "  L.e(LogTag.App, error.message);\n}"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nfunction write(): void {\n" +
+      "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nconst write = (L: Formatter): void => " +
+      "L.e(LogTag.App, error.message);"), []);
+});
+
+test('limits loop alias shadows to the loop statement', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const source = "const L = Logger;\nfunction write(values: Formatter[]): void {\n" +
+    "  for (const L of values) {\n    L.e(LogTag.App, error.message);\n  }\n" +
+    "  L.e(LogTag.App, error.message);\n}";
+  const rawViolations = fileArchitectureViolations(path, source)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(rawViolations.length, 1);
+  const asyncSource =
+    "const L = Logger;\nasync function write(values: AsyncIterable<Formatter>): Promise<void> {\n" +
+    "  for await (const L of values) {\n    L.e(LogTag.App, error.message);\n  }\n" +
+    "  L.e(LogTag.App, error.message);\n}";
+  const asyncRawViolations = fileArchitectureViolations(path, asyncSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(asyncRawViolations.length, 1);
+  const compoundSource =
+    "const L = Logger;\nfunction write(values: Formatter[], ready: boolean): void {\n" +
+    "  for (const L of values) if (ready) {}\n  L.e(LogTag.App, error.message);\n}";
+  const compoundRawViolations = fileArchitectureViolations(path, compoundSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(compoundRawViolations.length, 1);
+  const switchSource =
+    "const L = Logger;\nfunction write(values: Formatter[], mode: number): void {\n" +
+    "  for (const L of values) switch (mode) {}\n  L.e(LogTag.App, error.message);\n}";
+  const switchRawViolations = fileArchitectureViolations(path, switchSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(switchRawViolations.length, 1);
+  const labeledSource =
+    "const L = Logger;\nfunction write(values: Formatter[]): void {\n" +
+    "  for (const L of values) body: {}\n  L.e(LogTag.App, error.message);\n}";
+  const labeledRawViolations = fileArchitectureViolations(path, labeledSource)
+    .filter(violation => violation.includes('raw exception'));
+  assert.equal(labeledRawViolations.length, 1);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "const L = Logger;\nfunction write(values: Formatter[]): void {\n" +
+      "  for (const L of values) {\n    L.e(LogTag.App, error.message);\n  }\n" +
+      "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+});
+
+test('parses only top-level parameter separators for alias shadows', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: Map<string, L>): void {\n" +
+      "  L.e(LogTag.App, error.message);\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: Map <string, L>): void {\n" +
+      "  L.e(LogTag.App, error.message);\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: Map<string, number>, L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+  assert.match(fileArchitectureViolations(path,
+    "const L = Logger;\nfunction write(value: boolean = a<b, L: Formatter): void {\n" +
+      "  Logger.e(LogTag.App, L.mask(error.message));\n}")[0] ?? '', /raw exception/);
+
+  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
+    "const L = Logger;\nfunction write(value: Map<string, L>): void {\n" +
+      "  L.e(LogTag.App, L.errorToken(error));\n}"), []);
+});
+
+test('keeps regex literals from hiding Logger calls', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeSources = [
+    String.raw`const quote = /[\"]/;
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`Logger.e(LogTag.App, /[)]/.test(value) ? error.message : 'failed');`,
+    String.raw`if (ready) /[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`if (ready) {} /[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`function noop(): void {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`try {} catch {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`class Box<T> {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`class Box<T = string> {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`function make(): { value: string } {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, 'failed: ' + error.message);`,
+    String.raw`while (ready) {
+  if (stop) break
+  /[\"]/ .test(value);
+  Logger.e(LogTag.App, error.message);
+}`,
+    String.raw`outer: while (ready) {
+  if (stop) continue outer
+  /[\"]/ .test(value);
+  Logger.e(LogTag.App, error.message);
+}`,
+    String.raw`label: {}
+/[\"]/ .test(value);
+Logger.e(LogTag.App, error.message);`,
+    "const ratio = {} / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);",
+    "const ratio = total / count;\nLogger.e(LogTag.App, 'failed: ' + error.message);"
+  ];
+  for (const source of unsafeSources) {
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /raw exception/);
+  }
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    String.raw`const quote = /[\"]/;
+Logger.e(LogTag.App, 'failed error=' + Logger.errorToken(error));`), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    String.raw`Logger.i(LogTag.App, /[)]/.test(value) ? 'matched' : 'not matched');`), []);
+});
+
+test('rejects optional and trivia-separated raw message properties', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeCalls = [
+    'Logger.e(LogTag.App, response?.errorMessage);',
+    'Logger.e(LogTag.App, response. /* platform */ errorMessage);',
+    'Logger.e(LogTag.App, error /* platform */ ?. message);'
+  ];
+  for (const call of unsafeCalls) {
+    assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
+  }
+});
+
+test('does not trust Logger names inside member chains', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const unsafeCalls = [
+    'Logger.e(LogTag.App, Other.Logger.mask(error.message));',
+    'Logger.e(LogTag.App, Other. /* formatter */ Logger.errorToken(error.message));'
+  ];
+  for (const call of unsafeCalls) {
+    assert.match(fileArchitectureViolations(path, call)[0] ?? '', /raw exception/);
+  }
+  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
+    'Other.Logger.e(LogTag.App, error.message);'), []);
+});
+
+test('trusts Logger import aliases only from Logger modules', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const mixedImports = "import { Logger } from '@arkdb/mysql';\n" +
+    "import { Logger as Formatter } from './diagnostics/Logger';\n" +
+    'Logger.e(LogTag.App, Formatter.mask(error.message));';
+  assert.match(fileArchitectureViolations(path, mixedImports)[0] ?? '', /raw exception/);
+
+  const safePath = 'entry/src/main/ets/workers/good.ets';
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "import { Logger as AppLogger } from '@arkdb/mysql';\n" +
+      "AppLogger.e(LogTag.App, AppLogger.errorToken(error));"), []);
+  assert.deepEqual(fileArchitectureViolations(safePath,
+    "import { Logger as Formatter } from './Formatter';\n" +
+      'Formatter.e(LogTag.App, error.message);'), []);
+  assert.deepEqual(fileArchitectureViolations(
+    'orcasql_core/src/main/ets/core/transport/good.ets',
+    "import { Logger as CoreLogger } from '../diagnostics/Logger';\n" +
+      "CoreLogger.e(LogTag.Net, CoreLogger.errorToken(error));"), []);
+});
+
+test('allows tokenized diagnostics, typed metadata, and surfaced error detail', () => {
+  const path = 'entry/src/main/ets/workers/good.ets';
+  const safeCalls = [
+    "Logger.w(LogTag.Net, 'failed error=' + Logger.errorToken(error));",
+    "Logger.w(LogTag.Net, 'host=' + Logger.mask(host) + ' dur=' + durationMs + ' count=' + count);",
+    "Logger.e(LogTag.App, 'failed kind=' + error.kind + ' code=' + error.code + " +
+      "' sqlState=' + error.sqlState);",
+    "Logger.e(LogTag.App, 'failed kind=' + (error as OrcaSqlError).kind + " +
+      "' code=' + (error as OrcaSqlError).code + " +
+      "' sqlState=' + (error as OrcaSqlError).sqlState);",
+    "Logger.e(LogTag.App, 'failed code=' + (err as OrcaSqlError)?.code + " +
+      "' kind=' + (e as OrcaSqlError)?.kind);",
+    "Logger.i(LogTag.Ability, 'restored ' + JSON.stringify(bundleVersion));",
+    "Logger.i(LogTag.App, 'static error.message and asMessage(error) text');",
+    "throw OrcaSqlError.network('failed: ' + asMessage(error));"
+  ];
+  for (const call of safeCalls) {
+    assert.deepEqual(fileArchitectureViolations(path, call), []);
+  }
 });
 
 test('requires private SQL stores to match the backup exclusion', () => {

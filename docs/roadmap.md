@@ -257,8 +257,10 @@ UI-owned state, and no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**
-A sweep of a real captured log to confirm no server-supplied string leaks user data. The unit
-test `LoggerPrivacy.test.ets` covers the API surface, not the call sites.
+A sweep of real UI and Worker logs, including retained rotations, to confirm no server-supplied
+string leaks user data. `LoggerPrivacy.test.ets` now records a synthetic exception canary at the
+sink boundary, and the architecture guard rejects known raw-error forms at `Logger.*` call sites.
+Closure still requires physical device capture.
 
 ### 4.4 SQL editor
 
@@ -464,15 +466,6 @@ run on the calling thread when a sink crosses 1 MiB.
 **L24 — Diagnostics are file- and HiLog-only.** There is no in-app log pane, no ring buffer, no
 per-tag level control, and no structured/JSON sink. Rotation is size-triggered only
 (1 MiB × 5 files per thread, so roughly 6 MiB each for the UI and worker threads).
-
-<a id="l25"></a>
-**L25 — Raw exception strings still reach logs, and the guard is incomplete.** `TcpTransport.ets`
-logs three `asMessage(...)` values and `EntryAbility.ets` logs `JSON.stringify(err)` instead of
-routing them through `Logger.errorToken()`. The architecture guard rejects direct `.message` and
-`.errorMessage` access but does not reject either helper form. `Logger.mask()` / `errorToken()` use
-a deterministic four-hex-character FNV-1a prefix: useful for correlation, but pseudonymous,
-dictionary-guessable, collision-prone, and not anonymization. The release audit can establish that
-raw canary values are absent; it cannot establish that these tokens are PII-free.
 
 ### Build and release
 
