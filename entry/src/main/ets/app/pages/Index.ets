@@ -1,8 +1,9 @@
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
-import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection,
-  serverStatusMenuText, ShellPage } from '../shell/NavigatorLayout';
+import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
+  shellPageForConnection, shellRefreshEnabled, serverStatusMenuText, ShellPage } from
+  '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
@@ -12,6 +13,7 @@ import { ConnectionProfile, endpointIdentityChanged, sslModeLabel, upsertConnect
   '../../features/connections/model/ConnectionProfile';
 import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
   ProfileTeardownOutcome } from '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
+import { connectionMatchesSearch } from '../../features/connections/services/ConnectionSearch';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
   serverIdentityIsLive, ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
@@ -27,7 +29,8 @@ import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancel
   markSchemaStale, markTableStale, objectGroupNodeKey, objectGroupNodes, leafNodes,
   tableDetailGroupNodes, tableObjectNodeKey } from
   '../../features/object-browser/model/ObjectTree';
-import { ObjectBrowserAction } from '../../features/object-browser/model/ObjectBrowserActions';
+import { canDispatchDisconnect, ObjectBrowserAction } from
+  '../../features/object-browser/model/ObjectBrowserActions';
 import { SecretStore } from '../../features/connections/data/SecretStore';
 import { SqlWorkspace } from '../../features/sql-editor/components/SqlWorkspace';
 import { SqlEditorContext, SqlEditorContextHandlers } from '../../features/sql-editor/model/SqlEditorContext';
@@ -224,6 +227,7 @@ struct Index {
   @State private profileContextError: string = '';
   private forest: TreeNode[] = [];
   @State private shellPage: ShellPage = ShellPage.Home;
+  @State private connectionSearch: string = '';
   @State private sideBarShown: boolean = true;
   @State private shellWidth: number = 0;
   @State private shellHeight: number = 0;
@@ -425,6 +429,36 @@ struct Index {
         this.browserMetricsCapability.get(profile.id) === true);
   }
 
+  private canOpenQueryEditor(): boolean {
+    const profile = this.activeProfile();
+    if (profile === null) return false;
+    return queryEditorMenuEnabled(profile.id, this.connStateOf(profile.id) === 'connected',
+      this.profileLifecycleOperationActive(profile.id));
+  }
+
+  private profileLifecycleOperationActive(profileId: string): boolean {
+    return this.profileContextAction !== ProfileContextAction.None ||
+      this.connectionLifecycle.isProfileTeardownPending(profileId) ||
+      this.connectionLifecycle.isProfileSavePending(profileId) ||
+      this.executionRegistry.hasPendingForceDisconnectForProfile(profileId);
+  }
+
+  private openQueryEditor(): void {
+    const profile = this.activeProfile();
+    if (profile === null || !this.canOpenQueryEditor()) return;
+    this.objectActionKind = ObjectBrowserAction.NewQuery;
+    this.objectActionProfileId = profile.id;
+    this.objectActionSchema = profile.schema;
+    this.objectActionText = '';
+    this.activeConnId = profile.id;
+    this.selectedId = profile.id;
+    this.selectedKey = profile.id;
+    this.transitionToShellPage(ShellPage.Workspace, profile.id);
+    this.objectActionRevision++;
+    this.navigatorActionStatus = profile.schema.length > 0 ?
+      'Preparing new query in ' + profile.schema : 'Preparing new query';
+  }
+
   private openServerMetrics(): void {
     const profile = this.activeProfile();
     if (profile === null || !this.canOpenServerMetrics()) return;
@@ -447,6 +481,17 @@ struct Index {
     }
     if (this.metricsController === null) return;
     this.metricsController.refresh();
+  }
+
+  private canRefreshShell(): boolean {
+    const node = findNode(this.forest, this.selectedKey);
+    let profileId = node !== null ? node.connId : '';
+    if (this.shellPage === ShellPage.ServerMetrics) {
+      const profile = this.activeProfile();
+      profileId = profile !== null ? profile.id : '';
+    }
+    return shellRefreshEnabled(this.shellPage, node,
+      this.profileLifecycleOperationActive(profileId));
   }
 
   private toggleServerMetricsPolling(): void {
@@ -985,14 +1030,14 @@ struct Index {
     this.refreshRows();
   }
 
-  private disconnectProfile(p: ConnectionProfile): void {
-    this.requestProfileContextAction(p, ProfileContextAction.Disconnect);
+  private disconnectProfile(p: ConnectionProfile): boolean {
+    return this.requestProfileContextAction(p, ProfileContextAction.Disconnect);
   }
 
-  private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): void {
-    if (this.profileContextAction !== ProfileContextAction.None) return;
+  private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): boolean {
+    if (this.profileContextAction !== ProfileContextAction.None) return false;
     if (this.profileActionBlockedByForceDisconnect(p.id, action === ProfileContextAction.Delete ?
-      'deleting this connection' : 'disconnecting this profile')) return;
+      'deleting this connection' : 'disconnecting this profile')) return false;
     const decision = this.workspaceModel.profileDisconnectDecision(p.id);
     if (decision === WorkspaceCloseDecision.ResolveTransaction) {
       this.profileContextEpoch++;
@@ -1001,18 +1046,19 @@ struct Index {
       this.profileContextProfileName = p.name;
       this.profileContextPending = false;
       this.profileContextError = '';
-      return;
+      return true;
     }
     if (decision !== WorkspaceCloseDecision.Close) {
       this.showWorkspaceChangeBlocked(action === ProfileContextAction.Delete ?
         'deleting this connection' : 'disconnecting this profile', decision);
-      return;
+      return false;
     }
     if (action === ProfileContextAction.Disconnect) {
       this.performDisconnectProfile(p);
     } else if (action === ProfileContextAction.Delete) {
       this.performDeleteConn(p);
     }
+    return true;
   }
 
   private resolvePendingProfileContext(commit: boolean): void {
@@ -1248,6 +1294,25 @@ struct Index {
       }
       this.refreshObjectNode(node);
       this.navigatorActionStatus = 'Refresh requested for ' + row.label;
+      return;
+    }
+    if (action === ObjectBrowserAction.Disconnect) {
+      const currentNode = findNode(this.forest, row.connId);
+      const currentProfile = this.profileById(row.connId);
+      if (currentProfile === null) {
+        this.navigatorActionStatus = 'Saved connection is no longer available';
+        return;
+      }
+      if (!canDispatchDisconnect(currentNode, currentProfile.id)) {
+        this.navigatorActionStatus = 'Connection is no longer connected';
+        return;
+      }
+      this.selectedId = currentProfile.id;
+      this.selectedKey = currentProfile.id;
+      this.selectedConnState = 'connected';
+      if (this.disconnectProfile(currentProfile)) {
+        this.navigatorActionStatus = 'Disconnect requested for ' + row.label;
+      }
       return;
     }
     const profile = this.profileById(row.connId);
@@ -1497,6 +1562,14 @@ struct Index {
     return null;
   }
 
+  private filteredConnections(): ConnectionProfile[] {
+    const filtered: ConnectionProfile[] = [];
+    for (const profile of this.connections) {
+      if (connectionMatchesSearch(profile, this.connectionSearch)) filtered.push(profile);
+    }
+    return filtered;
+  }
+
   @Builder
   addCard() {
     Column({ space: 8 }) {
@@ -1528,7 +1601,7 @@ struct Index {
 
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start }) {
           Column() { this.addCard() }.width('33.33%').padding(8)
-          ForEach(this.connections, (item: ConnectionProfile) => {
+          ForEach(this.filteredConnections(), (item: ConnectionProfile) => {
             Column() {
               ConnectionCard({ profile: item, onOpen: (id: string): void => { this.onCardTap(id); } })
             }.width('33.33%').padding(8)
@@ -1997,7 +2070,10 @@ struct Index {
         onToggleSidebar: (): void => { this.sideBarShown = !this.sideBarShown; },
         onRefresh: (): void => { this.refreshServerMetrics(); },
         onPreferences: (): void => { this.preferencesController.open(); },
+        onQueryEditor: (): void => this.openQueryEditor(),
         onServerStatus: (): void => this.openServerMetrics(),
+        refreshEnabled: this.canRefreshShell(),
+        queryEditorEnabled: this.canOpenQueryEditor(),
         serverStatusEnabled: this.canOpenServerMetrics(),
         serverStatusText: serverStatusMenuText(this.canOpenServerMetrics())
       })
@@ -2006,6 +2082,10 @@ struct Index {
         onNewConnection: (): void => { this.openNewDialog(); },
         onRefresh: (): void => { this.refreshServerMetrics(); },
         homeActive: this.shellPage === ShellPage.Home,
+        refreshEnabled: this.canRefreshShell(),
+        searchValue: this.connectionSearch,
+        searchVisible: this.shellPage === ShellPage.Home,
+        onSearchChange: (value: string): void => { this.connectionSearch = value; },
         showNavigatorToggle: this.navigatorDrawer(),
         navigatorShown: this.sideBarShown,
         onToggleNavigator: (): void => { this.sideBarShown = !this.sideBarShown; },

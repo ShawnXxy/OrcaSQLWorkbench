@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-08-29 |
+| **Last updated** | 2026-08-30 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -21,9 +21,9 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 ┌───────────────────────────────────────────────────────────────────────┐
 │  TitleBar: 🐳 OrcaSQL — HarmonyOS Database Client                     │
 ├───────────────────────────────────────────────────────────────────────┤
-│  MenuBar: File · Edit · View · Tools · Help                  profile ▾ │
+│  MenuBar: File · Edit · View · Tools                                   │
 ├───────────────────────────────────────────────────────────────────────┤
-│  Toolbar: ☰ · ⌂ · + New · Refresh · [connection ▾] · [search]           │
+│  Toolbar: ☰ · ⌂ · + New · Refresh · [connection ▾] · [schema ▾] · search │
 ├──────────────┬────────────────────────────────────────────────────────┤
 │ Navigator    │  Work area                                             │
 │ (SideBar)    │  ┌───────────────────────────────────────────────────┐ │
@@ -43,6 +43,19 @@ The shell render tree is a single `Column` — `TitleBar`, `MenuBar`, `Toolbar`,
 workspace pane, the connection detail pane, the Server Metrics pane, or the home pane. Its page
 state is independent of the active connection, so opening Home does not disconnect browser or
 editor sessions.
+
+The menu bar exposes only working v1 actions: New Connection, Preferences, Toggle Sidebar,
+Refresh, Query Editor, and capability-gated Server Status. Query Editor targets the active
+connected profile and reuses the workspace object-action path that opens a new query tab; it is
+disabled while no eligible profile exists or a profile lifecycle operation is blocking tab work.
+Refresh is enabled only on Server Metrics or when the current navigator selection has a supported
+refresh path; Home, disconnected connections, the System Databases grouping, and profile lifecycle
+operations disable it.
+The toolbar renders connection and schema selectors only while the SQL editor is visible. Its
+search field is Home-only and filters the saved card list in memory by profile name, configured
+engine display name, and, for network drivers, host, port, or username. File-based profiles never
+match their path-like host, port, or username fields. Search text is neither persisted nor logged
+and does not inspect schema, history, TLS paths/material, passwords, or live server values.
 
 | Region | ArkUI building block |
 |---|---|
@@ -66,7 +79,7 @@ Tablet and narrow-window adaptation is a single predicate rather than a breakpoi
 
 This is the **v1 milestone surface** — rendered visually in [mockup.html](./mockup.html).
 
-- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). First run is empty and always shows **+ New Connection**; no sample profiles are injected. Each saved card shows name, `host:port`, User, Engine, and Security. The toolbar Home button returns to this list without closing live sessions. Selecting a connected card restores its retained workspace; selecting an offline card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete.
+- **Home / connection list:** a wrapping card grid of saved connections (`Flex` wrap, 33.33 % per card). First run is empty and always shows **+ New Connection**; no sample profiles are injected. Each saved card shows name, `host:port`, User, Engine, and Security. The Home-only toolbar search filters these cards in memory without changing persistence. The toolbar Home button returns to this list without closing live sessions. Selecting a connected card restores its retained workspace; selecting an offline card opens a **detail pane** with the full profile, including last-used, and the actions Connect/Disconnect, Edit, Delete.
 - **New / Edit Connection dialog** — a `@CustomDialog` with **two steps**:
   - **Step 1 — engine picker.** A grid of available driver cards. Only **MySQL** is currently available, so unavailable registry entries are filtered out. **Continue** advances; **‹ Back** returns. Editing an existing profile skips straight to step 2.
   - **Step 2 — settings form**, with a hand-rolled tab strip:

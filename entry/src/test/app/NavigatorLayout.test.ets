@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { navigatorShownAfterResize, navigatorUsesDrawer, shellPageForConnection, ShellPage } from
+import { navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
+  shellPageForConnection, shellRefreshEnabled, ShellPage } from
   '../../main/ets/app/shell/NavigatorLayout';
+import { TreeKind, TreeNode } from '../../main/ets/features/object-browser/model/ObjectTree';
 
 export default function navigatorLayoutTest() {
   describe('NavigatorLayout', () => {
@@ -23,5 +25,36 @@ export default function navigatorLayoutTest() {
       expect(shellPageForConnection(true)).assertEqual(ShellPage.Workspace);
       expect(shellPageForConnection(false)).assertEqual(ShellPage.Detail);
     });
+
+    it('enablesQueryEditorOnlyForAnIdleConnectedProfile', 0, () => {
+      expect(queryEditorMenuEnabled('profile', true, false)).assertTrue();
+      expect(queryEditorMenuEnabled('', true, false)).assertFalse();
+      expect(queryEditorMenuEnabled('profile', false, false)).assertFalse();
+      expect(queryEditorMenuEnabled('profile', true, true)).assertFalse();
+    });
+
+    it('enablesRefreshOnlyForMetricsOrARefreshableNavigatorTarget', 0, () => {
+      expect(shellRefreshEnabled(ShellPage.Home, null, false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Home, connectionNode('connected'), false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.ServerMetrics, null, false)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('connected'), false)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('disconnected'), false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.SystemGroup), false)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Workspace, node(TreeKind.Database), false)).assertTrue();
+      expect(shellRefreshEnabled(ShellPage.ServerMetrics, null, true)).assertFalse();
+      expect(shellRefreshEnabled(ShellPage.Detail, connectionNode('connected'), true)).assertFalse();
+    });
   });
+}
+
+function connectionNode(state: string): TreeNode {
+  const value = node(TreeKind.Connection);
+  value.connState = state;
+  return value;
+}
+
+function node(kind: TreeKind): TreeNode {
+  const value = new TreeNode();
+  value.kind = kind;
+  return value;
 }

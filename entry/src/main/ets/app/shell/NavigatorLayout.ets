@@ -1,4 +1,5 @@
 import { MAX_METRICS_PROFILE_ID_UTF8_BYTES } from '../../infrastructure/metrics/ServerMetricsModels';
+import { TreeKind, TreeNode } from '../../features/object-browser/model/ObjectTree';
 
 const NAVIGATOR_DRAWER_MAX_WIDTH: number = 970;
 
@@ -29,6 +30,20 @@ export function metricsMenuEnabled(profileId: string, connected: boolean,
   return profileId.length > 0 &&
     utf8ByteLength(profileId) <= MAX_METRICS_PROFILE_ID_UTF8_BYTES &&
     connected && supportsServerMetrics;
+}
+
+export function queryEditorMenuEnabled(profileId: string, connected: boolean,
+  profileOperationActive: boolean): boolean {
+  return profileId.length > 0 && connected && !profileOperationActive;
+}
+
+export function shellRefreshEnabled(page: ShellPage, node: TreeNode | null,
+  profileOperationActive: boolean): boolean {
+  if (profileOperationActive) return false;
+  if (page === ShellPage.Home) return false;
+  if (page === ShellPage.ServerMetrics) return true;
+  if (node === null || node.kind === TreeKind.SystemGroup) return false;
+  return node.kind !== TreeKind.Connection || node.connState === 'connected';
 }
 
 export function serverStatusMenuText(enabled: boolean): string {

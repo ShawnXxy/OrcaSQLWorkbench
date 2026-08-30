@@ -4,7 +4,8 @@ import { picker } from '@kit.CoreFileKit';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
-import { ObjectBrowserAction } from '../../object-browser/model/ObjectBrowserActions';
+import { ObjectBrowserAction, objectBrowserQueryStatus } from
+  '../../object-browser/model/ObjectBrowserActions';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
@@ -788,7 +789,7 @@ export struct SqlWorkspace {
     this.onActiveProfileChanged(tab.profileId);
     this.loadAvailableSchemas();
     this.scheduleWorkspaceSave();
-    const status = execute ? 'Running first 100 rows' : 'New query in ' + tab.schema;
+    const status = objectBrowserQueryStatus(execute, tab.schema);
     this.editorStatus = status;
     this.onObjectActionHandled(revision, status);
     if (execute) this.onExecute(historyExecutionRequest(tab.id, tab.documentVersion, tab.text));

@@ -30,12 +30,14 @@ export struct SideNav {
     if (action === ObjectBrowserAction.SelectFirstRows) return 'Select first 100 rows';
     if (action === ObjectBrowserAction.InsertQualifiedName) return 'Insert qualified name';
     if (action === ObjectBrowserAction.CopyQualifiedName) return 'Copy qualified name';
+    if (action === ObjectBrowserAction.Disconnect) return 'Disconnect connection';
     return 'Refresh metadata';
   }
 
   private actionMenu(row: TreeRow): MenuElement[] {
     const items: MenuElement[] = [];
-    for (const action of objectBrowserActions(row, row.connId === this.activeProfileId)) {
+    for (const action of objectBrowserActions(row, row.connId === this.activeProfileId,
+      row.connState === 'connected')) {
       items.push({
         value: this.actionLabel(action),
         action: (): void => this.onAction(row, action)
