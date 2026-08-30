@@ -343,6 +343,19 @@ test('recognizes parenthesized and multi-declarator Logger aliases', () => {
       "  const L = Logger;\n  L.e(LogTag.App, L.errorToken(error));\n}"), []);
 });
 
+test('rejects mutable Logger aliases', () => {
+  const path = 'entry/src/main/ets/workers/bad.ets';
+  const mutableAliases = [
+    "let L = Logger;\nL.e(LogTag.App, error.message);",
+    "var L = (Logger);\nL.e(LogTag.App, L.errorToken(error));"
+  ];
+  for (const source of mutableAliases) {
+    assert.match(fileArchitectureViolations(path, source)[0] ?? '', /mutable Logger alias/);
+  }
+  assert.deepEqual(fileArchitectureViolations('entry/src/main/ets/workers/good.ets',
+    "let L = OtherLogger;\nL.e(LogTag.App, error.message);"), []);
+});
+
 test('does not trust shadowed Logger aliases', () => {
   const path = 'entry/src/main/ets/workers/bad.ets';
   const longReturnType = 'Promise<' + 'A'.repeat(300) + '>';

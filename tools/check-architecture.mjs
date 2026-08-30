@@ -936,7 +936,8 @@ function loggerBindingContext(code, source, relativePath) {
   }
 
   const bindings = new Map();
-  const context = { roots: roots, bindings: bindings };
+  const mutableAliases = [];
+  const context = { roots: roots, bindings: bindings, mutableAliases: mutableAliases };
   const braceRanges = delimiterRanges(code, '{', '}');
   const parenthesisRanges = delimiterRanges(code, '(', ')');
   const braceEnds = new Map(braceRanges.map(range => [range.start, range.end]));
@@ -993,8 +994,12 @@ function loggerBindingContext(code, source, relativePath) {
     const loopEnd =
       forLoopShadowEnd(code, start, parenthesisRanges, parenthesisEnds, braceEnds);
     const scope = enclosingBraceRange(braceRanges, start, code.length);
-    const logger = declaration.kind === 'const' && declaration.assigned !== null &&
+    const assignedLogger = declaration.assigned !== null &&
       receiverIsLoggerAt(context, declaration.assigned, start);
+    if (declaration.kind !== 'const' && assignedLogger) {
+      mutableAliases.push(declaration);
+    }
+    const logger = declaration.kind === 'const' && assignedLogger;
     addLoggerBinding(
       bindings, declaration.name, start, loopEnd ?? scope.end,
       loopEnd === null ? scope.start : start, logger);
@@ -1030,7 +1035,7 @@ function loggerCalls(source, relativePath) {
       });
     }
   }
-  return calls;
+  return { calls: calls, mutableAliases: context.mutableAliases };
 }
 
 function withoutSafeLoggerValues(source, codeOffset, context) {
@@ -1268,7 +1273,12 @@ export function fileArchitectureViolations(relativePath, source) {
       !source.includes(".height(this.resultTrackHidden() ? 0 : '100%')"))) {
     violations.push(path + ': hidden narrow primary tracks must collapse to zero height');
   }
-  for (const call of loggerCalls(source, path)) {
+  const loggerAnalysis = loggerCalls(source, path);
+  for (const declaration of loggerAnalysis.mutableAliases) {
+    violations.push(location(path, source, declaration.start) +
+      ': mutable Logger alias; use const');
+  }
+  for (const call of loggerAnalysis.calls) {
     if (containsRawLoggerError(call)) {
       violations.push(location(path, source, call.index) +
         ': raw exception data in Logger call; use Logger.errorToken');
