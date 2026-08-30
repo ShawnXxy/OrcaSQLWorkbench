@@ -6,7 +6,7 @@
 | **Code** | `orcasql_core/` (HAR, UI-free), package name `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
 | **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, cancellation, and deterministic packet/auth regression suites are implemented. Upstream test provenance is pinned in [protocol-test-provenance.md](./protocol-test-provenance.md). The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
-| **Last updated** | 2026-08-29 |
+| **Last updated** | 2026-08-30 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
@@ -71,9 +71,12 @@ packets**: a payload of exactly `0xFFFFFF` bytes means "more follows", so the ch
 reading and concatenating until a short packet terminates the logical message. It exposes
 `MysqlPacket` and the `MysqlPacketSource` interface that command parsers read from. Because
 `MysqlPacketSource` is an interface, tests can feed pre-assembled fixtures without a socket.
-The current implementation does not validate received sequence IDs against the expected sequence
-and does not cap the concatenated logical payload; both gaps remain
-[roadmap G3](../roadmap.md#g3).
+Every received frame must match the channel's expected sequence id, including continuation frames
+and the `255 → 0` wrap; a mismatch logs only numeric expected/actual values and fails with a
+`Protocol` error before that frame's payload is read. Logical payloads default to a **64 MiB**
+client cap. The internal constructor seam accepts a smaller test limit of at least one full protocol
+frame, and the channel checks safe-integer `current + next` length before reading or allocating a
+continuation. A payload exactly at the configured limit remains valid.
 
 `PacketReader` / `PacketWriter` are **pure payload codecs** — they never see the header:
 
@@ -83,8 +86,12 @@ and does not cap the concatenated logical payload; both gaps remain
   NUL-terminated and EOF-terminated strings, and the `0xfb` NULL sentinel.
 
 The HAR unit suite covers fixed-width and length-encoded boundaries, NULL versus empty values,
-ASCII/utf8mb4 strings, every split point in a small frame, sequence reset/wrap, payload writes from
-zero bytes through 16 MiB, and fragmented `0xFFFFFF` continuation reassembly.
+ASCII/utf8mb4 strings, every split point in a small frame, first/continuation sequence rejection,
+sequence reset/wrap, payload writes from zero bytes through 16 MiB, fragmented `0xFFFFFF`
+continuation reassembly, constructor-limit validation, exact-limit acceptance, and pre-read
+over-limit rejection. The retained framing behavior follows the pinned `mysqljs`/`mysql2`
+provenance; strict sequence enforcement follows the pinned `mysqljs` parser, while the 64 MiB cap
+is OrcaSQL's release-specific client bound.
 
 `Charsets.ets` supplies `utf8Encode()` / `utf8Decode()` over `@kit.ArkTS` `buffer`;
 `Constants.ets` holds `Capabilities`, `Command`,
@@ -171,11 +178,16 @@ sequenceDiagram
     **cyclically** (`(password ‖ 0x00) XOR nonce_repeated`) — it is *not* a single-pass
     `pwd XOR salt`. `rsaOaepEncrypt()` (`Crypto.ets:47-54`) uses 2048-bit RSA with
     PKCS1_OAEP, SHA-1, MGF1_SHA1 via `cryptoFramework`.
-- **`auth-switch-request`** — a `0xfe` response is handled inline at
-  `MySqlConnection.ets:254-268`, which recursively re-enters `computeAuth()` with the new
+- **`auth-switch-request`** — a `0xfe` response is handled inline by
+  `MySqlConnection.readAuthResult()`, which recursively re-enters `computeAuth()` with the new
   plugin name and salt.
 - **MariaDB `ed25519`** is out of scope for v1. A server requiring it fails with
-  "Unsupported authentication plugin" (`MySqlConnection.ets:241`).
+  "Unsupported authentication plugin".
+
+Authentication orchestration diagnostics stay in `MySqlConnection`; the helpers under
+`mysql/auth/` remain pure and logger-free. `authPluginLogValue()` emits only the two supported fixed
+plugin names. Initial-handshake, unsupported-plugin, and auth-switch logs mask every other plugin
+string, and no password, salt, scramble, PEM/key data, or authentication payload reaches a logger.
 
 `Crypto.ets` is the shared primitive layer: `sha1()`, `sha256()`, `rsaOaepEncrypt()`,
 `xorBytes()`, `concatBytes()`.
@@ -462,6 +474,9 @@ every later result.
   `kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`.
 - Server `ERR` packets carry the MySQL error code + 5-char SQLSTATE + message, surfaced verbatim
   to the user.
+- Buffered and streaming query failures log the typed error kind, optional numeric code, optional
+  5-char SQLSTATE, non-negative integer duration measured from immediately before command write,
+  and a pseudonymous error token. They do not log SQL text or the server message.
 - Error **1317** is special-cased by `DbExecutionController.isInterruptionError()` so a killed
   statement is reported as cancelled or timed out rather than as a server fault (§8.3).
 - Connection state transitions to `Error` only on fatal faults, per §10; the UI offers reconnect.

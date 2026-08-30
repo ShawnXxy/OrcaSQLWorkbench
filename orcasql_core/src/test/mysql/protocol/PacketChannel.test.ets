@@ -1,8 +1,20 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { PacketChannel } from '../../../main/ets/mysql/protocol/PacketChannel';
+import { Logger } from '../../../main/ets/core/diagnostics/Logger';
+import { LogLevel, LogSink } from '../../../main/ets/core/diagnostics/LogSink';
+import { OrcaSqlError, OrcaSqlErrorKind } from '../../../main/ets/core/model/OrcaSqlError';
+import { MAX_LOGICAL_PACKET_BYTES, PacketChannel } from
+  '../../../main/ets/mysql/protocol/PacketChannel';
 import { PacketTransportFixture } from './PacketTransportFixture';
 
 const MAX_FRAME_PAYLOAD = 0xffffff;
+
+class RecordingLogSink implements LogSink {
+  messages: string[] = [];
+
+  write(level: LogLevel, tag: string, message: string, timestampMs: number): void {
+    this.messages.push(message);
+  }
+}
 
 export default function packetChannelTest(): void {
   describe('PacketChannel', () => {
@@ -113,6 +125,7 @@ export default function packetChannelTest(): void {
         finalFrame.subarray(6)
       ]);
       const channel = new PacketChannel(transport);
+      channel.setSequence(254);
       const packet = await channel.readPacket();
 
       expect(packet.seq).assertEqual(254);
@@ -124,6 +137,125 @@ export default function packetChannelTest(): void {
       expect(packet.payload[MAX_FRAME_PAYLOAD + 2]).assertEqual(0xcc);
       expect(channel.sequence).assertEqual(0);
       assertNumbers(transport.requestedLengths, [4, MAX_FRAME_PAYLOAD, 4, 3]);
+    });
+
+    it('rejectsAnUnexpectedFirstFrameSequenceWithNumericDiagnostics', 0, async () => {
+      const sink = new RecordingLogSink();
+      const previousLevel = Logger.level;
+      Logger.addSink(sink);
+      Logger.setLevel(LogLevel.DEBUG);
+      const transport = new PacketTransportFixture([
+        new Uint8Array([0x01, 0x00, 0x00, 0x01]),
+        new Uint8Array([0xaa])
+      ]);
+      let caught: OrcaSqlError | null = null;
+      try {
+        const channel = new PacketChannel(transport);
+        try {
+          await channel.readPacket();
+        } catch (error) {
+          caught = error as OrcaSqlError;
+        }
+      } finally {
+        Logger.removeSink(sink);
+        Logger.setLevel(previousLevel);
+      }
+
+      expect(caught !== null).assertTrue();
+      expect(caught!.kind).assertEqual(OrcaSqlErrorKind.Protocol);
+      assertNumbers(transport.requestedLengths, [4]);
+      expect(sink.messages.length).assertEqual(1);
+      expect(sink.messages[0]).assertEqual(
+        'packet sequence gap expected=0 actual=1');
+    });
+
+    it('rejectsAContinuationSequenceGapBeforeReadingItsPayload', 0, async () => {
+      const fullFrame = fullFrameWithSequence(0);
+      const transport = new PacketTransportFixture([
+        fullFrame,
+        new Uint8Array([0x00, 0x00, 0x00, 0x02])
+      ]);
+      const channel = new PacketChannel(transport);
+      let caught: OrcaSqlError | null = null;
+      try {
+        await channel.readPacket();
+      } catch (error) {
+        caught = error as OrcaSqlError;
+      }
+
+      expect(caught !== null).assertTrue();
+      expect(caught!.kind).assertEqual(OrcaSqlErrorKind.Protocol);
+      assertNumbers(transport.requestedLengths, [4, MAX_FRAME_PAYLOAD, 4]);
+    });
+
+    it('acceptsAContinuationSequenceThatWrapsFrom255ToZero', 0, async () => {
+      const transport = new PacketTransportFixture([
+        fullFrameWithSequence(255),
+        new Uint8Array([0x00, 0x00, 0x00, 0x00])
+      ]);
+      const channel = new PacketChannel(transport);
+      channel.setSequence(255);
+      const packet = await channel.readPacket();
+
+      expect(packet.seq).assertEqual(255);
+      expect(packet.payload.length).assertEqual(MAX_FRAME_PAYLOAD);
+      expect(channel.sequence).assertEqual(1);
+      assertNumbers(transport.requestedLengths, [4, MAX_FRAME_PAYLOAD, 4, 0]);
+    });
+
+    it('usesTheDocumentedProductionLogicalPacketLimit', 0, () => {
+      expect(MAX_LOGICAL_PACKET_BYTES).assertEqual(64 * 1024 * 1024);
+    });
+
+    it('rejectsInvalidLogicalPacketLimits', 0, () => {
+      expectInvalidMaximum(0);
+      expectInvalidMaximum(-1);
+      expectInvalidMaximum(MAX_FRAME_PAYLOAD + 0.5);
+      expectInvalidMaximum(MAX_FRAME_PAYLOAD - 1);
+    });
+
+    it('acceptsALogicalPayloadExactlyAtTheConfiguredMaximum', 0, async () => {
+      const transport = new PacketTransportFixture([
+        fullFrameWithSequence(0),
+        new Uint8Array([0x00, 0x00, 0x00, 0x01])
+      ]);
+      const channel = new PacketChannel(transport, MAX_FRAME_PAYLOAD);
+      const packet = await channel.readPacket();
+
+      expect(packet.payload.length).assertEqual(MAX_FRAME_PAYLOAD);
+      expect(channel.sequence).assertEqual(2);
+      assertNumbers(transport.requestedLengths, [4, MAX_FRAME_PAYLOAD, 4, 0]);
+    });
+
+    it('rejectsAnOversizedContinuationBeforeReadingItsPayload', 0, async () => {
+      const sink = new RecordingLogSink();
+      const previousLevel = Logger.level;
+      Logger.addSink(sink);
+      Logger.setLevel(LogLevel.WARN);
+      const transport = new PacketTransportFixture([
+        fullFrameWithSequence(0),
+        new Uint8Array([0x01, 0x00, 0x00, 0x01]),
+        new Uint8Array([0xaa])
+      ]);
+      let caught: OrcaSqlError | null = null;
+      try {
+        const channel = new PacketChannel(transport, MAX_FRAME_PAYLOAD);
+        try {
+          await channel.readPacket();
+        } catch (error) {
+          caught = error as OrcaSqlError;
+        }
+      } finally {
+        Logger.removeSink(sink);
+        Logger.setLevel(previousLevel);
+      }
+
+      expect(caught !== null).assertTrue();
+      expect(caught!.kind).assertEqual(OrcaSqlErrorKind.Protocol);
+      assertNumbers(transport.requestedLengths, [4, MAX_FRAME_PAYLOAD, 4]);
+      expect(sink.messages.length).assertEqual(1);
+      expect(sink.messages[0]).assertEqual(
+        'logical packet limit current=16777215 next=1 maximum=16777215');
     });
 
     it('rejectsWhenFixtureBytesAreExhausted', 0, async () => {
@@ -144,6 +276,7 @@ export default function packetChannelTest(): void {
 async function assertReadFrame(chunks: Uint8Array[]): Promise<void> {
   const transport = new PacketTransportFixture(chunks);
   const channel = new PacketChannel(transport);
+  channel.setSequence(7);
   const packet = await channel.readPacket();
 
   expect(packet.seq).assertEqual(7);
@@ -172,6 +305,28 @@ function boundaryPayload(length: number): Uint8Array {
   payload[0] = 0x11;
   payload[length - 1] = 0x22;
   return payload;
+}
+
+function fullFrameWithSequence(sequence: number): Uint8Array {
+  const frame = new Uint8Array(MAX_FRAME_PAYLOAD + 4);
+  frame[0] = 0xff;
+  frame[1] = 0xff;
+  frame[2] = 0xff;
+  frame[3] = sequence;
+  frame[4] = 0x11;
+  frame[frame.length - 1] = 0x22;
+  return frame;
+}
+
+function expectInvalidMaximum(maximumLogicalPacketBytes: number): void {
+  let caught: OrcaSqlError | null = null;
+  try {
+    new PacketChannel(new PacketTransportFixture(), maximumLogicalPacketBytes);
+  } catch (error) {
+    caught = error as OrcaSqlError;
+  }
+  expect(caught !== null).assertTrue();
+  expect(caught!.kind).assertEqual(OrcaSqlErrorKind.Validation);
 }
 
 function assertFrame(frame: Uint8Array, payloadLength: number, sequence: number,

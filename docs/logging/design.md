@@ -5,7 +5,7 @@
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + internal sinks, public API exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#11-error-handling) (typed error model) · [../roadmap.md](../roadmap.md#43-logging) (remaining work) |
-| **Last updated** | 2026-08-29 |
+| **Last updated** | 2026-08-30 |
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating file in the app sandbox designed to exclude raw sensitive values; device audit pending** (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
 
@@ -14,8 +14,10 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 > `hilog`/rotating file sinks across both threads, typed bridge errors, silent-catch handling, and
 > architecture guards are present. Known transport and ability exception paths use
 > `Logger.errorToken()`, and the guard rejects raw error extraction or interpolation inside
-> `Logger.*` calls. Deterministic mask values remain pseudonymous correlation tokens, and the
-> on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
+> `Logger.*` calls. Authentication plugin diagnostics are allowlisted/masked, packet anomalies carry
+> numeric sequence/length fields only, and buffered/streaming query failures include safe typed
+> metadata plus elapsed duration. Deterministic mask values remain pseudonymous correlation tokens,
+> and the on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
 
 > **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): one `design.md` per area describing the shipped system.
 
@@ -180,10 +182,10 @@ Call sites use `Logger.i(LogTag.App, …)`.
 | `Orcas.Rpc` | `infrastructure/rpc/EngineRpcClient` | request/response correlation by `id`, timings, worker errors |
 | `Orcas.Worker` | `workers/engine.worker` | op dispatch, session-map size, handler outcomes |
 | `Orcas.Conn` | `MySqlConnection` | state transitions, connect/close, `useDatabase` |
-| `Orcas.Auth` | `auth/*` | plugin selection, auth-switch, caching_sha2 fast/full path |
+| `Orcas.Auth` | `MySqlConnection` auth orchestration | allowlisted/masked plugin selection, auth-switch, caching_sha2 fast/full path |
 | `Orcas.Proto` | `protocol/PacketChannel` | packet seq/length anomalies, reassembly |
 | `Orcas.Net` | `transport/TcpTransport` | TCP connect/close, read timeout, socket errors |
-| `Orcas.Query` | `command/Query` | column count, row count, ERR packets, duration |
+| `Orcas.Query` | `MySqlConnection` + `command/Query` | row/result counts, failure kind/code/SQLSTATE, duration |
 
 ---
 
@@ -237,6 +239,16 @@ rules:
 | Exception / RPC error message | pseudonymous token or excluded | `Logger.errorToken()` / typed metadata |
 | connId, op, rpc id, counts, durations, error kind/code/sqlState, state | clear | public token |
 | Server version | clear (configurable) | public token |
+
+MySQL call sites apply three bounded formatters/contracts:
+
+- `authPluginLogValue()` preserves only `mysql_native_password` and
+  `caching_sha2_password`; every other plugin string becomes a `Logger.mask()` token.
+- `queryFailureDiagnostic()` emits only error kind, a valid optional numeric code, a valid optional
+  5-character SQLSTATE, a bounded non-negative integer duration, and `Logger.errorToken(error)`.
+  SQL text and server-message text are excluded.
+- `PacketChannel` sequence and logical-size anomaly records contain numeric
+  expected/actual or current/next/maximum fields only; payload bytes and decoded text are excluded.
 
 > **Guarded call-site policy.** `check-architecture.mjs` inspects `Logger.d/i/w/e/f` calls and rejects
 > raw `.message` / `.errorMessage` access, `asMessage(error)`, `JSON.stringify(error)`,
