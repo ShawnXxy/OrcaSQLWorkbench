@@ -76,7 +76,8 @@ export class MySqlConnection implements DbConnection {
       const handshake = parseHandshake(handshakePkt.payload);
       this.applyServerInfo(handshake);
       this.authNonce = handshake.salt;
-      Logger.i(LogTag.Conn, 'handshake server=' + handshake.serverVersion + ' family=' + String(handshake.family) + ' plugin=' + handshake.authPluginName);
+      Logger.i(LogTag.Conn, 'handshake server=' + handshake.serverVersion + ' family=' +
+        String(handshake.family) + ' plugin=' + authPluginLogValue(handshake.authPluginName));
 
       const withDb = this.config.defaultSchema !== undefined && this.config.defaultSchema.length > 0;
       const withTls = mysqlTlsRequested(this.config.ssl.mode, handshake.capabilities);
@@ -122,22 +123,25 @@ export class MySqlConnection implements DbConnection {
   /** Run a text SQL statement and return the (fully buffered) result. */
   async query(sql: string): Promise<QueryResult> {
     const channel = this.requireReady();
-    const started = Date.now();
+    const command = buildComQuery(sql);
+    let startedAtMs: number = 0;
     this.connState = ConnectionState.Querying;
     try {
       channel.resetSequence();
-      await channel.writePacket(buildComQuery(sql));
+      startedAtMs = monotonicNowMs();
+      await channel.writePacket(command);
       const result = await parseResultSet(channel, this.clientCaps);
-      result.executionTimeMs = Date.now() - started;
+      result.executionTimeMs = monotonicNowMs() - startedAtMs;
       this.status.autocommit = result.autocommit;
       this.status.inTransaction = result.inTransaction;
       this.connState = ConnectionState.Ready;
       Logger.d(LogTag.Query, 'query ok rows=' + result.rows.length + ' cols=' + result.columns.length + ' dur=' + result.executionTimeMs + 'ms');
       return result;
     } catch (e) {
-      const oe = await this.classifyQueryFailure(e);
-      Logger.e(LogTag.Query, 'query failed kind=' + String(oe.kind) +
-        (oe.code !== undefined ? ' code=' + oe.code : '') + ' error=' + Logger.errorToken(oe));
+      const failedAtMs = monotonicNowMs();
+      const oe = await this.classifyCommandFailure(e);
+      const diagnostic = queryFailureDiagnostic(oe, failedAtMs - startedAtMs);
+      Logger.e(LogTag.Query, 'query failed ' + diagnostic);
       throw oe;
     }
   }
@@ -147,10 +151,13 @@ export class MySqlConnection implements DbConnection {
     const channel = this.requireReady();
     const executionOptions = options.clone();
     validateQueryOptions(executionOptions);
+    const command = buildComQuery(sql);
+    let startedAtMs: number = 0;
     this.connState = ConnectionState.Querying;
     try {
       channel.resetSequence();
-      await channel.writePacket(buildComQuery(sql));
+      startedAtMs = monotonicNowMs();
+      await channel.writePacket(command);
       const summary = await parseQueryStream(channel, this.clientCaps,
         executionOptions, sink, this.status);
       if (!summary.statusKnown) {
@@ -168,10 +175,10 @@ export class MySqlConnection implements DbConnection {
         summary.loadedRowCount + '/' + summary.rowCount + ' dur=' + summary.executionTimeMs + 'ms');
       return summary;
     } catch (e) {
-      const error = await this.classifyQueryFailure(e);
-      Logger.e(LogTag.Query, 'query stream failed kind=' + String(error.kind) +
-        (error.code !== undefined ? ' code=' + error.code : '') +
-        ' error=' + Logger.errorToken(error));
+      const failedAtMs = monotonicNowMs();
+      const error = await this.classifyCommandFailure(e);
+      const diagnostic = queryFailureDiagnostic(error, failedAtMs - startedAtMs);
+      Logger.e(LogTag.Query, 'query stream failed ' + diagnostic);
       throw error;
     }
   }
@@ -179,23 +186,33 @@ export class MySqlConnection implements DbConnection {
   /** Round-trip COM_PING. */
   async ping(): Promise<void> {
     const channel = this.requireReady();
-    channel.resetSequence();
     const w = new PacketWriter();
     w.writeUInt8(Command.PING);
-    await channel.writePacket(w.toUint8Array());
-    this.expectOk(await channel.readPacket());
+    const command = w.toUint8Array();
+    try {
+      channel.resetSequence();
+      await channel.writePacket(command);
+      this.expectOk(await channel.readPacket());
+    } catch (e) {
+      throw await this.classifyCommandFailure(e);
+    }
   }
 
   /** Switch the default database (COM_INIT_DB / USE). */
   async useDatabase(name: string): Promise<void> {
     const channel = this.requireReady();
     Logger.d(LogTag.Conn, 'useDatabase ' + Logger.mask(name));
-    channel.resetSequence();
     const w = new PacketWriter();
     w.writeUInt8(Command.INIT_DB);
     w.writeString(name);
-    await channel.writePacket(w.toUint8Array());
-    this.expectOk(await channel.readPacket());
+    const command = w.toUint8Array();
+    try {
+      channel.resetSequence();
+      await channel.writePacket(command);
+      this.expectOk(await channel.readPacket());
+    } catch (e) {
+      throw await this.classifyCommandFailure(e);
+    }
   }
 
   async changeContext(context: DatabaseContext): Promise<void> {
@@ -247,7 +264,7 @@ export class MySqlConnection implements DbConnection {
       Logger.d(LogTag.Auth, 'scramble plugin=caching_sha2_password (fast)');
       return await cachingSha2Scramble(this.password, salt);
     }
-    Logger.e(LogTag.Auth, 'unsupported auth plugin=' + plugin);
+    Logger.e(LogTag.Auth, 'unsupported auth plugin=' + authPluginLogValue(plugin));
     throw new OrcaSqlError(OrcaSqlErrorKind.Auth, 'Unsupported authentication plugin: ' + plugin);
   }
 
@@ -271,7 +288,7 @@ export class MySqlConnection implements DbConnection {
         newSalt = newSalt.subarray(0, newSalt.length - 1);
       }
       this.authNonce = newSalt;
-      Logger.d(LogTag.Auth, 'auth-switch -> ' + newPlugin);
+      Logger.d(LogTag.Auth, 'auth-switch -> ' + authPluginLogValue(newPlugin));
       const response = await this.computeAuth(newPlugin, newSalt);
       await channel.writePacket(response);
       return await this.readAuthResult(channel);
@@ -389,9 +406,9 @@ export class MySqlConnection implements DbConnection {
     this.status.inTransaction = (statusFlags & 0x0001) !== 0;
   }
 
-  private async classifyQueryFailure(error: Object): Promise<OrcaSqlError> {
+  private async classifyCommandFailure(error: Object): Promise<OrcaSqlError> {
     const typed = toOrcaError(error);
-    this.connState = connectionStateAfterQueryFailure(typed.kind);
+    this.connState = connectionStateAfterCommandFailure(typed.kind);
     if (this.connState === ConnectionState.Error) await this.safeClose();
     return typed;
   }
@@ -406,8 +423,28 @@ export class MySqlConnection implements DbConnection {
   }
 }
 
-export function connectionStateAfterQueryFailure(kind: OrcaSqlErrorKind): ConnectionState {
+export function connectionStateAfterCommandFailure(kind: OrcaSqlErrorKind): ConnectionState {
   return kind === OrcaSqlErrorKind.Server ? ConnectionState.Ready : ConnectionState.Error;
+}
+
+export function authPluginLogValue(plugin: string): string {
+  if (plugin === 'mysql_native_password' || plugin === 'caching_sha2_password') {
+    return plugin;
+  }
+  return Logger.mask(plugin);
+}
+
+export function queryFailureDiagnostic(error: OrcaSqlError, durationMs: number): string {
+  let diagnostic = 'kind=' + errorKindLogValue(error.kind);
+  if (error.code !== undefined && Number.isFinite(error.code) &&
+    Math.floor(error.code) === error.code) {
+    diagnostic += ' code=' + error.code;
+  }
+  if (error.sqlState !== undefined && isSafeSqlState(error.sqlState)) {
+    diagnostic += ' sqlState=' + error.sqlState;
+  }
+  return diagnostic + ' dur=' + diagnosticDurationMs(durationMs) +
+    'ms error=' + Logger.errorToken(error);
 }
 
 export function mysqlTlsRequested(mode: SslMode, serverCapabilities: number): boolean {
@@ -440,6 +477,43 @@ export function createMySqlConnection(config: ConnectionConfig, password: string
 
 function firstByte(payload: Uint8Array): number {
   return payload.length > 0 ? payload[0] : -1;
+}
+
+function diagnosticDurationMs(durationMs: number): number {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return 0;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(durationMs));
+}
+
+function isSafeSqlState(sqlState: string): boolean {
+  if (sqlState.length !== 5) return false;
+  for (let index = 0; index < sqlState.length; index += 1) {
+    const code = sqlState.charCodeAt(index);
+    const isDigit = code >= 0x30 && code <= 0x39;
+    const isUppercaseLetter = code >= 0x41 && code <= 0x5a;
+    if (!isDigit && !isUppercaseLetter) return false;
+  }
+  return true;
+}
+
+function errorKindLogValue(kind: OrcaSqlErrorKind): string {
+  switch (kind) {
+    case OrcaSqlErrorKind.Network:
+      return 'Network';
+    case OrcaSqlErrorKind.Tls:
+      return 'Tls';
+    case OrcaSqlErrorKind.Auth:
+      return 'Auth';
+    case OrcaSqlErrorKind.Protocol:
+      return 'Protocol';
+    case OrcaSqlErrorKind.Server:
+      return 'Server';
+    case OrcaSqlErrorKind.Timeout:
+      return 'Timeout';
+    case OrcaSqlErrorKind.Cancelled:
+      return 'Cancelled';
+    case OrcaSqlErrorKind.Validation:
+      return 'Validation';
+  }
 }
 
 function toOrcaError(e: Object): OrcaSqlError {

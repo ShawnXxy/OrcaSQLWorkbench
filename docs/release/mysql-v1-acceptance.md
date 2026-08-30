@@ -29,7 +29,7 @@ contract for the coverage decisions it owns rather than infer those decisions fr
 
 These are accepted constraints for the released product, not claims that every constraint is
 already enforced by the current implementation. An implementation gap remains release-blocking
-until the code matches this contract. In particular, the 64 MiB logical-packet cap is pending under
+until the code matches this contract. The 64 MiB logical-packet cap is implemented under
 [roadmap G3](../roadmap.md#g3).
 
 - no prepared statements;

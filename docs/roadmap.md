@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | MySQL v1; MariaDB compatibility is experimental and non-blocking |
 | **Companion docs** | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) · [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-08-29 |
+| **Last updated** | 2026-08-30 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -220,24 +220,27 @@ the tree without closing the app.
 ### 4.3 Logging
 
 <a id="g2"></a>
-**G2 — Instrument `mysql/auth/`.**
-The authentication modules contain zero `Logger` calls. Handshake failures currently surface
-only as a thrown error with no trace context. Any logging added here must respect the
-redaction rules in [`logging/design.md`](logging/design.md).
+**G2 — Complete: safe authentication orchestration diagnostics.**
+`MySqlConnection` records initial plugin selection, unsupported-plugin rejection, auth switches,
+and caching-SHA2 path selection. `authPluginLogValue()` preserves only supported fixed names and
+masks every other plugin string; `mysql/auth/` remains pure and logger-free
+(`MySqlConnection.ets`, `ConnectionDiagnostics.test.ets`).
 
 <a id="g3"></a>
-**G3 — `PacketChannel` sequence validation, logical-packet bound, and anomaly logging.**
-`PacketChannel.readPacket()` advances from received sequence IDs without comparing them with the
-expected sequence and repeatedly concatenates `0xFFFFFF` continuation frames without a logical
-payload ceiling. Add strict first/continuation sequence validation, reject a logical payload above
-64 MiB before reading or allocating the next chunk, and log only numeric expected/actual sequence
-or length values. The accepted 64 MiB release limit is recorded in
-[`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md).
+**G3 — Complete: sequence validation, numeric anomaly logging, and 64 MiB packet bound.**
+`PacketChannel` validates first and continuation sequence IDs with modulo-256 wrap, rejects gaps as
+`Protocol` errors, and logs only numeric expected/actual values. Logical payloads are capped at the
+documented 64 MiB production limit and reject before continuation payload read/allocation when the
+configured limit would be exceeded; exact-limit and valid fragmented packets remain accepted
+(`PacketChannel.ets`, `PacketChannel.test.ets`,
+[`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md)).
 
 <a id="g4"></a>
-**G4 — Query outcome logging.**
-`Query.ets` does not log the SQL state or elapsed duration on an `ERR` packet. Both are safe to
-log; the SQL text is not.
+**G4 — Complete: bounded query failure diagnostics.**
+Buffered and streaming query failures log kind, optional numeric code, optional uppercase
+alphanumeric 5-character SQLSTATE, non-negative integer duration measured from command write, and
+a pseudonymous error token. SQL and server-message text remain excluded
+(`MySqlConnection.ets`, `ConnectionDiagnostics.test.ets`).
 
 <a id="g5"></a>
 **G5 — Worker `onexit` target-device evidence.**
