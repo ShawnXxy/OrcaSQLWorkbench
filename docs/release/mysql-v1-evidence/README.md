@@ -16,7 +16,8 @@ blocked scaffold and does not require built binaries. `--require-signed-smoke` a
 `--require-appgallery-publication` are later release gates and remain optional until their
 respective tasks. The gate also checks every committed connector, editor, server-metrics, and
 roadmap projection byte-for-byte and verifies projected artifact copies against their source
-digests.
+digests. Write mode removes stale files from the two generated artifact roots, and check mode
+rejects unexpected files or repeated Markdown projection markers.
 
 Blocked runs contain no observations, procedure results, or artifacts. Executed evidence must use
 approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
@@ -37,6 +38,9 @@ details.
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
 length, the UTF-8 path bytes, an unsigned 64-bit big-endian file length, and the raw file bytes.
+Root `AppScope/app.json5` and `build-profile.json5` are included as canonicalized JSON5: only
+`versionCode`, `versionName`, `vendor`, and `signingConfigs` are removed, so behavioral identity,
+resource, SDK, product, and module changes still alter the fingerprint.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

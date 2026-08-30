@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseJson5Document } from './check-release-readiness.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const INCLUDED_DIRECTORIES = Object.freeze([
@@ -12,6 +13,8 @@ const INCLUDED_DIRECTORIES = Object.freeze([
   'orcasql_core/src/main/ets/'
 ]);
 const INCLUDED_FILES = new Set([
+  'AppScope/app.json5',
+  'build-profile.json5',
   'entry/src/main/module.json5',
   'entry/build-profile.json5',
   'entry/oh-package.json5',
@@ -67,11 +70,45 @@ function hashProductionFiles(paths, readContent) {
 
   for (const path of paths) {
     const pathBytes = Buffer.from(path, 'utf8');
-    const content = readContent(path);
+    const content = fingerprintContent(path, readContent(path));
     hash.update(uint64(pathBytes.byteLength));
     hash.update(pathBytes);
     hash.update(uint64(content.byteLength));
     hash.update(content);
+  }
+
+  function fingerprintContent(path, rawContent) {
+    if (path !== 'AppScope/app.json5' && path !== 'build-profile.json5') {
+      return rawContent;
+    }
+    const document = parseJson5Document(rawContent.toString('utf8'));
+    if (path === 'AppScope/app.json5' && plainObject(document.app)) {
+      delete document.app.versionCode;
+      delete document.app.versionName;
+      delete document.app.vendor;
+    }
+    if (path === 'build-profile.json5' && plainObject(document.app)) {
+      delete document.app.signingConfigs;
+    }
+    return Buffer.from(JSON.stringify(sortJsonValue(document)), 'utf8');
+  }
+
+  function sortJsonValue(value) {
+    if (Array.isArray(value)) {
+      return value.map(sortJsonValue);
+    }
+    if (!plainObject(value)) {
+      return value;
+    }
+    const sorted = {};
+    for (const key of Object.keys(value).sort(compareOrdinal)) {
+      sorted[key] = sortJsonValue(value[key]);
+    }
+    return sorted;
+  }
+
+  function plainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
   }
 
   return hash.digest('hex');

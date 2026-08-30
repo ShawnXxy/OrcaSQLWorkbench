@@ -5,7 +5,10 @@ import {
   lstat,
   mkdir,
   readFile,
+  readdir,
   realpath,
+  rmdir,
+  unlink,
   writeFile
 } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
@@ -60,6 +63,7 @@ export function projectMysqlV1Evidence(document) {
 export async function writeMysqlV1EvidenceProjections(document, repositoryRoot = DEFAULT_ROOT) {
   const root = resolve(repositoryRoot);
   const projections = projectMysqlV1Evidence(document);
+  await pruneStaleProjectedArtifacts(root, projections.artifactCopies);
   for (const copy of projections.artifactCopies) {
     await copyArtifact(root, copy);
   }
@@ -124,6 +128,7 @@ export async function checkMysqlV1EvidenceProjections(
   for (const copy of projections.artifactCopies) {
     await validateProjectedArtifact(root, copy, violations);
   }
+  await validateNoUnexpectedProjectedArtifacts(root, projections.artifactCopies, violations);
   return violations;
 }
 
@@ -373,6 +378,7 @@ async function validateProjectedArtifact(root, copy, violations) {
     violations.push(error instanceof Error ? error.message : String(error));
     return;
   }
+
   const sourceDigest = createHash('sha256').update(sourceBytes).digest('hex');
   if (sourceDigest !== copy.sha256) {
     violations.push(`projection source SHA-256 mismatch: ${copy.sourcePath}`);
@@ -408,6 +414,79 @@ async function validateProjectedArtifact(root, copy, violations) {
   } else if (!sourceBytes.equals(destinationBytes)) {
     violations.push(`projected artifact bytes differ from source: ${copy.destinationPath}`);
   }
+}
+
+async function validateNoUnexpectedProjectedArtifacts(root, copies, violations) {
+  for (const artifactRoot of projectionArtifactRoots(root)) {
+    const expected = new Set(copies
+      .map((copy) => safeRepositoryPath(root, copy.destinationPath))
+      .filter((path) => isStrictDescendant(artifactRoot, path)));
+    const { files } = await artifactTreeEntries(artifactRoot);
+    for (const path of files) {
+      if (!expected.has(path)) {
+        violations.push(
+          `unexpected projected artifact: ${relative(root, path).replaceAll('\\', '/')}`);
+      }
+    }
+  }
+}
+
+async function pruneStaleProjectedArtifacts(root, copies) {
+  for (const artifactRoot of projectionArtifactRoots(root)) {
+    const expected = new Set(copies
+      .map((copy) => safeRepositoryPath(root, copy.destinationPath))
+      .filter((path) => isStrictDescendant(artifactRoot, path)));
+    const { files, directories } = await artifactTreeEntries(artifactRoot);
+    for (const path of files) {
+      if (!expected.has(path)) {
+        await unlink(path);
+      }
+    }
+    for (const path of directories.sort((left, right) => right.length - left.length)) {
+      try {
+        await rmdir(path);
+      } catch (error) {
+        if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') throw error;
+      }
+    }
+  }
+}
+
+function projectionArtifactRoots(root) {
+  return [
+    resolve(root, 'docs', 'connector', 'evidence', 'artifacts'),
+    resolve(root, 'docs', 'sql-editor', 'device-evidence', 'artifacts')
+  ];
+}
+
+async function artifactTreeEntries(root) {
+  const files = [];
+  const directories = [];
+  let rootMetadata;
+  try {
+    rootMetadata = await lstat(root);
+  } catch (error) {
+    if (error.code === 'ENOENT') return { files, directories };
+    throw error;
+  }
+  if (!rootMetadata.isDirectory() || rootMetadata.isSymbolicLink()) {
+    throw new Error(`projection artifact root must be a regular directory: ${root}`);
+  }
+
+  async function visit(path) {
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      const child = join(path, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        directories.push(child);
+        await visit(child);
+      } else {
+        files.push(child);
+      }
+    }
+  }
+
+  await visit(root);
+  return { files, directories };
 }
 
 async function readContainedRegularFile(root, relativePath, allowedRoot, label) {
@@ -531,6 +610,13 @@ async function writeMarkedSection(path, summary, startMarker, endMarker) {
 function replaceMarkedSection(existing, section, startMarker, endMarker) {
   const start = existing.indexOf(startMarker);
   const end = existing.indexOf(endMarker);
+  const repeatedStart =
+    start >= 0 && existing.indexOf(startMarker, start + startMarker.length) >= 0;
+  const repeatedEnd =
+    end >= 0 && existing.indexOf(endMarker, end + endMarker.length) >= 0;
+  if (repeatedStart || repeatedEnd) {
+    throw new Error(`projection markers must occur exactly once`);
+  }
   if ((start >= 0) !== (end >= 0) || (start >= 0 && end < start)) {
     throw new Error(`projection markers are incomplete or out of order`);
   }

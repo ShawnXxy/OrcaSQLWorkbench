@@ -334,12 +334,7 @@ function objectValue(value) {
 function parseJson5App(content, label, violations) {
   let document;
   try {
-    const tokens = json5Tokens(content);
-    const state = { index: 0 };
-    document = parseJson5Value(tokens, state);
-    if (state.index !== tokens.length) {
-      throw new Error('unexpected trailing token');
-    }
+    document = parseJson5Document(content);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     violations.push(`${label}: invalid JSON5: ${message}`);
@@ -350,6 +345,16 @@ function parseJson5App(content, label, violations) {
     return null;
   }
   return document.app;
+}
+
+export function parseJson5Document(content) {
+  const tokens = json5Tokens(content);
+  const state = { index: 0 };
+  const document = parseJson5Value(tokens, state);
+  if (state.index !== tokens.length) {
+    throw new Error('unexpected trailing token');
+  }
+  return document;
 }
 
 function parseJson5Value(tokens, state) {

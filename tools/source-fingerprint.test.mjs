@@ -54,8 +54,10 @@ test('fingerprint changes for included byte changes, additions, and deletions', 
 test('fingerprint ignores release-only and excluded files', async (t) => {
   const root = await createRepository(t, 'excluded-paths', [
     ['entry/src/main/ets/App.ets', 'stable\n'],
-    ['AppScope/app.json5', '{"app":{"versionName":"1.0.0"}}\n'],
-    ['build-profile.json5', '{"app":{"signingConfigs":[]}}\n'],
+    ['AppScope/app.json5',
+      '{"app":{"bundleName":"dev.example.app","vendor":"example","versionCode":1,"versionName":"1.0.0"}}\n'],
+    ['build-profile.json5',
+      '{"app":{"signingConfigs":[],"products":[{"name":"default","targetSdkVersion":"24"}]}}\n'],
     ['orcasql_core/oh-package.json5', '{"version":"1.0.0"}\n'],
     ['docs/release/note.md', 'one\n'],
     ['tools/helper.mjs', 'export const value = 1;\n'],
@@ -64,8 +66,10 @@ test('fingerprint ignores release-only and excluded files', async (t) => {
   const original = computeProductionSourceFingerprint(root);
 
   for (const [relativePath, content] of [
-    ['AppScope/app.json5', '{"app":{"versionName":"2.0.0"}}\n'],
-    ['build-profile.json5', '{"app":{"signingConfigs":[{"name":"release"}]}}\n'],
+    ['AppScope/app.json5',
+      '{"app":{"bundleName":"dev.example.app","vendor":"approved","versionCode":2,"versionName":"2.0.0"}}\n'],
+    ['build-profile.json5',
+      '{"app":{"signingConfigs":[{"name":"release"}],"products":[{"name":"default","targetSdkVersion":"24"}]}}\n'],
     ['orcasql_core/oh-package.json5', '{"version":"2.0.0"}\n'],
     ['docs/release/note.md', 'two\n'],
     ['tools/helper.mjs', 'export const value = 2;\n'],
@@ -75,6 +79,65 @@ test('fingerprint ignores release-only and excluded files', async (t) => {
   }
 
   assert.equal(computeProductionSourceFingerprint(root), original);
+});
+
+test('fingerprint includes behavior-affecting root application and build configuration', async (t) => {
+  const root = await createRepository(t, 'root-config', [
+    ['entry/src/main/ets/App.ets', 'stable\n'],
+    ['AppScope/app.json5', `{
+      // Version and vendor are release-only.
+      "app": {
+        "bundleName": "dev.example.app",
+        "vendor": "example",
+        "versionCode": 1,
+        "versionName": "1.0.0",
+        "icon": "$media:layered_image"
+      }
+    }\n`],
+    ['build-profile.json5', `{
+      "app": {
+        "signingConfigs": [],
+        "products": [{
+          "name": "default",
+          "targetSdkVersion": "24"
+        }]
+      },
+      "modules": [{"name": "entry", "srcPath": "./entry"}]
+    }\n`]
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  await writeFile(join(root, 'AppScope', 'app.json5'), `{
+    "app": {
+      "bundleName": "dev.example.changed",
+      "vendor": "example",
+      "versionCode": 1,
+      "versionName": "1.0.0",
+      "icon": "$media:layered_image"
+    }
+  }\n`);
+  assert.notEqual(computeProductionSourceFingerprint(root), original);
+
+  await writeFile(join(root, 'AppScope', 'app.json5'), `{
+    "app": {
+      "bundleName": "dev.example.app",
+      "vendor": "example",
+      "versionCode": 1,
+      "versionName": "1.0.0",
+      "icon": "$media:layered_image"
+    }
+  }\n`);
+  await writeFile(join(root, 'build-profile.json5'), `{
+    "app": {
+      "signingConfigs": [],
+      "products": [{
+        "name": "default",
+        "targetSdkVersion": "25"
+      }]
+    },
+    "modules": [{"name": "entry", "srcPath": "./entry"}]
+  }\n`);
+  assert.notEqual(computeProductionSourceFingerprint(root), original);
 });
 
 test('fingerprint includes every specified production path and excludes untracked files', async (t) => {

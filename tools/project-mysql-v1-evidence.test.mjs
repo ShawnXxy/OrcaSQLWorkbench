@@ -218,6 +218,36 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
       (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
       /projected artifact SHA-256 mismatch/
     );
+
+    await writeMysqlV1EvidenceProjections(campaign, root);
+    const staleArtifact = join(
+      root,
+      'docs',
+      'connector',
+      'evidence',
+      'artifacts',
+      'removed-run',
+      'stale.txt'
+    );
+    await mkdir(dirname(staleArtifact), { recursive: true });
+    await writeFile(staleArtifact, 'stale\n', 'utf8');
+    assert.match(
+      (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
+      /unexpected projected artifact/
+    );
+    await writeMysqlV1EvidenceProjections(campaign, root);
+    await assert.rejects(lstat(staleArtifact), { code: 'ENOENT' });
+
+    const roadmapPath = join(root, 'docs', 'roadmap.md');
+    await writeFile(
+      roadmapPath,
+      `${await readFile(roadmapPath, 'utf8')}${projectMysqlV1Evidence(campaign).roadmapSummaryMarkdown}`,
+      'utf8'
+    );
+    assert.match(
+      (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
+      /roadmap projection: projection markers must occur exactly once/
+    );
   });
 
 test('cli resolves repository paths without depending on cwd', () => {

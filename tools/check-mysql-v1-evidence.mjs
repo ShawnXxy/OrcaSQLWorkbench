@@ -387,6 +387,11 @@ export function mysqlV1EvidenceViolations(
       violations.push(
         'document.sourceFingerprint: frozen or executed campaign requires a non-zero digest');
     }
+    if (options.expectedCampaignSourceFingerprint !== undefined &&
+      document.sourceFingerprint !== options.expectedCampaignSourceFingerprint) {
+      violations.push(
+        'document.sourceFingerprint: must match the campaign gitCommit');
+    }
   }
 
   const devices = validateDevices(document.devices, evidenceRoot, violations);
@@ -2280,6 +2285,20 @@ function main(args) {
   } catch (error) {
     process.stderr.write(`MySQL v1 evidence failed:\n- campaign: ${error.message}\n`);
     return 1;
+  }
+  if (document.status !== 'blocked') {
+    try {
+      options.expectedCampaignSourceFingerprint =
+        computeProductionSourceFingerprintAtCommit(
+          resolve(options.root),
+          document.gitCommit
+        );
+    } catch {
+      process.stderr.write(
+        `MySQL v1 evidence failed:\n- unable to fingerprint campaign commit ` +
+        `${String(document.gitCommit)}\n`);
+      return 1;
+    }
   }
   if ((options.requireSignedSmoke || options.requireAppGalleryPublication) &&
     Array.isArray(document.signedRuns) &&

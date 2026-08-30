@@ -455,6 +455,14 @@ test('accepts a partially executed frozen campaign with approved attestations an
       mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot),
       []
     );
+    assert.match(
+      mysqlV1EvidenceViolations(
+        fixture.campaign,
+        fixture.evidenceRoot,
+        { expectedCampaignSourceFingerprint: '2'.repeat(64) }
+      ).join('\n'),
+      /sourceFingerprint: must match the campaign gitCommit/
+    );
   });
 
 test('rejects SQL, sensitive labels, URIs, PEM data, and canary strings', async (t) => {
