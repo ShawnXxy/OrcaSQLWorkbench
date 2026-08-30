@@ -467,6 +467,10 @@ Only faults that desynchronize or drop the stream (`Network`, `Protocol`, `Auth`
 would tear down the user's transaction; treating a framing error as recoverable would corrupt
 every later result.
 
+Buffered/streaming queries, `COM_PING`, and `COM_INIT_DB` all route post-write failures through the
+same classifier. Fatal errors close the transport and clear the packet channel before propagating,
+so a sequence or logical-packet rejection cannot leave unread bytes attached to a reusable session.
+
 ## 11. Error handling
 
 - All protocol/transport failures map to a typed

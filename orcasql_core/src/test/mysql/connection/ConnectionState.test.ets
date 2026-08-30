@@ -4,26 +4,26 @@ import { OrcaSqlError, OrcaSqlErrorKind } from '../../../main/ets/core/model/Orc
 import { ConnectionConfig, SslMode } from '../../../main/ets/core/model/ConnectionConfig';
 import { MAX_QUERY_DRAIN_TIME_MS, MAX_STATEMENT_TIMEOUT_MS, QueryOptions } from
   '../../../main/ets/core/model/QueryStream';
-import { connectionStateAfterQueryFailure, remainingSynchronizationTimeMs,
+import { connectionStateAfterCommandFailure, remainingSynchronizationTimeMs,
   mysqlTlsRequested, synchronizationRefreshFailure } from
   '../../../main/ets/mysql/MySqlConnection';
 import { Capabilities } from '../../../main/ets/mysql/protocol/Constants';
 import { validateQueryOptions } from '../../../main/ets/mysql/command/Query';
 
 export default function connectionStateTest() {
-  describe('query connection state', () => {
+  describe('connection command state', () => {
     it('keepsOnlyConsumedServerErrorsReadyAfterACommandWrite', 0, () => {
-      expect(connectionStateAfterQueryFailure(OrcaSqlErrorKind.Server))
+      expect(connectionStateAfterCommandFailure(OrcaSqlErrorKind.Server))
         .assertEqual(ConnectionState.Ready);
-      expect(connectionStateAfterQueryFailure(OrcaSqlErrorKind.Validation))
+      expect(connectionStateAfterCommandFailure(OrcaSqlErrorKind.Validation))
         .assertEqual(ConnectionState.Error);
-      expect(connectionStateAfterQueryFailure(OrcaSqlErrorKind.Network))
+      expect(connectionStateAfterCommandFailure(OrcaSqlErrorKind.Network))
         .assertEqual(ConnectionState.Error);
-      expect(connectionStateAfterQueryFailure(OrcaSqlErrorKind.Protocol))
+      expect(connectionStateAfterCommandFailure(OrcaSqlErrorKind.Protocol))
         .assertEqual(ConnectionState.Error);
-      expect(connectionStateAfterQueryFailure(OrcaSqlErrorKind.Cancelled))
+      expect(connectionStateAfterCommandFailure(OrcaSqlErrorKind.Cancelled))
         .assertEqual(ConnectionState.Error);
-      expect(connectionStateAfterQueryFailure(OrcaSqlErrorKind.Timeout))
+      expect(connectionStateAfterCommandFailure(OrcaSqlErrorKind.Timeout))
         .assertEqual(ConnectionState.Error);
     });
 
@@ -82,7 +82,7 @@ export default function connectionStateTest() {
         OrcaSqlError.server('PING rejected', 1047, '08S01'));
 
       expect(failure.kind).assertEqual(OrcaSqlErrorKind.Protocol);
-      expect(connectionStateAfterQueryFailure(failure.kind)).assertEqual(ConnectionState.Error);
+      expect(connectionStateAfterCommandFailure(failure.kind)).assertEqual(ConnectionState.Error);
     });
 
     it('honorsEverySslModeBeforeSendingCredentials', 0, () => {

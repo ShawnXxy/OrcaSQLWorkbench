@@ -139,7 +139,7 @@ export class MySqlConnection implements DbConnection {
       return result;
     } catch (e) {
       const failedAtMs = monotonicNowMs();
-      const oe = await this.classifyQueryFailure(e);
+      const oe = await this.classifyCommandFailure(e);
       const diagnostic = queryFailureDiagnostic(oe, failedAtMs - startedAtMs);
       Logger.e(LogTag.Query, 'query failed ' + diagnostic);
       throw oe;
@@ -176,7 +176,7 @@ export class MySqlConnection implements DbConnection {
       return summary;
     } catch (e) {
       const failedAtMs = monotonicNowMs();
-      const error = await this.classifyQueryFailure(e);
+      const error = await this.classifyCommandFailure(e);
       const diagnostic = queryFailureDiagnostic(error, failedAtMs - startedAtMs);
       Logger.e(LogTag.Query, 'query stream failed ' + diagnostic);
       throw error;
@@ -186,23 +186,33 @@ export class MySqlConnection implements DbConnection {
   /** Round-trip COM_PING. */
   async ping(): Promise<void> {
     const channel = this.requireReady();
-    channel.resetSequence();
     const w = new PacketWriter();
     w.writeUInt8(Command.PING);
-    await channel.writePacket(w.toUint8Array());
-    this.expectOk(await channel.readPacket());
+    const command = w.toUint8Array();
+    try {
+      channel.resetSequence();
+      await channel.writePacket(command);
+      this.expectOk(await channel.readPacket());
+    } catch (e) {
+      throw await this.classifyCommandFailure(e);
+    }
   }
 
   /** Switch the default database (COM_INIT_DB / USE). */
   async useDatabase(name: string): Promise<void> {
     const channel = this.requireReady();
     Logger.d(LogTag.Conn, 'useDatabase ' + Logger.mask(name));
-    channel.resetSequence();
     const w = new PacketWriter();
     w.writeUInt8(Command.INIT_DB);
     w.writeString(name);
-    await channel.writePacket(w.toUint8Array());
-    this.expectOk(await channel.readPacket());
+    const command = w.toUint8Array();
+    try {
+      channel.resetSequence();
+      await channel.writePacket(command);
+      this.expectOk(await channel.readPacket());
+    } catch (e) {
+      throw await this.classifyCommandFailure(e);
+    }
   }
 
   async changeContext(context: DatabaseContext): Promise<void> {
@@ -396,9 +406,9 @@ export class MySqlConnection implements DbConnection {
     this.status.inTransaction = (statusFlags & 0x0001) !== 0;
   }
 
-  private async classifyQueryFailure(error: Object): Promise<OrcaSqlError> {
+  private async classifyCommandFailure(error: Object): Promise<OrcaSqlError> {
     const typed = toOrcaError(error);
-    this.connState = connectionStateAfterQueryFailure(typed.kind);
+    this.connState = connectionStateAfterCommandFailure(typed.kind);
     if (this.connState === ConnectionState.Error) await this.safeClose();
     return typed;
   }
@@ -413,7 +423,7 @@ export class MySqlConnection implements DbConnection {
   }
 }
 
-export function connectionStateAfterQueryFailure(kind: OrcaSqlErrorKind): ConnectionState {
+export function connectionStateAfterCommandFailure(kind: OrcaSqlErrorKind): ConnectionState {
   return kind === OrcaSqlErrorKind.Server ? ConnectionState.Ready : ConnectionState.Error;
 }
 
