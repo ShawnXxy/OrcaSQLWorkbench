@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "approved": false,
+  "provider": null,
+  "authenticationMode": null,
+  "recordIdPattern": null,
+  "uploadCommand": null,
+  "downloadCommand": null,
+  "resolveManifestCommand": null,
+  "manifestLocatorPattern": "^[A-Za-z0-9._-]+/(har|hap|test-hap)/manifest\\.json$",
+  "retentionDays": null,
+  "secretNames": [],
+  "references": []
+}

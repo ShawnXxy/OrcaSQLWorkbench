@@ -1,0 +1,1245 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  artifactDownloadRequestViolations,
+  artifactUploadKindViolations,
+  artifactUploadResultViolations,
+  manifestResolutionResultViolations,
+  mysqlV1EvidenceViolations,
+  storedArtifactManifestViolations
+} from './check-mysql-v1-evidence.mjs';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const evidenceRoot = join(repoRoot, 'docs', 'release', 'mysql-v1-evidence');
+const campaignPath = join(evidenceRoot, 'campaign.json');
+const campaignTemplate = JSON.parse(await readFile(campaignPath, 'utf8'));
+const requiredCasesPath = join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json');
+const checkerPath = join(repoRoot, 'tools', 'check-mysql-v1-evidence.mjs');
+const requiredCaseIds = [
+  'tls-system-ca-fast-auth',
+  'tls-private-ca-verify-ca',
+  'tls-private-ca-verify-identity',
+  'tls-private-ca-full-auth',
+  'mysql57-native-tls',
+  'tls-mtls-client-cert',
+  'tls12-only',
+  'tls13-only',
+  'tls-hostname-mismatch',
+  'tls-required-no-tls',
+  'tls-untrusted-private-ca',
+  'tls-mtls-missing-client-cert',
+  'tls-unsupported-version',
+  'tls-picker-uri-restart',
+  'rsa-full-auth-plaintext',
+  'mariadb-handshake',
+  'mariadb-tls',
+  'mariadb-metadata',
+  'mariadb-query-transaction',
+  'mariadb-cancel',
+  'mariadb-session-reuse',
+  'cancel-before-completion',
+  'cancel-after-completion',
+  'cancel-during-drain',
+  'cancel-reuse-after-1317',
+  'cancel-timeout-classification',
+  'cancel-user-stop-classification',
+  'cancel-standalone-sleep',
+  'cancel-delayed-predicate'
+];
+
+test('repository campaign is a complete fully blocked MySQL v1 scaffold', async () => {
+  const campaign = JSON.parse(await readFile(campaignPath, 'utf8'));
+
+  assert.deepEqual(mysqlV1EvidenceViolations(campaign, evidenceRoot), []);
+  assert.equal(campaign.status, 'blocked');
+  assert.equal(campaign.gitCommit, '0'.repeat(40));
+  assert.equal(campaign.sourceFingerprint, '0'.repeat(64));
+  assert.equal(campaign.artifacts, null);
+  assert.ok(campaign.runs.length > 0);
+  assert.ok(campaign.runs.every((run) => run.verdict === 'blocked'));
+  assert.ok(campaign.runs.every((run) =>
+    run.connectorCase === null || run.connectorCase.observation === null));
+  assert.ok(campaign.runs.every((run) =>
+    run.verdict === 'blocked' &&
+    run.evidence.length === 0 &&
+    run.procedureResults.length === 0));
+  assert.ok(campaign.runs.every((run) =>
+    run.requirements.includes('C5')
+      ? run.releaseBlocking === false
+      : run.releaseBlocking === true));
+});
+
+test('required connector cases are immutable non-observation definitions', async () => {
+  const requiredCases = JSON.parse(await readFile(requiredCasesPath, 'utf8'));
+  assert.equal(requiredCases.schemaVersion, 1);
+  assert.deepEqual(requiredCases.cases.map((value) => value.caseId), requiredCaseIds);
+  assert.ok(requiredCases.cases.every((value) =>
+    JSON.stringify(Object.keys(value)) === JSON.stringify([
+      'caseId', 'requirements', 'serverFixture', 'sslMode', 'expectedOutcome'
+    ])));
+  assert.equal(
+    requiredCases.cases.filter((value) => value.requirements.includes('C5')).length,
+    6
+  );
+});
+
+test('artifact storage remains explicitly blocked until an approved provider contract exists',
+  async () => {
+    const storage = JSON.parse(await readFile(
+      join(repoRoot, 'docs', 'release', 'artifact-storage.json'),
+      'utf8'
+    ));
+    assert.deepEqual(storage, {
+      schemaVersion: 1,
+      approved: false,
+      provider: null,
+      authenticationMode: null,
+      recordIdPattern: null,
+      uploadCommand: null,
+      downloadCommand: null,
+      resolveManifestCommand: null,
+      manifestLocatorPattern:
+        '^[A-Za-z0-9._-]+/(har|hap|test-hap)/manifest\\.json$',
+      retentionDays: null,
+      secretNames: [],
+      references: []
+    });
+  });
+
+test('campaign JSON schema contains every campaign phase and release-only record', async () => {
+  const schema = JSON.parse(await readFile(join(evidenceRoot, 'schema.json'), 'utf8'));
+  assert.deepEqual(
+    schema.properties.status.enum,
+    ['blocked', 'frozen', 'functional-executed', 'executed']
+  );
+  assert.ok(schema.$defs.device);
+  assert.ok(schema.$defs.server);
+  assert.ok(schema.$defs.procedure);
+  assert.ok(schema.$defs.run);
+  assert.ok(schema.$defs.signedRun);
+  assert.ok(schema.$defs.publicationRun);
+  assert.ok(schema.$defs.signedBinaryArtifact);
+  assert.ok(schema.$defs.signatureVerification);
+});
+
+test('package scripts expose the evidence gate without adding it to npm run check', async () => {
+  const packageJson = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(
+    packageJson.scripts['test:mysql-v1-evidence'],
+    'node --test tools/check-mysql-v1-evidence.test.mjs ' +
+      'tools/project-mysql-v1-evidence.test.mjs tools/source-fingerprint.test.mjs'
+  );
+  assert.equal(
+    packageJson.scripts['check:mysql-v1-evidence'],
+    'npm run test:mysql-v1-evidence && node tools/check-mysql-v1-evidence.mjs'
+  );
+  assert.doesNotMatch(packageJson.scripts.check, /check:mysql-v1-evidence/);
+});
+
+test('cli keeps signed smoke and AppGallery publication as explicit later gates', () => {
+  const normal = spawnSync(process.execPath, [checkerPath], {
+    cwd: join(repoRoot, 'docs'),
+    encoding: 'utf8'
+  });
+  assert.equal(normal.status, 0, normal.stderr);
+  assert.match(normal.stdout, /MySQL v1 evidence passed\./);
+
+  const signed = spawnSync(process.execPath, [checkerPath, '--require-signed-smoke'], {
+    cwd: join(repoRoot, 'docs'),
+    encoding: 'utf8'
+  });
+  assert.equal(signed.status, 1);
+  assert.match(signed.stderr, /signed-HAP smoke evidence is required/);
+
+  const publication = spawnSync(
+    process.execPath,
+    [checkerPath, '--require-appgallery-publication'],
+    {
+      cwd: join(repoRoot, 'docs'),
+      encoding: 'utf8'
+    }
+  );
+  assert.equal(publication.status, 1);
+  assert.match(publication.stderr, /AppGallery publication evidence is required/);
+});
+
+test('rejects unknown requirements and duplicate run IDs', () => {
+  const campaign = cloneCampaign();
+  campaign.runs[0].requirements.push('UNKNOWN');
+  campaign.runs[1].runId = campaign.runs[0].runId;
+
+  assert.match(violations(campaign), /unknown requirement ID UNKNOWN/);
+  assert.match(violations(campaign), /duplicate run ID/);
+});
+
+test('rejects blocked runs with observations, procedure results, or artifacts', () => {
+  const campaign = cloneCampaign();
+  const connectorRun = campaign.runs.find((run) => run.connectorCase !== null);
+  connectorRun.connectorCase.observation = { result: 'success' };
+  connectorRun.procedureResults.push({
+    procedureId: 'pending-run-device-tests',
+    observedExitCode: 0,
+    startedAtUtc: '2026-08-30T00:00:00Z',
+    finishedAtUtc: '2026-08-30T00:00:01Z'
+  });
+  connectorRun.evidence.push({
+    path: 'artifacts/not-executed.txt',
+    sha256: 'a'.repeat(64)
+  });
+
+  const result = violations(campaign);
+  assert.match(result, /blocked connector runs require null/);
+  assert.match(result, /blocked runs must not include procedure results/);
+  assert.match(result, /blocked runs must not include evidence/);
+});
+
+test('rejects missing device, version-family, scenario, and connector-source coverage', () => {
+  const missingDevice = cloneCampaign();
+  missingDevice.devices = missingDevice.devices.filter((device) => device.deviceType !== '2in1');
+  missingDevice.runs = missingDevice.runs.filter((run) =>
+    !run.deviceFixture.startsWith('2in1-'));
+  assert.match(violations(missingDevice), /missing required device type 2in1/);
+
+  const missingFamily = cloneCampaign();
+  const fixtureIds = new Set(missingFamily.servers
+    .filter((server) => server.versionFamily === 'mysql-9')
+    .map((server) => server.fixtureId));
+  missingFamily.servers = missingFamily.servers.filter((server) =>
+    server.versionFamily !== 'mysql-9');
+  missingFamily.runs = missingFamily.runs.filter((run) =>
+    !fixtureIds.has(run.serverFixture));
+  assert.match(violations(missingFamily), /missing required MySQL version family mysql-9/);
+
+  const missingScenario = cloneCampaign();
+  missingScenario.runs = missingScenario.runs.filter((run) =>
+    !(run.scenarioId === 'server-metrics-replication' &&
+      serverFamily(missingScenario, run) === 'mysql-8.0-pre-8.0.22'));
+  assert.match(violations(missingScenario),
+    /missing mysql-8\.0-pre-8\.0\.22\/server-metrics-replication coverage/);
+
+  const missingSource = cloneCampaign();
+  missingSource.runs = missingSource.runs.filter((run) =>
+    !(run.sourceCaseId === 'tls-system-ca-fast-auth' &&
+      deviceType(missingSource, run) === 'tablet'));
+  assert.match(violations(missingSource),
+    /missing connector source case tls-system-ca-fast-auth for tablet/);
+});
+
+test('rejects projected connector source mismatches and non-projected source IDs', () => {
+  const mismatched = cloneCampaign();
+  const projected = mismatched.runs.find((run) =>
+    run.sourceCaseId === 'tls-system-ca-fast-auth');
+  projected.scenarioId = 'connector-negative-tls';
+  projected.connectorCase.sslMode = 'disabled';
+  projected.connectorCase.expectedOutcome = 'failure';
+  projected.serverFixture = 'mysql8-no-tls';
+  const mismatchResult = violations(mismatched);
+  assert.match(mismatchResult, /canonical case requires connector-tls-auth/);
+  assert.match(mismatchResult, /sslMode: must match canonical connector case/);
+  assert.match(mismatchResult, /expectedOutcome: must match canonical connector case/);
+  assert.match(mismatchResult, /serverFixture: must match canonical connector case/);
+
+  const unknown = cloneCampaign();
+  unknown.runs[0].sourceCaseId = 'not-a-canonical-case';
+  assert.match(violations(unknown), /requires a known canonical case/);
+
+  const duplicate = cloneCampaign();
+  const duplicateRun = structuredClone(duplicate.runs[0]);
+  duplicateRun.runId += '-copy';
+  duplicate.runs.push(duplicateRun);
+  assert.match(violations(duplicate), /duplicate projected case for device type/);
+
+  const nonProjected = cloneCampaign();
+  const qualification = nonProjected.runs.find((run) =>
+    run.projectToConnectorMatrix === false);
+  qualification.sourceCaseId = 'tls-system-ca-fast-auth';
+  assert.match(violations(nonProjected), /non-projected runs require null/);
+
+  const wrongFamily = cloneCampaign();
+  wrongFamily.servers.find((server) =>
+    server.fixtureId === 'mysql57-native-tls').versionFamily = 'mysql-8.4';
+  assert.match(
+    violations(wrongFamily),
+    /server version family must match mysql-v1-acceptance\.json/
+  );
+});
+
+test('keeps MariaDB C5 observations explicitly non-blocking', () => {
+  const campaign = cloneCampaign();
+  const mariaDb = campaign.runs.find((run) => run.requirements.includes('C5'));
+  mariaDb.releaseBlocking = true;
+
+  assert.match(violations(campaign), /C5 MariaDB runs must be non-blocking/);
+});
+
+test('requires every non-C5 MySQL acceptance run to be release-blocking', () => {
+  const campaign = cloneCampaign();
+  const mysqlRun = campaign.runs.find((run) => !run.requirements.includes('C5'));
+  mysqlRun.releaseBlocking = false;
+
+  assert.match(
+    violations(campaign),
+    /non-C5 MySQL acceptance runs must be release-blocking/
+  );
+});
+
+test('does not let an injected C5 requirement make a MySQL run non-blocking', () => {
+  const campaign = cloneCampaign();
+  const mysqlRun = campaign.runs.find((run) =>
+    run.projectToConnectorMatrix === false &&
+    run.serverFixture !== null &&
+    serverFamily(campaign, run) !== 'mariadb-experimental');
+  mysqlRun.requirements.push('C5');
+  mysqlRun.releaseBlocking = false;
+
+  assert.match(
+    violations(campaign),
+    /only valid MariaDB experimental runs may be non-blocking/
+  );
+});
+
+test('allows C5 and C10 to remain non-blocking for a valid MariaDB experimental run', () => {
+  const campaign = cloneCampaign();
+  const mariaDb = campaign.runs.find((run) =>
+    run.requirements.includes('C5') &&
+    run.requirements.includes('C10'));
+  const server = campaign.servers.find((value) =>
+    value.fixtureId === mariaDb.serverFixture);
+
+  assert.equal(server.product, 'MariaDB');
+  assert.equal(server.versionFamily, 'mariadb-experimental');
+  assert.equal(mariaDb.releaseBlocking, false);
+  assert.deepEqual(mysqlV1EvidenceViolations(campaign, evidenceRoot), []);
+});
+
+test('rejects server product and version-family mismatches', () => {
+  const wrongMariaDbProduct = cloneCampaign();
+  wrongMariaDbProduct.servers.find((server) =>
+    server.versionFamily === 'mariadb-experimental').product = 'MySQL';
+  assert.match(
+    violations(wrongMariaDbProduct),
+    /mariadb-experimental requires product MariaDB/
+  );
+
+  const wrongMysqlProduct = cloneCampaign();
+  wrongMysqlProduct.servers.find((server) =>
+    server.versionFamily === 'mysql-8.4').product = 'MariaDB';
+  assert.match(
+    violations(wrongMysqlProduct),
+    /MySQL version families require product MySQL/
+  );
+});
+
+test('rejects executed evidence when a referenced artifact digest does not match', async (t) => {
+  const fixture = await createFrozenFixture(t, 'digest-mismatch');
+  const campaign = fixture.campaign;
+  campaign.runs.find((run) => run.verdict === 'pass').evidence[0].sha256 = 'f'.repeat(64);
+
+  assert.match(
+    mysqlV1EvidenceViolations(campaign, fixture.evidenceRoot).join('\n'),
+    /sha256 mismatch/
+  );
+});
+
+test('accepts a partially executed frozen campaign with approved attestations and procedures',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'valid-frozen');
+
+    assert.deepEqual(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot),
+      []
+    );
+  });
+
+test('rejects SQL, sensitive labels, URIs, PEM data, and canary strings', async (t) => {
+  const mutations = [
+    ['SELECT secret_value FROM private_table', /SQL statement/],
+    ['password=synthetic-secret', /forbidden sensitive label password/],
+    ['location=mysql:\/\/operator@example.invalid\/db', /URI with a scheme/],
+    ['-----BEGIN CERTIFICATE-----', /PEM header/],
+    ['ORCASQL_CANARY_DO_NOT_LOG', /canary string/]
+  ];
+
+  for (const [value, expected] of mutations) {
+    const fixture = await createFrozenFixture(t, `privacy-${mutations.indexOf(
+      mutations.find((entry) => entry[0] === value))}`);
+    fixture.campaign.runs.find((run) => run.verdict === 'pass').observed = value;
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      expected
+    );
+  }
+});
+
+test('requires passing migration observations to exactly match the acceptance contract',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'migration-contract');
+    const migration = fixture.campaign.runs.find((run) =>
+      run.scenarioId === 'backup-restore-migration' &&
+      deviceType(fixture.campaign, run) === 'tablet');
+    const procedure = fixture.campaign.procedures.find((value) =>
+      value.procedureId === 'pending-migrate-device');
+    procedure.approved = true;
+    procedure.command =
+      '& $env:MYSQL_V1_MIGRATION_TOOL $env:MYSQL_V1_SOURCE_DEVICE_ID ' +
+      '$env:MYSQL_V1_DESTINATION_DEVICE_ID';
+    procedure.references = ['internal-migration-procedure'];
+    migration.procedureIds = [procedure.procedureId];
+    migration.procedureResults = [{
+      procedureId: procedure.procedureId,
+      observedExitCode: 0,
+      startedAtUtc: '2026-08-30T00:01:00Z',
+      finishedAtUtc: '2026-08-30T00:01:02Z'
+    }];
+    migration.observed = 'Migration acceptance outcomes were recorded.';
+    migration.verdict = 'pass';
+    migration.blockedReason = '';
+    migration.backupMigrationCase.observation = {
+      connectionProfiles: 'restored-with-passwords',
+      sqlEditorSettings: 'restored',
+      workspaceDrafts: 'absent',
+      queryHistory: 'absent',
+      documentUriBindings: 'absent',
+      results: 'absent',
+      sessions: 'absent',
+      transactions: 'absent',
+      assetStorePasswordsOnDestinationDevice: 'absent'
+    };
+    migration.evidence = [
+      await writeArtifact(fixture.evidenceRoot, 'artifacts/migration-result.txt', 'status=pass\n')
+    ];
+
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /passing migration observation must exactly match mysql-v1-acceptance\.json/
+    );
+  });
+
+test('rejects artifact escapes, missing files, invalid UTF-8, binary controls, and linked paths',
+  async (t) => {
+    const escaped = await createFrozenFixture(t, 'artifact-escape');
+    escaped.campaign.runs.find((run) => run.verdict === 'pass').evidence[0].path =
+      'artifacts/../../outside.txt';
+    assert.match(
+      mysqlV1EvidenceViolations(escaped.campaign, escaped.evidenceRoot).join('\n'),
+      /must stay under the MySQL v1 evidence artifacts root/
+    );
+
+    const missing = await createFrozenFixture(t, 'artifact-missing');
+    missing.campaign.runs.find((run) => run.verdict === 'pass').evidence[0].path =
+      'artifacts/missing.txt';
+    assert.match(
+      mysqlV1EvidenceViolations(missing.campaign, missing.evidenceRoot).join('\n'),
+      /artifact does not exist/
+    );
+
+    for (const [name, bytes, expected] of [
+      ['invalid-utf8', Buffer.from([0xc3, 0x28]), /valid UTF-8 text/],
+      ['binary-control', Buffer.from([0x74, 0x65, 0x78, 0x74, 0x00]), /binary control characters/]
+    ]) {
+      const fixture = await createFrozenFixture(t, name);
+      const run = fixture.campaign.runs.find((value) => value.verdict === 'pass');
+      run.evidence[0] = await writeArtifact(
+        fixture.evidenceRoot,
+        `artifacts/${name}.txt`,
+        bytes
+      );
+      assert.match(
+        mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+        expected
+      );
+    }
+
+    const linked = await createFrozenFixture(t, 'artifact-link');
+    const outside = join(linked.root, 'outside');
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, 'linked.txt'), 'status=pass\n', 'utf8');
+    try {
+      await symlink(outside, join(linked.evidenceRoot, 'artifacts', 'linked'), 'junction');
+    } catch (error) {
+      if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+        t.diagnostic(`junction creation unavailable: ${error.code}`);
+        return;
+      }
+      throw error;
+    }
+    const run = linked.campaign.runs.find((value) => value.verdict === 'pass');
+    run.evidence[0] = {
+      path: 'artifacts/linked/linked.txt',
+      sha256: createHash('sha256').update('status=pass\n').digest('hex')
+    };
+    assert.match(
+      mysqlV1EvidenceViolations(linked.campaign, linked.evidenceRoot).join('\n'),
+      /symbolic links or junctions|canonical artifact path/
+    );
+  });
+
+test('rejects invalid binary metadata and mismatched five-line attestations', async (t) => {
+  const fixture = await createFrozenFixture(t, 'binary-metadata');
+  fixture.campaign.artifacts.har.role = 'hap';
+  fixture.campaign.artifacts.hap.fileName = '../entry.hap';
+  fixture.campaign.artifacts.testHap.byteLength = 0;
+  fixture.campaign.artifacts.hap.storageRecordId = 'invalid record id';
+  fixture.campaign.artifacts.har.sha256 = '0'.repeat(64);
+
+  const result = mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot
+  ).join('\n');
+  assert.match(result, /document\.artifacts\.har\.role: must equal har/);
+  assert.match(result, /fileName: must be a base file name/);
+  assert.match(result, /byteLength: must be a positive safe integer/);
+  assert.match(result, /storageRecordId: must match the approved recordIdPattern/);
+  assert.match(result, /sha256: must be non-zero/);
+  assert.match(result, /five-line binary attestation/);
+});
+
+test('requires approved attested fixtures and exact successful procedure results', async (t) => {
+  const fixture = await createFrozenFixture(t, 'procedure-results');
+  const run = fixture.campaign.runs.find((value) => value.verdict === 'pass');
+  const device = fixture.campaign.devices.find((value) =>
+    value.fixtureId === run.deviceFixture);
+  const server = fixture.campaign.servers.find((value) =>
+    value.fixtureId === run.serverFixture);
+  device.approved = false;
+  device.attestation = null;
+  server.approved = false;
+  server.attestation = null;
+  run.procedureResults[0].observedExitCode = 7;
+  run.procedureResults[0].finishedAtUtc = '2026-08-29T23:59:59Z';
+
+  const result = mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot
+  ).join('\n');
+  assert.match(result, /approved attested device/);
+  assert.match(result, /approved attested server/);
+  assert.match(result, /must match approved expectedExitCode/);
+  assert.match(result, /finishedAtUtc must not precede startedAtUtc/);
+});
+
+test('rejects frozen blocked rows that reference absent or unapproved procedures', async (t) => {
+  const fixture = await createFrozenFixture(t, 'frozen-procedure');
+  const blocked = fixture.campaign.runs.find((run) => run.verdict === 'blocked');
+  blocked.procedureIds = ['pending-capture-logs', 'missing-procedure'];
+
+  const result = mysqlV1EvidenceViolations(
+    fixture.campaign,
+    fixture.evidenceRoot
+  ).join('\n');
+  assert.match(result, /procedure pending-capture-logs is not approved/);
+  assert.match(result, /unknown procedure missing-procedure/);
+});
+
+test('rejects pass or fail rows without artifacts and enforces connector verdict semantics',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'verdict-semantics');
+    const run = fixture.campaign.runs.find((value) => value.verdict === 'pass');
+    run.evidence = [];
+    run.connectorCase.observation.result = 'failure';
+
+    const result = mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot
+    ).join('\n');
+    assert.match(result, /pass\/fail requires artifacts/);
+    assert.match(result, /pass requires observation\.result to equal expectedOutcome/);
+  });
+
+test('requires release-blocking functional rows to pass before campaign status advances',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'status-transition');
+    fixture.campaign.status = 'functional-executed';
+
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /functional-executed requires every non-logging release-blocking run to pass/
+    );
+  });
+
+test('validates signed-HAP smoke rows and requires one passing row per approved device',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'signed-smoke');
+    fixture.campaign.signedRuns = [{}];
+
+    const malformed = mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot,
+      { requireSignedSmoke: true }
+    ).join('\n');
+    assert.match(malformed, /signedRuns\[0\]\.scenarioId: must equal "signed-hap-smoke"/);
+    assert.match(malformed, /signedArtifact/);
+
+    fixture.campaign.signedRuns = [
+      await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending')
+    ];
+    assert.deepEqual(
+      mysqlV1EvidenceViolations(
+        fixture.campaign,
+        fixture.evidenceRoot,
+        {
+          requireSignedSmoke: true,
+          expectedReleaseTag: 'v1.0.0',
+          expectedSourceCommit: 'd'.repeat(40)
+        }
+      ),
+      []
+    );
+
+    fixture.campaign.signedRuns[0].signedArtifact.signatureVerification.verdict = 'fail';
+    assert.match(
+      mysqlV1EvidenceViolations(
+        fixture.campaign,
+        fixture.evidenceRoot,
+        { requireSignedSmoke: true }
+      ).join('\n'),
+      /signatureVerification\.verdict: must equal "pass"/
+    );
+  });
+
+test('rejects inconsistent signed-HAP metadata across device smoke rows', async (t) => {
+  const fixture = await createFrozenFixture(t, 'signed-mismatch');
+  const secondDevice = fixture.campaign.devices.find((device) => device.deviceType === '2in1');
+  secondDevice.approved = true;
+  secondDevice.attestation = await writeArtifact(
+    fixture.evidenceRoot,
+    'artifacts/2in1-attestation.txt',
+    'fixtureStatus=approved\n'
+  );
+  fixture.campaign.signedRuns = [
+    await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending'),
+    await createSignedRun(fixture, 'signed-2in1', '2in1-api24-pending')
+  ];
+  fixture.campaign.signedRuns[1].signedArtifact.sha256 = 'e'.repeat(64);
+
+  assert.match(
+    mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot,
+      { requireSignedSmoke: true }
+    ).join('\n'),
+    /signed smoke rows must reference identical HAP metadata/
+  );
+});
+
+test('requires one matching R12 AppGallery publication record when requested', async (t) => {
+  const fixture = await createFrozenFixture(t, 'publication');
+  fixture.campaign.signedRuns = [
+    await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending')
+  ];
+
+  assert.match(
+    mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot,
+      { requireAppGalleryPublication: true }
+    ).join('\n'),
+    /AppGallery publication evidence is required/
+  );
+
+  fixture.campaign.publicationRuns = [{
+    runId: 'appgallery-v1-0-0',
+    scenarioId: 'appgallery-publication',
+    requirements: ['R12'],
+    releaseBlocking: true,
+    releaseTag: 'v1.0.0',
+    sourceCommit: 'd'.repeat(40),
+    signedArtifactSha256: fixture.campaign.signedRuns[0].signedArtifact.sha256,
+    destination: 'appgallery-production',
+    resultIdentifier: 'publication-record-1',
+    resultStatus: 'published',
+    observedAtUtc: '2026-08-30T01:00:00Z',
+    verdict: 'pass',
+    evidence: [
+      await writeArtifact(fixture.evidenceRoot, 'artifacts/publication.txt', 'status=published\n')
+    ]
+  }];
+  assert.deepEqual(
+    mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot,
+      {
+        requireSignedSmoke: true,
+        requireAppGalleryPublication: true,
+        expectedReleaseTag: 'v1.0.0',
+        expectedSourceCommit: 'd'.repeat(40)
+      }
+    ),
+    []
+  );
+
+  fixture.campaign.publicationRuns[0].signedArtifactSha256 = 'f'.repeat(64);
+  assert.match(
+    mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot,
+      { requireAppGalleryPublication: true }
+    ).join('\n'),
+    /publication signed HAP hash must match signed smoke/
+  );
+});
+
+test('requires run IDs to be globally unique across functional, signed, and publication rows',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'global-run-ids');
+    const signed = await createSignedRun(
+    fixture,
+    'signed-tablet',
+    'tablet-api24-pending'
+    );
+    const publication = await createPublicationRun(fixture, signed, 'publication-v1');
+    fixture.campaign.signedRuns = [signed];
+    fixture.campaign.publicationRuns = [publication];
+    const mainRunId = fixture.campaign.runs[0].runId;
+
+    signed.runId = mainRunId;
+    assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /duplicate run ID .* across runs, signedRuns, and publicationRuns/
+    );
+
+    signed.runId = 'signed-tablet';
+    publication.runId = signed.runId;
+    assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /duplicate run ID signed-tablet across runs, signedRuns, and publicationRuns/
+    );
+
+    publication.runId = mainRunId;
+    assert.match(
+    mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /duplicate run ID .* across runs, signedRuns, and publicationRuns/
+    );
+});
+
+test('validates artifact-store upload kinds and upload results', async (t) => {
+  const fixture = await createFrozenFixture(t, 'artifact-upload-contract');
+  assert.deepEqual(
+    artifactUploadKindViolations('signature-evidence', fixture.storage),
+    []
+  );
+  assert.match(
+    artifactUploadKindViolations('unknown-kind', fixture.storage).join('\n'),
+    /unknown artifact kind/
+  );
+  assert.deepEqual(
+    artifactUploadResultViolations(
+      { storageRecordId: 'records/upload-1' },
+      fixture.storage
+    ),
+    []
+  );
+  assert.match(
+    artifactUploadResultViolations(
+      { storageRecordId: 'contains spaces' },
+      fixture.storage
+    ).join('\n'),
+    /recordIdPattern/
+  );
+  assert.deepEqual(
+    manifestResolutionResultViolations(
+      { manifestStorageRecordId: 'records/manifest-1' },
+      fixture.storage
+    ),
+    []
+  );
+  assert.match(
+    manifestResolutionResultViolations(
+      { manifestStorageRecordId: '' },
+      fixture.storage
+    ).join('\n'),
+    /manifestStorageRecordId/
+  );
+  assert.deepEqual(
+    artifactDownloadRequestViolations(
+      {
+        storageRecordId: 'records/download-1',
+        destinationPath: 'C:\\release\\artifact.hap'
+      },
+      fixture.storage
+    ),
+    []
+  );
+});
+
+test('storage operations and frozen evidence reject an unapproved or incomplete store',
+  async (t) => {
+    const blockedStorage = JSON.parse(await readFile(
+      join(repoRoot, 'docs', 'release', 'artifact-storage.json'),
+      'utf8'
+    ));
+    assert.match(
+      artifactUploadKindViolations('binary', blockedStorage).join('\n'),
+      /requires approved artifact storage/
+    );
+    assert.match(
+      artifactUploadResultViolations(
+        { storageRecordId: 'records/upload-1' },
+        blockedStorage
+      ).join('\n'),
+      /requires approved artifact storage/
+    );
+    assert.match(
+      artifactDownloadRequestViolations(
+        {
+          storageRecordId: 'records/download-1',
+          destinationPath: 'C:\\release\\artifact.hap'
+        },
+        blockedStorage
+      ).join('\n'),
+      /requires approved artifact storage/
+    );
+    assert.match(
+      manifestResolutionResultViolations(
+        { manifestStorageRecordId: 'records/manifest-1' },
+        blockedStorage
+      ).join('\n'),
+      /requires approved artifact storage/
+    );
+
+    const incomplete = structuredClone((await createFrozenFixture(
+      t,
+      'incomplete-storage-base'
+    )).storage);
+    incomplete.recordIdPattern = '[';
+    incomplete.uploadCommand = null;
+    assert.match(
+      artifactUploadKindViolations('binary', incomplete).join('\n'),
+      /valid recordIdPattern/
+    );
+    assert.match(
+      artifactUploadKindViolations('binary', incomplete).join('\n'),
+      /valid uploadCommand/
+    );
+
+    const incompleteDownload = structuredClone(incomplete);
+    incompleteDownload.recordIdPattern = '^[A-Za-z0-9._/-]+$';
+    incompleteDownload.uploadCommand =
+      '& $env:MYSQL_V1_UPLOAD_TOOL $env:MYSQL_V1_ARTIFACT_PATH ' +
+      '$env:MYSQL_V1_ARTIFACT_KIND $env:MYSQL_V1_ARTIFACT_ROLE ' +
+      '$env:MYSQL_V1_RELEASE_TAG';
+    incompleteDownload.downloadCommand = null;
+    assert.match(
+      artifactDownloadRequestViolations(
+        {
+          storageRecordId: 'records/download-1',
+          destinationPath: 'C:\\release\\artifact.hap'
+        },
+        incompleteDownload
+      ).join('\n'),
+      /valid downloadCommand/
+    );
+
+    const incompleteResolution = structuredClone(incompleteDownload);
+    incompleteResolution.downloadCommand =
+      '& $env:MYSQL_V1_DOWNLOAD_TOOL $env:MYSQL_V1_STORAGE_RECORD_ID ' +
+      '$env:MYSQL_V1_DESTINATION_PATH';
+    incompleteResolution.resolveManifestCommand = null;
+    assert.match(
+      manifestResolutionResultViolations(
+        { manifestStorageRecordId: 'records/manifest-1' },
+        incompleteResolution
+      ).join('\n'),
+      /valid resolveManifestCommand/
+    );
+
+    const frozen = await createFrozenFixture(t, 'unapproved-frozen');
+    const signedRun = await createSignedRun(
+      frozen,
+      'unapproved-storage-signed',
+      'tablet-api24-pending'
+    );
+    frozen.campaign.signedRuns = [signedRun];
+    frozen.campaign.publicationRuns = [
+      await createPublicationRun(frozen, signedRun, 'unapproved-storage-publication')
+    ];
+    await writeJson(
+      join(frozen.root, 'docs', 'release', 'artifact-storage.json'),
+      blockedStorage
+    );
+    const frozenResult = mysqlV1EvidenceViolations(
+      frozen.campaign,
+      frozen.evidenceRoot
+    ).join('\n');
+    assert.match(
+      frozenResult,
+      /frozen or executed evidence requires approved artifact storage/
+    );
+    assert.match(frozenResult, /signed smoke validation: requires approved artifact storage/);
+    assert.match(frozenResult, /publication validation: requires approved artifact storage/);
+
+    assert.deepEqual(
+      mysqlV1EvidenceViolations(campaignTemplate, evidenceRoot),
+      []
+    );
+});
+
+test('validates stored manifests and requires signed HAP signature evidence', async (t) => {
+  const fixture = await createFrozenFixture(t, 'stored-manifest');
+  const signedRun = await createSignedRun(
+    fixture,
+    'signed-tablet',
+    'tablet-api24-pending'
+  );
+  const artifact = signedRun.signedArtifact;
+  const manifest = {
+    schemaVersion: 1,
+    releaseTag: artifact.releaseTag,
+    sourceCommit: artifact.sourceCommit,
+    role: 'hap',
+    binary: {
+      fileName: artifact.fileName,
+      byteLength: artifact.byteLength,
+      sha256: artifact.sha256,
+      storageRecordId: artifact.storageRecordId
+    },
+    attestation: {
+      fileName: 'hap-attestation.txt',
+      sha256: artifact.attestation.sha256,
+      storageRecordId: 'records/hap-attestation'
+    },
+    signatureVerification: artifact.signatureVerification,
+    createdAtUtc: '2026-08-30T00:30:00Z'
+  };
+  assert.deepEqual(
+    storedArtifactManifestViolations(
+      manifest,
+      fixture.storage,
+      fixture.evidenceRoot,
+      {
+        expectedReleaseTag: 'v1.0.0',
+        expectedRole: 'hap',
+        expectedSourceCommit: 'd'.repeat(40)
+      }
+    ),
+    []
+  );
+
+  delete manifest.signatureVerification.evidenceStorageRecordId;
+  assert.match(
+    storedArtifactManifestViolations(
+      manifest,
+      fixture.storage,
+      fixture.evidenceRoot,
+      {
+        expectedReleaseTag: 'v1.0.0',
+        expectedRole: 'hap',
+        expectedSourceCommit: 'd'.repeat(40)
+      }
+    ).join('\n'),
+    /exactly one signature-evidence storage record/
+  );
+});
+
+test('binds stored manifests to the caller-requested tag, role, and source commit',
+  async (t) => {
+    const fixture = await createFrozenFixture(t, 'stored-manifest-binding');
+    const signedRun = await createSignedRun(
+      fixture,
+      'signed-tablet',
+      'tablet-api24-pending'
+    );
+    const baseline = createStoredManifest(signedRun.signedArtifact);
+    const expected = {
+      expectedReleaseTag: 'v1.0.0',
+      expectedRole: 'hap',
+      expectedSourceCommit: 'd'.repeat(40)
+    };
+    const missingExpectations = storedArtifactManifestViolations(
+      baseline,
+      fixture.storage,
+      fixture.evidenceRoot
+    ).join('\n');
+    assert.match(missingExpectations, /requested release tag is required/);
+    assert.match(missingExpectations, /requested artifact role is required/);
+    assert.match(missingExpectations, /expected source commit is required/);
+
+    const wrongTag = structuredClone(baseline);
+    wrongTag.releaseTag = 'v2.0.0';
+    wrongTag.signatureVerification.releaseTag = 'v2.0.0';
+    assert.match(
+      storedArtifactManifestViolations(
+        wrongTag,
+        fixture.storage,
+        fixture.evidenceRoot,
+        expected
+      ).join('\n'),
+      /releaseTag: must match the requested release tag/
+    );
+
+    const wrongRole = structuredClone(baseline);
+    wrongRole.role = 'har';
+    wrongRole.signatureVerification = null;
+    assert.match(
+      storedArtifactManifestViolations(
+        wrongRole,
+        fixture.storage,
+        fixture.evidenceRoot,
+        expected
+      ).join('\n'),
+      /role: must match the requested artifact role/
+    );
+
+    const wrongCommit = structuredClone(baseline);
+    wrongCommit.sourceCommit = 'e'.repeat(40);
+    wrongCommit.signatureVerification.sourceCommit = 'e'.repeat(40);
+    assert.match(
+      storedArtifactManifestViolations(
+        wrongCommit,
+        fixture.storage,
+        fixture.evidenceRoot,
+        expected
+      ).join('\n'),
+      /sourceCommit: must match the expected source commit/
+    );
+  });
+
+function cloneCampaign() {
+  return structuredClone(campaignTemplate);
+}
+
+function violations(campaign, options) {
+  return mysqlV1EvidenceViolations(campaign, evidenceRoot, options).join('\n');
+}
+
+function serverFamily(campaign, run) {
+  return campaign.servers.find((server) => server.fixtureId === run.serverFixture)?.versionFamily;
+}
+
+function deviceType(campaign, run) {
+  return campaign.devices.find((device) => device.fixtureId === run.deviceFixture)?.deviceType;
+}
+
+async function createFrozenFixture(t, name) {
+  const root = await mkdtemp(join(tmpdir(), `orcasql-mysql-v1-${name}-`));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const temporaryEvidenceRoot = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  await mkdir(join(temporaryEvidenceRoot, 'artifacts'), { recursive: true });
+  await writeJson(
+    join(root, 'docs', 'release', 'mysql-v1-acceptance.json'),
+    JSON.parse(await readFile(join(repoRoot, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'))
+  );
+  await writeJson(
+    join(root, 'docs', 'connector', 'evidence', 'required-cases.json'),
+    JSON.parse(await readFile(join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json'), 'utf8'))
+  );
+  const storage = {
+    schemaVersion: 1,
+    approved: true,
+    provider: 'test-store',
+    authenticationMode: 'none',
+    recordIdPattern: '^[A-Za-z0-9._/-]+$',
+    uploadCommand:
+      '& $env:MYSQL_V1_UPLOAD_TOOL $env:MYSQL_V1_ARTIFACT_PATH $env:MYSQL_V1_ARTIFACT_KIND ' +
+      '$env:MYSQL_V1_ARTIFACT_ROLE $env:MYSQL_V1_RELEASE_TAG',
+    downloadCommand:
+      '& $env:MYSQL_V1_DOWNLOAD_TOOL $env:MYSQL_V1_STORAGE_RECORD_ID ' +
+      '$env:MYSQL_V1_DESTINATION_PATH',
+    resolveManifestCommand:
+      '& $env:MYSQL_V1_MANIFEST_TOOL $env:MYSQL_V1_RELEASE_TAG $env:MYSQL_V1_ARTIFACT_ROLE',
+    manifestLocatorPattern: '^[A-Za-z0-9._-]+/(har|hap|test-hap)/manifest\\.json$',
+    retentionDays: 30,
+    secretNames: [],
+    references: ['internal-test-contract']
+  };
+  await writeJson(join(root, 'docs', 'release', 'artifact-storage.json'), storage);
+
+  const campaign = cloneCampaign();
+  campaign.gitCommit = '0123456789abcdef0123456789abcdef01234567';
+  campaign.status = 'frozen';
+  campaign.buildMode = 'release';
+  campaign.sourceFingerprint = '1'.repeat(64);
+
+  const artifacts = {};
+  for (const [key, role, fileName, byteLength, sha256, storageRecordId] of [
+    ['har', 'har', 'orcasql-core.har', 101, 'a'.repeat(64), 'records/har'],
+    ['hap', 'hap', 'entry.hap', 202, 'b'.repeat(64), 'records/hap'],
+    ['testHap', 'test-hap', 'entry-test.hap', 303, 'c'.repeat(64), 'records/test-hap']
+  ]) {
+    const attestation = [
+      `role=${role}`,
+      `fileName=${fileName}`,
+      `byteLength=${byteLength}`,
+      `sha256=${sha256}`,
+      `storageRecordId=${storageRecordId}`
+    ].join('\n') + '\n';
+    const ref = await writeArtifact(
+      temporaryEvidenceRoot,
+      `artifacts/${role}-attestation.txt`,
+      attestation
+    );
+    artifacts[key] = { role, fileName, byteLength, sha256, storageRecordId, attestation: ref };
+  }
+  campaign.artifacts = artifacts;
+
+  const executed = campaign.runs.find((run) =>
+    run.sourceCaseId === 'tls-system-ca-fast-auth' &&
+    deviceType(campaign, run) === 'tablet');
+  const device = campaign.devices.find((value) => value.fixtureId === executed.deviceFixture);
+  device.approved = true;
+  device.attestation = await writeArtifact(
+    temporaryEvidenceRoot,
+    'artifacts/tablet-attestation.txt',
+    'fixtureStatus=approved\n'
+  );
+  const server = campaign.servers.find((value) => value.fixtureId === executed.serverFixture);
+  server.approved = true;
+  server.attestation = await writeArtifact(
+    temporaryEvidenceRoot,
+    'artifacts/server-attestation.txt',
+    'fixtureStatus=approved\n'
+  );
+  const procedure = campaign.procedures.find((value) =>
+    value.procedureId === 'pending-run-device-tests');
+  procedure.approved = true;
+  procedure.command = '& $env:MYSQL_V1_DEVICE_RUNNER $env:MYSQL_V1_DEVICE_ID';
+  procedure.references = ['internal-test-procedure'];
+  executed.procedureIds = [procedure.procedureId];
+  executed.procedureResults = [{
+    procedureId: procedure.procedureId,
+    observedExitCode: 0,
+    startedAtUtc: '2026-08-30T00:00:00Z',
+    finishedAtUtc: '2026-08-30T00:00:01Z'
+  }];
+  executed.observed = 'Expected success was observed.';
+  executed.connectorCase.observation = {
+    result: 'success',
+    serverProduct: 'MySQL',
+    serverVersion: '8.4.x',
+    tlsActive: true,
+    observedAtUtc: '2026-08-30T00:00:01Z'
+  };
+  executed.verdict = 'pass';
+  executed.blockedReason = '';
+  executed.evidence = [
+    await writeArtifact(temporaryEvidenceRoot, 'artifacts/run-result.txt', 'status=pass\n')
+  ];
+
+  return { campaign, evidenceRoot: temporaryEvidenceRoot, root, storage };
+}
+
+async function createSignedRun(fixture, runId, deviceFixture) {
+  const procedure = fixture.campaign.procedures.find((value) =>
+    value.procedureId === 'pending-run-device-tests');
+  const signedArtifact = {
+    ...structuredClone(fixture.campaign.artifacts.hap),
+    releaseTag: 'v1.0.0',
+    sourceCommit: 'd'.repeat(40),
+    signatureVerification: {
+      mechanism: 'test-signature-verifier',
+      verifier: 'approved-test-verifier',
+      verdict: 'pass',
+      releaseTag: 'v1.0.0',
+      sourceCommit: 'd'.repeat(40),
+      observedAtUtc: '2026-08-30T00:30:00Z',
+      evidenceStorageRecordId: 'records/signature-evidence',
+      evidence: await writeArtifact(
+        fixture.evidenceRoot,
+        `artifacts/${runId}-signature.txt`,
+        'signatureStatus=pass\n'
+      )
+    }
+  };
+  return {
+    runId,
+    sourceCaseId: null,
+    deviceFixture,
+    serverFixture: 'mysql8-system-ca-fast',
+    scenarioId: 'signed-hap-smoke',
+    requirements: ['R9'],
+    releaseBlocking: true,
+    projectToConnectorMatrix: false,
+    repetitions: 1,
+    procedureIds: [procedure.procedureId],
+    procedureResults: [{
+      procedureId: procedure.procedureId,
+      observedExitCode: 0,
+      startedAtUtc: '2026-08-30T00:31:00Z',
+      finishedAtUtc: '2026-08-30T00:31:02Z'
+    }],
+    preconditions: ['The final signed HAP and approved fixture are available.'],
+    steps: ['Execute the signed-HAP smoke procedure.'],
+    expected: 'The signed application completes the release smoke path.',
+    observed: 'The signed application completed the release smoke path.',
+    connectorCase: null,
+    backupMigrationCase: null,
+    verdict: 'pass',
+    blockedReason: '',
+    evidence: [
+      await writeArtifact(
+        fixture.evidenceRoot,
+        `artifacts/${runId}-result.txt`,
+        'status=pass\n'
+      )
+    ],
+    signedArtifact
+  };
+}
+
+async function createPublicationRun(fixture, signedRun, runId) {
+  return {
+    runId,
+    scenarioId: 'appgallery-publication',
+    requirements: ['R12'],
+    releaseBlocking: true,
+    releaseTag: signedRun.signedArtifact.releaseTag,
+    sourceCommit: signedRun.signedArtifact.sourceCommit,
+    signedArtifactSha256: signedRun.signedArtifact.sha256,
+    destination: 'appgallery-production',
+    resultIdentifier: `${runId}-record`,
+    resultStatus: 'published',
+    observedAtUtc: '2026-08-30T01:00:00Z',
+    verdict: 'pass',
+    evidence: [
+      await writeArtifact(
+        fixture.evidenceRoot,
+        `artifacts/${runId}.txt`,
+        'status=published\n'
+      )
+    ]
+  };
+}
+
+function createStoredManifest(artifact) {
+  return {
+    schemaVersion: 1,
+    releaseTag: artifact.releaseTag,
+    sourceCommit: artifact.sourceCommit,
+    role: 'hap',
+    binary: {
+      fileName: artifact.fileName,
+      byteLength: artifact.byteLength,
+      sha256: artifact.sha256,
+      storageRecordId: artifact.storageRecordId
+    },
+    attestation: {
+      fileName: 'hap-attestation.txt',
+      sha256: artifact.attestation.sha256,
+      storageRecordId: 'records/hap-attestation'
+    },
+    signatureVerification: structuredClone(artifact.signatureVerification),
+    createdAtUtc: '2026-08-30T00:30:00Z'
+  };
+}
+
+async function writeArtifact(root, relativePath, content) {
+  const path = join(root, ...relativePath.split('/'));
+  await mkdir(dirname(path), { recursive: true });
+  const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+  await writeFile(path, bytes);
+  return {
+    path: relativePath,
+    sha256: createHash('sha256').update(bytes).digest('hex')
+  };
+}
+
+async function writeJson(path, value) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}

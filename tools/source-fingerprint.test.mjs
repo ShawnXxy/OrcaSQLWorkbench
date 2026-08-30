@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { computeProductionSourceFingerprint } from './source-fingerprint.mjs';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const toolPath = join(repoRoot, 'tools', 'source-fingerprint.mjs');
+
+test('fingerprint is independent of tracked-file insertion order', async (t) => {
+  const first = await createRepository(t, 'order-first', [
+    ['entry/src/main/ets/B.ets', 'beta\n'],
+    ['entry/src/main/ets/A.ets', 'alpha\n']
+  ]);
+  const second = await createRepository(t, 'order-second', [
+    ['entry/src/main/ets/A.ets', 'alpha\n'],
+    ['entry/src/main/ets/B.ets', 'beta\n']
+  ]);
+
+  assert.equal(
+    computeProductionSourceFingerprint(first),
+    computeProductionSourceFingerprint(second)
+  );
+});
+
+test('fingerprint changes for included byte changes, additions, and deletions', async (t) => {
+  const root = await createRepository(t, 'included-changes', [
+    ['entry/src/main/ets/App.ets', 'version one\n']
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  await writeFile(join(root, 'entry', 'src', 'main', 'ets', 'App.ets'), 'version two\n');
+  const changed = computeProductionSourceFingerprint(root);
+  assert.notEqual(changed, original);
+
+  await writeTrackedFile(root, 'orcasql_core/src/main/ets/mysql/New.ets', 'new file\n');
+  const added = computeProductionSourceFingerprint(root);
+  assert.notEqual(added, changed);
+
+  execFileSync(
+    'git',
+    ['rm', '--force', '--quiet', 'orcasql_core/src/main/ets/mysql/New.ets'],
+    { cwd: root, stdio: 'ignore' }
+  );
+  assert.equal(computeProductionSourceFingerprint(root), changed);
+});
+
+test('fingerprint ignores release-only and excluded files', async (t) => {
+  const root = await createRepository(t, 'excluded-paths', [
+    ['entry/src/main/ets/App.ets', 'stable\n'],
+    ['AppScope/app.json5', '{"app":{"versionName":"1.0.0"}}\n'],
+    ['build-profile.json5', '{"app":{"signingConfigs":[]}}\n'],
+    ['orcasql_core/oh-package.json5', '{"version":"1.0.0"}\n'],
+    ['docs/release/note.md', 'one\n'],
+    ['tools/helper.mjs', 'export const value = 1;\n'],
+    ['entry/src/test/App.test.ets', 'test source\n']
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  for (const [relativePath, content] of [
+    ['AppScope/app.json5', '{"app":{"versionName":"2.0.0"}}\n'],
+    ['build-profile.json5', '{"app":{"signingConfigs":[{"name":"release"}]}}\n'],
+    ['orcasql_core/oh-package.json5', '{"version":"2.0.0"}\n'],
+    ['docs/release/note.md', 'two\n'],
+    ['tools/helper.mjs', 'export const value = 2;\n'],
+    ['entry/src/test/App.test.ets', 'changed test source\n']
+  ]) {
+    await writeFile(join(root, ...relativePath.split('/')), content);
+  }
+
+  assert.equal(computeProductionSourceFingerprint(root), original);
+});
+
+test('fingerprint includes every specified production path and excludes untracked files', async (t) => {
+  const root = await createRepository(t, 'included-paths', [
+    ['entry/src/main/ets/App.ets', 'ets\n'],
+    ['entry/src/main/resources/base/element/string.json', '{"string":[]}\n'],
+    ['entry/src/main/module.json5', '{"module":{}}\n'],
+    ['entry/build-profile.json5', '{"buildOption":{}}\n'],
+    ['entry/oh-package.json5', '{"name":"entry"}\n'],
+    ['orcasql_core/src/main/ets/mysql/Driver.ets', 'driver\n'],
+    ['orcasql_core/Index.ets', 'export {}\n'],
+    ['orcasql_core/build-profile.json5', '{"buildOption":{}}\n']
+  ]);
+  const original = computeProductionSourceFingerprint(root);
+
+  await writeFile(join(root, 'entry', 'src', 'main', 'ets', 'Untracked.ets'), 'ignored\n');
+  assert.equal(computeProductionSourceFingerprint(root), original);
+
+  const includedPaths = [
+    'entry/src/main/ets/App.ets',
+    'entry/src/main/resources/base/element/string.json',
+    'entry/src/main/module.json5',
+    'entry/build-profile.json5',
+    'entry/oh-package.json5',
+    'orcasql_core/src/main/ets/mysql/Driver.ets',
+    'orcasql_core/Index.ets',
+    'orcasql_core/build-profile.json5'
+  ];
+  for (const relativePath of includedPaths) {
+    const path = join(root, ...relativePath.split('/'));
+    const before = computeProductionSourceFingerprint(root);
+    await writeFile(path, `${relativePath}\n`);
+    assert.notEqual(
+      computeProductionSourceFingerprint(root),
+      before,
+      `${relativePath} must affect the fingerprint`
+    );
+  }
+});
+
+test('cli prints one lowercase SHA-256 digest and is independent of cwd', () => {
+  const result = spawnSync(process.execPath, [toolPath, '--root', repoRoot], {
+    cwd: join(repoRoot, 'docs'),
+    encoding: 'utf8'
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^[0-9a-f]{64}\r?\n$/);
+});
+
+async function createRepository(t, name, files) {
+  const root = await mkdtemp(join(tmpdir(), `orcasql-fingerprint-${name}-`));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '--quiet'], { cwd: root, stdio: 'ignore' });
+  for (const [relativePath, content] of files) {
+    await writeTrackedFile(root, relativePath, content);
+  }
+  return root;
+}
+
+async function writeTrackedFile(root, relativePath, content) {
+  const path = join(root, ...relativePath.split('/'));
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+  execFileSync('git', ['-c', 'core.autocrlf=false', 'add', '--', relativePath], {
+    cwd: root,
+    stdio: 'ignore'
+  });
+}

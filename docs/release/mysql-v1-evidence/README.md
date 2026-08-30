@@ -1,0 +1,37 @@
+# MySQL v1 evidence campaign
+
+This directory is the source of truth for the consolidated API-24 release campaign.
+
+- `schema.json` describes the committed campaign document.
+- `campaign.json` stores fixture declarations, procedures, functional runs, signed-HAP smoke runs,
+  and AppGallery publication records.
+- `artifacts/` accepts sanitized UTF-8 attestations and run evidence only. HAR and HAP binaries are
+  never committed or scanned as text.
+- `../mysql-v1-acceptance.json` owns required MySQL versions and scenario coverage.
+- `../artifact-storage.json` owns the persistent binary-storage contract.
+- `../../connector/evidence/required-cases.json` owns immutable connector case definitions.
+
+Run `npm run check:mysql-v1-evidence` to validate the campaign. The normal command permits a fully
+blocked scaffold and does not require built binaries. `--require-signed-smoke` and
+`--require-appgallery-publication` are later release gates and remain optional until their
+respective tasks.
+
+Blocked runs contain no observations, procedure results, or artifacts. Executed evidence must use
+approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
+`artifacts/` root, and matching lowercase SHA-256 digests. Binary metadata refers only to opaque
+persistent-storage record IDs plus committed five-line UTF-8 attestations.
+
+Only C5 rows referencing a declared `MariaDB` / `mariadb-experimental` server may be non-blocking;
+adding C5 to a MySQL or serverless row does not reclassify it. Run IDs are unique across functional,
+signed-smoke, and publication records. Storage operations remain unavailable until the storage
+contract is approved and operational. Stored manifests are accepted only when they match the
+caller-requested tag, artifact role, and expected source commit.
+
+`tools/project-mysql-v1-evidence.mjs` derives the connector, SQL editor, server-metrics, and roadmap
+views. Generated connector and editor artifacts are byte-for-byte regular copies beneath their
+existing canonical artifact roots; projections never embed artifact contents or sensitive fixture
+details.
+
+`tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
+release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
+length, the UTF-8 path bytes, an unsigned 64-bit big-endian file length, and the raw file bytes.

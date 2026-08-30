@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  projectMysqlV1Evidence,
+  writeMysqlV1EvidenceProjections
+} from './project-mysql-v1-evidence.mjs';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const campaignPath = join(
+  repoRoot,
+  'docs',
+  'release',
+  'mysql-v1-evidence',
+  'campaign.json'
+);
+const campaignTemplate = JSON.parse(await readFile(campaignPath, 'utf8'));
+const toolPath = join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs');
+
+test('projects the blocked campaign into connector, editor, metrics, and roadmap views', () => {
+  const projections = projectMysqlV1Evidence(campaignTemplate);
+  const projectedRuns = campaignTemplate.runs.filter((run) =>
+    run.projectToConnectorMatrix);
+
+  assert.equal(projections.connector.cases.length, projectedRuns.length);
+  assert.equal(
+    projections.connector.cases[0].caseId,
+    `${projectedRuns[0].sourceCaseId}-tablet`
+  );
+  assert.ok(projections.connector.cases.every((row) =>
+    row.verdict === 'blocked' &&
+    !Object.hasOwn(row, 'observation') &&
+    !Object.hasOwn(row, 'evidence')));
+
+  assert.equal(projections.editor.rows.length, 12);
+  assert.deepEqual(
+    [...new Set(projections.editor.rows.map((row) => row.scenarioId))],
+    [
+      'retained-web-state',
+      'mixed-profile-activation',
+      'large-grid-interaction',
+      'screen-reader-order',
+      'font-scaling',
+      'worker-web-recovery'
+    ]
+  );
+  assert.ok(projections.editor.rows.every((row) =>
+    row.osVersion === 'unverified' &&
+    row.apiLevel === 24 &&
+    row.evidence.length === 0));
+
+  assert.match(projections.serverMetricsMarkdown, /server-metrics-overview-processes/);
+  assert.match(projections.serverMetricsMarkdown, /\| blocked \|/);
+  assert.match(projections.roadmapSummaryMarkdown, /Blocked requirement IDs/);
+  assert.match(projections.roadmapSummaryMarkdown, /C4/);
+  assert.deepEqual(projections.artifactCopies, []);
+});
+
+test('projects structured observations and rewrites artifact paths without embedding contents',
+  () => {
+    const campaign = createProjectionCampaign();
+    const projections = projectMysqlV1Evidence(campaign);
+
+    assert.deepEqual(projections.connector.cases[0], {
+      caseId: 'tls-system-ca-fast-auth-tablet',
+      requirements: ['C4', 'C10'],
+      deviceFixture: 'tablet-api24-a',
+      serverFixture: 'mysql8-system-ca-fast',
+      sslMode: 'verify_identity',
+      expectedOutcome: 'success',
+      observation: {
+        result: 'success',
+        serverProduct: 'MySQL',
+        serverVersion: '8.4.x',
+        tlsActive: true
+      },
+      verdict: 'pass',
+      evidence: [{
+        path: 'artifacts/connector-pass/run.txt',
+        sha256: 'a'.repeat(64)
+      }]
+    });
+    assert.equal(
+      projections.editor.rows[0].scenarioId,
+      'retained-web-state'
+    );
+    assert.equal(
+      projections.editor.rows[0].evidence[0].path,
+      'artifacts/editor-pass/run.txt'
+    );
+    assert.ok(projections.artifactCopies.some((copy) =>
+      copy.destinationPath ===
+      'docs/connector/evidence/artifacts/connector-pass/run.txt'));
+    assert.ok(projections.artifactCopies.some((copy) =>
+      copy.destinationPath ===
+      'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'));
+    const serialized = JSON.stringify(projections);
+    assert.doesNotMatch(serialized, /artifact-private-content/);
+    assert.doesNotMatch(projections.serverMetricsMarkdown, /private-model|private-auth/);
+    assert.doesNotMatch(projections.roadmapSummaryMarkdown, /private-model|private-auth/);
+  });
+
+test('does not let experimental C5 failures mark shared MySQL requirements failed', () => {
+  const campaign = createProjectionCampaign();
+  campaign.runs = campaign.runs.filter((run) => run.runId === 'connector-pass');
+  campaign.runs.push({
+    ...structuredClone(campaign.runs[0]),
+    runId: 'mariadb-fail',
+    sourceCaseId: 'mariadb-handshake',
+    requirements: ['C5', 'C10'],
+    releaseBlocking: false,
+    verdict: 'fail',
+    connectorCase: {
+      sslMode: 'required',
+      expectedOutcome: 'success',
+      observation: {
+        result: 'failure'
+      }
+    }
+  });
+
+  const summary = projectMysqlV1Evidence(campaign).roadmapSummaryMarkdown;
+  assert.match(summary, /Passed requirement IDs: `C10`/);
+  assert.match(summary, /Failed requirement IDs: `C5`/);
+  assert.doesNotMatch(summary, /Failed requirement IDs:[^\n]*`C10`/);
+});
+
+test('writer creates regular byte-for-byte copies and preserves non-generated roadmap content',
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'orcasql-projection-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const campaign = createProjectionCampaign();
+    const sourcePath = join(
+      root,
+      'docs',
+      'release',
+      'mysql-v1-evidence',
+      'artifacts',
+      'run.txt'
+    );
+    await mkdir(dirname(sourcePath), { recursive: true });
+    const artifactContent = 'artifact-private-content\n';
+    const artifactSha = createHash('sha256').update(artifactContent).digest('hex');
+    await writeFile(sourcePath, artifactContent, 'utf8');
+    for (const run of campaign.runs.filter((value) => value.evidence.length > 0)) {
+      run.evidence[0].sha256 = artifactSha;
+    }
+    await writeFile(join(root, 'docs', 'roadmap.md'), '# Existing roadmap\n\nKeep this text.\n',
+      'utf8');
+
+    await writeMysqlV1EvidenceProjections(campaign, root);
+
+    for (const relativePath of [
+      'docs/connector/evidence/artifacts/connector-pass/run.txt',
+      'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'
+    ]) {
+      const path = join(root, ...relativePath.split('/'));
+      const metadata = await lstat(path);
+      assert.equal(metadata.isFile(), true);
+      assert.equal(metadata.isSymbolicLink(), false);
+      assert.equal(await readFile(path, 'utf8'), 'artifact-private-content\n');
+    }
+    const roadmap = await readFile(join(root, 'docs', 'roadmap.md'), 'utf8');
+    assert.match(roadmap, /Keep this text\./);
+    assert.match(roadmap, /mysql-v1-evidence-summary:start/);
+  });
+
+test('cli resolves repository paths without depending on cwd', () => {
+  const result = spawnSync(process.execPath, [toolPath, '--dry-run'], {
+    cwd: join(repoRoot, 'docs'),
+    encoding: 'utf8'
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /MySQL v1 evidence projections are valid\./);
+});
+
+function createProjectionCampaign() {
+  return {
+    schemaVersion: 1,
+    campaignId: 'projection-test',
+    gitCommit: '0123456789abcdef0123456789abcdef01234567',
+    status: 'frozen',
+    buildMode: 'release',
+    sdkVersion: '6.1.1(24)',
+    apiLevel: 24,
+    sourceFingerprint: '1'.repeat(64),
+    artifacts: null,
+    devices: [{
+      fixtureId: 'tablet-api24-a',
+      deviceType: 'tablet',
+      model: 'private-model',
+      osVersion: 'HarmonyOS test',
+      osBuild: 'private-build',
+      apiLevel: 24,
+      approved: true,
+      attestation: null
+    }],
+    servers: [{
+      fixtureId: 'mysql8-system-ca-fast',
+      product: 'MySQL',
+      version: '8.4.x',
+      versionFamily: 'mysql-8.4',
+      authProfile: 'private-auth',
+      tlsProfile: 'private-tls',
+      sqlModeProfile: 'default',
+      roleProfile: 'private-role',
+      approved: true,
+      attestation: null
+    }],
+    procedures: [],
+    runs: [
+      {
+        runId: 'connector-pass',
+        sourceCaseId: 'tls-system-ca-fast-auth',
+        deviceFixture: 'tablet-api24-a',
+        serverFixture: 'mysql8-system-ca-fast',
+        scenarioId: 'connector-tls-auth',
+        requirements: ['C4', 'C10'],
+        releaseBlocking: true,
+        projectToConnectorMatrix: true,
+        repetitions: 1,
+        procedureIds: [],
+        procedureResults: [],
+        preconditions: ['Approved fixture'],
+        steps: ['Run connector scenario'],
+        expected: 'Connection succeeds.',
+        observed: 'Connection succeeded.',
+        connectorCase: {
+          sslMode: 'verify_identity',
+          expectedOutcome: 'success',
+          observation: {
+            result: 'success',
+            serverProduct: 'MySQL',
+            serverVersion: '8.4.x',
+            tlsActive: true
+          }
+        },
+        backupMigrationCase: null,
+        verdict: 'pass',
+        blockedReason: '',
+        evidence: [{
+          path: 'artifacts/run.txt',
+          sha256: 'a'.repeat(64)
+        }]
+      },
+      {
+        runId: 'editor-pass',
+        sourceCaseId: null,
+        deviceFixture: 'tablet-api24-a',
+        serverFixture: null,
+        scenarioId: 'editor-retained-state',
+        requirements: ['S3'],
+        releaseBlocking: true,
+        projectToConnectorMatrix: false,
+        repetitions: 1,
+        procedureIds: [],
+        procedureResults: [],
+        preconditions: ['Approved fixture'],
+        steps: ['Run editor scenario'],
+        expected: 'Editor state remains isolated.',
+        observed: 'Editor state remained isolated.',
+        connectorCase: null,
+        backupMigrationCase: null,
+        verdict: 'pass',
+        blockedReason: '',
+        evidence: [{
+          path: 'artifacts/run.txt',
+          sha256: 'a'.repeat(64)
+        }]
+      },
+      {
+        runId: 'metrics-blocked',
+        sourceCaseId: null,
+        deviceFixture: 'tablet-api24-a',
+        serverFixture: 'mysql8-system-ca-fast',
+        scenarioId: 'server-metrics-innodb',
+        requirements: ['M4'],
+        releaseBlocking: true,
+        projectToConnectorMatrix: false,
+        repetitions: 1,
+        procedureIds: [],
+        procedureResults: [],
+        preconditions: ['Approved fixture'],
+        steps: ['Run metrics scenario'],
+        expected: 'Metrics category is available.',
+        observed: 'Not executed.',
+        connectorCase: null,
+        backupMigrationCase: null,
+        verdict: 'blocked',
+        blockedReason: 'External execution is pending.',
+        evidence: []
+      }
+    ],
+    signedRuns: [],
+    publicationRuns: []
+  };
+}

@@ -1,0 +1,1157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrcaSQL MySQL v1 consolidated evidence campaign",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "campaignId",
+    "gitCommit",
+    "status",
+    "buildMode",
+    "sdkVersion",
+    "apiLevel",
+    "sourceFingerprint",
+    "artifacts",
+    "devices",
+    "servers",
+    "procedures",
+    "runs",
+    "signedRuns",
+    "publicationRuns"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "campaignId": {
+      "$ref": "#/$defs/id"
+    },
+    "gitCommit": {
+      "$ref": "#/$defs/commit"
+    },
+    "status": {
+      "enum": [
+        "blocked",
+        "frozen",
+        "functional-executed",
+        "executed"
+      ]
+    },
+    "buildMode": {
+      "enum": [
+        "pending",
+        "release"
+      ]
+    },
+    "sdkVersion": {
+      "const": "6.1.1(24)"
+    },
+    "apiLevel": {
+      "const": 24
+    },
+    "sourceFingerprint": {
+      "$ref": "#/$defs/sha256"
+    },
+    "artifacts": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/buildArtifacts"
+        }
+      ]
+    },
+    "devices": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    },
+    "servers": {
+      "type": "array",
+      "minItems": 5,
+      "items": {
+        "$ref": "#/$defs/server"
+      }
+    },
+    "procedures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/procedure"
+      }
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/run"
+      }
+    },
+    "signedRuns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/signedRun"
+      }
+    },
+    "publicationRuns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/publicationRun"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "gitCommit": {
+            "const": "0000000000000000000000000000000000000000"
+          },
+          "buildMode": {
+            "const": "pending"
+          },
+          "sourceFingerprint": {
+            "const": "0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "artifacts": {
+            "type": "null"
+          },
+          "signedRuns": {
+            "maxItems": 0
+          },
+          "publicationRuns": {
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "buildMode": {
+            "const": "release"
+          },
+          "artifacts": {
+            "$ref": "#/$defs/buildArtifacts"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "utcTimestamp": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
+    },
+    "artifactRef": {
+      "type": "object",
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^artifacts[/\\\\].+"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      },
+      "additionalProperties": false
+    },
+    "binaryArtifact": {
+      "type": "object",
+      "required": [
+        "role",
+        "fileName",
+        "byteLength",
+        "sha256",
+        "storageRecordId",
+        "attestation"
+      ],
+      "properties": {
+        "role": {
+          "enum": [
+            "har",
+            "hap",
+            "test-hap"
+          ]
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "storageRecordId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attestation": {
+          "$ref": "#/$defs/artifactRef"
+        }
+      }
+    },
+    "signatureVerification": {
+      "type": "object",
+      "required": [
+        "mechanism",
+        "verifier",
+        "verdict",
+        "releaseTag",
+        "sourceCommit",
+        "observedAtUtc",
+        "evidenceStorageRecordId",
+        "evidence"
+      ],
+      "properties": {
+        "mechanism": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verifier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verdict": {
+          "const": "pass"
+        },
+        "releaseTag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/commit"
+        },
+        "observedAtUtc": {
+          "$ref": "#/$defs/utcTimestamp"
+        },
+        "evidenceStorageRecordId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "$ref": "#/$defs/artifactRef"
+        }
+      },
+      "additionalProperties": false
+    },
+    "signedBinaryArtifact": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/binaryArtifact"
+        },
+        {
+          "type": "object",
+          "required": [
+            "releaseTag",
+            "sourceCommit",
+            "signatureVerification"
+          ],
+          "properties": {
+            "role": {
+              "const": "hap"
+            },
+            "releaseTag": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]+$"
+            },
+            "sourceCommit": {
+              "$ref": "#/$defs/commit"
+            },
+            "signatureVerification": {
+              "$ref": "#/$defs/signatureVerification"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "buildArtifacts": {
+      "type": "object",
+      "required": [
+        "har",
+        "hap",
+        "testHap"
+      ],
+      "properties": {
+        "har": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/binaryArtifact"
+            },
+            {
+              "properties": {
+                "role": {
+                  "const": "har"
+                }
+              }
+            }
+          ]
+        },
+        "hap": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/binaryArtifact"
+            },
+            {
+              "properties": {
+                "role": {
+                  "const": "hap"
+                }
+              }
+            }
+          ]
+        },
+        "testHap": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/binaryArtifact"
+            },
+            {
+              "properties": {
+                "role": {
+                  "const": "test-hap"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "device": {
+      "type": "object",
+      "required": [
+        "fixtureId",
+        "deviceType",
+        "model",
+        "osVersion",
+        "osBuild",
+        "apiLevel",
+        "approved",
+        "attestation"
+      ],
+      "properties": {
+        "fixtureId": {
+          "$ref": "#/$defs/id"
+        },
+        "deviceType": {
+          "enum": [
+            "tablet",
+            "2in1"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "osVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "osBuild": {
+          "type": "string",
+          "minLength": 1
+        },
+        "apiLevel": {
+          "const": 24
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "attestation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/artifactRef"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "server": {
+      "type": "object",
+      "required": [
+        "fixtureId",
+        "product",
+        "version",
+        "versionFamily",
+        "authProfile",
+        "tlsProfile",
+        "sqlModeProfile",
+        "roleProfile",
+        "approved",
+        "attestation"
+      ],
+      "properties": {
+        "fixtureId": {
+          "$ref": "#/$defs/id"
+        },
+        "product": {
+          "enum": [
+            "MySQL",
+            "MariaDB"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "versionFamily": {
+          "enum": [
+            "mysql-5.7",
+            "mysql-8.0-pre-8.0.22",
+            "mysql-8.0.22-plus",
+            "mysql-8.4",
+            "mysql-9",
+            "mariadb-experimental"
+          ]
+        },
+        "authProfile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tlsProfile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sqlModeProfile": {
+          "enum": [
+            "default",
+            "no-backslash-escapes"
+          ]
+        },
+        "roleProfile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "attestation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/artifactRef"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "procedure": {
+      "type": "object",
+      "required": [
+        "procedureId",
+        "purpose",
+        "approved",
+        "command",
+        "expectedExitCode",
+        "references"
+      ],
+      "properties": {
+        "procedureId": {
+          "$ref": "#/$defs/id"
+        },
+        "purpose": {
+          "enum": [
+            "install-production-hap",
+            "install-test-hap",
+            "run-device-tests",
+            "launch-application",
+            "capture-logs",
+            "create-backup",
+            "restore-backup",
+            "migrate-device"
+          ]
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "string"
+        },
+        "expectedExitCode": {
+          "type": "integer"
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "procedureResult": {
+      "type": "object",
+      "required": [
+        "procedureId",
+        "observedExitCode",
+        "startedAtUtc",
+        "finishedAtUtc"
+      ],
+      "properties": {
+        "procedureId": {
+          "$ref": "#/$defs/id"
+        },
+        "observedExitCode": {
+          "type": "integer"
+        },
+        "startedAtUtc": {
+          "$ref": "#/$defs/utcTimestamp"
+        },
+        "finishedAtUtc": {
+          "$ref": "#/$defs/utcTimestamp"
+        }
+      },
+      "additionalProperties": false
+    },
+    "connectorObservation": {
+      "type": "object",
+      "required": [
+        "result"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "success",
+            "failure"
+          ]
+        },
+        "serverProduct": {
+          "type": "string"
+        },
+        "serverVersion": {
+          "type": "string"
+        },
+        "tlsActive": {
+          "type": "boolean"
+        },
+        "errorKind": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "integer"
+        },
+        "observedAtUtc": {
+          "$ref": "#/$defs/utcTimestamp"
+        },
+        "authMarker": {
+          "type": "string"
+        },
+        "statementOutcome": {
+          "type": "string"
+        },
+        "cancellationOutcome": {
+          "type": "string"
+        },
+        "synchronizationState": {
+          "type": "string"
+        },
+        "sessionReuseResult": {
+          "type": "string"
+        },
+        "metadataKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "transactionState": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "connectorCase": {
+      "type": "object",
+      "required": [
+        "sslMode",
+        "expectedOutcome",
+        "observation"
+      ],
+      "properties": {
+        "sslMode": {
+          "enum": [
+            "disabled",
+            "preferred",
+            "required",
+            "verify_ca",
+            "verify_identity"
+          ]
+        },
+        "expectedOutcome": {
+          "enum": [
+            "success",
+            "failure"
+          ]
+        },
+        "observation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/connectorObservation"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "backupMigrationObservation": {
+      "type": "object",
+      "required": [
+        "connectionProfiles",
+        "sqlEditorSettings",
+        "workspaceDrafts",
+        "queryHistory",
+        "documentUriBindings",
+        "results",
+        "sessions",
+        "transactions",
+        "assetStorePasswordsOnDestinationDevice"
+      ],
+      "properties": {
+        "connectionProfiles": {
+          "enum": [
+            "restored-without-passwords",
+            "restored-with-passwords",
+            "absent"
+          ]
+        },
+        "sqlEditorSettings": {
+          "enum": [
+            "restored",
+            "absent"
+          ]
+        },
+        "workspaceDrafts": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "queryHistory": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "documentUriBindings": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "results": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "sessions": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "transactions": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        },
+        "assetStorePasswordsOnDestinationDevice": {
+          "enum": [
+            "present",
+            "absent"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "backupMigrationCase": {
+      "type": "object",
+      "required": [
+        "observation"
+      ],
+      "properties": {
+        "observation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/backupMigrationObservation"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "runBase": {
+      "type": "object",
+      "required": [
+        "runId",
+        "sourceCaseId",
+        "deviceFixture",
+        "serverFixture",
+        "scenarioId",
+        "requirements",
+        "releaseBlocking",
+        "projectToConnectorMatrix",
+        "repetitions",
+        "procedureIds",
+        "procedureResults",
+        "preconditions",
+        "steps",
+        "expected",
+        "observed",
+        "connectorCase",
+        "backupMigrationCase",
+        "verdict",
+        "blockedReason",
+        "evidence"
+      ],
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceCaseId": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "deviceFixture": {
+          "$ref": "#/$defs/id"
+        },
+        "serverFixture": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/id"
+            }
+          ]
+        },
+        "scenarioId": {
+          "enum": [
+            "connector-tls-auth",
+            "connector-negative-tls",
+            "connector-rsa-full-auth",
+            "connector-cancellation-races",
+            "table-metadata-compatibility",
+            "table-drilldown-lifecycle",
+            "worker-exit-recovery",
+            "editor-retained-state",
+            "editor-mixed-profile",
+            "editor-large-grid",
+            "editor-screen-reader",
+            "editor-font-scaling",
+            "editor-worker-web-recovery",
+            "server-metrics-overview-processes",
+            "server-metrics-innodb",
+            "server-metrics-query-activity",
+            "server-metrics-replication",
+            "server-metrics-lifecycle",
+            "backup-restore-migration",
+            "logging-pii-audit",
+            "signed-hap-smoke"
+          ]
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "C4",
+              "C5",
+              "C9",
+              "C10",
+              "O1",
+              "O2",
+              "G5",
+              "G6",
+              "S1",
+              "S3",
+              "M4",
+              "R9",
+              "R12"
+            ]
+          }
+        },
+        "releaseBlocking": {
+          "type": "boolean"
+        },
+        "projectToConnectorMatrix": {
+          "type": "boolean"
+        },
+        "repetitions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "procedureIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "procedureResults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/procedureResult"
+          }
+        },
+        "preconditions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connectorCase": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/connectorCase"
+            }
+          ]
+        },
+        "backupMigrationCase": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/backupMigrationCase"
+            }
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "pass",
+            "fail",
+            "blocked"
+          ]
+        },
+        "blockedReason": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifactRef"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "verdict"
+            ]
+          },
+          "then": {
+            "properties": {
+              "blockedReason": {
+                "minLength": 1
+              },
+              "procedureResults": {
+                "maxItems": 0
+              },
+              "evidence": {
+                "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "blockedReason": {
+                "maxLength": 0
+              },
+              "procedureIds": {
+                "minItems": 1
+              },
+              "procedureResults": {
+                "minItems": 1
+              },
+              "evidence": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scenarioId": {
+                "enum": [
+                  "connector-tls-auth",
+                  "connector-negative-tls",
+                  "connector-rsa-full-auth",
+                  "connector-cancellation-races",
+                  "table-metadata-compatibility"
+                ]
+              }
+            },
+            "required": [
+              "scenarioId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "connectorCase": {
+                "$ref": "#/$defs/connectorCase"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "connectorCase": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scenarioId": {
+                "const": "backup-restore-migration"
+              }
+            },
+            "required": [
+              "scenarioId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "backupMigrationCase": {
+                "$ref": "#/$defs/backupMigrationCase"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "backupMigrationCase": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scenarioId": {
+                "const": "editor-worker-web-recovery"
+              }
+            },
+            "required": [
+              "scenarioId"
+            ]
+          },
+          "then": {
+            "properties": {
+              "repetitions": {
+                "minimum": 3
+              }
+            }
+          }
+        }
+      ]
+    },
+    "run": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/runBase"
+        },
+        {
+          "properties": {
+            "scenarioId": {
+              "not": {
+                "const": "signed-hap-smoke"
+              }
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "signedRun": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/runBase"
+        },
+        {
+          "type": "object",
+          "required": [
+            "signedArtifact"
+          ],
+          "properties": {
+            "scenarioId": {
+              "const": "signed-hap-smoke"
+            },
+            "requirements": {
+              "const": [
+                "R9"
+              ]
+            },
+            "releaseBlocking": {
+              "const": true
+            },
+            "projectToConnectorMatrix": {
+              "const": false
+            },
+            "sourceCaseId": {
+              "type": "null"
+            },
+            "signedArtifact": {
+              "$ref": "#/$defs/signedBinaryArtifact"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "publicationRun": {
+      "type": "object",
+      "required": [
+        "runId",
+        "scenarioId",
+        "requirements",
+        "releaseBlocking",
+        "releaseTag",
+        "sourceCommit",
+        "signedArtifactSha256",
+        "destination",
+        "resultIdentifier",
+        "resultStatus",
+        "observedAtUtc",
+        "verdict",
+        "evidence"
+      ],
+      "properties": {
+        "runId": {
+          "$ref": "#/$defs/id"
+        },
+        "scenarioId": {
+          "const": "appgallery-publication"
+        },
+        "requirements": {
+          "const": [
+            "R12"
+          ]
+        },
+        "releaseBlocking": {
+          "const": true
+        },
+        "releaseTag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$"
+        },
+        "sourceCommit": {
+          "$ref": "#/$defs/commit"
+        },
+        "signedArtifactSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultIdentifier": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resultStatus": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observedAtUtc": {
+          "$ref": "#/$defs/utcTimestamp"
+        },
+        "verdict": {
+          "const": "pass"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/artifactRef"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

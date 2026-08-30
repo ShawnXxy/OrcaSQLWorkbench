@@ -184,6 +184,24 @@ test('rejects alternate release tool filenames while their prerequisites are blo
       /unlisted executable tool tools\/publish-helper\.mjs while release prerequisites are blocked/);
   });
 
+test('allows only the MySQL v1 evidence checker, projector, fingerprint, and their tests',
+  async (t) => {
+    const root = await createBlockedFixture(t);
+    for (const path of [
+      'tools/check-mysql-v1-evidence.mjs',
+      'tools/check-mysql-v1-evidence.test.mjs',
+      'tools/project-mysql-v1-evidence.mjs',
+      'tools/project-mysql-v1-evidence.test.mjs',
+      'tools/source-fingerprint.mjs',
+      'tools/source-fingerprint.test.mjs'
+    ]) {
+      await writeFixture(root, path, '');
+    }
+
+    const result = runChecker(root);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
 test('rejects unlisted top-level and nested executable tools while release is blocked',
   async (t) => {
     const root = await createBlockedFixture(t);
