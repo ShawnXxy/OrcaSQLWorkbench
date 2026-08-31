@@ -247,7 +247,8 @@ test('working-tree fingerprint rejects a linked production-path ancestor', async
   );
 });
 
-test('fingerprint includes every specified production path and excludes untracked files', async (t) => {
+test('fingerprint includes every specified production path and rejects untracked production files',
+  async (t) => {
   const root = await createRepository(t, 'included-paths', [
     ['entry/src/main/ets/App.ets', 'ets\n'],
     ['entry/src/main/resources/base/element/string.json', '{"string":[]}\n'],
@@ -260,8 +261,13 @@ test('fingerprint includes every specified production path and excludes untracke
   ]);
   const original = computeProductionSourceFingerprint(root);
 
-  await writeFile(join(root, 'entry', 'src', 'main', 'ets', 'Untracked.ets'), 'ignored\n');
-  assert.equal(computeProductionSourceFingerprint(root), original);
+  const untrackedPath = join(root, 'entry', 'src', 'main', 'ets', 'Untracked.ets');
+  await writeFile(untrackedPath, 'untracked\n');
+  assert.throws(
+    () => computeProductionSourceFingerprint(root),
+    /untracked production source files are not allowed/
+  );
+  await rm(untrackedPath);
 
   const includedPaths = [
     'entry/src/main/ets/App.ets',
@@ -283,6 +289,27 @@ test('fingerprint includes every specified production path and excludes untracke
       `${relativePath} must affect the fingerprint`
     );
   }
+});
+
+test('JSON5 escape decoding cannot collide with literal escape text', async (t) => {
+  const root = await createRepository(t, 'json5-escapes', [
+    ['entry/src/main/ets/App.ets', 'stable\n'],
+    ['AppScope/app.json5',
+      String.raw`{"app":{"bundleName":"dev.example.app","label":"\u0061"}}` + '\n']
+  ]);
+  const unicodeEscape = computeProductionSourceFingerprint(root);
+
+  await writeFile(
+    join(root, 'AppScope', 'app.json5'),
+    '{"app":{"bundleName":"dev.example.app","label":"u0061"}}\n'
+  );
+  assert.notEqual(computeProductionSourceFingerprint(root), unicodeEscape);
+
+  await writeFile(
+    join(root, 'AppScope', 'app.json5'),
+    String.raw`{"app":{"bundleName":"dev.example.app","label":"\x61"}}` + '\n'
+  );
+  assert.equal(computeProductionSourceFingerprint(root), unicodeEscape);
 });
 
 test('cli prints one lowercase SHA-256 digest and is independent of cwd', () => {

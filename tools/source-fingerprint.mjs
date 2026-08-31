@@ -48,6 +48,7 @@ const TEXT_EXTENSIONS = new Set([
 
 export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT) {
   const root = resolve(repositoryRoot);
+  assertNoUntrackedProductionFiles(root);
   const entries = trackedEntries(root)
     .map((entry) => ({ ...entry, path: normalizeRepositoryPath(entry.path) }))
     .filter((entry) => isProductionSourcePath(entry.path))
@@ -59,8 +60,28 @@ export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`production source path must be a regular file: ${entry.path}`);
     }
+
     return readFileSync(absolutePath);
   });
+}
+
+function assertNoUntrackedProductionFiles(root) {
+  const output = execFileSync('git', ['ls-files', '--others', '-z'], {
+    cwd: root,
+    encoding: 'buffer',
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true
+  });
+  const paths = output.toString('utf8')
+    .split('\0')
+    .filter((value) => value.length > 0)
+    .map(normalizeRepositoryPath)
+    .filter(isProductionSourcePath)
+    .sort(compareOrdinal);
+  if (paths.length > 0) {
+    throw new Error(
+      `untracked production source files are not allowed: ${paths.join(', ')}`);
+  }
 }
 
 export function computeProductionSourceFingerprintAtCommit(repositoryRoot, commit) {

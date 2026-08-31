@@ -328,6 +328,37 @@ test('rejects a linked ancestor above a projection artifact root', async (t) => 
   assert.equal(await readFile(sentinel, 'utf8'), 'outside\n');
 });
 
+test('rejects linked JSON and Markdown projection destinations', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'orcasql-projection-linked-output-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeMysqlV1EvidenceProjections(campaignTemplate, root);
+  const outside = await mkdtemp(join(tmpdir(), 'orcasql-projection-output-target-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const outsideRoadmap = join(outside, 'roadmap.md');
+  await writeFile(outsideRoadmap, 'outside roadmap\n', 'utf8');
+  const roadmapPath = join(root, 'docs', 'roadmap.md');
+  await rm(roadmapPath);
+  try {
+    await symlink(outsideRoadmap, roadmapPath, 'file');
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      t.skip(`file symlink creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  assert.match(
+    (await checkMysqlV1EvidenceProjections(campaignTemplate, root)).join('\n'),
+    /roadmap projection path must not contain symbolic links or junctions/
+  );
+  await assert.rejects(
+    writeMysqlV1EvidenceProjections(campaignTemplate, root),
+    /roadmap projection path must not contain symbolic links or junctions/
+  );
+  assert.equal(await readFile(outsideRoadmap, 'utf8'), 'outside roadmap\n');
+});
+
 function createProjectionCampaign() {
   return {
     schemaVersion: 1,

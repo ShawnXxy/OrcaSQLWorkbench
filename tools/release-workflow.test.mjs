@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseJson5Document } from './check-release-readiness.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkerPath = join(repoRoot, 'tools', 'check-release-readiness.mjs');
@@ -427,6 +428,24 @@ test('accepts valid JSON5 special numeric values', async (t) => {
 
   const result = runChecker(root);
   assert.equal(result.status, 0, result.stderr);
+});
+
+test('decodes JSON5 unicode and hexadecimal string escapes', () => {
+  const document = parseJson5Document(
+    String.raw`{ unicode: "\u0061", hexadecimal: "\x61", literal: "u0061" }`
+  );
+  assert.equal(document.unicode, 'a');
+  assert.equal(document.hexadecimal, 'a');
+  assert.equal(document.literal, 'u0061');
+  assert.notEqual(document.unicode, document.literal);
+  assert.throws(
+    () => parseJson5Document(String.raw`{ value: "\u00xz" }`),
+    /invalid Unicode escape/
+  );
+  assert.throws(
+    () => parseJson5Document(String.raw`{ value: "\x0z" }`),
+    /invalid hexadecimal escape/
+  );
 });
 
 test('rejects drift from the specified enablement variables and exact enabled value', async (t) => {

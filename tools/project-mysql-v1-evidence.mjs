@@ -68,20 +68,26 @@ export async function writeMysqlV1EvidenceProjections(document, repositoryRoot =
     await copyArtifact(root, copy);
   }
   await writeJson(
+    root,
     join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
-    projections.connector
+    projections.connector,
+    'connector projection'
   );
   await writeJson(
+    root,
     join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
-    projections.editor
+    projections.editor,
+    'editor projection'
   );
   await writeMarkedSection(
+    root,
     join(root, 'docs', 'server-metrics', 'evidence.md'),
     projections.serverMetricsMarkdown,
     SERVER_METRICS_START,
     SERVER_METRICS_END
   );
   await writeMarkedSection(
+    root,
     join(root, 'docs', 'roadmap.md'),
     projections.roadmapSummaryMarkdown,
     ROADMAP_START,
@@ -98,18 +104,21 @@ export async function checkMysqlV1EvidenceProjections(
   const projections = projectMysqlV1Evidence(document);
   const violations = [];
   await compareProjectionFile(
+    root,
     join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
     `${JSON.stringify(projections.connector, null, 2)}\n`,
     'connector projection',
     violations
   );
   await compareProjectionFile(
+    root,
     join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
     `${JSON.stringify(projections.editor, null, 2)}\n`,
     'editor projection',
     violations
   );
   await compareMarkedProjection(
+    root,
     join(root, 'docs', 'server-metrics', 'evidence.md'),
     projections.serverMetricsMarkdown,
     SERVER_METRICS_START,
@@ -118,6 +127,7 @@ export async function checkMysqlV1EvidenceProjections(
     violations
   );
   await compareMarkedProjection(
+    root,
     join(root, 'docs', 'roadmap.md'),
     projections.roadmapSummaryMarkdown,
     ROADMAP_START,
@@ -560,9 +570,60 @@ async function assertSafeProjectionRoot(repositoryRoot, artifactRoot) {
   }
 }
 
-async function compareProjectionFile(path, expected, label, violations) {
+async function assertSafeProjectionOutput(
+  repositoryRoot,
+  outputPath,
+  label,
+  mustExist
+) {
+  if (!isStrictDescendant(repositoryRoot, outputPath)) {
+    throw new Error(`${label} is outside the repository`);
+  }
+  const canonicalRepositoryRoot = await realpath(repositoryRoot);
+  let current = repositoryRoot;
+  let metadata = await lstat(current);
+  if (metadata.isSymbolicLink()) {
+    throw new Error(`${label} path must not contain symbolic links or junctions`);
+  }
+  let lastExisting = current;
+  const segments = relative(repositoryRoot, outputPath).split(/[\\/]/);
+  for (let index = 0; index < segments.length; index += 1) {
+    current = join(current, segments[index]);
+    try {
+      metadata = await lstat(current);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      if (mustExist) {
+        throw new Error(`${label} is missing`);
+      }
+      const canonicalExisting = await realpath(lastExisting);
+      if (!isSameOrDescendant(canonicalRepositoryRoot, canonicalExisting)) {
+        throw new Error(`${label} escapes the canonical repository root`);
+      }
+      return;
+    }
+    if (metadata.isSymbolicLink()) {
+      throw new Error(`${label} path must not contain symbolic links or junctions`);
+    }
+    const final = index === segments.length - 1;
+    if (!final && !metadata.isDirectory()) {
+      throw new Error(`${label} path must contain only directories before the output file`);
+    }
+    if (final && !metadata.isFile()) {
+      throw new Error(`${label} must be a regular file`);
+    }
+    lastExisting = current;
+  }
+  const canonicalOutput = await realpath(outputPath);
+  if (!isStrictDescendant(canonicalRepositoryRoot, canonicalOutput)) {
+    throw new Error(`${label} escapes the canonical repository root`);
+  }
+}
+
+async function compareProjectionFile(repositoryRoot, path, expected, label, violations) {
   let actual;
   try {
+    await assertSafeProjectionOutput(repositoryRoot, path, label, true);
     actual = await readFile(path, 'utf8');
   } catch (error) {
     violations.push(`${label} is missing: ${error.message}`);
@@ -574,6 +635,7 @@ async function compareProjectionFile(path, expected, label, violations) {
 }
 
 async function compareMarkedProjection(
+  repositoryRoot,
   path,
   section,
   startMarker,
@@ -583,6 +645,7 @@ async function compareMarkedProjection(
 ) {
   let actual;
   try {
+    await assertSafeProjectionOutput(repositoryRoot, path, label, true);
     actual = await readFile(path, 'utf8');
   } catch (error) {
     violations.push(`${label} is missing: ${error.message}`);
@@ -638,23 +701,45 @@ async function pathContainsLink(root, relativePath) {
   return false;
 }
 
-async function writeJson(path, value) {
-  await writeText(path, `${JSON.stringify(value, null, 2)}\n`);
+async function writeJson(repositoryRoot, path, value, label) {
+  await writeText(
+    repositoryRoot,
+    path,
+    `${JSON.stringify(value, null, 2)}\n`,
+    label
+  );
 }
 
-async function writeText(path, value) {
+async function writeText(repositoryRoot, path, value, label) {
+  await assertSafeProjectionOutput(repositoryRoot, path, label, false);
   await mkdir(dirname(path), { recursive: true });
+  await assertSafeProjectionOutput(repositoryRoot, path, label, false);
   await writeFile(path, value, 'utf8');
 }
 
-async function writeMarkedSection(path, summary, startMarker, endMarker) {
+async function writeMarkedSection(
+  repositoryRoot,
+  path,
+  summary,
+  startMarker,
+  endMarker
+) {
+  const label = path.endsWith('roadmap.md')
+    ? 'roadmap projection'
+    : 'server-metrics projection';
+  await assertSafeProjectionOutput(repositoryRoot, path, label, false);
   let existing = '';
   try {
     existing = await readFile(path, 'utf8');
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  await writeText(path, replaceMarkedSection(existing, summary, startMarker, endMarker));
+  await writeText(
+    repositoryRoot,
+    path,
+    replaceMarkedSection(existing, summary, startMarker, endMarker),
+    label
+  );
 }
 
 function replaceMarkedSection(existing, section, startMarker, endMarker) {

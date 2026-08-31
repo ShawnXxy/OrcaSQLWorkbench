@@ -587,6 +587,32 @@ function readJson5String(content, start) {
       }
       continue;
     }
+    if (escaped === 'u') {
+      const hex = content.slice(index + 1, index + 5);
+      if (hex.length !== 4 || !/^[0-9a-fA-F]{4}$/.test(hex)) {
+        throw new Error('invalid Unicode escape');
+      }
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      index += 5;
+      continue;
+    }
+    if (escaped === 'x') {
+      const hex = content.slice(index + 1, index + 3);
+      if (hex.length !== 2 || !/^[0-9a-fA-F]{2}$/.test(hex)) {
+        throw new Error('invalid hexadecimal escape');
+      }
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      index += 3;
+      continue;
+    }
+    if (escaped === '0') {
+      if (/[0-9]/.test(content[index + 1] ?? '')) {
+        throw new Error('invalid null escape');
+      }
+      value += '\0';
+      index += 1;
+      continue;
+    }
     const replacements = {
       b: '\b',
       f: '\f',
