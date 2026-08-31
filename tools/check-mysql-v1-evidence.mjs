@@ -109,6 +109,14 @@ const REQUIRED_DEVICE_SCENARIOS = Object.freeze([
   'backup-restore-migration',
   'logging-pii-audit'
 ]);
+const EDITOR_SCENARIOS = new Set([
+  'editor-retained-state',
+  'editor-mixed-profile',
+  'editor-large-grid',
+  'editor-screen-reader',
+  'editor-font-scaling',
+  'editor-worker-web-recovery'
+]);
 const SQL_MODE_PROFILES = new Set(['default', 'no-backslash-escapes']);
 const PROCEDURE_PURPOSES = new Set([
   'install-production-hap',
@@ -1459,6 +1467,41 @@ function validateBinaryArtifact(
   }
 }
 
+export function projectedEditorScenarioViolations(runs) {
+  const violations = [];
+  if (!Array.isArray(runs)) return violations;
+  const scenariosByFixture = new Map();
+
+  for (const [index, run] of runs.entries()) {
+    if (!EDITOR_SCENARIOS.has(run?.scenarioId) ||
+      typeof run.deviceFixture !== 'string' ||
+      run.deviceFixture.length === 0) {
+      continue;
+    }
+    let scenarios = scenariosByFixture.get(run.deviceFixture);
+    if (scenarios === undefined) {
+      scenarios = new Set();
+      scenariosByFixture.set(run.deviceFixture, scenarios);
+    }
+    if (scenarios.has(run.scenarioId)) {
+      violations.push(
+        `runs[${index}]: duplicate projected editor scenario ` +
+        `${run.deviceFixture}/${run.scenarioId}`);
+    }
+    scenarios.add(run.scenarioId);
+  }
+
+  for (const [fixtureId, scenarios] of scenariosByFixture) {
+    for (const scenarioId of EDITOR_SCENARIOS) {
+      if (!scenarios.has(scenarioId)) {
+        violations.push(
+          `device fixture ${fixtureId}: missing projected editor scenario ${scenarioId}`);
+      }
+    }
+  }
+  return violations;
+}
+
 function validateRuns(
   document,
   devices,
@@ -1669,6 +1712,7 @@ function validateRuns(
     }
   }
 
+  violations.push(...projectedEditorScenarioViolations(document.runs));
   for (const family of acceptance.supportedVersionFamilies ?? []) {
     if (![...servers.values()].some((server) => server.versionFamily === family)) {
       violations.push(`document.servers: missing required MySQL version family ${family}`);

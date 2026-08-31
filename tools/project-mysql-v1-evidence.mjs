@@ -13,7 +13,10 @@ import {
 } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
+import {
+  mysqlV1EvidenceViolations,
+  projectedEditorScenarioViolations
+} from './check-mysql-v1-evidence.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ROADMAP_START = '<!-- mysql-v1-evidence-summary:start -->';
@@ -30,6 +33,13 @@ const EDITOR_SCENARIO_MAP = new Map([
 ]);
 
 export function projectMysqlV1Evidence(document) {
+  const editorViolations = projectedEditorScenarioViolations(document.runs);
+  if (editorViolations.length > 0) {
+    throw new Error(
+      `MySQL v1 editor projection refused:\n${editorViolations
+        .map((value) => `- ${value}`)
+        .join('\n')}`);
+  }
   const devices = new Map(document.devices.map((value) => [value.fixtureId, value]));
   const servers = new Map(document.servers.map((value) => [value.fixtureId, value]));
   const artifactCopies = [];

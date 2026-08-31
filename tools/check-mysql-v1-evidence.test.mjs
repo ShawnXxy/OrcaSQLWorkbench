@@ -298,6 +298,45 @@ test('rejects missing device, version-family, scenario, and connector-source cov
     /missing connector source case tls-system-ca-fast-auth for tablet/);
 });
 
+test('rejects duplicate projected editor scenarios for one device fixture', () => {
+  const campaign = cloneCampaign();
+  const editorRun = campaign.runs.find((run) =>
+    run.scenarioId === 'editor-retained-state' &&
+    deviceType(campaign, run) === 'tablet');
+  campaign.runs.push({
+    ...structuredClone(editorRun),
+    runId: `${editorRun.runId}-duplicate`
+  });
+
+  assert.match(
+    violations(campaign),
+    /duplicate projected editor scenario tablet-api24-pending\/editor-retained-state/
+  );
+});
+
+test('rejects editor scenario sets split across device fixtures', () => {
+  const campaign = cloneCampaign();
+  const tablet = campaign.devices.find((device) => device.deviceType === 'tablet');
+  campaign.devices.push({
+    ...structuredClone(tablet),
+    fixtureId: 'tablet-api24-secondary'
+  });
+  const movedRun = campaign.runs.find((run) =>
+    run.scenarioId === 'editor-retained-state' &&
+    run.deviceFixture === tablet.fixtureId);
+  movedRun.deviceFixture = 'tablet-api24-secondary';
+
+  const result = violations(campaign);
+  assert.match(
+    result,
+    /device fixture tablet-api24-pending: missing projected editor scenario editor-retained-state/
+  );
+  assert.match(
+    result,
+    /device fixture tablet-api24-secondary: missing projected editor scenario editor-mixed-profile/
+  );
+});
+
 test('does not count non-blocking MariaDB rows toward required device coverage', () => {
   const campaign = cloneCampaign();
   campaign.runs = campaign.runs.filter((run) =>

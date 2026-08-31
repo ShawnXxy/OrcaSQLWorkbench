@@ -76,6 +76,22 @@ test('projects the blocked campaign into connector, editor, metrics, and roadmap
   assert.deepEqual(projections.artifactCopies, []);
 });
 
+test('refuses editor projection shapes rejected by the downstream validator', () => {
+  const campaign = structuredClone(campaignTemplate);
+  const editorRun = campaign.runs.find((run) =>
+    run.scenarioId === 'editor-retained-state' &&
+    run.deviceFixture === 'tablet-api24-pending');
+  campaign.runs.push({
+    ...structuredClone(editorRun),
+    runId: `${editorRun.runId}-duplicate`
+  });
+
+  assert.throws(
+    () => projectMysqlV1Evidence(campaign),
+    /duplicate projected editor scenario tablet-api24-pending\/editor-retained-state/
+  );
+});
+
 test('projects structured observations and rewrites artifact paths without embedding contents',
   () => {
     const campaign = createProjectionCampaign();
@@ -468,7 +484,7 @@ test('rejects hard-linked artifact and Markdown projection destinations', async 
 });
 
 function createProjectionCampaign() {
-  return {
+  const campaign = {
     schemaVersion: 1,
     campaignId: 'projection-test',
     gitCommit: '0123456789abcdef0123456789abcdef01234567',
@@ -587,4 +603,23 @@ function createProjectionCampaign() {
     signedRuns: [],
     publicationRuns: []
   };
+  const editorTemplate = campaign.runs.find((run) => run.runId === 'editor-pass');
+  for (const scenarioId of [
+    'editor-mixed-profile',
+    'editor-large-grid',
+    'editor-screen-reader',
+    'editor-font-scaling',
+    'editor-worker-web-recovery'
+  ]) {
+    campaign.runs.push({
+      ...structuredClone(editorTemplate),
+      runId: scenarioId,
+      scenarioId,
+      observed: 'Not executed.',
+      verdict: 'blocked',
+      blockedReason: 'External execution is pending.',
+      evidence: []
+    });
+  }
+  return campaign;
 }

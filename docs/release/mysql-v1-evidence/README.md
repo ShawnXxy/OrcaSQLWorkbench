@@ -35,14 +35,16 @@ views. Generated connector and editor artifacts are byte-for-byte regular copies
 existing canonical artifact roots; projections never embed artifact contents or sensitive fixture
 details. The path below the unified `artifacts/` root is preserved below each run directory, so
 same-basename files from different evidence subdirectories remain distinct. Projection roots are
-validated against the canonical repository before traversal, deletion, or copy. JSON and Markdown
-projection outputs receive the same linked-ancestor, final-link, hard-link, and
+validated against the canonical repository before traversal, deletion, or copy. Each device fixture
+included in the editor projection must contain exactly one of every mapped editor scenario.
+JSON and Markdown projection outputs receive the same linked-ancestor, final-link, hard-link, and
 canonical-containment checks.
 
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
-length, the UTF-8 path bytes, the tracked Git mode, an unsigned 64-bit big-endian file length, and
-the file bytes. Text inputs use LF-normalized bytes so a clean commit has the same fingerprint
+length, the UTF-8 path bytes, an unsigned 64-bit big-endian mode length, the tracked Git mode as
+ASCII bytes, an unsigned 64-bit big-endian file length, and the file bytes. Text inputs use
+LF-normalized bytes so a clean commit has the same fingerprint
 across checkout line-ending settings; binary resources remain byte-exact. Production symlink and
 gitlink entries are rejected.
 Root `AppScope/app.json5` and `build-profile.json5` are included as canonicalized JSON5: only
