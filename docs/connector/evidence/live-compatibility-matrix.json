@@ -17,7 +17,7 @@
       "sslMode": "verify_identity",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-system-ca-fast-auth-2in1",
@@ -30,7 +30,7 @@
       "sslMode": "verify_identity",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-private-ca-verify-ca-tablet",
@@ -43,7 +43,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-private-ca-verify-ca-2in1",
@@ -56,7 +56,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-private-ca-verify-identity-tablet",
@@ -69,7 +69,7 @@
       "sslMode": "verify_identity",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-private-ca-verify-identity-2in1",
@@ -82,7 +82,7 @@
       "sslMode": "verify_identity",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-private-ca-full-auth-tablet",
@@ -95,7 +95,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-private-ca-full-auth-2in1",
@@ -108,7 +108,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mysql57-native-tls-tablet",
@@ -121,7 +121,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mysql57-native-tls-2in1",
@@ -134,7 +134,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-mtls-client-cert-tablet",
@@ -147,7 +147,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-mtls-client-cert-2in1",
@@ -160,7 +160,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls12-only-tablet",
@@ -173,7 +173,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls12-only-2in1",
@@ -186,7 +186,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls13-only-tablet",
@@ -199,7 +199,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls13-only-2in1",
@@ -212,7 +212,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-hostname-mismatch-tablet",
@@ -225,7 +225,7 @@
       "sslMode": "verify_identity",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-hostname-mismatch-2in1",
@@ -238,7 +238,7 @@
       "sslMode": "verify_identity",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-required-no-tls-tablet",
@@ -251,7 +251,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-required-no-tls-2in1",
@@ -264,7 +264,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-untrusted-private-ca-tablet",
@@ -277,7 +277,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-untrusted-private-ca-2in1",
@@ -290,7 +290,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-mtls-missing-client-cert-tablet",
@@ -303,7 +303,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-mtls-missing-client-cert-2in1",
@@ -316,7 +316,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-unsupported-version-tablet",
@@ -329,7 +329,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-unsupported-version-2in1",
@@ -342,7 +342,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-picker-uri-restart-tablet",
@@ -355,7 +355,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "tls-picker-uri-restart-2in1",
@@ -368,7 +368,7 @@
       "sslMode": "verify_ca",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "rsa-full-auth-plaintext-tablet",
@@ -380,7 +380,7 @@
       "sslMode": "disabled",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "rsa-full-auth-plaintext-2in1",
@@ -392,7 +392,7 @@
       "sslMode": "disabled",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-handshake-tablet",
@@ -405,7 +405,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-handshake-2in1",
@@ -418,7 +418,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-tls-tablet",
@@ -431,7 +431,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-tls-2in1",
@@ -444,7 +444,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-metadata-tablet",
@@ -457,7 +457,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-metadata-2in1",
@@ -470,7 +470,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-query-transaction-tablet",
@@ -483,7 +483,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-query-transaction-2in1",
@@ -496,7 +496,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-cancel-tablet",
@@ -509,7 +509,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-cancel-2in1",
@@ -522,7 +522,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-session-reuse-tablet",
@@ -535,7 +535,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "mariadb-session-reuse-2in1",
@@ -548,7 +548,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-before-completion-tablet",
@@ -561,7 +561,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-before-completion-2in1",
@@ -574,7 +574,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-after-completion-tablet",
@@ -587,7 +587,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-after-completion-2in1",
@@ -600,7 +600,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-during-drain-tablet",
@@ -613,7 +613,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-during-drain-2in1",
@@ -626,7 +626,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-reuse-after-1317-tablet",
@@ -639,7 +639,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-reuse-after-1317-2in1",
@@ -652,7 +652,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-timeout-classification-tablet",
@@ -665,7 +665,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-timeout-classification-2in1",
@@ -678,7 +678,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-user-stop-classification-tablet",
@@ -691,7 +691,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-user-stop-classification-2in1",
@@ -704,7 +704,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-standalone-sleep-tablet",
@@ -717,7 +717,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-standalone-sleep-2in1",
@@ -730,7 +730,7 @@
       "sslMode": "required",
       "expectedOutcome": "success",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-delayed-predicate-tablet",
@@ -743,7 +743,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "caseId": "cancel-delayed-predicate-2in1",
@@ -756,7 +756,7 @@
       "sslMode": "required",
       "expectedOutcome": "failure",
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     }
   ]
 }

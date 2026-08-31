@@ -17,6 +17,9 @@
     "build:core": "node tools/run-hvigor.mjs -- --mode module -p module=orcasql_core@default -p product=default assembleHar --no-daemon",
     "build:entry": "node tools/run-hvigor.mjs -- --mode module -p module=entry@default -p product=default assembleHap --no-daemon",
     "build:ohos-test": "node tools/run-hvigor.mjs -- --mode module -p module=entry@ohosTest -p product=default assembleHap --no-daemon",
+    "build:core:release": "node tools/run-hvigor.mjs -- --mode module -p module=orcasql_core@default -p product=default -p buildMode=release assembleHar --no-daemon",
+    "build:entry:release": "node tools/run-hvigor.mjs -- --mode module -p module=entry@default -p product=default -p buildMode=release assembleHap --no-daemon",
+    "build:ohos-test:release": "node tools/run-hvigor.mjs -- --mode module -p module=entry@ohosTest -p product=default -p buildMode=release assembleHap --no-daemon",
     "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm run test:hvigor-runner && npm run test:ohos-runner && npm run test:release-tools && npm run check:release-readiness && npm run check:ohos-tests && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check",
     "check": "npm run check:sql-editor && npm run check:editor-evidence && npm run build:core && npm run build:entry && npm run build:ohos-test && npm run test:ohos"
   },
