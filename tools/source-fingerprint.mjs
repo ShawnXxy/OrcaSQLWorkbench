@@ -74,7 +74,7 @@ function assertNoUntrackedProductionFiles(root) {
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true
   });
-  const paths = output.toString('utf8')
+  const paths = decodeGitPathOutput(output, 'working-tree paths')
     .split('\0')
     .filter((value) => value.length > 0)
     .map(normalizeRepositoryPath)
@@ -220,7 +220,7 @@ function commitEntries(root, commit) {
 
 function parseGitEntries(output, source) {
   const entries = [];
-  for (const record of output.toString('utf8').split('\0')) {
+  for (const record of decodeGitPathOutput(output, `${source} paths`).split('\0')) {
     if (record.length === 0) continue;
     const tab = record.indexOf('\t');
     const metadata = tab >= 0 ? record.slice(0, tab).split(' ') : [];
@@ -238,7 +238,18 @@ function parseGitEntries(output, source) {
 }
 
 function normalizeRepositoryPath(path) {
-  return path.replaceAll('\\', '/');
+  if (path.includes('\\')) {
+    throw new Error(`Git repository paths must not contain backslashes: ${path}`);
+  }
+  return path;
+}
+
+function decodeGitPathOutput(output, label) {
+  try {
+    return UTF8_DECODER.decode(output);
+  } catch {
+    throw new Error(`Git ${label} must contain valid UTF-8`);
+  }
 }
 
 function isProductionSourcePath(path) {

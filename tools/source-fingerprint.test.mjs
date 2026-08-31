@@ -460,6 +460,28 @@ test('working-tree and commit fingerprints normalize text line endings consisten
   );
 });
 
+test('exact-commit fingerprint rejects invalid UTF-8 and backslashes in Git paths', async (t) => {
+  const invalidUtf8Root = await createRepository(t, 'invalid-git-utf8', []);
+  const invalidUtf8Commit = createCommitWithRawEtsFile(
+    invalidUtf8Root,
+    Buffer.from([0x62, 0x61, 0x64, 0xff, 0x2e, 0x65, 0x74, 0x73])
+  );
+  assert.throws(
+    () => computeProductionSourceFingerprintAtCommit(invalidUtf8Root, invalidUtf8Commit),
+    /Git tree paths must contain valid UTF-8/
+  );
+
+  const backslashRoot = await createRepository(t, 'backslash-git-path', []);
+  const backslashCommit = createCommitWithRawEtsFile(
+    backslashRoot,
+    Buffer.from('a\\b.ets', 'utf8')
+  );
+  assert.throws(
+    () => computeProductionSourceFingerprintAtCommit(backslashRoot, backslashCommit),
+    /Git repository paths must not contain backslashes/
+  );
+});
+
 async function createRepository(t, name, files) {
   const root = await mkdtemp(join(tmpdir(), `orcasql-fingerprint-${name}-`));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -478,4 +500,51 @@ async function writeTrackedFile(root, relativePath, content) {
     cwd: root,
     stdio: 'ignore'
   });
+}
+
+function createCommitWithRawEtsFile(root, fileNameBytes) {
+  execFileSync('git', ['config', 'user.name', 'Fingerprint Test'], { cwd: root });
+  execFileSync('git', ['config', 'user.email', 'fingerprint@example.invalid'], { cwd: root });
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], {
+    cwd: root,
+    encoding: 'utf8',
+    input: 'content\n'
+  }).trim();
+  const etsTree = writeRawTree(root, [
+    rawTreeEntry('100644', 'blob', blob, fileNameBytes)
+  ]);
+  const mainTree = writeRawTree(root, [
+    rawTreeEntry('040000', 'tree', etsTree, Buffer.from('ets'))
+  ]);
+  const srcTree = writeRawTree(root, [
+    rawTreeEntry('040000', 'tree', mainTree, Buffer.from('main'))
+  ]);
+  const entryTree = writeRawTree(root, [
+    rawTreeEntry('040000', 'tree', srcTree, Buffer.from('src'))
+  ]);
+  const rootTree = writeRawTree(root, [
+    rawTreeEntry('040000', 'tree', entryTree, Buffer.from('entry'))
+  ]);
+  return execFileSync('git', ['commit-tree', rootTree, '-m', 'raw path'], {
+    cwd: root,
+    encoding: 'utf8'
+  }).trim();
+}
+
+function rawTreeEntry(mode, type, sha, nameBytes) {
+  return Buffer.concat([
+    Buffer.from(`${mode} ${type} ${sha}\t`, 'ascii'),
+    nameBytes,
+    Buffer.from([0])
+  ]);
+}
+
+function writeRawTree(root, entries) {
+  const result = spawnSync('git', ['mktree', '-z'], {
+    cwd: root,
+    encoding: 'buffer',
+    input: Buffer.concat(entries)
+  });
+  assert.equal(result.status, 0, result.stderr.toString('utf8'));
+  return result.stdout.toString('ascii').trim();
 }

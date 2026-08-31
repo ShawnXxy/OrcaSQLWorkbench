@@ -241,7 +241,16 @@ function projectServerMetricsMarkdown(document, devices, servers) {
 
 function projectRoadmapSummary(document) {
   const states = new Map();
-  if (document.signedRuns.length === 0) {
+  const approvedDevices = document.devices
+    .filter((device) => device.approved === true)
+    .map((device) => device.fixtureId);
+  const passingSignedDevices = new Set(document.signedRuns
+    .filter((run) => run.verdict === 'pass')
+    .map((run) => run.deviceFixture));
+  const signedSmokeComplete =
+    approvedDevices.length > 0 &&
+    approvedDevices.every((fixtureId) => passingSignedDevices.has(fixtureId));
+  if (!signedSmokeComplete) {
     states.set('R9', ['blocked']);
   }
   if (document.publicationRuns.length === 0) {

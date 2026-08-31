@@ -56,7 +56,9 @@ included as build inputs. Working-tree reads reject linked ancestors and canonic
 escapes, and untracked files below production input roots fail the fingerprint. JSON5
 canonicalization decodes Unicode and hexadecimal escapes before sorting and hashing. It rejects
 `NaN`, infinities, and negative zero because JSON serialization would otherwise collapse distinct
-values, and all fingerprinted text uses fatal UTF-8 decoding.
+values, and all fingerprinted text uses fatal UTF-8 decoding. Git tree and untracked path output
+must also be valid UTF-8, and literal backslashes in repository paths are rejected rather than
+rewritten into path separators.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

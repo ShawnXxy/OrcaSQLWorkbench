@@ -145,6 +145,45 @@ test('does not let experimental C5 failures mark shared MySQL requirements faile
   assert.doesNotMatch(summary, /Failed requirement IDs:[^\n]*`C10`/);
 });
 
+test('keeps R9 blocked until every approved device has passing signed smoke', () => {
+  const campaign = createProjectionCampaign();
+  campaign.devices.push({
+    ...structuredClone(campaign.devices[0]),
+    fixtureId: '2in1-api24-a',
+    deviceType: '2in1'
+  });
+  campaign.signedRuns = [{
+    runId: 'signed-tablet',
+    deviceFixture: 'tablet-api24-a',
+    requirements: ['R9'],
+    releaseBlocking: true,
+    verdict: 'pass'
+  }];
+
+  let summary = projectMysqlV1Evidence(campaign).roadmapSummaryMarkdown;
+  assert.match(
+    summary.split('\n').find((line) => line.startsWith('- Blocked requirement IDs:')),
+    /`R9`/
+  );
+  assert.doesNotMatch(
+    summary.split('\n').find((line) => line.startsWith('- Passed requirement IDs:')),
+    /`R9`/
+  );
+
+  campaign.signedRuns.push({
+    runId: 'signed-2in1',
+    deviceFixture: '2in1-api24-a',
+    requirements: ['R9'],
+    releaseBlocking: true,
+    verdict: 'pass'
+  });
+  summary = projectMysqlV1Evidence(campaign).roadmapSummaryMarkdown;
+  assert.match(
+    summary.split('\n').find((line) => line.startsWith('- Passed requirement IDs:')),
+    /`R9`/
+  );
+});
+
 test('preserves nested artifact paths when basenames match', () => {
   const campaign = createProjectionCampaign();
   campaign.runs[0].evidence = [
