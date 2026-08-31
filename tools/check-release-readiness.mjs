@@ -196,7 +196,7 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
   );
 
   const signing = objectValue(prerequisites.signing);
-  const signingReady = approvedSectionReady(
+  const signingReady = approvedLaneReady(
     signing,
     [
       ['configurationFields', 'non-empty string array'],
@@ -212,7 +212,7 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
     'signing contract',
     violations
   );
-  const fallbackReady = approvedSectionReady(
+  const fallbackReady = approvedLaneReady(
     signing,
     [
       ['fallbackMechanism', 'non-empty string'],
@@ -335,6 +335,29 @@ function approvedSectionReady(section, requirements, label, violations) {
     }
   }
   return ready;
+}
+
+function approvedLaneReady(section, requirements, label, violations) {
+  if (section.approved !== true) {
+    return false;
+  }
+  if (requirements.every(([field]) => !configuredValue(section[field]))) {
+    return false;
+  }
+  return approvedSectionReady(section, requirements, label, violations);
+}
+
+function configuredValue(value) {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === 'string') {
+    return value.length > 0;
+  }
+  return true;
 }
 
 function matchesRequirement(value, type) {

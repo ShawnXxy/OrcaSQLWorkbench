@@ -170,7 +170,7 @@ test('rejects signing configuration and tooling before signing is approved', asy
   assert.match(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
 });
 
-test('rejects an approved signing contract without fallback details', async (t) => {
+test('rejects partially configured fallback details', async (t) => {
   const root = await createBlockedFixture(t);
   const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
@@ -184,7 +184,7 @@ test('rejects an approved signing contract without fallback details', async (t) 
     cleanupProcedure: 'test-only',
     verificationCommand: 'test-only',
     primaryMechanism: 'test-only',
-    fallbackMechanism: null,
+    fallbackMechanism: 'test-only',
     fallbackTrigger: null,
     references: ['test-only']
   };
@@ -193,8 +193,6 @@ test('rejects an approved signing contract without fallback details', async (t) 
   const result = runChecker(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr,
-    /signing contract: fallbackMechanism must be a non-empty string when approved/);
-  assert.match(result.stderr,
     /signing contract: fallbackTrigger must be a non-empty string when approved/);
 });
 
@@ -202,26 +200,26 @@ test('does not make primary signing readiness imply fallback readiness', async (
   const root = await createBlockedFixture(t);
   await approveSigning(root, { fallback: false });
   await writeFixture(root, 'tools/materialize-signing.mjs', '');
-  await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
 
-  const result = runChecker(root);
-  assert.equal(result.status, 1);
-  assert.doesNotMatch(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
-  assert.match(result.stderr,
-    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
+  const generic = runChecker(root);
+  assert.equal(generic.status, 0, generic.stderr);
+  assert.equal(runChecker(root, root, ['--require-signing-ready']).status, 0);
+  const fallback = runChecker(root, root, ['--require-fallback-ready']);
+  assert.equal(fallback.status, 1);
+  assert.match(fallback.stderr, /fallbackReady is required/);
 });
 
 test('does not make fallback readiness imply primary signing readiness', async (t) => {
   const root = await createBlockedFixture(t);
   await approveSigning(root, { primary: false });
-  await writeFixture(root, 'tools/materialize-signing.mjs', '');
   await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
 
-  const result = runChecker(root);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
-  assert.doesNotMatch(result.stderr,
-    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
+  const generic = runChecker(root);
+  assert.equal(generic.status, 0, generic.stderr);
+  assert.equal(runChecker(root, root, ['--require-fallback-ready']).status, 0);
+  const signing = runChecker(root, root, ['--require-signing-ready']);
+  assert.equal(signing.status, 1);
+  assert.match(signing.stderr, /signingReady is required/);
 });
 
 test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {

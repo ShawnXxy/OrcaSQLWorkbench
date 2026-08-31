@@ -76,7 +76,9 @@ validate [`release-prerequisites.json`](release-prerequisites.json) and derive i
 capabilities. `build.yml` depends only on hosted CI readiness; `release.yml` depends on hosted CI
 plus the approved tag/version and GitHub Release contracts. Primary signing configuration and
 materialization depend only on `signingReady`, fallback tooling depends only on `fallbackReady`,
-and AppGallery tooling plus the application vendor depend only on `appGalleryReady`.
+and AppGallery tooling plus the application vendor depend only on `appGalleryReady`. A wholly
+unconfigured primary or fallback signing lane stays blocked without invalidating its complete
+sibling; a partially configured lane remains a consistency violation.
 
 The two existing workflows remain baseline-allowed. Every other YAML workflow must be one of the
 classified `build.yml` or `release.yml` lanes, and every executable `.mjs` under `tools/` must be

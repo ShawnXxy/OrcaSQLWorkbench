@@ -77,6 +77,10 @@ false, or malformed variables cannot request credentials or perform external wri
 | `fallbackReady` | The approved signing record separately defines `fallbackMechanism` and `fallbackTrigger` | `tools/run-fallback-signing*.mjs` |
 | `appGalleryReady` | The approved AppGallery application and publication contract is complete | `tools/agc-publish*.mjs` and the approved `AppScope/app.json5` vendor |
 
+Within the shared signing record, a wholly absent primary or fallback section remains blocked without
+invalidating a complete sibling lane. Once any field in a lane is supplied, that lane must be
+complete or the consistency check fails.
+
 `tools/set-app-version*.mjs` remains gated by the approved tag/version policy used by
 `harReleaseReady`. The two existing baseline workflows are always allowed. Any other YAML workflow
 or unlisted executable release tool is rejected until it is explicitly classified.
