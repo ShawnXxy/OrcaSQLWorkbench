@@ -34,7 +34,9 @@ export function mysqlReplicationSqlForServer(serverInfo: ServerInfo): string | n
   const version = parseAcceptedMySqlVersion(serverInfo);
   if (version === null) return null;
   if (version.major === 5) return MYSQL_METRICS_REPLICATION_SLAVE_SQL;
-  if (version.minor === 0 && version.patch <= 21) return MYSQL_METRICS_REPLICATION_SLAVE_SQL;
+  if (version.major === 8 && version.minor === 0 && version.patch <= 21) {
+    return MYSQL_METRICS_REPLICATION_SLAVE_SQL;
+  }
   return MYSQL_METRICS_REPLICATION_REPLICA_SQL;
 }
 
@@ -47,7 +49,7 @@ class MySqlVersion {
 function parseAcceptedMySqlVersion(serverInfo: ServerInfo): MySqlVersion | null {
   if (serverInfo.family !== ServerFamily.MySQL) return null;
   const version = serverInfo.version;
-  if (!/^(?:5\.7|8\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[._+~-][0-9A-Za-z]+)*)?$/.test(version)) {
+  if (!/^(?:5\.7|[89]\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[._+~-][0-9A-Za-z]+)*)?$/.test(version)) {
     return null;
   }
   const dash = version.indexOf('-');

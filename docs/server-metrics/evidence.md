@@ -2,7 +2,8 @@
 
 ## Status
 
-Execution did not occur. No approved physical API-24 device or operator-verified isolated
+MySQL 5.7/8.x/9.x source selection and deterministic mapping coverage are implemented. Execution
+did not occur because no approved physical API-24 device or operator-verified isolated
 MySQL/MariaDB fixture is available in this session. Server metrics live compatibility remains
 unverified.
 
@@ -23,13 +24,14 @@ Live execution is blocked because these prerequisites are absent:
 - disconnect, reconnect, and stale-response injection;
 - sanitized log capture.
 
-The selected MySQL source variants are MySQL 5.7.x, MySQL 8.0.0-8.0.21, and MySQL 8.0.22 and
-later 8.x, as defined in `docs/server-metrics/design.md`. MariaDB remains a runtime unsupported
-state for every category in the current adapter.
+The selected MySQL source variants are MySQL 5.7.x, MySQL 8.0.0-8.0.21, MySQL 8.0.22 and later
+8.x, and MySQL 9.x, as defined in `docs/server-metrics/design.md`. MySQL 9.x reuses the existing
+fixed global-status and process sources and selects `SHOW REPLICA STATUS`. MariaDB remains a
+runtime unsupported state for every category in the current adapter.
 
-The MySQL v1 acceptance matrix also requires MySQL 9.x. The current source selector rejects that
-family, so no MySQL 9.x metrics row can execute until the implementation gap in
-[`roadmap.md` M4](../roadmap.md#m4) is closed.
+The MySQL v1 acceptance matrix requires MySQL 9.x. Deterministic tests now establish its strict
+source selection and provider mapping, but no MySQL 9.x row has executed. Those physical rows remain
+blocked until the live prerequisites above are approved and available.
 
 ## Source-level deterministic coverage
 
@@ -40,13 +42,13 @@ mapping, encoding, state, and bounds only:
   source selection, empty replication, and MariaDB unsupported handling:
   `orcasql_core/src/main/ets/mysql/metrics/MySqlServerMetricsProvider.ets`,
   `orcasql_core/src/main/ets/mysql/metrics/MySqlMetricsSql.ets`, and
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:25`,
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:50`,
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:62`,
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:71`,
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:342`,
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:420`,
-  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:475`.
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:26`,
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:51`,
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:82`,
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:344`,
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:376`,
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:454`,
+  `orcasql_core/src/test/mysql/metrics/MySqlServerMetricsProvider.test.ets:509`.
 - RPC envelope bounds, unsigned counter encoding, category availability encoding, empty and disabled
   category shape, and raw-error omission:
   `entry/src/main/ets/infrastructure/metrics/ServerMetricsRpcCodec.ets` and
