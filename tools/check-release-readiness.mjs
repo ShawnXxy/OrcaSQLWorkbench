@@ -19,14 +19,20 @@ const ALLOWED_BLOCKED_TOOL_PATHS = new Set([
   'check-connector-evidence.test.mjs',
   'check-editor-device-evidence.mjs',
   'check-editor-device-evidence.test.mjs',
+  'check-mysql-v1-evidence.mjs',
+  'check-mysql-v1-evidence.test.mjs',
   'check-ohos-test-layout.mjs',
   'check-ohos-test-layout.test.mjs',
   'check-release-readiness.mjs',
+  'project-mysql-v1-evidence.mjs',
+  'project-mysql-v1-evidence.test.mjs',
   'release-workflow.test.mjs',
   'run-hvigor.mjs',
   'run-hvigor.test.mjs',
   'run-ohos-tests.mjs',
   'run-ohos-tests.test.mjs',
+  'source-fingerprint.mjs',
+  'source-fingerprint.test.mjs',
   'sql-editor-web/scripts/build-lib.mjs',
   'sql-editor-web/scripts/build.mjs',
   'sql-editor-web/scripts/check-generated.mjs',
@@ -192,6 +198,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
       ['retryableStatuses', 'non-empty array'],
       ['maximumRetries', 'positive integer'],
       ['idempotencyRule', 'non-empty string'],
+      ['successStatus', 'non-empty string'],
       ['successVerification', 'non-empty string'],
       ['references', 'non-empty string array']
     ],
@@ -327,12 +334,7 @@ function objectValue(value) {
 function parseJson5App(content, label, violations) {
   let document;
   try {
-    const tokens = json5Tokens(content);
-    const state = { index: 0 };
-    document = parseJson5Value(tokens, state);
-    if (state.index !== tokens.length) {
-      throw new Error('unexpected trailing token');
-    }
+    document = parseJson5Document(content);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     violations.push(`${label}: invalid JSON5: ${message}`);
@@ -343,6 +345,16 @@ function parseJson5App(content, label, violations) {
     return null;
   }
   return document.app;
+}
+
+export function parseJson5Document(content) {
+  const tokens = json5Tokens(content);
+  const state = { index: 0 };
+  const document = parseJson5Value(tokens, state);
+  if (state.index !== tokens.length) {
+    throw new Error('unexpected trailing token');
+  }
+  return document;
 }
 
 function parseJson5Value(tokens, state) {
@@ -573,6 +585,32 @@ function readJson5String(content, start) {
       } else {
         index += 1;
       }
+      continue;
+    }
+    if (escaped === 'u') {
+      const hex = content.slice(index + 1, index + 5);
+      if (hex.length !== 4 || !/^[0-9a-fA-F]{4}$/.test(hex)) {
+        throw new Error('invalid Unicode escape');
+      }
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      index += 5;
+      continue;
+    }
+    if (escaped === 'x') {
+      const hex = content.slice(index + 1, index + 3);
+      if (hex.length !== 2 || !/^[0-9a-fA-F]{2}$/.test(hex)) {
+        throw new Error('invalid hexadecimal escape');
+      }
+      value += String.fromCharCode(Number.parseInt(hex, 16));
+      index += 3;
+      continue;
+    }
+    if (escaped === '0') {
+      if (/[0-9]/.test(content[index + 1] ?? '')) {
+        throw new Error('invalid null escape');
+      }
+      value += '\0';
+      index += 1;
       continue;
     }
     const replacements = {

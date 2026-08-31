@@ -56,7 +56,7 @@ machine-readable record are unresolved inputs, not defaults.
 - destination track or environment and accepted signed artifact type;
 - approved repository secret names, API client identity, and authentication procedure;
 - documented endpoints, artifact size limit, retryable statuses, retry bound, and idempotency rule;
-- success verification procedure;
+- exact successful result status and its verification procedure;
 - official references and retrieval dates.
 
 ## Dormant behavior

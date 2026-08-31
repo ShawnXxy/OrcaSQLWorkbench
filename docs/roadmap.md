@@ -512,3 +512,13 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
 6. **[S3](#s3) SQL editor device evidence** — execute the checked tablet/2in1 matrix once the
    approved fixtures, accessibility settings, and Worker/Web fault injection exist.
 7. **[R7](#r7)–[R13](#r13) + Phase 0 release path** — once the app is worth shipping.
+
+<!-- mysql-v1-evidence-summary:start -->
+### MySQL v1 evidence summary
+
+- Campaign: `mysql-v1-api24-pending` (`blocked`)
+- Passed requirement IDs: none
+- Failed requirement IDs: none
+- Blocked requirement IDs: `C10`, `C4`, `C5`, `C9`, `G5`, `G6`, `M4`, `O1`, `O2`, `R12`, `R9`, `S1`, `S3`
+- MariaDB C5 rows are experimental and do not block MySQL v1.
+<!-- mysql-v1-evidence-summary:end -->

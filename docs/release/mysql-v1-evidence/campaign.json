@@ -1,0 +1,3756 @@
+{
+  "schemaVersion": 1,
+  "campaignId": "mysql-v1-api24-pending",
+  "gitCommit": "0000000000000000000000000000000000000000",
+  "status": "blocked",
+  "buildMode": "pending",
+  "sdkVersion": "6.1.1(24)",
+  "apiLevel": 24,
+  "sourceFingerprint": "0000000000000000000000000000000000000000000000000000000000000000",
+  "artifacts": null,
+  "devices": [
+    {
+      "fixtureId": "tablet-api24-pending",
+      "deviceType": "tablet",
+      "model": "unverified",
+      "osVersion": "unverified",
+      "osBuild": "unverified",
+      "apiLevel": 24,
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "2in1-api24-pending",
+      "deviceType": "2in1",
+      "model": "unverified",
+      "osVersion": "unverified",
+      "osBuild": "unverified",
+      "apiLevel": 24,
+      "approved": false,
+      "attestation": null
+    }
+  ],
+  "servers": [
+    {
+      "fixtureId": "mysql8-system-ca-fast",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-private-ca-fast",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-private-ca-full",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql57-native-tls",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-5.7",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-mtls",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-tls12",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-tls13",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-host-mismatch",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-no-tls",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-rsa-full",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.0.22-plus",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mariadb-tls",
+      "product": "MariaDB",
+      "version": "unverified",
+      "versionFamily": "mariadb-experimental",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql8-cancel",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.4",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql80-pre-8022-release",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-8.0-pre-8.0.22",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    },
+    {
+      "fixtureId": "mysql9-release",
+      "product": "MySQL",
+      "version": "unverified",
+      "versionFamily": "mysql-9",
+      "authProfile": "pending",
+      "tlsProfile": "pending",
+      "sqlModeProfile": "default",
+      "roleProfile": "pending",
+      "approved": false,
+      "attestation": null
+    }
+  ],
+  "procedures": [
+    {
+      "procedureId": "pending-install-production-hap",
+      "purpose": "install-production-hap",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-install-test-hap",
+      "purpose": "install-test-hap",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-run-device-tests",
+      "purpose": "run-device-tests",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-launch-application",
+      "purpose": "launch-application",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-capture-logs",
+      "purpose": "capture-logs",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-create-backup",
+      "purpose": "create-backup",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-restore-backup",
+      "purpose": "restore-backup",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    },
+    {
+      "procedureId": "pending-migrate-device",
+      "purpose": "migrate-device",
+      "approved": false,
+      "command": "",
+      "expectedExitCode": 0,
+      "references": []
+    }
+  ],
+  "runs": [
+    {
+      "runId": "tls-system-ca-fast-auth-tablet",
+      "sourceCaseId": "tls-system-ca-fast-auth",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_identity",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-system-ca-fast-auth-2in1",
+      "sourceCaseId": "tls-system-ca-fast-auth",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_identity",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-private-ca-verify-ca-tablet",
+      "sourceCaseId": "tls-private-ca-verify-ca",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-private-ca-verify-ca-2in1",
+      "sourceCaseId": "tls-private-ca-verify-ca",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-private-ca-verify-identity-tablet",
+      "sourceCaseId": "tls-private-ca-verify-identity",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_identity",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-private-ca-verify-identity-2in1",
+      "sourceCaseId": "tls-private-ca-verify-identity",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_identity",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-private-ca-full-auth-tablet",
+      "sourceCaseId": "tls-private-ca-full-auth",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-private-ca-full",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-private-ca-full-auth-2in1",
+      "sourceCaseId": "tls-private-ca-full-auth",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-full",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mysql57-native-tls-tablet",
+      "sourceCaseId": "mysql57-native-tls",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mysql57-native-tls-2in1",
+      "sourceCaseId": "mysql57-native-tls",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-mtls-client-cert-tablet",
+      "sourceCaseId": "tls-mtls-client-cert",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-mtls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-mtls-client-cert-2in1",
+      "sourceCaseId": "tls-mtls-client-cert",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-mtls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls12-only-tablet",
+      "sourceCaseId": "tls12-only",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-tls12",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls12-only-2in1",
+      "sourceCaseId": "tls12-only",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-tls12",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls13-only-tablet",
+      "sourceCaseId": "tls13-only",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-tls13",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls13-only-2in1",
+      "sourceCaseId": "tls13-only",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-tls13",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-hostname-mismatch-tablet",
+      "sourceCaseId": "tls-hostname-mismatch",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-host-mismatch",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_identity",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-hostname-mismatch-2in1",
+      "sourceCaseId": "tls-hostname-mismatch",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-host-mismatch",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_identity",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-required-no-tls-tablet",
+      "sourceCaseId": "tls-required-no-tls",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-no-tls",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-required-no-tls-2in1",
+      "sourceCaseId": "tls-required-no-tls",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-no-tls",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-untrusted-private-ca-tablet",
+      "sourceCaseId": "tls-untrusted-private-ca",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-untrusted-private-ca-2in1",
+      "sourceCaseId": "tls-untrusted-private-ca",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-mtls-missing-client-cert-tablet",
+      "sourceCaseId": "tls-mtls-missing-client-cert",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-mtls",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-mtls-missing-client-cert-2in1",
+      "sourceCaseId": "tls-mtls-missing-client-cert",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-mtls",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-unsupported-version-tablet",
+      "sourceCaseId": "tls-unsupported-version",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-tls12",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-unsupported-version-2in1",
+      "sourceCaseId": "tls-unsupported-version",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-tls12",
+      "scenarioId": "connector-negative-tls",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical negative TLS case is rejected without downgrade and matches its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-picker-uri-restart-tablet",
+      "sourceCaseId": "tls-picker-uri-restart",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "tls-picker-uri-restart-2in1",
+      "sourceCaseId": "tls-picker-uri-restart",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-private-ca-fast",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "verify_ca",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "rsa-full-auth-plaintext-tablet",
+      "sourceCaseId": "rsa-full-auth-plaintext",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "connector-rsa-full-auth",
+      "requirements": [
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The configured caching-SHA2 full-authentication path completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "disabled",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "rsa-full-auth-plaintext-2in1",
+      "sourceCaseId": "rsa-full-auth-plaintext",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "connector-rsa-full-auth",
+      "requirements": [
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The configured caching-SHA2 full-authentication path completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "disabled",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-handshake-tablet",
+      "sourceCaseId": "mariadb-handshake",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-handshake-2in1",
+      "sourceCaseId": "mariadb-handshake",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-tls-tablet",
+      "sourceCaseId": "mariadb-tls",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-tls-2in1",
+      "sourceCaseId": "mariadb-tls",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-metadata-tablet",
+      "sourceCaseId": "mariadb-metadata",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-metadata-2in1",
+      "sourceCaseId": "mariadb-metadata",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-query-transaction-tablet",
+      "sourceCaseId": "mariadb-query-transaction",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-query-transaction-2in1",
+      "sourceCaseId": "mariadb-query-transaction",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-cancel-tablet",
+      "sourceCaseId": "mariadb-cancel",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-cancel-2in1",
+      "sourceCaseId": "mariadb-cancel",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-session-reuse-tablet",
+      "sourceCaseId": "mariadb-session-reuse",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "mariadb-session-reuse-2in1",
+      "sourceCaseId": "mariadb-session-reuse",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mariadb-tls",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C5",
+        "C10"
+      ],
+      "releaseBlocking": false,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-before-completion-tablet",
+      "sourceCaseId": "cancel-before-completion",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-before-completion-2in1",
+      "sourceCaseId": "cancel-before-completion",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-after-completion-tablet",
+      "sourceCaseId": "cancel-after-completion",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-after-completion-2in1",
+      "sourceCaseId": "cancel-after-completion",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-during-drain-tablet",
+      "sourceCaseId": "cancel-during-drain",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-during-drain-2in1",
+      "sourceCaseId": "cancel-during-drain",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-reuse-after-1317-tablet",
+      "sourceCaseId": "cancel-reuse-after-1317",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-reuse-after-1317-2in1",
+      "sourceCaseId": "cancel-reuse-after-1317",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-timeout-classification-tablet",
+      "sourceCaseId": "cancel-timeout-classification",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-timeout-classification-2in1",
+      "sourceCaseId": "cancel-timeout-classification",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-user-stop-classification-tablet",
+      "sourceCaseId": "cancel-user-stop-classification",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-user-stop-classification-2in1",
+      "sourceCaseId": "cancel-user-stop-classification",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-standalone-sleep-tablet",
+      "sourceCaseId": "cancel-standalone-sleep",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-standalone-sleep-2in1",
+      "sourceCaseId": "cancel-standalone-sleep",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-delayed-predicate-tablet",
+      "sourceCaseId": "cancel-delayed-predicate",
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "cancel-delayed-predicate-2in1",
+      "sourceCaseId": "cancel-delayed-predicate",
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-cancel",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": true,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "failure",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-5-7-connector-cancellation-races",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-5-7-table-metadata-compatibility",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "O2"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-5-7-server-metrics-overview-processes",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "server-metrics-overview-processes",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Overview and process-summary availability, bounds, and permission handling match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-5-7-server-metrics-innodb",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "server-metrics-innodb",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "InnoDB category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-5-7-server-metrics-query-activity",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "server-metrics-query-activity",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Query-activity category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-5-7-server-metrics-replication",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql57-native-tls",
+      "scenarioId": "server-metrics-replication",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Replication source selection, empty or disabled state, channel bounds, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-connector-tls-auth",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-connector-cancellation-races",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-table-metadata-compatibility",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "O2"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-server-metrics-overview-processes",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "server-metrics-overview-processes",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Overview and process-summary availability, bounds, and permission handling match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-server-metrics-innodb",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "server-metrics-innodb",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "InnoDB category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-server-metrics-query-activity",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "server-metrics-query-activity",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Query-activity category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-pre-8-0-22-server-metrics-replication",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql80-pre-8022-release",
+      "scenarioId": "server-metrics-replication",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Replication source selection, empty or disabled state, channel bounds, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-connector-tls-auth",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-connector-cancellation-races",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-table-metadata-compatibility",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "O2"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-server-metrics-overview-processes",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "server-metrics-overview-processes",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Overview and process-summary availability, bounds, and permission handling match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-server-metrics-innodb",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "server-metrics-innodb",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "InnoDB category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-server-metrics-query-activity",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "server-metrics-query-activity",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Query-activity category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-0-22-plus-server-metrics-replication",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-rsa-full",
+      "scenarioId": "server-metrics-replication",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Replication source selection, empty or disabled state, channel bounds, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-4-table-metadata-compatibility",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "O2"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-4-server-metrics-overview-processes",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "server-metrics-overview-processes",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Overview and process-summary availability, bounds, and permission handling match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-4-server-metrics-innodb",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "server-metrics-innodb",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "InnoDB category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-4-server-metrics-query-activity",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "server-metrics-query-activity",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Query-activity category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-8-4-server-metrics-replication",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "server-metrics-replication",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Replication source selection, empty or disabled state, channel bounds, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-connector-tls-auth",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "connector-tls-auth",
+      "requirements": [
+        "C4",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The canonical TLS and authentication case completes with its declared expected outcome.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-connector-cancellation-races",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "connector-cancellation-races",
+      "requirements": [
+        "C9",
+        "C10"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Cancellation is classified correctly, protocol synchronization is restored, and session reuse matches the canonical case.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-table-metadata-compatibility",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "table-metadata-compatibility",
+      "requirements": [
+        "O2"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Column, index, and foreign-key metadata match the accepted MySQL shape for the version family.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": {
+        "sslMode": "required",
+        "expectedOutcome": "success",
+        "observation": null
+      },
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-server-metrics-overview-processes",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "server-metrics-overview-processes",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Overview and process-summary availability, bounds, and permission handling match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-server-metrics-innodb",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "server-metrics-innodb",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "InnoDB category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-server-metrics-query-activity",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "server-metrics-query-activity",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Query-activity category availability, units, rates, reset handling, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "qualify-mysql-9-server-metrics-replication",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql9-release",
+      "scenarioId": "server-metrics-replication",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Replication source selection, empty or disabled state, channel bounds, and permission behavior match the accepted version-family behavior.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "table-drilldown-lifecycle-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "table-drilldown-lifecycle",
+      "requirements": [
+        "O1"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Expand, refresh, collapse, reconnect, profile edit, and profile deletion discard stale table-detail replies.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "worker-exit-recovery-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "worker-exit-recovery",
+      "requirements": [
+        "G5"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Worker exit rejects pending work, clears timers and session state, and requires explicit reconnection without replay.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-retained-state-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-retained-state",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-mixed-profile-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-mixed-profile",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-large-grid-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-large-grid",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-screen-reader-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-screen-reader",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-font-scaling-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-font-scaling",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Required controls and text remain usable without clipping, overlap, or loss of access.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-worker-web-recovery-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-worker-web-recovery",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 3,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "server-metrics-lifecycle-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "server-metrics-lifecycle",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Refresh pause, resume, disconnect, reconnect, and stale-response handling preserve bounded in-memory metrics state.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "backup-restore-migration-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "backup-restore-migration",
+      "requirements": [
+        "S1"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The structured migration observation exactly matches mysql-v1-acceptance.json backupMigrationExpected.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": {
+        "observation": null
+      },
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "logging-pii-audit-tablet",
+      "sourceCaseId": null,
+      "deviceFixture": "tablet-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "logging-pii-audit",
+      "requirements": [
+        "G6"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Active and rolled logs contain none of the prohibited secrets, identifiers, SQL, result values, metric or process details, or synthetic canaries.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "table-drilldown-lifecycle-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "table-drilldown-lifecycle",
+      "requirements": [
+        "O1"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Expand, refresh, collapse, reconnect, profile edit, and profile deletion discard stale table-detail replies.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "worker-exit-recovery-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "worker-exit-recovery",
+      "requirements": [
+        "G5"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Worker exit rejects pending work, clears timers and session state, and requires explicit reconnection without replay.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-retained-state-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-retained-state",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Tab text, selection, scroll, undo history, profile binding, schema binding, dirty state, theme, and keymap remain independent through activation and recovery.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-mixed-profile-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-mixed-profile",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Tabs retain separate sessions, bindings, transaction state, background execution state, and explicit history rerun destinations.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-large-grid-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-large-grid",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Large and wide results remain bounded and interactive while truncation, export scope, and retention-pressure choices stay explicit.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-screen-reader-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-screen-reader",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Focus and announcements remain ordered, specific, interruptible, and free of SQL text, result values, and server identifiers.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-font-scaling-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-font-scaling",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Required controls and text remain usable without clipping, overlap, or loss of access.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "editor-worker-web-recovery-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "editor-worker-web-recovery",
+      "requirements": [
+        "S3"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 3,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Documents and decoded results remain UI-owned, stale callbacks are dropped, sessions reconnect explicitly, and no SQL is replayed automatically.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "server-metrics-lifecycle-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": "mysql8-system-ca-fast",
+      "scenarioId": "server-metrics-lifecycle",
+      "requirements": [
+        "M4"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Refresh pause, resume, disconnect, reconnect, and stale-response handling preserve bounded in-memory metrics state.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "backup-restore-migration-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "backup-restore-migration",
+      "requirements": [
+        "S1"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "The structured migration observation exactly matches mysql-v1-acceptance.json backupMigrationExpected.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": {
+        "observation": null
+      },
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    },
+    {
+      "runId": "logging-pii-audit-2in1",
+      "sourceCaseId": null,
+      "deviceFixture": "2in1-api24-pending",
+      "serverFixture": null,
+      "scenarioId": "logging-pii-audit",
+      "requirements": [
+        "G6"
+      ],
+      "releaseBlocking": true,
+      "projectToConnectorMatrix": false,
+      "repetitions": 1,
+      "procedureIds": [],
+      "procedureResults": [],
+      "preconditions": [
+        "Approved release-candidate fixtures and procedures are available."
+      ],
+      "steps": [
+        "Execute the documented scenario through the production application path."
+      ],
+      "expected": "Active and rolled logs contain none of the prohibited secrets, identifiers, SQL, result values, metric or process details, or synthetic canaries.",
+      "observed": "Not executed; required external inputs are not evidenced.",
+      "connectorCase": null,
+      "backupMigrationCase": null,
+      "verdict": "blocked",
+      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "evidence": []
+    }
+  ],
+  "signedRuns": [],
+  "publicationRuns": []
+}

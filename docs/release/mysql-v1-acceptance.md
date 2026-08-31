@@ -95,10 +95,10 @@ additive requirement: the later evidence campaign must add separate version-qual
 family/scenario cells not represented by a projected source case, and those qualification runs are
 not projected into `live-compatibility-matrix.json`.
 
-For connector coverage, load `requiredConnectorCaseSource`, exclude every case whose requirements
-contain `C5`, map its `serverFixture` through `connectorFixtureVersionFamilies`, and require one run
-for every resulting case ID and `requiredConnectorDeviceTypes` pair. Map each source case to the
-unified scenario as follows:
+For connector coverage, load `requiredConnectorCaseSource` and require one projected run for every
+canonical case ID and `requiredConnectorDeviceTypes` pair. C5 rows are mandatory evidence-package
+coverage but remain experimental and non-blocking. For non-C5 cases, map `serverFixture` through
+`connectorFixtureVersionFamilies` and map the source case to the unified scenario as follows:
 
 - a case whose requirements contain `C9` maps to `connector-cancellation-races`;
 - `rsa-full-auth-plaintext` maps to `connector-rsa-full-auth`;
@@ -108,3 +108,13 @@ unified scenario as follows:
 Copy the source `sslMode` and `expectedOutcome` into `connectorCase`. This makes negative TLS,
 picker restart, RSA full authentication, and every cancellation race mandatory on both form
 factors.
+
+`requiredRequirementsByScenario` is the authoritative requirement attribution for release-blocking
+rows. A scenario contributes to version or device coverage only when its requirement IDs exactly
+match that mapping. Experimental MariaDB rows are the sole exception: they must include C5, point
+to a declared `MariaDB` / `mariadb-experimental` fixture, and remain non-blocking.
+
+`requiredProcedurePurposesByScenario` defines the approved operator procedure purposes that every
+executed row must record. `allOf` purposes are mandatory; `oneOf` requires at least one listed
+alternative. Backup migration therefore requires backup creation plus either restore or device
+migration, while the logging audit requires explicit log capture.

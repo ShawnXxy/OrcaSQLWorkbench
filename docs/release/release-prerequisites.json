@@ -50,6 +50,7 @@
     "retryableStatuses": [],
     "maximumRetries": null,
     "idempotencyRule": null,
+    "successStatus": null,
     "successVerification": null,
     "references": []
   }
