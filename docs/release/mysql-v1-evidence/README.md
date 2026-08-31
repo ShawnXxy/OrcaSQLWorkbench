@@ -25,8 +25,9 @@ approved fixtures and procedures, sanitized regular UTF-8 files below this direc
 persistent-storage record IDs plus committed five-line UTF-8 attestations.
 
 `syntheticDatasetApproval.profileIds` must exactly match the acceptance contract. Frozen and
-executed campaigns require an approved UTF-8 dataset attestation; blocked campaigns may preserve
-the required inventory with `approved: false` and `attestation: null`.
+executed campaigns require an approved UTF-8 dataset attestation whose five-line metadata binds the
+approval to the profile count and canonical inventory SHA-256. Blocked campaigns preserve the
+required inventory and digest with `approved: false` and `attestation: null`.
 
 Only C5 rows referencing a declared `MariaDB` / `mariadb-experimental` server may be non-blocking;
 adding C5 to a MySQL or serverless row does not reclassify it. Run IDs are unique across functional,

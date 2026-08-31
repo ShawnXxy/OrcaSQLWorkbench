@@ -109,6 +109,7 @@ test('repository campaign is a complete fully blocked MySQL v1 scaffold', async 
   assert.equal(campaign.artifacts, null);
   assert.deepEqual(campaign.syntheticDatasetApproval, {
     profileIds: acceptanceTemplate.requiredSyntheticDatasetProfiles,
+    inventorySha256: '8e8c48b340487fd62b1ffdc59eba89b1792b078d813976bd61fcf22b70b1364a',
     approved: false,
     attestation: null
   });
@@ -172,6 +173,10 @@ test('campaign JSON schema contains every campaign phase and release-only record
   assert.ok(schema.$defs.device);
   assert.ok(schema.$defs.server);
   assert.ok(schema.$defs.syntheticDatasetApproval);
+  assert.equal(
+    schema.$defs.syntheticDatasetApproval.properties.inventorySha256.$ref,
+    '#/$defs/sha256'
+  );
   assert.ok(schema.$defs.syntheticDatasetApproval.allOf.some((rule) =>
     rule.if?.properties?.approved?.const === true &&
     rule.then?.properties?.attestation?.$ref === '#/$defs/artifactRef' &&
@@ -595,6 +600,13 @@ test('requires exact synthetic dataset inventory and approved attestation before
       /syntheticDatasetApproval\.profileIds: must equal/
     );
 
+    const wrongDigest = cloneCampaign();
+    wrongDigest.syntheticDatasetApproval.inventorySha256 = 'f'.repeat(64);
+    assert.match(
+      violations(wrongDigest),
+      /syntheticDatasetApproval\.inventorySha256: must match/
+    );
+
     const fixture = await createFrozenFixture(t, 'dataset-approval');
     fixture.campaign.syntheticDatasetApproval.approved = false;
     fixture.campaign.syntheticDatasetApproval.attestation = null;
@@ -608,6 +620,50 @@ test('requires exact synthetic dataset inventory and approved attestation before
       mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
       /approved synthetic datasets require an attestation/
     );
+
+    fixture.campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      'artifacts/unrelated-dataset-attestation.txt',
+      'status=approved\n'
+    );
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /five-line synthetic dataset approval attestation/
+    );
+
+    fixture.campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      'artifacts/wrong-dataset-fingerprint.txt',
+      [
+        'status=approved',
+        'profileCount=12',
+        `inventorySha256=${'f'.repeat(64)}`,
+        'approvalSource=test-review',
+        'approvalDate=2026-08-30'
+      ].join('\n') + '\n'
+    );
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /five-line synthetic dataset approval attestation/
+    );
+
+    fixture.campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      'artifacts/invalid-dataset-approval-metadata.txt',
+      [
+        'status=approved',
+        'profileCount=12',
+        `inventorySha256=${fixture.campaign.syntheticDatasetApproval.inventorySha256}`,
+        'approvalSource=not sanitized',
+        'approvalDate=2026-02-30'
+      ].join('\n') + '\n'
+    );
+    const invalidMetadata = mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot
+    ).join('\n');
+    assert.match(invalidMetadata, /approvalSource: must be a sanitized identifier/);
+    assert.match(invalidMetadata, /approvalDate: must be a valid YYYY-MM-DD calendar date/);
   });
 
 test('rejects SQL, sensitive labels, URIs, PEM data, and canary strings', async (t) => {
@@ -1612,7 +1668,13 @@ async function createFrozenFixture(t, name) {
   campaign.syntheticDatasetApproval.attestation = await writeArtifact(
     temporaryEvidenceRoot,
     'artifacts/synthetic-dataset-attestation.txt',
-    'datasetProfileCount=12\napprovalStatus=approved\n'
+    [
+      'status=approved',
+      `profileCount=${campaign.syntheticDatasetApproval.profileIds.length}`,
+      `inventorySha256=${campaign.syntheticDatasetApproval.inventorySha256}`,
+      'approvalSource=test-review',
+      'approvalDate=2026-08-30'
+    ].join('\n') + '\n'
   );
 
   const artifacts = {};

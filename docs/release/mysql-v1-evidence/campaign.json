@@ -215,6 +215,7 @@
       "backup-migration-drafts-history",
       "privacy-canaries"
     ],
+    "inventorySha256": "8e8c48b340487fd62b1ffdc59eba89b1792b078d813976bd61fcf22b70b1364a",
     "approved": false,
     "attestation": null
   },

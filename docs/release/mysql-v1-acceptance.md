@@ -123,3 +123,8 @@ migration, while the logging audit requires explicit log capture.
 campaign. The campaign must preserve this exact list. Before the campaign can freeze or record any
 executed row, `syntheticDatasetApproval` must be approved and reference a UTF-8 approval attestation;
 the attestation records approval without containing dataset values or privacy-marker contents.
+`inventorySha256` is SHA-256 over the ordered profile IDs encoded as UTF-8, joined by LF, with one
+final LF. The attestation contains exactly five `key=value` lines named `status`, `profileCount`,
+`inventorySha256`, `approvalSource`, and `approvalDate`. `status` is `approved`; the count and digest
+must match the campaign record; the source is a sanitized identifier; and the date is a valid
+`YYYY-MM-DD` calendar date.

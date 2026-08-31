@@ -514,6 +514,7 @@
       "type": "object",
       "required": [
         "profileIds",
+        "inventorySha256",
         "approved",
         "attestation"
       ],
@@ -525,6 +526,9 @@
           "items": {
             "$ref": "#/$defs/id"
           }
+        },
+        "inventorySha256": {
+          "$ref": "#/$defs/sha256"
         },
         "approved": {
           "type": "boolean"
