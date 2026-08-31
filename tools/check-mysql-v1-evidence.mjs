@@ -21,6 +21,8 @@ const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const ID_PATTERN = /^[a-z0-9-]+$/;
 const FILE_NAME_PATTERN = /^[^/\\]+$/;
 const RELEASE_TAG_PATTERN = /^[A-Za-z0-9._-]+$/;
+const APPROVAL_SOURCE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const RFC3339_UTC_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 const BINARY_CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
@@ -87,6 +89,22 @@ const REQUIRED_MYSQL_VERSION_FAMILIES = Object.freeze([
   'mysql-9'
 ]);
 const REQUIRED_CONNECTOR_DEVICE_TYPES = Object.freeze(['tablet', '2in1']);
+const REQUIRED_SYNTHETIC_DATASET_PROFILES = Object.freeze([
+  'no-index-no-fk-table',
+  'composite-primary-secondary-indexes',
+  'composite-foreign-keys',
+  'quoted-utf8mb4-identifiers',
+  'default-sql-mode',
+  'no-backslash-escapes',
+  'two-independent-profiles',
+  'result-set-10000-rows',
+  'result-set-50000-rows',
+  'wide-and-multi-result-queries',
+  'backup-migration-drafts-history',
+  'privacy-canaries'
+]);
+const EXPECTED_SYNTHETIC_DATASET_INVENTORY_SHA256 =
+  syntheticDatasetInventorySha256(REQUIRED_SYNTHETIC_DATASET_PROFILES);
 const REQUIRED_VERSION_SCENARIOS = Object.freeze([
   'connector-tls-auth',
   'connector-cancellation-races',
@@ -254,6 +272,7 @@ const CAMPAIGN_KEYS = new Set([
   'artifacts',
   'devices',
   'servers',
+  'syntheticDatasetApproval',
   'procedures',
   'runs',
   'signedRuns',
@@ -273,6 +292,9 @@ const SERVER_KEYS = new Set([
   'roleProfile',
   'approved',
   'attestation'
+]);
+const SYNTHETIC_DATASET_APPROVAL_KEYS = new Set([
+  'profileIds', 'inventorySha256', 'approved', 'attestation'
 ]);
 const PROCEDURE_KEYS = new Set([
   'procedureId', 'purpose', 'approved', 'command', 'expectedExitCode', 'references'
@@ -389,6 +411,7 @@ const ACCEPTANCE_KEYS = new Set([
   'supportedVersionFamilies',
   'requiredConnectorCaseSource',
   'requiredConnectorDeviceTypes',
+  'requiredSyntheticDatasetProfiles',
   'connectorFixtureVersionFamilies',
   'requiredScenariosByVersionFamily',
   'requiredScenariosByDeviceType',
@@ -484,6 +507,9 @@ export function mysqlV1EvidenceViolations(
     'must be exactly 64 lowercase hexadecimal characters', violations);
   requireArray(document.devices, 'document.devices', violations);
   requireArray(document.servers, 'document.servers', violations);
+  if (!plainObject(document.syntheticDatasetApproval)) {
+    violations.push('document.syntheticDatasetApproval: expected an object');
+  }
   requireArray(document.procedures, 'document.procedures', violations);
   requireArray(document.runs, 'document.runs', violations);
   requireArray(document.signedRuns, 'document.signedRuns', violations);
@@ -529,6 +555,12 @@ export function mysqlV1EvidenceViolations(
 
   const devices = validateDevices(document.devices, evidenceRoot, violations);
   const servers = validateServers(document.servers, evidenceRoot, violations);
+  validateSyntheticDatasetApproval(
+    document.syntheticDatasetApproval,
+    document.status,
+    evidenceRoot,
+    violations
+  );
   const procedures = validateProcedures(document.procedures, violations);
   const requiredCases = validateRequiredCases(requiredCasesDocument, violations);
   validateCampaignArtifacts(
@@ -852,6 +884,12 @@ function validateAcceptanceContract(acceptance, violations) {
     acceptance.requiredConnectorDeviceTypes,
     REQUIRED_CONNECTOR_DEVICE_TYPES,
     'acceptance contract.requiredConnectorDeviceTypes',
+    violations
+  );
+  requireExactStringArray(
+    acceptance.requiredSyntheticDatasetProfiles,
+    REQUIRED_SYNTHETIC_DATASET_PROFILES,
+    'acceptance contract.requiredSyntheticDatasetProfiles',
     violations
   );
   if (!plainObject(acceptance.connectorFixtureVersionFamilies)) {
@@ -1284,6 +1322,112 @@ function validateServers(values, evidenceRoot, violations) {
     }
   }
   return servers;
+}
+
+function validateSyntheticDatasetApproval(value, status, evidenceRoot, violations) {
+  const path = 'document.syntheticDatasetApproval';
+  if (!plainObject(value)) return;
+  unexpectedProperties(value, SYNTHETIC_DATASET_APPROVAL_KEYS, path, violations);
+  requireExactStringArray(
+    value.profileIds,
+    REQUIRED_SYNTHETIC_DATASET_PROFILES,
+    `${path}.profileIds`,
+    violations
+  );
+  requirePattern(
+    value.inventorySha256,
+    DIGEST_PATTERN,
+    `${path}.inventorySha256`,
+    'must be exactly 64 lowercase hexadecimal characters',
+    violations
+  );
+  if (value.inventorySha256 !== EXPECTED_SYNTHETIC_DATASET_INVENTORY_SHA256) {
+    violations.push(
+      `${path}.inventorySha256: must match the canonical synthetic dataset inventory`);
+  }
+  if (typeof value.approved !== 'boolean') {
+    violations.push(`${path}.approved: must be a boolean`);
+  }
+  if (value.approved === true) {
+    if (value.attestation === null) {
+      violations.push(`${path}.attestation: approved synthetic datasets require an attestation`);
+    } else {
+      const attestationText = validateArtifactRef(
+        value.attestation,
+        `${path}.attestation`,
+        evidenceRoot,
+        violations
+      );
+      if (attestationText !== null) {
+        validateSyntheticDatasetAttestation(attestationText, value, path, violations);
+      }
+    }
+  } else if (value.attestation !== null) {
+    violations.push(`${path}.attestation: unapproved synthetic datasets require null`);
+  }
+  if (status !== 'blocked' &&
+    (value.approved !== true || value.attestation === null)) {
+    violations.push(
+      `${path}: frozen or executed campaign requires approved attested synthetic datasets`);
+  }
+}
+
+function validateSyntheticDatasetAttestation(text, approval, path, violations) {
+  const normalized = text.replaceAll('\r\n', '\n');
+  const lines = normalized.endsWith('\n')
+    ? normalized.slice(0, -1).split('\n')
+    : normalized.split('\n');
+  const expected = [
+    'status=approved',
+    `profileCount=${REQUIRED_SYNTHETIC_DATASET_PROFILES.length}`,
+    `inventorySha256=${approval.inventorySha256}`
+  ];
+  if (lines.length !== 5 ||
+    !expected.every((line, index) => lines[index] === line)) {
+    violations.push(
+      `${path}.attestation: metadata must match the five-line synthetic dataset ` +
+      'approval attestation');
+    return;
+  }
+
+  const approvalSource = lines[3].startsWith('approvalSource=')
+    ? lines[3].slice('approvalSource='.length)
+    : '';
+  if (!APPROVAL_SOURCE_PATTERN.test(approvalSource)) {
+    violations.push(
+      `${path}.attestation.approvalSource: must be a sanitized identifier`);
+  }
+
+  const approvalDate = lines[4].startsWith('approvalDate=')
+    ? lines[4].slice('approvalDate='.length)
+    : '';
+  if (!validCalendarDate(approvalDate)) {
+    violations.push(
+      `${path}.attestation.approvalDate: must be a valid YYYY-MM-DD calendar date`);
+  }
+}
+
+function syntheticDatasetInventorySha256(profileIds) {
+  return createHash('sha256')
+    .update(`${profileIds.join('\n')}\n`, 'utf8')
+    .digest('hex');
+}
+
+function validCalendarDate(value) {
+  const match = CALENDAR_DATE_PATTERN.exec(value);
+  if (match === null) return false;
+  const [, yearText, monthText, dayText] = match;
+  const expected = {
+    year: Number(yearText),
+    month: Number(monthText),
+    day: Number(dayText)
+  };
+  const date = new Date(0);
+  date.setUTCFullYear(expected.year, expected.month - 1, expected.day);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.getUTCFullYear() === expected.year &&
+    date.getUTCMonth() === expected.month - 1 &&
+    date.getUTCDate() === expected.day;
 }
 
 function validateProcedures(values, violations) {

@@ -200,6 +200,25 @@
       "attestation": null
     }
   ],
+  "syntheticDatasetApproval": {
+    "profileIds": [
+      "no-index-no-fk-table",
+      "composite-primary-secondary-indexes",
+      "composite-foreign-keys",
+      "quoted-utf8mb4-identifiers",
+      "default-sql-mode",
+      "no-backslash-escapes",
+      "two-independent-profiles",
+      "result-set-10000-rows",
+      "result-set-50000-rows",
+      "wide-and-multi-result-queries",
+      "backup-migration-drafts-history",
+      "privacy-canaries"
+    ],
+    "inventorySha256": "8e8c48b340487fd62b1ffdc59eba89b1792b078d813976bd61fcf22b70b1364a",
+    "approved": false,
+    "attestation": null
+  },
   "procedures": [
     {
       "procedureId": "pending-install-production-hap",
@@ -297,7 +316,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -330,7 +349,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -363,7 +382,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -396,7 +415,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -429,7 +448,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -462,7 +481,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -495,7 +514,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -528,7 +547,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -561,7 +580,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -594,7 +613,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -627,7 +646,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -660,7 +679,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -693,7 +712,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -726,7 +745,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -759,7 +778,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -792,7 +811,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -825,7 +844,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -858,7 +877,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -891,7 +910,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -924,7 +943,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -957,7 +976,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -990,7 +1009,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1023,7 +1042,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1056,7 +1075,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1089,7 +1108,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1122,7 +1141,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1155,7 +1174,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1188,7 +1207,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1220,7 +1239,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1252,7 +1271,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1285,7 +1304,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1318,7 +1337,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1351,7 +1370,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1384,7 +1403,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1417,7 +1436,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1450,7 +1469,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1483,7 +1502,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1516,7 +1535,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1549,7 +1568,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1582,7 +1601,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1615,7 +1634,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1648,7 +1667,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1681,7 +1700,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1714,7 +1733,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1747,7 +1766,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1780,7 +1799,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1813,7 +1832,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1846,7 +1865,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1879,7 +1898,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1912,7 +1931,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1945,7 +1964,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -1978,7 +1997,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2011,7 +2030,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2044,7 +2063,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2077,7 +2096,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2110,7 +2129,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2143,7 +2162,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2176,7 +2195,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2209,7 +2228,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2241,7 +2260,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2269,7 +2288,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2297,7 +2316,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2325,7 +2344,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2353,7 +2372,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2386,7 +2405,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2419,7 +2438,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2451,7 +2470,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2479,7 +2498,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2507,7 +2526,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2535,7 +2554,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2563,7 +2582,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2596,7 +2615,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2629,7 +2648,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2661,7 +2680,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2689,7 +2708,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2717,7 +2736,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2745,7 +2764,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2773,7 +2792,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2805,7 +2824,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2833,7 +2852,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2861,7 +2880,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2889,7 +2908,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2917,7 +2936,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2950,7 +2969,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -2983,7 +3002,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3015,7 +3034,7 @@
       },
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3043,7 +3062,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3071,7 +3090,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3099,7 +3118,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3127,7 +3146,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3155,7 +3174,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3183,7 +3202,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3211,7 +3230,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3239,7 +3258,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3267,7 +3286,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3295,7 +3314,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3323,7 +3342,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3351,7 +3370,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3379,7 +3398,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3409,7 +3428,7 @@
         "observation": null
       },
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3437,7 +3456,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3465,7 +3484,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3493,7 +3512,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3521,7 +3540,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3549,7 +3568,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3577,7 +3596,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3605,7 +3624,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3633,7 +3652,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3661,7 +3680,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3689,7 +3708,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3719,7 +3738,7 @@
         "observation": null
       },
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     },
     {
@@ -3747,7 +3766,7 @@
       "connectorCase": null,
       "backupMigrationCase": null,
       "verdict": "blocked",
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts.",
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable.",
       "evidence": []
     }
   ],

@@ -107,6 +107,12 @@ test('repository campaign is a complete fully blocked MySQL v1 scaffold', async 
   assert.equal(campaign.gitCommit, '0'.repeat(40));
   assert.equal(campaign.sourceFingerprint, '0'.repeat(64));
   assert.equal(campaign.artifacts, null);
+  assert.deepEqual(campaign.syntheticDatasetApproval, {
+    profileIds: acceptanceTemplate.requiredSyntheticDatasetProfiles,
+    inventorySha256: '8e8c48b340487fd62b1ffdc59eba89b1792b078d813976bd61fcf22b70b1364a',
+    approved: false,
+    attestation: null
+  });
   assert.ok(campaign.runs.length > 0);
   assert.ok(campaign.runs.every((run) => run.verdict === 'blocked'));
   assert.ok(campaign.runs.every((run) =>
@@ -166,6 +172,15 @@ test('campaign JSON schema contains every campaign phase and release-only record
   );
   assert.ok(schema.$defs.device);
   assert.ok(schema.$defs.server);
+  assert.ok(schema.$defs.syntheticDatasetApproval);
+  assert.equal(
+    schema.$defs.syntheticDatasetApproval.properties.inventorySha256.$ref,
+    '#/$defs/sha256'
+  );
+  assert.ok(schema.$defs.syntheticDatasetApproval.allOf.some((rule) =>
+    rule.if?.properties?.approved?.const === true &&
+    rule.then?.properties?.attestation?.$ref === '#/$defs/artifactRef' &&
+    rule.else?.properties?.attestation?.type === 'null'));
   assert.ok(schema.$defs.procedure);
   assert.ok(schema.$defs.run);
   assert.ok(schema.$defs.signedRun);
@@ -182,6 +197,8 @@ test('campaign JSON schema contains every campaign phase and release-only record
   assert.ok(schema.allOf.some((rule) =>
     rule.if?.properties?.publicationRuns?.minItems === 1 &&
     rule.then?.properties?.status?.const === 'executed'));
+  assert.ok(schema.allOf.some((rule) =>
+    rule.else?.properties?.syntheticDatasetApproval?.properties?.approved?.const === true));
 });
 
 test('blocked campaign preserves explicit acceptance outcomes for every scenario', () => {
@@ -422,6 +439,22 @@ test('rejects missing and unrecognized acceptance coverage fields instead of wea
       mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
       /requiredConnectorDeviceTypes: must equal tablet, 2in1/
     );
+
+    const missingDatasets = structuredClone(acceptanceTemplate);
+    delete missingDatasets.requiredSyntheticDatasetProfiles;
+    await writeJson(acceptancePath, missingDatasets);
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /requiredSyntheticDatasetProfiles: is required/
+    );
+
+    const unknownDataset = structuredClone(acceptanceTemplate);
+    unknownDataset.requiredSyntheticDatasetProfiles.push('unapproved-profile');
+    await writeJson(acceptancePath, unknownDataset);
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /requiredSyntheticDatasetProfiles: must equal/
+    );
   });
 
 test('rejects projected connector source mismatches and non-projected source IDs', () => {
@@ -556,6 +589,81 @@ test('accepts a partially executed frozen campaign with approved attestations an
       ).join('\n'),
       /sourceFingerprint: must match the campaign gitCommit/
     );
+  });
+
+test('requires exact synthetic dataset inventory and approved attestation before freeze',
+  async (t) => {
+    const incomplete = cloneCampaign();
+    incomplete.syntheticDatasetApproval.profileIds.pop();
+    assert.match(
+      violations(incomplete),
+      /syntheticDatasetApproval\.profileIds: must equal/
+    );
+
+    const wrongDigest = cloneCampaign();
+    wrongDigest.syntheticDatasetApproval.inventorySha256 = 'f'.repeat(64);
+    assert.match(
+      violations(wrongDigest),
+      /syntheticDatasetApproval\.inventorySha256: must match/
+    );
+
+    const fixture = await createFrozenFixture(t, 'dataset-approval');
+    fixture.campaign.syntheticDatasetApproval.approved = false;
+    fixture.campaign.syntheticDatasetApproval.attestation = null;
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /frozen or executed campaign requires approved attested synthetic datasets/
+    );
+
+    fixture.campaign.syntheticDatasetApproval.approved = true;
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /approved synthetic datasets require an attestation/
+    );
+
+    fixture.campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      'artifacts/unrelated-dataset-attestation.txt',
+      'status=approved\n'
+    );
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /five-line synthetic dataset approval attestation/
+    );
+
+    fixture.campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      'artifacts/wrong-dataset-fingerprint.txt',
+      [
+        'status=approved',
+        'profileCount=12',
+        `inventorySha256=${'f'.repeat(64)}`,
+        'approvalSource=test-review',
+        'approvalDate=2026-08-30'
+      ].join('\n') + '\n'
+    );
+    assert.match(
+      mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /five-line synthetic dataset approval attestation/
+    );
+
+    fixture.campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      'artifacts/invalid-dataset-approval-metadata.txt',
+      [
+        'status=approved',
+        'profileCount=12',
+        `inventorySha256=${fixture.campaign.syntheticDatasetApproval.inventorySha256}`,
+        'approvalSource=not sanitized',
+        'approvalDate=2026-02-30'
+      ].join('\n') + '\n'
+    );
+    const invalidMetadata = mysqlV1EvidenceViolations(
+      fixture.campaign,
+      fixture.evidenceRoot
+    ).join('\n');
+    assert.match(invalidMetadata, /approvalSource: must be a sanitized identifier/);
+    assert.match(invalidMetadata, /approvalDate: must be a valid YYYY-MM-DD calendar date/);
   });
 
 test('rejects SQL, sensitive labels, URIs, PEM data, and canary strings', async (t) => {
@@ -1556,6 +1664,18 @@ async function createFrozenFixture(t, name) {
   campaign.status = 'frozen';
   campaign.buildMode = 'release';
   campaign.sourceFingerprint = '1'.repeat(64);
+  campaign.syntheticDatasetApproval.approved = true;
+  campaign.syntheticDatasetApproval.attestation = await writeArtifact(
+    temporaryEvidenceRoot,
+    'artifacts/synthetic-dataset-attestation.txt',
+    [
+      'status=approved',
+      `profileCount=${campaign.syntheticDatasetApproval.profileIds.length}`,
+      `inventorySha256=${campaign.syntheticDatasetApproval.inventorySha256}`,
+      'approvalSource=test-review',
+      'approvalDate=2026-08-30'
+    ].join('\n') + '\n'
+  );
 
   const artifacts = {};
   for (const [key, role, fileName, byteLength, sha256, storageRecordId] of [

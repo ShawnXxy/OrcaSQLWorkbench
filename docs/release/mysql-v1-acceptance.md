@@ -4,7 +4,7 @@
 |---|---|
 | **Contract status** | Frozen; release evidence pending |
 | **Machine-readable contract** | [`mysql-v1-acceptance.json`](mysql-v1-acceptance.json) |
-| **Last updated** | 2026-08-29 |
+| **Last updated** | 2026-08-31 |
 
 This document freezes the product scope, accepted limitations, and evidence required for the
 MySQL v1 release. Evidence tooling added by later release tasks must consume the machine-readable
@@ -118,3 +118,13 @@ to a declared `MariaDB` / `mariadb-experimental` fixture, and remain non-blockin
 executed row must record. `allOf` purposes are mandatory; `oneOf` requires at least one listed
 alternative. Backup migration therefore requires backup creation plus either restore or device
 migration, while the logging audit requires explicit log capture.
+
+`requiredSyntheticDatasetProfiles` is the complete sanitized dataset inventory for the physical
+campaign. The campaign must preserve this exact list. Before the campaign can freeze or record any
+executed row, `syntheticDatasetApproval` must be approved and reference a UTF-8 approval attestation;
+the attestation records approval without containing dataset values or privacy-marker contents.
+`inventorySha256` is SHA-256 over the ordered profile IDs encoded as UTF-8, joined by LF, with one
+final LF. The attestation contains exactly five `key=value` lines named `status`, `profileCount`,
+`inventorySha256`, `approvalSource`, and `approvalDate`. `status` is `approved`; the count and digest
+must match the campaign record; the source is a sanitized identifier; and the date is a valid
+`YYYY-MM-DD` calendar date.

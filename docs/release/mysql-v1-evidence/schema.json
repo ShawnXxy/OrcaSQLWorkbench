@@ -14,6 +14,7 @@
     "artifacts",
     "devices",
     "servers",
+    "syntheticDatasetApproval",
     "procedures",
     "runs",
     "signedRuns",
@@ -75,6 +76,9 @@
       "items": {
         "$ref": "#/$defs/server"
       }
+    },
+    "syntheticDatasetApproval": {
+      "$ref": "#/$defs/syntheticDatasetApproval"
     },
     "procedures": {
       "type": "array",
@@ -144,6 +148,16 @@
           },
           "artifacts": {
             "$ref": "#/$defs/buildArtifacts"
+          },
+          "syntheticDatasetApproval": {
+            "properties": {
+              "approved": {
+                "const": true
+              }
+            },
+            "required": [
+              "approved"
+            ]
           }
         }
       }
@@ -495,6 +509,70 @@
         }
       },
       "additionalProperties": false
+    },
+    "syntheticDatasetApproval": {
+      "type": "object",
+      "required": [
+        "profileIds",
+        "inventorySha256",
+        "approved",
+        "attestation"
+      ],
+      "properties": {
+        "profileIds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "inventorySha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "attestation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/artifactRef"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "approved": {
+                "const": true
+              }
+            },
+            "required": [
+              "approved"
+            ]
+          },
+          "then": {
+            "properties": {
+              "attestation": {
+                "$ref": "#/$defs/artifactRef"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "attestation": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     },
     "procedure": {
       "type": "object",

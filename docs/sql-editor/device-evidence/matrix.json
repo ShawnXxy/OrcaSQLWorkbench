@@ -21,7 +21,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-tablet",
@@ -43,7 +43,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-tablet",
@@ -65,7 +65,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-tablet",
@@ -87,7 +87,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-tablet",
@@ -109,7 +109,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-tablet",
@@ -131,7 +131,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-2in1",
@@ -153,7 +153,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-2in1",
@@ -175,7 +175,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-2in1",
@@ -197,7 +197,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-2in1",
@@ -219,7 +219,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-2in1",
@@ -241,7 +241,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     },
     {
       "runId": "mysql-v1-api24-pending-2in1",
@@ -263,7 +263,7 @@
       "observed": "Not executed; required external inputs are not evidenced.",
       "verdict": "blocked",
       "evidence": [],
-      "blockedReason": "Execution requires approved API-24 devices, isolated server fixtures, operator procedures, and release-candidate artifacts."
+      "blockedReason": "Task 7 is blocked because reviewed API-24 device attestations, reviewed server fixture attestations, synthetic dataset approval, approved operator procedures, and approved persistent artifact storage are unavailable."
     }
   ]
 }
