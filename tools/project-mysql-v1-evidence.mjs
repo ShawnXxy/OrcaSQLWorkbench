@@ -328,6 +328,9 @@ async function copyArtifact(root, copy) {
   if (!sourceMetadata.isFile() || sourceMetadata.isSymbolicLink()) {
     throw new Error(`projection source must be a regular file: ${copy.sourcePath}`);
   }
+  if (sourceMetadata.nlink !== 1) {
+    throw new Error(`projection source must not have multiple hard links: ${copy.sourcePath}`);
+  }
   const canonicalSourceRoot = await realpath(sourceRoot);
   const canonicalSource = await realpath(source);
   if (!isStrictDescendant(canonicalSourceRoot, canonicalSource)) {
@@ -367,6 +370,10 @@ async function copyArtifact(root, copy) {
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`projection destination must be a regular file: ${copy.destinationPath}`);
     }
+    if (metadata.nlink !== 1) {
+      throw new Error(
+        `projection destination must not have multiple hard links: ${copy.destinationPath}`);
+    }
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
@@ -374,6 +381,10 @@ async function copyArtifact(root, copy) {
   const destinationMetadata = await lstat(destination);
   if (!destinationMetadata.isFile() || destinationMetadata.isSymbolicLink()) {
     throw new Error(`projection did not create a regular file: ${copy.destinationPath}`);
+  }
+  if (destinationMetadata.nlink !== 1) {
+    throw new Error(
+      `projection destination must not have multiple hard links: ${copy.destinationPath}`);
   }
   const destinationDigest = createHash('sha256')
     .update(await readFile(destination))
@@ -524,6 +535,9 @@ async function readContainedRegularFile(root, relativePath, allowedRoot, label) 
   if (!metadata.isFile() || metadata.isSymbolicLink()) {
     throw new Error(`${label} must be a regular file: ${relativePath}`);
   }
+  if (metadata.nlink !== 1) {
+    throw new Error(`${label} must not have multiple hard links: ${relativePath}`);
+  }
   const parent = dirname(path);
   if (await pathContainsLink(allowedRoot, relative(allowedRoot, parent))) {
     throw new Error(`${label} path must not contain symbolic links or junctions: ${relativePath}`);
@@ -611,6 +625,9 @@ async function assertSafeProjectionOutput(
     }
     if (final && !metadata.isFile()) {
       throw new Error(`${label} must be a regular file`);
+    }
+    if (final && metadata.nlink !== 1) {
+      throw new Error(`${label} must not have multiple hard links`);
     }
     lastExisting = current;
   }

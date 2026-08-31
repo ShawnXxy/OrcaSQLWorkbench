@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import { TextDecoder } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document } from './check-release-readiness.mjs';
 
@@ -45,6 +46,7 @@ const TEXT_EXTENSIONS = new Set([
   '.txt',
   '.xml'
 ]);
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT) {
   const root = resolve(repositoryRoot);
@@ -132,10 +134,10 @@ function hashProductionFiles(entries, readContent) {
       path !== 'build-profile.json5' &&
       path !== 'orcasql_core/oh-package.json5') {
       return TEXT_EXTENSIONS.has(extname(path).toLowerCase())
-        ? Buffer.from(rawContent.toString('utf8').replace(/\r\n?/g, '\n'), 'utf8')
+        ? Buffer.from(decodeProductionText(path, rawContent).replace(/\r\n?/g, '\n'), 'utf8')
         : rawContent;
     }
-    const document = parseJson5Document(rawContent.toString('utf8'));
+    const document = parseJson5Document(decodeProductionText(path, rawContent));
     if (path === 'AppScope/app.json5' && plainObject(document.app)) {
       delete document.app.versionCode;
       delete document.app.versionName;
@@ -176,6 +178,14 @@ function hashProductionFiles(entries, readContent) {
   }
 
   return hash.digest('hex');
+}
+
+function decodeProductionText(path, rawContent) {
+  try {
+    return UTF8_DECODER.decode(rawContent);
+  } catch {
+    throw new Error(`production text must contain valid UTF-8: ${path}`);
+  }
 }
 
 function trackedEntries(root) {

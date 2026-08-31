@@ -36,7 +36,8 @@ existing canonical artifact roots; projections never embed artifact contents or 
 details. The path below the unified `artifacts/` root is preserved below each run directory, so
 same-basename files from different evidence subdirectories remain distinct. Projection roots are
 validated against the canonical repository before traversal, deletion, or copy. JSON and Markdown
-projection outputs receive the same linked-ancestor, final-link, and canonical-containment checks.
+projection outputs receive the same linked-ancestor, final-link, hard-link, and
+canonical-containment checks.
 
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
@@ -55,7 +56,7 @@ included as build inputs. Working-tree reads reject linked ancestors and canonic
 escapes, and untracked files below production input roots fail the fingerprint. JSON5
 canonicalization decodes Unicode and hexadecimal escapes before sorting and hashing. It rejects
 `NaN`, infinities, and negative zero because JSON serialization would otherwise collapse distinct
-values.
+values, and all fingerprinted text uses fatal UTF-8 decoding.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

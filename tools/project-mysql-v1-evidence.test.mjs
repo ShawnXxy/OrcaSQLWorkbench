@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -355,6 +364,66 @@ test('rejects linked JSON and Markdown projection destinations', async (t) => {
   await assert.rejects(
     writeMysqlV1EvidenceProjections(campaignTemplate, root),
     /roadmap projection path must not contain symbolic links or junctions/
+  );
+  assert.equal(await readFile(outsideRoadmap, 'utf8'), 'outside roadmap\n');
+});
+
+test('rejects hard-linked artifact and Markdown projection destinations', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'orcasql-projection-hardlink-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const campaign = createProjectionCampaign();
+  const sourcePath = join(
+    root,
+    'docs',
+    'release',
+    'mysql-v1-evidence',
+    'artifacts',
+    'run.txt'
+  );
+  await mkdir(dirname(sourcePath), { recursive: true });
+  const artifactContent = 'artifact-private-content\n';
+  const artifactSha = createHash('sha256').update(artifactContent).digest('hex');
+  await writeFile(sourcePath, artifactContent, 'utf8');
+  for (const run of campaign.runs.filter((value) => value.evidence.length > 0)) {
+    run.evidence[0].sha256 = artifactSha;
+  }
+  await writeMysqlV1EvidenceProjections(campaign, root);
+
+  const outside = await mkdtemp(join(tmpdir(), 'orcasql-projection-hardlink-target-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const outsideArtifact = join(outside, 'artifact.txt');
+  await writeFile(outsideArtifact, 'outside artifact\n', 'utf8');
+  const projectedArtifact = join(
+    root,
+    'docs',
+    'connector',
+    'evidence',
+    'artifacts',
+    'connector-pass',
+    'run.txt'
+  );
+  await rm(projectedArtifact);
+  await link(outsideArtifact, projectedArtifact);
+  await assert.rejects(
+    writeMysqlV1EvidenceProjections(campaign, root),
+    /projection destination must not have multiple hard links/
+  );
+  assert.equal(await readFile(outsideArtifact, 'utf8'), 'outside artifact\n');
+
+  await rm(projectedArtifact);
+  await writeMysqlV1EvidenceProjections(campaign, root);
+  const outsideRoadmap = join(outside, 'roadmap.md');
+  await writeFile(outsideRoadmap, 'outside roadmap\n', 'utf8');
+  const roadmapPath = join(root, 'docs', 'roadmap.md');
+  await rm(roadmapPath);
+  await link(outsideRoadmap, roadmapPath);
+  assert.match(
+    (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
+    /roadmap projection must not have multiple hard links/
+  );
+  await assert.rejects(
+    writeMysqlV1EvidenceProjections(campaign, root),
+    /roadmap projection must not have multiple hard links/
   );
   assert.equal(await readFile(outsideRoadmap, 'utf8'), 'outside roadmap\n');
 });

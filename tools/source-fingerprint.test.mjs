@@ -331,6 +331,26 @@ test('fingerprint rejects JSON5 numeric values that JSON.stringify would collaps
   }
 });
 
+test('fingerprint rejects invalid UTF-8 in text and canonicalized JSON5 inputs', async (t) => {
+  for (const relativePath of [
+    'entry/src/main/ets/App.ets',
+    'AppScope/app.json5'
+  ]) {
+    const root = await createRepository(t, `invalid-utf8-${relativePath.replaceAll('/', '-')}`, [
+      ['entry/src/main/ets/App.ets', 'stable\n'],
+      ['AppScope/app.json5', '{"app":{"bundleName":"dev.example.app"}}\n']
+    ]);
+    await writeFile(
+      join(root, ...relativePath.split('/')),
+      Buffer.from([0xc3, 0x28])
+    );
+    assert.throws(
+      () => computeProductionSourceFingerprint(root),
+      new RegExp(`production text must contain valid UTF-8: ${relativePath.replaceAll('/', '\\/')}`)
+    );
+  }
+});
+
 test('cli prints one lowercase SHA-256 digest and is independent of cwd', () => {
   const result = spawnSync(process.execPath, [toolPath, '--root', repoRoot], {
     cwd: join(repoRoot, 'docs'),
