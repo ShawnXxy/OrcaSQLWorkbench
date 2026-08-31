@@ -223,7 +223,28 @@ test('package scripts expose the evidence gate without adding it to npm run chec
     'npm run test:mysql-v1-evidence && node tools/check-mysql-v1-evidence.mjs && ' +
       'node tools/project-mysql-v1-evidence.mjs --check'
   );
+  assert.equal(
+    packageJson.scripts['check:mysql-v1-lab-ready'],
+    'node tools/check-mysql-v1-evidence.mjs --require-lab-ready && ' +
+      'node tools/project-mysql-v1-evidence.mjs --check'
+  );
+  assert.equal(
+    packageJson.scripts['check:mysql-v1-frozen'],
+    'node tools/check-mysql-v1-evidence.mjs --require-frozen && ' +
+      'node tools/project-mysql-v1-evidence.mjs --check'
+  );
+  assert.equal(
+    packageJson.scripts['check:mysql-v1-functional'],
+    'node tools/check-mysql-v1-evidence.mjs --require-functional-executed && ' +
+      'node tools/project-mysql-v1-evidence.mjs --check'
+  );
+  assert.equal(
+    packageJson.scripts['check:mysql-v1-executed'],
+    'node tools/check-mysql-v1-evidence.mjs --require-executed && ' +
+      'node tools/project-mysql-v1-evidence.mjs --check'
+  );
   assert.doesNotMatch(packageJson.scripts.check, /check:mysql-v1-evidence/);
+  assert.doesNotMatch(packageJson.scripts.check, /check:mysql-v1-(?:lab-ready|frozen|functional|executed)/);
 });
 
 test('cli keeps signed smoke and AppGallery publication as explicit later gates', () => {
@@ -251,6 +272,125 @@ test('cli keeps signed smoke and AppGallery publication as explicit later gates'
   );
   assert.equal(publication.status, 1);
   assert.match(publication.stderr, /AppGallery publication evidence is required/);
+});
+
+test('cli enforces exact campaign stages with controlled failing and passing fixtures',
+  async (t) => {
+    const labReady = await createLabReadyFixture(t, 'cli-lab-ready');
+    const blocked = structuredClone(labReady.campaign);
+    blocked.devices[0].approved = false;
+    blocked.devices[0].attestation = null;
+    await writeCliCampaign(labReady, blocked);
+
+    const blockedResult = runChecker(labReady.root, ['--require-lab-ready']);
+    assert.equal(blockedResult.status, 1);
+    assert.match(blockedResult.stderr, /lab-ready gate requires/);
+
+    const serverMissing = structuredClone(labReady.campaign);
+    const requiredServerId = serverMissing.runs.find((run) =>
+      run.releaseBlocking === true && run.serverFixture !== null).serverFixture;
+    const requiredServer = serverMissing.servers.find((server) =>
+      server.fixtureId === requiredServerId);
+    requiredServer.approved = false;
+    requiredServer.attestation = null;
+    await writeCliCampaign(labReady, serverMissing);
+    assert.match(
+      runChecker(labReady.root, ['--require-lab-ready']).stderr,
+      /lab-ready gate requires approved attested server/
+    );
+
+    const datasetMissing = structuredClone(labReady.campaign);
+    datasetMissing.syntheticDatasetApproval.approved = false;
+    datasetMissing.syntheticDatasetApproval.attestation = null;
+    await writeCliCampaign(labReady, datasetMissing);
+    assert.match(
+      runChecker(labReady.root, ['--require-lab-ready']).stderr,
+      /lab-ready gate requires approved attested synthetic datasets/
+    );
+
+    const procedureMissing = structuredClone(labReady.campaign);
+    const captureLogs = procedureMissing.procedures.find((procedure) =>
+      procedure.purpose === 'capture-logs');
+    captureLogs.approved = false;
+    captureLogs.command = '';
+    captureLogs.references = [];
+    await writeCliCampaign(labReady, procedureMissing);
+    assert.match(
+      runChecker(labReady.root, ['--require-lab-ready']).stderr,
+      /lab-ready gate requires an approved capture-logs procedure/
+    );
+
+    await writeCliCampaign(labReady, labReady.campaign);
+    await writeJson(
+      join(labReady.root, 'docs', 'release', 'artifact-storage.json'),
+      {
+        schemaVersion: 1,
+        approved: false,
+        provider: null,
+        authenticationMode: null,
+        recordIdPattern: null,
+        uploadCommand: null,
+        downloadCommand: null,
+        resolveManifestCommand: null,
+        manifestLocatorPattern:
+          '^[A-Za-z0-9._-]+/(har|hap|test-hap)/manifest\\.json$',
+        retentionDays: null,
+        secretNames: [],
+        references: []
+      }
+    );
+    assert.match(
+      runChecker(labReady.root, ['--require-lab-ready']).stderr,
+      /lab-ready gate requires operational artifact storage/
+    );
+    await writeJson(
+      join(labReady.root, 'docs', 'release', 'artifact-storage.json'),
+      labReady.storage
+    );
+
+    await writeCliCampaign(labReady, labReady.campaign);
+    const labReadyResult = runChecker(labReady.root, ['--require-lab-ready']);
+    assert.equal(labReadyResult.status, 0, labReadyResult.stderr);
+
+    const frozenMismatch = runChecker(labReady.root, ['--require-frozen']);
+    assert.equal(frozenMismatch.status, 1);
+    assert.match(frozenMismatch.stderr, /campaign status frozen/);
+
+    const frozen = await createFrozenFixture(t, 'cli-frozen');
+    await writeCliCampaign(frozen, frozen.campaign);
+    const frozenResult = runChecker(frozen.root, ['--require-frozen']);
+    assert.equal(frozenResult.status, 0, frozenResult.stderr);
+
+    const functionalMismatch = runChecker(
+      frozen.root,
+      ['--require-functional-executed']
+    );
+    assert.equal(functionalMismatch.status, 1);
+    assert.match(functionalMismatch.stderr, /campaign status functional-executed/);
+
+    const functional = await createFunctionalFixture(t, 'cli-functional');
+    await writeCliCampaign(functional, functional.campaign);
+    const functionalResult = runChecker(
+      functional.root,
+      ['--require-functional-executed']
+    );
+    assert.equal(functionalResult.status, 0, functionalResult.stderr);
+
+    const executedMismatch = runChecker(functional.root, ['--require-executed']);
+    assert.equal(executedMismatch.status, 1);
+    assert.match(executedMismatch.stderr, /campaign status executed/);
+
+    const executed = await createExecutedFixture(t, 'cli-executed');
+    await writeCliCampaign(executed, executed.campaign);
+    const executedResult = runChecker(executed.root, ['--require-executed']);
+    assert.equal(executedResult.status, 0, executedResult.stderr);
+  });
+
+test('cli rejects conflicting campaign stage flags', () => {
+  const result = runChecker(repoRoot, ['--require-frozen', '--require-executed']);
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /campaign stage flags are mutually exclusive/);
 });
 
 test('rejects unknown requirements and duplicate run IDs', () => {
@@ -1742,6 +1882,44 @@ async function createFrozenFixture(t, name) {
   };
 }
 
+async function createLabReadyFixture(t, name) {
+  const fixture = await createFrozenFixture(t, name);
+  const attestation = await writeArtifact(
+    fixture.evidenceRoot,
+    'artifacts/lab-ready-fixture-attestation.txt',
+    'fixtureStatus=approved\n'
+  );
+  for (const device of fixture.campaign.devices) {
+    device.approved = true;
+    device.attestation = attestation;
+  }
+  for (const server of fixture.campaign.servers) {
+    server.approved = true;
+    server.attestation = attestation;
+  }
+  for (const procedure of fixture.campaign.procedures) {
+    approveProcedure(procedure);
+  }
+  for (const run of fixture.campaign.runs) {
+    run.procedureResults = [];
+    run.verdict = 'blocked';
+    run.blockedReason = 'Awaiting release candidate freeze.';
+    run.evidence = [];
+    if (run.connectorCase !== null) {
+      run.connectorCase.observation = null;
+    }
+    if (run.backupMigrationCase !== null) {
+      run.backupMigrationCase.observation = null;
+    }
+  }
+  fixture.campaign.gitCommit = '0'.repeat(40);
+  fixture.campaign.status = 'blocked';
+  fixture.campaign.buildMode = 'pending';
+  fixture.campaign.sourceFingerprint = '0'.repeat(64);
+  fixture.campaign.artifacts = null;
+  return fixture;
+}
+
 async function createExecutedFixture(t, name) {
   const fixture = await createFrozenFixture(t, name);
   const fixtureAttestation = await writeArtifact(
@@ -1786,6 +1964,60 @@ async function createExecutedFixture(t, name) {
   }
   fixture.campaign.status = 'executed';
   return fixture;
+}
+
+async function createFunctionalFixture(t, name) {
+  const fixture = await createExecutedFixture(t, name);
+  for (const run of fixture.campaign.runs) {
+    if (run.releaseBlocking !== true || run.scenarioId !== 'logging-pii-audit') continue;
+    run.procedureResults = [];
+    run.verdict = 'blocked';
+    run.blockedReason = 'Awaiting logging privacy audit.';
+    run.evidence = [];
+  }
+  fixture.campaign.status = 'functional-executed';
+  return fixture;
+}
+
+async function writeCliCampaign(fixture, campaign) {
+  const campaignPath = join(fixture.evidenceRoot, 'campaign.json');
+  await writeJson(campaignPath, campaign);
+  if (!fixture.gitCommit) {
+    runGit(fixture.root, ['init', '--quiet']);
+    runGit(fixture.root, ['add', '.']);
+    runGit(fixture.root, [
+      '-c', 'user.name=OrcaSQL Tests',
+      '-c', 'user.email=orcasql-tests@example.invalid',
+      'commit',
+      '--quiet',
+      '--no-gpg-sign',
+      '-m',
+      'test fixture'
+    ]);
+    fixture.gitCommit = runGit(fixture.root, ['rev-parse', 'HEAD']).stdout.trim();
+  }
+  if (campaign.status !== 'blocked') {
+    campaign.gitCommit = fixture.gitCommit;
+    campaign.sourceFingerprint = createHash('sha256').digest('hex');
+    await writeJson(campaignPath, campaign);
+  }
+}
+
+function runChecker(root, args) {
+  return spawnSync(process.execPath, [checkerPath, '--root', root, ...args], {
+    cwd: repoRoot,
+    encoding: 'utf8'
+  });
+}
+
+function runGit(root, args) {
+  const result = spawnSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result;
 }
 
 async function createSignedRun(fixture, runId, deviceFixture) {

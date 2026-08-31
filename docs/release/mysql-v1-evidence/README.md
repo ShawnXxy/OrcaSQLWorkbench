@@ -12,8 +12,19 @@ This directory is the source of truth for the consolidated API-24 release campai
 - `../../connector/evidence/required-cases.json` owns immutable connector case definitions.
 
 Run `npm run check:mysql-v1-evidence` to validate the campaign. The normal command permits a fully
-blocked scaffold and does not require built binaries. `--require-signed-smoke` and
-`--require-appgallery-publication` are later release gates and remain optional until their
+blocked scaffold and does not require built binaries. Passing this generic evidence check does not
+imply that the campaign is lab-ready, frozen, functional-executed, or executed. Use the exact stage
+command for the transition being claimed:
+
+| Command | Exact campaign state | Additional prerequisites enforced after normal validation |
+|---|---|---|
+| `npm run check:mysql-v1-lab-ready` | `blocked` | Approved and attested tablet and 2in1 devices; every server referenced by a release-blocking run approved and attested; approved and attested synthetic dataset inventory; all eight procedure purposes approved; operational artifact storage |
+| `npm run check:mysql-v1-frozen` | `frozen` | Normal frozen-campaign validation, including release-mode source identity and stored binary metadata |
+| `npm run check:mysql-v1-functional` | `functional-executed` | Every non-logging release-blocking run passed while logging privacy-audit rows remain blocked |
+| `npm run check:mysql-v1-executed` | `executed` | Every release-blocking functional and logging row passed |
+
+The four stage flags are mutually exclusive. `--require-signed-smoke` and
+`--require-appgallery-publication` remain separate later release gates and optional until their
 respective tasks. The gate also checks every committed connector, editor, server-metrics, and
 roadmap projection after canonical CRLF-to-LF normalization, rejects lone carriage returns, and
 verifies projected artifact copies byte-for-byte against their source digests. Write mode removes
