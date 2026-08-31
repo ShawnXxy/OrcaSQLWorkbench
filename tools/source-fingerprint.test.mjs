@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -196,6 +196,7 @@ test('fingerprint includes AppScope resources and the core module descriptor', a
 
 test('fingerprint includes Hvigor definitions and referenced rule files', async (t) => {
   const buildInputs = [
+    ['hvigor/hvigor-config.json5', '{"modelVersion":"6.1.1"}'],
     ['hvigorfile.ts', 'export default { root: 1 };'],
     ['entry/hvigorfile.ts', 'export default { entry: 1 };'],
     ['orcasql_core/hvigorfile.ts', 'export default { core: 1 };'],
@@ -219,6 +220,31 @@ test('fingerprint includes Hvigor definitions and referenced rule files', async 
     );
     await writeFile(path, content);
   }
+});
+
+test('working-tree fingerprint rejects a linked production-path ancestor', async (t) => {
+  const root = await createRepository(t, 'linked-ancestor', [
+    ['entry/src/main/ets/App.ets', 'inside\n']
+  ]);
+  const outside = await mkdtemp(join(tmpdir(), 'orcasql-fingerprint-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, 'App.ets'), 'outside\n');
+  const etsRoot = join(root, 'entry', 'src', 'main', 'ets');
+  await rm(etsRoot, { recursive: true, force: true });
+  try {
+    await symlink(outside, etsRoot, 'junction');
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      t.skip(`junction creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  assert.throws(
+    () => computeProductionSourceFingerprint(root),
+    /production source path must not contain symbolic links or junctions/
+  );
 });
 
 test('fingerprint includes every specified production path and excludes untracked files', async (t) => {

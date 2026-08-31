@@ -33,7 +33,9 @@ caller-requested tag, artifact role, and expected source commit.
 `tools/project-mysql-v1-evidence.mjs` derives the connector, SQL editor, server-metrics, and roadmap
 views. Generated connector and editor artifacts are byte-for-byte regular copies beneath their
 existing canonical artifact roots; projections never embed artifact contents or sensitive fixture
-details.
+details. The path below the unified `artifacts/` root is preserved below each run directory, so
+same-basename files from different evidence subdirectories remain distinct. Projection roots are
+validated against the canonical repository before traversal, deletion, or copy.
 
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path
@@ -47,7 +49,9 @@ resource, SDK, product, and module changes still alter the fingerprint. `AppScop
 `orcasql_core/src/main/module.json5` are also hashed as production inputs.
 `orcasql_core/oh-package.json5` is canonicalized with only its planned `version` mutation removed,
 so its entry point and runtime dependencies remain fingerprinted. Root/module `hvigorfile.ts`
-definitions and referenced obfuscation/consumer rule files are included as build inputs.
+definitions, `hvigor/hvigor-config.json5`, and referenced obfuscation/consumer rule files are
+included as build inputs. Working-tree reads reject linked ancestors and canonical repository
+escapes.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

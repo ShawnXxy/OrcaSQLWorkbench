@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
-import { extname, isAbsolute, relative, resolve, win32 } from 'node:path';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { extname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document } from './check-release-readiness.mjs';
 
@@ -16,6 +16,7 @@ const INCLUDED_DIRECTORIES = Object.freeze([
 const INCLUDED_FILES = new Set([
   'AppScope/app.json5',
   'build-profile.json5',
+  'hvigor/hvigor-config.json5',
   'hvigorfile.ts',
   'entry/src/main/module.json5',
   'entry/build-profile.json5',
@@ -54,8 +55,7 @@ export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT
   return hashProductionFiles(entries, (entry) => {
     assertRegularGitMode(entry);
     const absolutePath = resolve(root, ...entry.path.split('/'));
-    assertRepositoryDescendant(root, absolutePath, entry.path);
-    const metadata = lstatSync(absolutePath);
+    const metadata = assertSafeWorkingTreeFile(root, absolutePath, entry.path);
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`production source path must be a regular file: ${entry.path}`);
     }
@@ -239,6 +239,41 @@ function assertRepositoryDescendant(root, candidate, path) {
     repositoryRelative.startsWith('..\\')) {
     throw new Error(`tracked path escapes repository root: ${path}`);
   }
+}
+
+function assertSafeWorkingTreeFile(root, candidate, path) {
+  assertRepositoryDescendant(root, candidate, path);
+  const rootMetadata = lstatSync(root);
+  if (rootMetadata.isSymbolicLink()) {
+    throw new Error(
+      `production source path must not contain symbolic links or junctions: ${path}`);
+  }
+  let current = root;
+  let metadata = rootMetadata;
+  for (const segment of path.split('/')) {
+    current = join(current, segment);
+    metadata = lstatSync(current);
+    if (metadata.isSymbolicLink()) {
+      throw new Error(
+        `production source path must not contain symbolic links or junctions: ${path}`);
+    }
+  }
+  const canonicalRoot = realpathSync.native(root);
+  const canonicalCandidate = realpathSync.native(candidate);
+  if (!isStrictDescendant(canonicalRoot, canonicalCandidate)) {
+    throw new Error(`production source path escapes the canonical repository root: ${path}`);
+  }
+  return metadata;
+}
+
+function isStrictDescendant(root, candidate) {
+  const value = relative(root, candidate);
+  return value !== '' &&
+    !isAbsolute(value) &&
+    !win32.isAbsolute(value) &&
+    value !== '..' &&
+    !value.startsWith('../') &&
+    !value.startsWith('..\\');
 }
 
 function parseRoot(args) {

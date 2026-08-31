@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile
 } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 
@@ -186,11 +186,11 @@ function projectEditorRun(run, document, devices, copies) {
 function projectEvidence(run, destinationRoot, copies) {
   return run.evidence.map((artifact) => {
     const normalized = artifact.path.replaceAll('\\', '/');
-    const fileName = basename(normalized);
-    const relativeArtifactPath = `artifacts/${run.runId}/${fileName}`;
+    const sourceRelativePath = normalized.slice('artifacts/'.length);
+    const relativeArtifactPath = `artifacts/${run.runId}/${sourceRelativePath}`;
     copies.push({
       sourcePath: `docs/release/mysql-v1-evidence/${normalized}`,
-      destinationPath: `${destinationRoot}/${run.runId}/${fileName}`,
+      destinationPath: `${destinationRoot}/${run.runId}/${sourceRelativePath}`,
       sha256: artifact.sha256
     });
     return {
@@ -309,6 +309,7 @@ function deduplicateCopies(copies) {
 
 async function copyArtifact(root, copy) {
   const sourceRoot = resolve(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts');
+  await assertSafeProjectionRoot(root, sourceRoot);
   const source = safeRepositoryPath(root, copy.sourcePath);
   if (!isStrictDescendant(sourceRoot, source)) {
     throw new Error(`projection source must stay under ${relative(root, sourceRoot)}`);
@@ -338,6 +339,7 @@ async function copyArtifact(root, copy) {
   if (allowedRoot === undefined) {
     throw new Error(`projection destination is outside a canonical artifact root`);
   }
+  await assertSafeProjectionRoot(root, allowedRoot);
   await mkdir(dirname(destination), { recursive: true });
   const destinationParent = dirname(destination);
   if (await pathContainsLink(allowedRoot, relative(allowedRoot, destinationParent))) {
@@ -424,6 +426,12 @@ async function validateProjectedArtifact(root, copy, violations) {
 
 async function validateNoUnexpectedProjectedArtifacts(root, copies, violations) {
   for (const artifactRoot of projectionArtifactRoots(root)) {
+    try {
+      await assertSafeProjectionRoot(root, artifactRoot);
+    } catch (error) {
+      violations.push(error instanceof Error ? error.message : String(error));
+      continue;
+    }
     const expected = new Set(copies
       .map((copy) => safeRepositoryPath(root, copy.destinationPath))
       .filter((path) => isStrictDescendant(artifactRoot, path)));
@@ -439,6 +447,7 @@ async function validateNoUnexpectedProjectedArtifacts(root, copies, violations) 
 
 async function pruneStaleProjectedArtifacts(root, copies) {
   for (const artifactRoot of projectionArtifactRoots(root)) {
+    await assertSafeProjectionRoot(root, artifactRoot);
     const expected = new Set(copies
       .map((copy) => safeRepositoryPath(root, copy.destinationPath))
       .filter((path) => isStrictDescendant(artifactRoot, path)));
@@ -496,6 +505,7 @@ async function artifactTreeEntries(root) {
 }
 
 async function readContainedRegularFile(root, relativePath, allowedRoot, label) {
+  await assertSafeProjectionRoot(root, allowedRoot);
   const path = safeRepositoryPath(root, relativePath);
   if (!isStrictDescendant(allowedRoot, path)) {
     throw new Error(`${label} is outside its canonical root: ${relativePath}`);
@@ -514,6 +524,40 @@ async function readContainedRegularFile(root, relativePath, allowedRoot, label) 
     throw new Error(`${label} escapes its canonical root: ${relativePath}`);
   }
   return readFile(canonicalPath);
+}
+
+async function assertSafeProjectionRoot(repositoryRoot, artifactRoot) {
+  if (!isStrictDescendant(repositoryRoot, artifactRoot)) {
+    throw new Error(`projection artifact root is outside the repository`);
+  }
+  let current = repositoryRoot;
+  let metadata = await lstat(current);
+  if (metadata.isSymbolicLink()) {
+    throw new Error(
+      `projection artifact root path must not contain symbolic links or junctions`);
+  }
+  const relativeRoot = relative(repositoryRoot, artifactRoot);
+  for (const segment of relativeRoot.split(/[\\/]/)) {
+    current = join(current, segment);
+    try {
+      metadata = await lstat(current);
+    } catch (error) {
+      if (error.code === 'ENOENT') return;
+      throw error;
+    }
+    if (metadata.isSymbolicLink()) {
+      throw new Error(
+        `projection artifact root path must not contain symbolic links or junctions`);
+    }
+    if (!metadata.isDirectory()) {
+      throw new Error(`projection artifact root path must contain only directories`);
+    }
+  }
+  const canonicalRepositoryRoot = await realpath(repositoryRoot);
+  const canonicalArtifactRoot = await realpath(artifactRoot);
+  if (!isStrictDescendant(canonicalRepositoryRoot, canonicalArtifactRoot)) {
+    throw new Error(`projection artifact root escapes the canonical repository root`);
+  }
 }
 
 async function compareProjectionFile(path, expected, label, violations) {

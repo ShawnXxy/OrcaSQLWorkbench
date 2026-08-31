@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -134,6 +134,37 @@ test('does not let experimental C5 failures mark shared MySQL requirements faile
   assert.match(summary, /Passed requirement IDs: `C10`/);
   assert.match(summary, /Failed requirement IDs: `C5`/);
   assert.doesNotMatch(summary, /Failed requirement IDs:[^\n]*`C10`/);
+});
+
+test('preserves nested artifact paths when basenames match', () => {
+  const campaign = createProjectionCampaign();
+  campaign.runs[0].evidence = [
+    {
+      path: 'artifacts/logs/result.txt',
+      sha256: 'a'.repeat(64)
+    },
+    {
+      path: 'artifacts/screenshots/result.txt',
+      sha256: 'b'.repeat(64)
+    }
+  ];
+
+  const projections = projectMysqlV1Evidence(campaign);
+  assert.deepEqual(
+    projections.connector.cases[0].evidence.map((artifact) => artifact.path),
+    [
+      'artifacts/connector-pass/logs/result.txt',
+      'artifacts/connector-pass/screenshots/result.txt'
+    ]
+  );
+  assert.deepEqual(
+    projections.artifactCopies.map((copy) => copy.destinationPath),
+    [
+      'docs/connector/evidence/artifacts/connector-pass/logs/result.txt',
+      'docs/connector/evidence/artifacts/connector-pass/screenshots/result.txt',
+      'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'
+    ]
+  );
 });
 
 test('writer creates regular byte-for-byte copies and preserves non-generated roadmap content',
@@ -269,6 +300,32 @@ test('cli resolves repository paths without depending on cwd', () => {
   });
   assert.equal(check.status, 0, check.stderr);
   assert.match(check.stdout, /MySQL v1 evidence projections are current\./);
+});
+
+test('rejects a linked ancestor above a projection artifact root', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'orcasql-projection-linked-root-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const outside = await mkdtemp(join(tmpdir(), 'orcasql-projection-outside-'));
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await mkdir(join(root, 'docs'), { recursive: true });
+  await mkdir(join(outside, 'evidence', 'artifacts'), { recursive: true });
+  const sentinel = join(outside, 'evidence', 'artifacts', 'sentinel.txt');
+  await writeFile(sentinel, 'outside\n', 'utf8');
+  try {
+    await symlink(outside, join(root, 'docs', 'connector'), 'junction');
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
+      t.skip(`junction creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+
+  await assert.rejects(
+    writeMysqlV1EvidenceProjections(createProjectionCampaign(), root),
+    /projection artifact root path must not contain symbolic links or junctions/
+  );
+  assert.equal(await readFile(sentinel, 'utf8'), 'outside\n');
 });
 
 function createProjectionCampaign() {
