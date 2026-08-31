@@ -312,6 +312,25 @@ test('JSON5 escape decoding cannot collide with literal escape text', async (t) 
   assert.equal(computeProductionSourceFingerprint(root), unicodeEscape);
 });
 
+test('fingerprint rejects JSON5 numeric values that JSON.stringify would collapse', async (t) => {
+  for (const [name, value] of [
+    ['nan', 'NaN'],
+    ['positive-infinity', 'Infinity'],
+    ['negative-infinity', '-Infinity'],
+    ['negative-zero', '-0']
+  ]) {
+    const root = await createRepository(t, `special-number-${name}`, [
+      ['entry/src/main/ets/App.ets', 'stable\n'],
+      ['AppScope/app.json5',
+        `{ "app": { "bundleName": "dev.example.app", "setting": ${value} } }\n`]
+    ]);
+    assert.throws(
+      () => computeProductionSourceFingerprint(root),
+      /fingerprint inputs must not contain NaN, Infinity, or negative zero/
+    );
+  }
+});
+
 test('cli prints one lowercase SHA-256 digest and is independent of cwd', () => {
   const result = spawnSync(process.execPath, [toolPath, '--root', repoRoot], {
     cwd: join(repoRoot, 'docs'),

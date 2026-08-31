@@ -53,7 +53,9 @@ so its entry point and runtime dependencies remain fingerprinted. Root/module `h
 definitions, `hvigor/hvigor-config.json5`, and referenced obfuscation/consumer rule files are
 included as build inputs. Working-tree reads reject linked ancestors and canonical repository
 escapes, and untracked files below production input roots fail the fingerprint. JSON5
-canonicalization decodes Unicode and hexadecimal escapes before sorting and hashing.
+canonicalization decodes Unicode and hexadecimal escapes before sorting and hashing. It rejects
+`NaN`, infinities, and negative zero because JSON serialization would otherwise collapse distinct
+values.
 
 `campaign.gitCommit` identifies the unsigned binaries used by the physical functional campaign.
 Later signed records identify the peeled release-tag commit, which may differ because version and

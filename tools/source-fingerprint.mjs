@@ -151,6 +151,13 @@ function hashProductionFiles(entries, readContent) {
   }
 
   function sortJsonValue(value) {
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value) || Object.is(value, -0)) {
+        throw new Error(
+          'production JSON5 fingerprint inputs must not contain NaN, Infinity, or negative zero');
+      }
+      return value;
+    }
     if (Array.isArray(value)) {
       return value.map(sortJsonValue);
     }
