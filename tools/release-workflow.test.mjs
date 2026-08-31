@@ -222,6 +222,19 @@ test('does not make fallback readiness imply primary signing readiness', async (
   assert.match(signing.stderr, /signingReady is required/);
 });
 
+test('requires reference evidence for fallback readiness', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { primary: false, references: false });
+  await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /fallback signing contract: references must be a non-empty string array when approved/);
+  assert.match(result.stderr,
+    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
+});
+
 test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
@@ -600,7 +613,11 @@ async function approveHostedCi(root) {
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n');
 }
 
-async function approveSigning(root, { primary = true, fallback = true } = {}) {
+async function approveSigning(root, {
+  primary = true,
+  fallback = true,
+  references = true
+} = {}) {
   const path = join(root, 'docs', 'release', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.signing = {
@@ -615,7 +632,7 @@ async function approveSigning(root, { primary = true, fallback = true } = {}) {
     primaryMechanism: primary ? 'test-only' : null,
     fallbackMechanism: fallback ? 'test-only' : null,
     fallbackTrigger: fallback ? 'test-only' : null,
-    references: primary ? ['test-only'] : []
+    references: references && (primary || fallback) ? ['test-only'] : []
   };
   await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
 }

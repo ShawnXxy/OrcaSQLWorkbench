@@ -209,16 +209,28 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
       ['references', 'non-empty string array'],
       ['primaryMechanism', 'non-empty string'],
     ],
-    'signing contract',
+    [
+      'configurationFields',
+      'fileTypes',
+      'secretNames',
+      'encoding',
+      'materializationProcedure',
+      'cleanupProcedure',
+      'verificationCommand',
+      'primaryMechanism'
+    ],
+    'primary signing contract',
     violations
   );
   const fallbackReady = approvedLaneReady(
     signing,
     [
       ['fallbackMechanism', 'non-empty string'],
-      ['fallbackTrigger', 'non-empty string']
+      ['fallbackTrigger', 'non-empty string'],
+      ['references', 'non-empty string array']
     ],
-    'signing contract',
+    ['fallbackMechanism', 'fallbackTrigger'],
+    'fallback signing contract',
     violations
   );
 
@@ -337,11 +349,11 @@ function approvedSectionReady(section, requirements, label, violations) {
   return ready;
 }
 
-function approvedLaneReady(section, requirements, label, violations) {
+function approvedLaneReady(section, requirements, activationFields, label, violations) {
   if (section.approved !== true) {
     return false;
   }
-  if (requirements.every(([field]) => !configuredValue(section[field]))) {
+  if (activationFields.every((field) => !configuredValue(section[field]))) {
     return false;
   }
   return approvedSectionReady(section, requirements, label, violations);

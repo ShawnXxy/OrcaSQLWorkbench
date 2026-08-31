@@ -78,7 +78,8 @@ false, or malformed variables cannot request credentials or perform external wri
 | `appGalleryReady` | The approved AppGallery application and publication contract is complete | `tools/agc-publish*.mjs` and the approved `AppScope/app.json5` vendor |
 
 Within the shared signing record, a wholly absent primary or fallback section remains blocked without
-invalidating a complete sibling lane. Once any field in a lane is supplied, that lane must be
+invalidating a complete sibling lane. Shared reference evidence is required for either ready lane
+but does not activate the other lane. Once any lane-specific field is supplied, that lane must be
 complete or the consistency check fails.
 
 `tools/set-app-version*.mjs` remains gated by the approved tag/version policy used by
