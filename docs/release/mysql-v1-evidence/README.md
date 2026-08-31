@@ -15,9 +15,10 @@ Run `npm run check:mysql-v1-evidence` to validate the campaign. The normal comma
 blocked scaffold and does not require built binaries. `--require-signed-smoke` and
 `--require-appgallery-publication` are later release gates and remain optional until their
 respective tasks. The gate also checks every committed connector, editor, server-metrics, and
-roadmap projection byte-for-byte and verifies projected artifact copies against their source
-digests. Write mode removes stale files from the two generated artifact roots, and check mode
-rejects unexpected files or repeated Markdown projection markers.
+roadmap projection after canonical CRLF-to-LF normalization, rejects lone carriage returns, and
+verifies projected artifact copies byte-for-byte against their source digests. Write mode removes
+stale files from the two generated artifact roots, and check mode rejects unexpected files or
+repeated Markdown projection markers.
 
 Blocked runs contain no observations, procedure results, or artifacts. Executed evidence must use
 approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
@@ -43,7 +44,9 @@ same-basename files from different evidence subdirectories remain distinct. Proj
 validated against the canonical repository before traversal, deletion, or copy. Each device fixture
 included in the editor projection must contain exactly one of every mapped editor scenario.
 JSON and Markdown projection outputs receive the same linked-ancestor, final-link, hard-link, and
-canonical-containment checks.
+canonical-containment checks. Their generated text is written with canonical LF line endings and
+compared after CRLF-to-LF normalization; lone carriage returns remain stale. Projected evidence
+artifact copies are not normalized and remain byte-for-byte.
 
 `tools/source-fingerprint.mjs` hashes only tracked production files from the paths frozen by the
 release plan. For each ordinally sorted normalized path it hashes an unsigned 64-bit big-endian path

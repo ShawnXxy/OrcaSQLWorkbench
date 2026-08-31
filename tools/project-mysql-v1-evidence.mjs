@@ -665,7 +665,8 @@ async function compareProjectionFile(repositoryRoot, path, expected, label, viol
     violations.push(`${label} is missing: ${error.message}`);
     return;
   }
-  if (actual !== expected) {
+  const canonicalActual = canonicalProjectionText(actual);
+  if (canonicalActual === null || canonicalActual !== expected) {
     violations.push(`${label} is stale`);
   }
 }
@@ -687,16 +688,26 @@ async function compareMarkedProjection(
     violations.push(`${label} is missing: ${error.message}`);
     return;
   }
+  const canonicalActual = canonicalProjectionText(actual);
+  if (canonicalActual === null) {
+    violations.push(`${label} is stale`);
+    return;
+  }
   let expected;
   try {
-    expected = replaceMarkedSection(actual, section, startMarker, endMarker);
+    expected = replaceMarkedSection(canonicalActual, section, startMarker, endMarker);
   } catch (error) {
     violations.push(`${label}: ${error.message}`);
     return;
   }
-  if (actual !== expected) {
+  if (canonicalActual !== expected) {
     violations.push(`${label} is stale`);
   }
+}
+
+function canonicalProjectionText(value) {
+  const normalized = value.replaceAll('\r\n', '\n');
+  return normalized.includes('\r') ? null : normalized;
 }
 
 function safeRepositoryPath(root, relativePath) {
