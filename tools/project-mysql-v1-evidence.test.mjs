@@ -261,6 +261,22 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     );
 
     for (const relativePath of [
+      'docs/connector/evidence/live-compatibility-matrix.json',
+      'docs/sql-editor/device-evidence/matrix.json',
+      'docs/server-metrics/evidence.md',
+      'docs/roadmap.md'
+    ]) {
+      const path = join(root, ...relativePath.split('/'));
+      const text = await readFile(path, 'utf8');
+      await writeFile(path, text.replaceAll('\n', '\r\n'), 'utf8');
+    }
+
+    assert.deepEqual(
+      await checkMysqlV1EvidenceProjections(campaign, root),
+      []
+    );
+
+    for (const relativePath of [
       'docs/connector/evidence/artifacts/connector-pass/run.txt',
       'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'
     ]) {
@@ -303,6 +319,21 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
       );
       await writeMysqlV1EvidenceProjections(campaign, root);
     }
+
+    const connectorProjection = join(
+      root,
+      'docs',
+      'connector',
+      'evidence',
+      'live-compatibility-matrix.json'
+    );
+    const connectorText = await readFile(connectorProjection, 'utf8');
+    await writeFile(connectorProjection, connectorText.replace('\n', '\r'), 'utf8');
+    assert.match(
+      (await checkMysqlV1EvidenceProjections(campaign, root)).join('\n'),
+      /connector projection is stale/
+    );
+    await writeMysqlV1EvidenceProjections(campaign, root);
 
     const copiedArtifact = join(
       root,
