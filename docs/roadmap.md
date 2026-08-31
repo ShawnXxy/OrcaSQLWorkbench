@@ -28,7 +28,7 @@
 | Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
 | Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
-| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | In progress — MySQL 5.7/8.x implementation and deterministic coverage exist; MySQL 9.x source selection and live evidence remain [M4](#m4) |
+| Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | In progress — MySQL 5.7/8.x/9.x source selection and deterministic coverage exist; live evidence remains [M4](#m4) |
 
 ---
 
@@ -88,8 +88,9 @@ rendering.
 ### 2.3 M4 — Server metrics implementation
 
 The read-only Server Metrics page, neutral metrics contracts, MySQL provider, dedicated serialized
-session, bounded RPC codec, and in-memory refresh state are implemented for MySQL 5.7 and 8.x.
-MySQL 9.x source selection is not implemented, and live compatibility evidence remains pending.
+session, bounded RPC codec, and in-memory refresh state are implemented. Strict source selection and
+deterministic provider mapping cover MySQL 5.7, 8.x, and 9.x, while live compatibility evidence
+remains pending.
 Deterministic source coverage is recorded separately from compatibility evidence in
 [`server-metrics/evidence.md`](server-metrics/evidence.md). The implementation makes no live MySQL
 compatibility claim, and the current adapter reports MariaDB metrics as `unsupported`. The
@@ -409,7 +410,7 @@ selectable. `DriverRegistry` contains only the MySQL concrete factory.
 ### Server metrics
 
 <a id="m4"></a>
-**M4 — MySQL 9.x server-metrics source selection and live compatibility evidence remain pending.**
+**M4 — MySQL server-metrics live compatibility evidence remains pending.**
 The implementation has
 deterministic provider, RPC, state, and navigation coverage, but no approved physical API-24 device
 or operator-verified isolated MySQL fixture was available for live execution. Every selected MySQL
@@ -417,9 +418,10 @@ source-variant row remains blocked in
 [`server-metrics/evidence.md`](server-metrics/evidence.md); it records the required prerequisites
 and deterministic-coverage references. `MySqlServerMetricsProvider.ets`,
 `ServerMetricsRpcCodec.ets`, and `ServerMetricsViewModel.ets` implement the feature. MariaDB is
-an explicit runtime `unsupported` state for this adapter. The current version selector admits
-MySQL 5.7 and 8.x but not the required MySQL 9.x candidate, so M4 cannot close until implementation
-and live evidence satisfy the acceptance matrix. No live MySQL metrics compatibility is claimed.
+an explicit runtime `unsupported` state for this adapter. The version selector admits strict MySQL
+5.7, 8.x, and 9.x versions, reuses the fixed bounded global-status and process sources for MySQL 9,
+and selects `SHOW REPLICA STATUS`. M4 cannot close until live evidence satisfies the acceptance
+matrix. No live MySQL metrics compatibility is claimed.
 
 ### Editor
 
@@ -501,10 +503,9 @@ Recorded so they are not re-litigated. See [`architecture.md` §2](architecture.
    against target hardware and keep a sanitized, repeatable server matrix.
 2. **[R3](#r3)–[R6](#r6) CI foundation** — establish approved toolchain distribution and get
    ArkTS compiling on every pull request before the surface grows further.
-3. **[M4](#m4) MySQL 9.x server-metrics source selection + live compatibility evidence** —
-   implement the required 9.x source selection, then execute the blocked selected-MySQL matrix after
-   approved device and isolated fixture prerequisites exist. MariaDB remains an explicit runtime
-   `unsupported` state.
+3. **[M4](#m4) MySQL server-metrics live compatibility evidence** — execute the blocked
+   selected-MySQL matrix, including MySQL 9.x, after approved device and isolated fixture
+   prerequisites exist. MariaDB remains an explicit runtime `unsupported` state.
 4. **[G5](#g5) Worker `onexit` evidence** — validate the implemented cleanup on approved API-24
    target hardware with a test-only fault injection.
 5. **[O2](#o2) / [O1](#o1) live table-metadata evidence** — validate the implemented provider and

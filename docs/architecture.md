@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
-| **Status** | MySQL v1 in progress — connector, object browser, SQL editor, bounded results, and MySQL 5.7/8.x server metrics are implemented; MySQL 9.x metrics, production-readiness, and live compatibility evidence remain in the roadmap |
-| **Last updated** | 2026-08-29 |
+| **Status** | MySQL v1 in progress — connector, object browser, SQL editor, bounded results, and MySQL 5.7/8.x/9.x server-metrics source selection are implemented; production-readiness and live compatibility evidence remain in the roadmap |
+| **Last updated** | 2026-08-31 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |

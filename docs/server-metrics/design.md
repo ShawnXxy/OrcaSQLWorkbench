@@ -4,9 +4,9 @@
 |---|---|
 | **Area** | Read-only server monitoring |
 | **Code boundary** | `orcasql_core/src/main/ets/mysql/metrics/` for MySQL statements and mapping; `entry/` for Worker RPC, state, and ArkUI |
-| **Status** | In progress for MySQL v1: MySQL 5.7/8.x sources are implemented; MySQL 9.x source selection and live compatibility evidence remain pending; MariaDB metrics are unsupported |
+| **Status** | In progress for MySQL v1: MySQL 5.7/8.x/9.x source selection is implemented; live compatibility evidence remains pending; MariaDB metrics are unsupported |
 | **Scope** | MySQL v1 connections and processes, InnoDB, query activity, and replication status |
-| **Last updated** | 2026-08-29 |
+| **Last updated** | 2026-08-31 |
 
 Server metrics read server state without changing server state. The feature opens one dedicated
 metrics session for an active profile, holds at most the current and preceding samples in memory,
@@ -285,7 +285,7 @@ The selected fixed statement depends only on the detected MySQL version:
 | MySQL version | Statement | Source fields |
 |---|---|---|
 | `5.7.x` and `8.0.0`–`8.0.21` | `SHOW SLAVE STATUS` | `Channel_Name`, `Slave_IO_Running`, `Slave_SQL_Running`, `Seconds_Behind_Master` |
-| `8.0.22` and later `8.x` | `SHOW REPLICA STATUS` | `Channel_Name`, `Replica_IO_Running`, `Replica_SQL_Running`, `Seconds_Behind_Source` |
+| `8.0.22` and later `8.x`, and `9.x` | `SHOW REPLICA STATUS` | `Channel_Name`, `Replica_IO_Running`, `Replica_SQL_Running`, `Seconds_Behind_Source` |
 
 The mapper resolves fields by ASCII-case-insensitive source column name, never result-column
 position. It requires the canonical `channel_name` label for the selected `Channel_Name` field and
@@ -311,7 +311,7 @@ Source selection is fail-closed. It accepts a server only when `ServerInfo.famil
 `ServerFamily.MySQL` and `ServerInfo.version` matches this ASCII grammar:
 
 ```text
-^(?:5\.7|8\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[._+~-][0-9A-Za-z]+)*)?$
+^(?:5\.7|[89]\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[._+~-][0-9A-Za-z]+)*)?$
 ```
 
 The optional suffix starts with `-`, contains one or more ASCII alphanumeric segments, and permits
@@ -321,13 +321,14 @@ the grammar accepts the complete version string.
 
 `5.7.<patch>` and `8.0.<patch>` through `8.0.21` select `SHOW SLAVE STATUS`.
 `8.0.<patch>` from `8.0.22` and every accepted `8.<minor>.<patch>` with `minor >= 1` select
-`SHOW REPLICA STATUS`. No other major/minor combination selects a source. MySQL documents the
-`SHOW SLAVE STATUS` deprecation from 8.0.22:
+`SHOW REPLICA STATUS`; every accepted `9.<minor>.<patch>` also selects `SHOW REPLICA STATUS`.
+No other major/minor combination selects a source. MySQL documents the `SHOW SLAVE STATUS`
+deprecation from 8.0.22:
 <https://docs.oracle.com/cd/E17952_01/mysql-8.0-en/show-slave-status.html>.
 
-The current grammar therefore accepts the MySQL 5.7, 8.0, and 8.4 candidate families but rejects
-the MySQL 9.x family required by the release acceptance matrix. That current implementation gap is
-tracked by [roadmap M4](../roadmap.md#m4).
+The grammar accepts the MySQL 5.7, 8.0, 8.4, and 9.x candidate families required by the release
+acceptance matrix. Deterministic tests establish strict source selection and mapping only; live
+compatibility remains blocked and is tracked by [roadmap M4](../roadmap.md#m4).
 
 ### 2.7 MariaDB documentation and adapter state
 
@@ -657,7 +658,7 @@ duration, and replication lag expose their documented values and units without a
 | MySQL `5.7.x` | Global-status, process, and `SHOW SLAVE STATUS` variants in §2 | Source-level variant selected | Documentation-only; no live compatibility claim |
 | MySQL `8.0.0`–`8.0.21` | Global-status, process, and `SHOW SLAVE STATUS` variants in §2 | Source-level variant selected | Documentation-only; no live compatibility claim |
 | MySQL `8.0.22` and later `8.x` | Global-status, process, and `SHOW REPLICA STATUS` variants in §2 | Source-level variant selected | Documentation-only; no live compatibility claim |
-| MySQL `9.x` | None | `unsupported` for every category | Required release candidate; current implementation and evidence gap |
+| MySQL `9.x` | Global-status, process, and `SHOW REPLICA STATUS` variants in §2 | Source-level variant selected | Documentation-only; live evidence pending |
 | MySQL with an unparseable or unlisted version | None | `unsupported` for every category | No compatibility claim |
 | MariaDB, every version | None | `unsupported` for every category | Explicitly unsupported |
 | Any other server family | None | `unsupported` for every category | No compatibility claim |

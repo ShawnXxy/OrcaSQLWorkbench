@@ -17,6 +17,7 @@ import {
   MYSQL_METRICS_QUERY_ACTIVITY_SQL,
   MYSQL_METRICS_REPLICATION_REPLICA_SQL,
   MYSQL_METRICS_REPLICATION_SLAVE_SQL,
+  mysqlMetricsProductSupported,
   mysqlReplicationSqlForServer
 } from '../../../main/ets/mysql/metrics/MySqlMetricsSql';
 
@@ -47,6 +48,25 @@ export default function mySqlServerMetricsProviderTest() {
       expect(result.data!.maxUsedConnections.value.toString()).assertEqual('19');
     });
 
+    it('mapsMySqlNineOverviewUsingExistingGlobalStatusStatement', 0, async () => {
+      const connection = new MetricsConnection('9.0.0');
+      connection.pushResult([['performance_schema', 'ON']]);
+      connection.pushResult([
+        ['Threads_connected', '12'],
+        ['Threads_running', '3'],
+        ['Connections', '20'],
+        ['Aborted_connects', '2'],
+        ['Max_used_connections', '19']
+      ]);
+      const provider = new MySqlServerMetricsProvider(connection);
+
+      const result = await provider.readOverview();
+
+      expect(connection.sql[0]).assertEqual(MYSQL_METRICS_PERFORMANCE_SCHEMA_SQL);
+      expect(connection.sql[1]).assertEqual(MYSQL_METRICS_OVERVIEW_SQL);
+      expect(result.availability).assertEqual(ServerMetricsAvailability.Available);
+    });
+
     it('returnsDisabledWhenPerformanceSchemaIsOffWithoutReadingGlobalStatus', 0, async () => {
       const connection = new MetricsConnection('5.7.44');
       connection.pushResult([['performance_schema', 'OFF']]);
@@ -65,7 +85,6 @@ export default function mySqlServerMetricsProviderTest() {
       await expectUnsupportedProductWithoutQuery(ServerFamily.MySQL, '8.0');
       await expectUnsupportedProductWithoutQuery(ServerFamily.MySQL, '8.0.36 commercial');
       await expectUnsupportedProductWithoutQuery(ServerFamily.MySQL, '5.6.51');
-      await expectUnsupportedProductWithoutQuery(ServerFamily.MySQL, '9.0.0');
     });
 
     it('mapsOnlyDocumentedServerErrorsToAvailabilityResults', 0, async () => {
@@ -323,6 +342,10 @@ export default function mySqlServerMetricsProviderTest() {
     });
 
     it('selectsReplicationSqlFromAcceptedMySqlVersionsOnly', 0, () => {
+      expect(mysqlMetricsProductSupported(serverInfo(ServerFamily.MySQL, '9.0.0'))).assertTrue();
+      expect(mysqlMetricsProductSupported(
+        serverInfo(ServerFamily.MySQL, '9.1.2-enterprise')
+      )).assertTrue();
       expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '5.7.44')))
         .assertEqual(MYSQL_METRICS_REPLICATION_SLAVE_SQL);
       expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '8.0.21')))
@@ -331,12 +354,23 @@ export default function mySqlServerMetricsProviderTest() {
         .assertEqual(MYSQL_METRICS_REPLICATION_REPLICA_SQL);
       expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '8.1.0-enterprise')))
         .assertEqual(MYSQL_METRICS_REPLICATION_REPLICA_SQL);
+      expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '9.0.0')))
+        .assertEqual(MYSQL_METRICS_REPLICATION_REPLICA_SQL);
+      expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '9.1.2-enterprise')))
+        .assertEqual(MYSQL_METRICS_REPLICATION_REPLICA_SQL);
       expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MariaDB, '10.11.8')) === null)
         .assertTrue();
       expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '8.0')) === null)
         .assertTrue();
       expect(mysqlReplicationSqlForServer(serverInfo(ServerFamily.MySQL, '8.0.22.1')) === null)
         .assertTrue();
+      expect(mysqlMetricsProductSupported(serverInfo(ServerFamily.MySQL, '9.0'))).assertFalse();
+      expect(mysqlMetricsProductSupported(serverInfo(ServerFamily.MySQL, '9.0.0.1'))).assertFalse();
+      expect(mysqlMetricsProductSupported(
+        serverInfo(ServerFamily.MySQL, '9.0.0 enterprise')
+      )).assertFalse();
+      expect(mysqlMetricsProductSupported(serverInfo(ServerFamily.MySQL, '10.0.0'))).assertFalse();
+      expect(mysqlMetricsProductSupported(serverInfo(ServerFamily.MySQL, '09.0.0'))).assertFalse();
     });
 
     it('mapsReplicationByColumnNameAndCapsChannels', 0, async () => {
