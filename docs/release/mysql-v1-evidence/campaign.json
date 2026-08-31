@@ -200,6 +200,24 @@
       "attestation": null
     }
   ],
+  "syntheticDatasetApproval": {
+    "profileIds": [
+      "no-index-no-fk-table",
+      "composite-primary-secondary-indexes",
+      "composite-foreign-keys",
+      "quoted-utf8mb4-identifiers",
+      "default-sql-mode",
+      "no-backslash-escapes",
+      "two-independent-profiles",
+      "result-set-10000-rows",
+      "result-set-50000-rows",
+      "wide-and-multi-result-queries",
+      "backup-migration-drafts-history",
+      "privacy-canaries"
+    ],
+    "approved": false,
+    "attestation": null
+  },
   "procedures": [
     {
       "procedureId": "pending-install-production-hap",

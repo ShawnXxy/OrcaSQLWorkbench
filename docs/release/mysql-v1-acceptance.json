@@ -14,6 +14,20 @@
     "tablet",
     "2in1"
   ],
+  "requiredSyntheticDatasetProfiles": [
+    "no-index-no-fk-table",
+    "composite-primary-secondary-indexes",
+    "composite-foreign-keys",
+    "quoted-utf8mb4-identifiers",
+    "default-sql-mode",
+    "no-backslash-escapes",
+    "two-independent-profiles",
+    "result-set-10000-rows",
+    "result-set-50000-rows",
+    "wide-and-multi-result-queries",
+    "backup-migration-drafts-history",
+    "privacy-canaries"
+  ],
   "connectorFixtureVersionFamilies": {
     "mysql57-native-tls": "mysql-5.7",
     "mysql8-system-ca-fast": "mysql-8.4",

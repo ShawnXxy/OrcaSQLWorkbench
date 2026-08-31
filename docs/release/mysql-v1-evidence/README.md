@@ -4,7 +4,7 @@ This directory is the source of truth for the consolidated API-24 release campai
 
 - `schema.json` describes the committed campaign document.
 - `campaign.json` stores fixture declarations, procedures, functional runs, signed-HAP smoke runs,
-  and AppGallery publication records.
+  synthetic-dataset approval, and AppGallery publication records.
 - `artifacts/` accepts sanitized UTF-8 attestations and run evidence only. HAR and HAP binaries are
   never committed or scanned as text.
 - `../mysql-v1-acceptance.json` owns required MySQL versions and scenario coverage.
@@ -23,6 +23,10 @@ Blocked runs contain no observations, procedure results, or artifacts. Executed 
 approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
 `artifacts/` root, and matching lowercase SHA-256 digests. Binary metadata refers only to opaque
 persistent-storage record IDs plus committed five-line UTF-8 attestations.
+
+`syntheticDatasetApproval.profileIds` must exactly match the acceptance contract. Frozen and
+executed campaigns require an approved UTF-8 dataset attestation; blocked campaigns may preserve
+the required inventory with `approved: false` and `attestation: null`.
 
 Only C5 rows referencing a declared `MariaDB` / `mariadb-experimental` server may be non-blocking;
 adding C5 to a MySQL or serverless row does not reclassify it. Run IDs are unique across functional,
