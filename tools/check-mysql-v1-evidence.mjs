@@ -608,8 +608,79 @@ export function mysqlV1EvidenceViolations(
     violations.push(
       'document.sourceFingerprint: must match the requested signed source commit');
   }
+  if (violations.length === 0) {
+    validateRequiredCampaignStage(
+      document,
+      devices,
+      servers,
+      procedures,
+      storageContract,
+      options.requiredCampaignStage,
+      violations
+    );
+  }
 
   return violations;
+}
+
+function validateRequiredCampaignStage(
+  document,
+  devices,
+  servers,
+  procedures,
+  storage,
+  requiredStage,
+  violations
+) {
+  if (requiredStage === undefined || requiredStage === null) return;
+  if (requiredStage !== 'lab-ready') {
+    if (document.status !== requiredStage) {
+      violations.push(
+        `campaign stage gate requires campaign status ${requiredStage}`);
+    }
+    return;
+  }
+
+  if (document.status !== 'blocked') {
+    violations.push('lab-ready gate requires campaign status blocked');
+  }
+  for (const deviceType of REQUIRED_CONNECTOR_DEVICE_TYPES) {
+    if (![...devices.values()].some((device) =>
+      device.deviceType === deviceType &&
+      device.approved === true &&
+      device.attestation !== null)) {
+      violations.push(
+        `lab-ready gate requires an approved attested ${deviceType} device`);
+    }
+  }
+
+  const requiredServerFixtures = new Set(document.runs
+    .filter((run) => run?.releaseBlocking === true && run.serverFixture !== null)
+    .map((run) => run.serverFixture));
+  for (const fixtureId of requiredServerFixtures) {
+    const server = servers.get(fixtureId);
+    if (server?.approved !== true || server.attestation === null) {
+      violations.push(
+        `lab-ready gate requires approved attested server ${fixtureId}`);
+    }
+  }
+
+  if (document.syntheticDatasetApproval?.approved !== true ||
+    document.syntheticDatasetApproval.attestation === null) {
+    violations.push(
+      'lab-ready gate requires approved attested synthetic datasets');
+  }
+  for (const purpose of PROCEDURE_PURPOSES) {
+    if (![...procedures.values()].some((procedure) =>
+      procedure.purpose === purpose && procedure.approved === true)) {
+      violations.push(
+        `lab-ready gate requires an approved ${purpose} procedure`);
+    }
+  }
+  if (storage.operational !== true) {
+    violations.push(
+      'lab-ready gate requires operational artifact storage');
+  }
 }
 
 function validateGlobalRunIds(document, violations) {
@@ -2865,8 +2936,15 @@ function parseArguments(args) {
   const options = {
     root: DEFAULT_ROOT,
     requireSignedSmoke: false,
-    requireAppGalleryPublication: false
+    requireAppGalleryPublication: false,
+    requiredCampaignStage: null
   };
+  const stageFlags = new Map([
+    ['--require-lab-ready', 'lab-ready'],
+    ['--require-frozen', 'frozen'],
+    ['--require-functional-executed', 'functional-executed'],
+    ['--require-executed', 'executed']
+  ]);
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     if (argument === '--root' && args[index + 1]) {
@@ -2876,10 +2954,17 @@ function parseArguments(args) {
       options.requireSignedSmoke = true;
     } else if (argument === '--require-appgallery-publication') {
       options.requireAppGalleryPublication = true;
+    } else if (stageFlags.has(argument)) {
+      if (options.requiredCampaignStage !== null) {
+        throw new Error('campaign stage flags are mutually exclusive');
+      }
+      options.requiredCampaignStage = stageFlags.get(argument);
     } else {
       throw new Error(
         'usage: node tools/check-mysql-v1-evidence.mjs [--root PATH] ' +
-        '[--require-signed-smoke] [--require-appgallery-publication]');
+        '[--require-lab-ready|--require-frozen|--require-functional-executed|' +
+        '--require-executed] [--require-signed-smoke] ' +
+        '[--require-appgallery-publication]');
     }
   }
   return options;
