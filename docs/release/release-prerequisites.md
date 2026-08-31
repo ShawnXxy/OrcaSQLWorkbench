@@ -4,7 +4,7 @@
 |---|---|
 | **Scope** | Non-secret decisions and external evidence required before release automation is added |
 | **Machine-readable record** | [`release-prerequisites.json`](release-prerequisites.json) |
-| **Last reviewed** | 2026-08-26 |
+| **Last reviewed** | 2026-08-31 |
 | **Status** | Blocked; no release, signing, or AppGallery path is approved |
 
 This record contains no credentials or signing material. Empty and `null` fields in the
@@ -67,5 +67,25 @@ approved, the repository contains no tag-triggered release workflow, version mut
 signing configuration or materializer, fallback signer, or AppGallery client. Therefore absent,
 false, or malformed variables cannot request credentials or perform external writes.
 
-`npm run check:release-readiness` enforces this blocked state. It must be updated from authoritative
-evidence before any guarded path is introduced.
+`tools/check-release-readiness.mjs` derives five capabilities independently:
+
+| Capability | Approved record | Files enabled by that capability |
+|---|---|---|
+| `hostedCiReady` | `toolchain-evidence.json` has `hostedConfigurationReady: true` | `.github/workflows/build.yml` |
+| `harReleaseReady` | Hosted CI, tag/version policy, and GitHub Release contract are all ready | `.github/workflows/release.yml` |
+| `signingReady` | The approved signing record has complete primary signing fields through `primaryMechanism` | `build-profile.json5` signing configuration and `tools/materialize-signing*.mjs` |
+| `fallbackReady` | The approved signing record separately defines `fallbackMechanism` and `fallbackTrigger` | `tools/run-fallback-signing*.mjs` |
+| `appGalleryReady` | The approved AppGallery application and publication contract is complete | `tools/agc-publish*.mjs` and the approved `AppScope/app.json5` vendor |
+
+Within the shared signing record, a wholly absent primary or fallback section remains blocked without
+invalidating a complete sibling lane. Shared reference evidence is required for either ready lane
+but does not activate the other lane. Once any lane-specific field is supplied, that lane must be
+complete or the consistency check fails.
+
+`tools/set-app-version*.mjs` remains gated by the approved tag/version policy used by
+`harReleaseReady`. The two existing baseline workflows are always allowed. Any other YAML workflow
+or unlisted executable release tool is rejected until it is explicitly classified.
+
+`npm run check:release-readiness` validates record and repository consistency even while one or more
+capabilities are safely blocked. `npm run check:mysql-v1-delivery-ready` additionally requires all
+five capabilities and currently fails closed because the authoritative records remain unapproved.

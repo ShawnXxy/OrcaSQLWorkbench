@@ -16,6 +16,31 @@ test('accepts the repository while unsupported release paths remain absent', () 
   assert.match(result.stdout, /Release automation remains safely blocked\./);
 });
 
+test('keeps every current delivery requirement fail-closed', () => {
+  const requirements = [
+    ['--require-hosted-ci-ready', 'hostedCiReady'],
+    ['--require-har-release-ready', 'harReleaseReady'],
+    ['--require-signing-ready', 'signingReady'],
+    ['--require-fallback-ready', 'fallbackReady'],
+    ['--require-appgallery-ready', 'appGalleryReady'],
+    ['--require-delivery-ready', 'deliveryReady']
+  ];
+
+  for (const [flag, capability] of requirements) {
+    const result = runChecker(repoRoot, repoRoot, [flag]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(`${capability} is required`));
+  }
+});
+
+test('exposes the exact delivery-ready package script', async () => {
+  const packageJson = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(
+    packageJson.scripts['check:mysql-v1-delivery-ready'],
+    'node tools/check-release-readiness.mjs --require-delivery-ready'
+  );
+});
+
 test('runs the fast CI gate when release evidence changes', async () => {
   const workflow = await readFile(
     join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
@@ -39,15 +64,32 @@ test('matches equivalent YAML quoting styles for workflow paths', () => {
   assert.equal(workflowPathCount(workflow, 'docs/release/**'), 3);
 });
 
-test('rejects a release workflow before the hosted toolchain and version policy are approved',
+test('allows build.yml when hosted CI is ready and later lanes remain blocked', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  await writeFixture(root, '.github/workflows/build.yml', 'name: build\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('rejects build.yml before hosted CI is ready', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, '.github/workflows/build.yml', 'name: build\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /build\.yml requires hosted CI readiness/);
+});
+
+test('rejects a release workflow before HAR release readiness',
   async (t) => {
     const root = await createBlockedFixture(t);
     await writeFixture(root, '.github/workflows/release.yml', 'name: release\n');
 
     const result = runChecker(root);
     assert.equal(result.status, 1);
-    assert.match(result.stderr,
-      /release\.yml requires hostedConfigurationReady=true and an approved tag\/version policy/);
+    assert.match(result.stderr, /release\.yml requires HAR release readiness/);
   });
 
 test('rejects an alternate workflow filename while release prerequisites are blocked',
@@ -57,8 +99,7 @@ test('rejects an alternate workflow filename while release prerequisites are blo
 
     const result = runChecker(root);
     assert.equal(result.status, 1);
-    assert.match(result.stderr,
-      /unexpected workflow publish\.yml while release prerequisites are blocked/);
+    assert.match(result.stderr, /unexpected workflow publish\.yml/);
   });
 
 test('rejects a release workflow before the GitHub Release contract is approved', async (t) => {
@@ -84,8 +125,7 @@ test('rejects a release workflow before the GitHub Release contract is approved'
 
   const result = runChecker(root);
   assert.equal(result.status, 1);
-  assert.match(result.stderr,
-    /release\.yml requires an approved GitHub Release contract/);
+  assert.match(result.stderr, /release\.yml requires HAR release readiness/);
 });
 
 test('allows release.yml when the draft release contract is approved', async (t) => {
@@ -106,8 +146,7 @@ test('rejects additional workflows while later release prerequisites remain bloc
 
     const result = runChecker(root);
     assert.equal(result.status, 1);
-    assert.match(result.stderr,
-      /unexpected workflow publish\.yml while release prerequisites are blocked/);
+    assert.match(result.stderr, /unexpected workflow publish\.yml/);
   });
 
 test('rejects a version tool before the tag and version policy is approved', async (t) => {
@@ -131,7 +170,7 @@ test('rejects signing configuration and tooling before signing is approved', asy
   assert.match(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
 });
 
-test('rejects an approved signing contract without fallback details', async (t) => {
+test('rejects partially configured fallback details', async (t) => {
   const root = await createBlockedFixture(t);
   const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
@@ -145,7 +184,7 @@ test('rejects an approved signing contract without fallback details', async (t) 
     cleanupProcedure: 'test-only',
     verificationCommand: 'test-only',
     primaryMechanism: 'test-only',
-    fallbackMechanism: null,
+    fallbackMechanism: 'test-only',
     fallbackTrigger: null,
     references: ['test-only']
   };
@@ -154,9 +193,46 @@ test('rejects an approved signing contract without fallback details', async (t) 
   const result = runChecker(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr,
-    /signing contract: fallbackMechanism must be a non-empty string when approved/);
-  assert.match(result.stderr,
     /signing contract: fallbackTrigger must be a non-empty string when approved/);
+});
+
+test('does not make primary signing readiness imply fallback readiness', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { fallback: false });
+  await writeFixture(root, 'tools/materialize-signing.mjs', '');
+
+  const generic = runChecker(root);
+  assert.equal(generic.status, 0, generic.stderr);
+  assert.equal(runChecker(root, root, ['--require-signing-ready']).status, 0);
+  const fallback = runChecker(root, root, ['--require-fallback-ready']);
+  assert.equal(fallback.status, 1);
+  assert.match(fallback.stderr, /fallbackReady is required/);
+});
+
+test('does not make fallback readiness imply primary signing readiness', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { primary: false });
+  await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
+
+  const generic = runChecker(root);
+  assert.equal(generic.status, 0, generic.stderr);
+  assert.equal(runChecker(root, root, ['--require-fallback-ready']).status, 0);
+  const signing = runChecker(root, root, ['--require-signing-ready']);
+  assert.equal(signing.status, 1);
+  assert.match(signing.stderr, /signingReady is required/);
+});
+
+test('requires reference evidence for fallback readiness', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { primary: false, references: false });
+  await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr,
+    /fallback signing contract: references must be a non-empty string array when approved/);
+  assert.match(result.stderr,
+    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
 });
 
 test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {
@@ -213,8 +289,7 @@ test('rejects alternate release tool filenames while their prerequisites are blo
 
     const result = runChecker(root);
     assert.equal(result.status, 1);
-    assert.match(result.stderr,
-      /unlisted executable tool tools\/publish-helper\.mjs while release prerequisites are blocked/);
+    assert.match(result.stderr, /unlisted executable tool tools\/publish-helper\.mjs/);
   });
 
 test('allows only the MySQL v1 evidence checker, projector, fingerprint, and their tests',
@@ -244,9 +319,9 @@ test('rejects unlisted top-level and nested executable tools while release is bl
     const result = runChecker(root);
     assert.equal(result.status, 1);
     assert.match(result.stderr,
-      /unlisted executable tool tools\/deploy\.mjs while release prerequisites are blocked/);
+      /unlisted executable tool tools\/deploy\.mjs/);
     assert.match(result.stderr,
-      /unlisted executable tool tools\/release\/upload\.mjs while release prerequisites are blocked/);
+      /unlisted executable tool tools\/release\/upload\.mjs/);
   });
 
 test('rejects executable tools under temporary-looking directories', async (t) => {
@@ -256,7 +331,36 @@ test('rejects executable tools under temporary-looking directories', async (t) =
   const result = runChecker(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr,
-    /unlisted executable tool tools\/\.tmp-release\/upload\.mjs while release prerequisites are blocked/);
+    /unlisted executable tool tools\/\.tmp-release\/upload\.mjs/);
+});
+
+test('rejects unknown workflows and executable tools even when delivery is ready', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveDelivery(root);
+  await writeFixture(root, '.github/workflows/publish.yml', 'name: publish\n');
+  await writeFixture(root, 'tools/publish-helper.mjs', '');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unexpected workflow publish\.yml/);
+  assert.match(result.stderr, /unlisted executable tool tools\/publish-helper\.mjs/);
+});
+
+test('passes every named requirement when all five capabilities are ready', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveDelivery(root);
+
+  for (const flag of [
+    '--require-hosted-ci-ready',
+    '--require-har-release-ready',
+    '--require-signing-ready',
+    '--require-fallback-ready',
+    '--require-appgallery-ready',
+    '--require-delivery-ready'
+  ]) {
+    const result = runChecker(root, root, [flag]);
+    assert.equal(result.status, 0, `${flag}: ${result.stderr}`);
+  }
 });
 
 test('rejects replacing the placeholder vendor before AppGallery ownership is approved',
@@ -483,8 +587,7 @@ async function createBlockedFixture(t) {
 }
 
 async function approveDraftRelease(root) {
-  await writeFixture(root, 'docs/release/toolchain-evidence.json',
-    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n');
+  await approveHostedCi(root);
   const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
   prerequisites.tagVersionPolicy = {
@@ -505,14 +608,75 @@ async function approveDraftRelease(root) {
   await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
 }
 
+async function approveHostedCi(root) {
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n');
+}
+
+async function approveSigning(root, {
+  primary = true,
+  fallback = true,
+  references = true
+} = {}) {
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.signing = {
+    approved: true,
+    configurationFields: primary ? ['test-only'] : [],
+    fileTypes: primary ? ['test-only'] : [],
+    secretNames: primary ? ['test-only'] : [],
+    encoding: primary ? 'test-only' : null,
+    materializationProcedure: primary ? 'test-only' : null,
+    cleanupProcedure: primary ? 'test-only' : null,
+    verificationCommand: primary ? 'test-only' : null,
+    primaryMechanism: primary ? 'test-only' : null,
+    fallbackMechanism: fallback ? 'test-only' : null,
+    fallbackTrigger: fallback ? 'test-only' : null,
+    references: references && (primary || fallback) ? ['test-only'] : []
+  };
+  await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+}
+
+async function approveAppGallery(root) {
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.appGallery = {
+    approved: true,
+    applicationId: 'test-application',
+    vendor: 'test-vendor',
+    destination: 'appgallery-production',
+    acceptedArtifactType: 'hap',
+    secretNames: ['AGC_CLIENT_SECRET'],
+    clientIdentity: 'test-client',
+    authenticationProcedure: 'test-authentication',
+    endpoints: ['appgallery-api'],
+    artifactSizeLimitBytes: 1000000,
+    retryableStatuses: [429, 503],
+    maximumRetries: 3,
+    idempotencyRule: 'one publication per release tag',
+    successStatus: 'published',
+    successVerification: 'verify the published terminal state',
+    references: ['internal-appgallery-contract']
+  };
+  await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+  await writeFixture(root, 'AppScope/app.json5',
+    '{ "app": { "vendor": "test-vendor" } }\n');
+}
+
+async function approveDelivery(root) {
+  await approveDraftRelease(root);
+  await approveSigning(root);
+  await approveAppGallery(root);
+}
+
 async function writeFixture(root, relativePath, content) {
   const path = join(root, relativePath);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content, 'utf8');
 }
 
-function runChecker(root, cwd = root) {
-  return spawnSync(process.execPath, [checkerPath, '--root', root], {
+function runChecker(root, cwd = root, args = []) {
+  return spawnSync(process.execPath, [checkerPath, '--root', root, ...args], {
     cwd,
     encoding: 'utf8'
   });

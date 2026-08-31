@@ -11,6 +11,7 @@
     "check:mysql-v1-functional": "node tools/check-mysql-v1-evidence.mjs --require-functional-executed && node tools/project-mysql-v1-evidence.mjs --check",
     "check:mysql-v1-executed": "node tools/check-mysql-v1-evidence.mjs --require-executed && node tools/project-mysql-v1-evidence.mjs --check",
     "check:release-readiness": "node tools/check-release-readiness.mjs",
+    "check:mysql-v1-delivery-ready": "node tools/check-release-readiness.mjs --require-delivery-ready",
     "check:ohos-tests": "node --test tools/check-ohos-test-layout.test.mjs && node tools/check-ohos-test-layout.mjs",
     "test:hvigor-runner": "node --test tools/run-hvigor.test.mjs",
     "test:ohos-runner": "node --test tools/run-ohos-tests.test.mjs",

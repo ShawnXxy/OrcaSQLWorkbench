@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,11 +7,21 @@ const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const EXPECTED_SIGNING_VARIABLE = 'RELEASE_SIGNING_ENABLED';
 const EXPECTED_AGC_VARIABLE = 'RELEASE_AGC_ENABLED';
 const EXPECTED_ENABLED_VALUE = 'true';
-const ALLOWED_BLOCKED_WORKFLOWS = new Set([
+const BASELINE_WORKFLOWS = new Set([
   'copilot-pr-review.yml',
   'sql-editor-checks.yml'
 ]);
-const ALLOWED_BLOCKED_TOOL_PATHS = new Set([
+const PLANNED_WORKFLOWS = new Map([
+  ['build.yml', {
+    readiness: 'hostedCiReady',
+    message: 'build.yml requires hosted CI readiness'
+  }],
+  ['release.yml', {
+    readiness: 'harReleaseReady',
+    message: 'release.yml requires HAR release readiness'
+  }]
+]);
+const BASELINE_TOOL_PATHS = new Set([
   'check-architecture.mjs',
   'check-architecture.test.mjs',
   'check-connector-evidence.mjs',
@@ -74,10 +83,35 @@ const PLANNED_RELEASE_TOOLS = new Map([
   }]
 ]);
 const IGNORED_TOOL_DIRECTORIES = new Set(['build', 'coverage', 'dist', 'node_modules']);
+const REQUIREMENT_FLAGS = new Map([
+  ['--require-hosted-ci-ready', 'hostedCiReady'],
+  ['--require-har-release-ready', 'harReleaseReady'],
+  ['--require-signing-ready', 'signingReady'],
+  ['--require-fallback-ready', 'fallbackReady'],
+  ['--require-appgallery-ready', 'appGalleryReady']
+]);
+const DELIVERY_CAPABILITIES = [
+  'hostedCiReady',
+  'harReleaseReady',
+  'signingReady',
+  'fallbackReady',
+  'appGalleryReady'
+];
 
 export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
+  return (await releaseReadiness(root)).violations;
+}
+
+export async function releaseReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
+  const blockedCapabilities = {
+    hostedCiReady: false,
+    harReleaseReady: false,
+    signingReady: false,
+    fallbackReady: false,
+    appGalleryReady: false
+  };
   const prerequisites = await readJson(
     join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
     'release prerequisites',
@@ -101,7 +135,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
 
   if (prerequisites === null || toolchain === null ||
     appProfile === null || buildProfile === null) {
-    return violations;
+    return { capabilities: blockedCapabilities, violations };
   }
 
   if (prerequisites.schemaVersion !== 1) {
@@ -162,7 +196,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
   );
 
   const signing = objectValue(prerequisites.signing);
-  const signingReady = approvedSectionReady(
+  const signingReady = approvedLaneReady(
     signing,
     [
       ['configurationFields', 'non-empty string array'],
@@ -172,15 +206,33 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
       ['materializationProcedure', 'non-empty string'],
       ['cleanupProcedure', 'non-empty string'],
       ['verificationCommand', 'non-empty string'],
+      ['references', 'non-empty string array'],
       ['primaryMechanism', 'non-empty string'],
+    ],
+    [
+      'configurationFields',
+      'fileTypes',
+      'secretNames',
+      'encoding',
+      'materializationProcedure',
+      'cleanupProcedure',
+      'verificationCommand',
+      'primaryMechanism'
+    ],
+    'primary signing contract',
+    violations
+  );
+  const fallbackReady = approvedLaneReady(
+    signing,
+    [
       ['fallbackMechanism', 'non-empty string'],
       ['fallbackTrigger', 'non-empty string'],
       ['references', 'non-empty string array']
     ],
-    'signing contract',
+    ['fallbackMechanism', 'fallbackTrigger'],
+    'fallback signing contract',
     violations
   );
-  const fallbackReady = signingReady;
 
   const appGallery = objectValue(prerequisites.appGallery);
   const appGalleryReady = approvedSectionReady(
@@ -206,33 +258,34 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
     violations
   );
 
-  const hostedToolchainReady = toolchain.hostedConfigurationReady === true;
-  const draftReleaseReady =
-    hostedToolchainReady && tagVersionReady && githubReleaseReady;
-  const releasePrerequisitesBlocked =
-    !draftReleaseReady || !signingReady || !fallbackReady || !appGalleryReady;
-  const releaseWorkflow = join(repositoryRoot, '.github', 'workflows', 'release.yml');
-  if (existsSync(releaseWorkflow) && (!hostedToolchainReady || !tagVersionReady)) {
-    violations.push(
-      'release.yml requires hostedConfigurationReady=true and an approved tag/version policy');
-  }
-  if (existsSync(releaseWorkflow) && !githubReleaseReady) {
-    violations.push(
-      'release.yml requires an approved GitHub Release contract');
-  }
-
-  if (releasePrerequisitesBlocked) {
-    const workflowNames = await directoryFileNames(
-      join(repositoryRoot, '.github', 'workflows'),
-      'workflow directory',
-      violations
-    );
-    for (const name of workflowNames) {
-      if (!ALLOWED_BLOCKED_WORKFLOWS.has(name) && name !== 'release.yml' &&
-        /\.ya?ml$/i.test(name)) {
-        violations.push(
-          `unexpected workflow ${name} while release prerequisites are blocked`);
+  const hostedCiReady = toolchain.hostedConfigurationReady === true;
+  const harReleaseReady =
+    hostedCiReady && tagVersionReady && githubReleaseReady;
+  const capabilities = {
+    hostedCiReady,
+    harReleaseReady,
+    signingReady,
+    fallbackReady,
+    appGalleryReady
+  };
+  const workflowNames = await directoryFileNames(
+    join(repositoryRoot, '.github', 'workflows'),
+    'workflow directory',
+    violations
+  );
+  for (const name of workflowNames) {
+    if (BASELINE_WORKFLOWS.has(name)) {
+      continue;
+    }
+    const planned = PLANNED_WORKFLOWS.get(name);
+    if (planned !== undefined) {
+      if (!capabilities[planned.readiness]) {
+        violations.push(planned.message);
       }
+      continue;
+    }
+    if (/\.ya?ml$/i.test(name)) {
+      violations.push(`unexpected workflow ${name}`);
     }
   }
 
@@ -245,10 +298,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
   }
 
   const readiness = {
-    appGalleryReady,
-    draftReleaseReady,
-    fallbackReady,
-    signingReady,
+    ...capabilities,
     tagVersionReady
   };
   const toolPaths = await recursiveFilePaths(
@@ -257,7 +307,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
     violations
   );
   for (const path of toolPaths) {
-    if (!/\.mjs$/i.test(path) || ALLOWED_BLOCKED_TOOL_PATHS.has(path)) {
+    if (!/\.mjs$/i.test(path) || BASELINE_TOOL_PATHS.has(path)) {
       continue;
     }
     const planned = PLANNED_RELEASE_TOOLS.get(path);
@@ -267,10 +317,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
       }
       continue;
     }
-    if (releasePrerequisitesBlocked) {
-      violations.push(
-        `unlisted executable tool tools/${path} while release prerequisites are blocked`);
-    }
+    violations.push(`unlisted executable tool tools/${path}`);
   }
 
   if (appProfileValues !== null) {
@@ -284,7 +331,7 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
     }
   }
 
-  return violations;
+  return { capabilities, violations };
 }
 
 function approvedSectionReady(section, requirements, label, violations) {
@@ -300,6 +347,29 @@ function approvedSectionReady(section, requirements, label, violations) {
     }
   }
   return ready;
+}
+
+function approvedLaneReady(section, requirements, activationFields, label, violations) {
+  if (section.approved !== true) {
+    return false;
+  }
+  if (activationFields.every((field) => !configuredValue(section[field]))) {
+    return false;
+  }
+  return approvedSectionReady(section, requirements, label, violations);
+}
+
+function configuredValue(value) {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === 'string') {
+    return value.length > 0;
+  }
+  return true;
 }
 
 function matchesRequirement(value, type) {
@@ -700,33 +770,82 @@ async function readText(path, label, violations) {
   }
 }
 
-function parseRoot(args) {
-  if (args.length === 0) {
-    return DEFAULT_ROOT;
+function parseOptions(args) {
+  let root = DEFAULT_ROOT;
+  let rootSeen = false;
+  const requirements = new Set();
+
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === '--root') {
+      const value = args[index + 1];
+      if (rootSeen || !nonEmptyString(value)) {
+        throw new Error(usage());
+      }
+      root = value;
+      rootSeen = true;
+      index += 1;
+      continue;
+    }
+    if (REQUIREMENT_FLAGS.has(argument) || argument === '--require-delivery-ready') {
+      requirements.add(argument);
+      continue;
+    }
+    throw new Error(usage());
   }
-  if (args.length === 2 && args[0] === '--root' && nonEmptyString(args[1])) {
-    return args[1];
+
+  return { requirements, root };
+}
+
+function usage() {
+  return 'usage: node tools/check-release-readiness.mjs ' +
+    '[--root PATH] [--require-hosted-ci-ready] [--require-har-release-ready] ' +
+    '[--require-signing-ready] [--require-fallback-ready] ' +
+    '[--require-appgallery-ready] [--require-delivery-ready]';
+}
+
+function requirementViolations(capabilities, requirements) {
+  const violations = [];
+  for (const requirement of requirements) {
+    if (requirement === '--require-delivery-ready') {
+      if (!DELIVERY_CAPABILITIES.every((capability) => capabilities[capability])) {
+        violations.push('deliveryReady is required');
+      }
+      continue;
+    }
+    const capability = REQUIREMENT_FLAGS.get(requirement);
+    if (!capabilities[capability]) {
+      violations.push(`${capability} is required`);
+    }
   }
-  throw new Error('usage: node tools/check-release-readiness.mjs [--root PATH]');
+  return violations;
 }
 
 async function main(args) {
-  let root;
+  let options;
   try {
-    root = parseRoot(args);
+    options = parseOptions(args);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     return 1;
   }
 
-  const violations = await releaseReadinessViolations(root);
+  const result = await releaseReadiness(options.root);
+  const violations = [
+    ...result.violations,
+    ...requirementViolations(result.capabilities, options.requirements)
+  ];
   if (violations.length > 0) {
     process.stderr.write(
       `Release readiness failed:\n${violations.map((value) => `- ${value}`).join('\n')}\n`);
     return 1;
   }
 
-  process.stdout.write('Release automation remains safely blocked.\n');
+  if (DELIVERY_CAPABILITIES.every((capability) => result.capabilities[capability])) {
+    process.stdout.write('All release delivery capabilities are ready.\n');
+  } else {
+    process.stdout.write('Release automation remains safely blocked.\n');
+  }
   return 0;
 }
 
