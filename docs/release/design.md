@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-08-26 |
+| **Last updated** | 2026-08-31 |
 | **Status** | Node checks, local ArkTS build/test commands, automated Copilot review requests, and a fail-closed release readiness guard exist; hosted ArkTS jobs, signing, and release publishing are not automated |
 
 This document describes only the automation that exists in the repository. The proposed build,
@@ -71,13 +71,19 @@ The verified version set, local command results, and unresolved hosted inputs ar
 [R3–R6](../roadmap.md#r3).
 
 `tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
-validate [`release-prerequisites.json`](release-prerequisites.json), keep the placeholder vendor and
-empty signing configuration unchanged while ownership/signing inputs are absent, and reject release,
-versioning, signing, fallback, or AppGallery tooling before its prerequisite section is approved.
-While the draft release contract is blocked, any additional workflow must be explicitly added to
-the guard's allowlist. While any release prerequisite remains blocked, new executable `.mjs` files
-under `tools/` must also be classified by the guard. The fast CI workflow runs the contract for
-every guarded path.
+validate [`release-prerequisites.json`](release-prerequisites.json) and derive independent
+`hostedCiReady`, `harReleaseReady`, `signingReady`, `fallbackReady`, and `appGalleryReady`
+capabilities. `build.yml` depends only on hosted CI readiness; `release.yml` depends on hosted CI
+plus the approved tag/version and GitHub Release contracts. Primary signing configuration and
+materialization depend only on `signingReady`, fallback tooling depends only on `fallbackReady`,
+and AppGallery tooling plus the application vendor depend only on `appGalleryReady`.
+
+The two existing workflows remain baseline-allowed. Every other YAML workflow must be one of the
+classified `build.yml` or `release.yml` lanes, and every executable `.mjs` under `tools/` must be
+either a baseline tool or a classified planned release tool. Unknown workflows and executable tools
+are rejected even after all delivery capabilities become ready. The generic readiness command
+checks consistency while safely blocked; `check:mysql-v1-delivery-ready` requires all five
+capabilities. The fast CI workflow runs the generic contract for every guarded path.
 
 CI does not currently:
 
@@ -103,8 +109,9 @@ There is no tag-driven release workflow and no published artifact.
 - No workflow creates a GitHub Release, signs an application package, or uploads to AppGallery.
 
 [`release-prerequisites.md`](release-prerequisites.md) records the unresolved non-secret Phase 0
-inputs. The readiness guard preserves the safe blocked state; it does not complete R7-R13 or prove
-an operational hosted release.
+inputs. The readiness guard preserves each lane's safe blocked state independently; the aggregate
+delivery-ready command remains red. Neither command completes R7-R13 or proves an operational hosted
+release.
 
 The implementation order, external prerequisites, and unresolved platform questions are maintained
 only in [roadmap §4.6](../roadmap.md#46-build--release) and

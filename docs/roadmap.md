@@ -289,8 +289,23 @@ listener. (The *editor* has its own theme setting; that is separate.)
 
 [`release/design.md`](release/design.md) documents the current automation. What exists today is
 two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml` — plus the
-toolchain-free blocked-state contract in `tools/check-release-readiness.mjs`. Everything below
-remains unbuilt hosted or release automation.
+toolchain-free independent-capability contract in `tools/check-release-readiness.mjs`. The checker
+always allows those two baseline workflows, rejects unknown YAML workflows and executable release
+tools, and derives these fail-closed lanes:
+
+| Capability | Permitted repository surface when ready |
+|---|---|
+| `hostedCiReady` | `.github/workflows/build.yml` |
+| `harReleaseReady` | `.github/workflows/release.yml`; requires hosted CI plus approved tag/version and GitHub Release contracts |
+| `signingReady` | Primary signing configuration and `tools/materialize-signing*.mjs` |
+| `fallbackReady` | `tools/run-fallback-signing*.mjs` |
+| `appGalleryReady` | `tools/agc-publish*.mjs` and the approved application vendor |
+
+The version mutation tool is separately gated by the tag/version approval used by
+`harReleaseReady`. `npm run check:release-readiness` passes while the repository is consistently and
+safely blocked. `npm run check:mysql-v1-delivery-ready` requires all five capabilities and remains
+red until their authoritative records are approved. Everything below remains unbuilt hosted or
+release automation.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
@@ -315,7 +330,8 @@ remain blocked in [`release/toolchain-evidence.md`](release/toolchain-evidence.m
 <a id="r12"></a>**R12** — AGC upload step, dormant behind `RELEASE_AGC_ENABLED`.
 <a id="r13"></a>**R13** — A regression test proving both gated paths stay dormant when their variables are unset.
 The current readiness regression proves that no credential-bearing path exists while Phase 0 and
-R3-R6 are blocked; it is not evidence for the enabled or disabled behavior of a future workflow.
+R3-R6 are blocked, and that an independently approved lane does not unlock another lane. It is not
+evidence for the enabled or disabled behavior of a future workflow.
 Also missing: `CODEOWNERS` and a pull-request template.
 
 ---
