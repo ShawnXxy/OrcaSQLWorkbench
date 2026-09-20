@@ -443,6 +443,20 @@ test('shared native suite capabilities count only toward the current scenario as
     scenario.scenarioId === 'worker-exit-recovery').deterministicAssertions, ['fixture-observation']);
 });
 
+test('ordinary behavioral execution is mandatory before the separate coverage pass', async (t) => {
+  const root = await createRunnableFixture(t);
+  const result = await checkMysqlV1CodeComplete({
+    root, offlineOnly: true, runCommand: successfulCommand
+  });
+  const behavior = result.checks.find((check) => check.id === 'audit-mysql-v1-logs');
+  const coverage = result.checks.find((check) => check.id === 'coverage-audit-mysql-v1-logs');
+  assert.equal(behavior.status, 'passed');
+  assert.equal(behavior.command.includes('--experimental-test-coverage'), false);
+  assert.equal(coverage?.status, 'passed');
+  assert.equal(coverage.command.includes('--experimental-test-coverage'), true);
+  assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
+});
+
 async function successfulCommand(check) {
   if (check.kind === 'native-artifacts') {
     const artifactRoot = check.args.at(-1);

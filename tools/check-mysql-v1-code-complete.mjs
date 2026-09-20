@@ -283,8 +283,13 @@ export async function checkMysqlV1CodeComplete({
 
   const checks = [];
   let canRun = blockers.length === 0;
-  const plan = NODE_SUITES.map((suite) => {
-    const id = suite.path.slice('tools/'.length, -'.test.mjs'.length);
+  const suiteRuns = [
+    ...NODE_SUITES.map((suite) => ({ ...suite, sources: [] })),
+    ...NODE_SUITES.filter((suite) => suite.sources.length > 0)
+  ];
+  const plan = suiteRuns.map((suite) => {
+    const id = (suite.sources.length > 0 ? 'coverage-' : '') +
+      suite.path.slice('tools/'.length, -'.test.mjs'.length);
     const coveragePath = join(artifactRoot, `${id}.lcov`);
     return {
       id,
