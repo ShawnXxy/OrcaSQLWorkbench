@@ -50,6 +50,7 @@ checkout or of a release tag.
 These results concern the local wrapper/installation, not extraction of the target Command Line
 Tools archive or a hosted run. The integration coordinator's later passing local full gate and
 unsigned release builds are also not hosted evidence; this documentation handoff does not rerun
+native builds or replace the historical machine record with that report.
 
 In particular, `build:ohos-test` / `build:ohos-test:release` package a test HAP but do not run it on
 a device. `test:ohos` executes local unit suites, not physical UI, live DB/TLS, migration or
@@ -69,18 +70,24 @@ not paths verified inside a redistributable Command Line Tools archive:
 | `sdk\default\openharmony\toolchains\oh-uni-package.json` | `apiVersion: "24"`, package `version: "6.1.1.125"`. This identifies the local package only. |
 | `tools\hvigor\hvigor-ohos-plugin\res\schemas\ohos-project-build-profile-schema.json`, lines 985-1063 | `signingConfigs[]` requires `name` and `material`; `type` allows `HarmonyOS` or `OpenHarmony`. Material requires `storeFile`, `storePassword`, `keyAlias`, `keyPassword`, `signAlg`, `profile`, `certpath`; the algorithm enum is `SHA256withECDSA`. These are field **names**, not permission to commit their secret values. |
 | `sdk\default\openharmony\toolchains\lib\hap-sign-tool.jar`, read-only help | Documents `sign-app` and `verify-app`. HAP signing requires `-compatibleVersion`; verification spells the output option `-outCertChain` with capital `C`, plus `-inFile` and `-outProfile`. Upstream examples with a different spelling are not a substitute for this installed contract. |
-| Same JAR, SHA-256 | `2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7`. This is **not** `archiveSha256` for a CLT distribution. |
+| Same JAR, byte identity | 12,639,504 bytes; SHA-256 `2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7`. These local file pins are **not** `archiveSha256` for a CLT distribution. |
 | `jbr\bin\java.exe --version` | OpenJDK `21.0.8`, JBR build `21.0.8+1-b1038.71`. No native build or signature was verified by this version query. |
+| Same Java executable, byte identity | 35,192 bytes; SHA-256 `18b30ac290b754f8e9922eab965c1d86a539f6e795f993f1d3d0f7eaa86a22cb`, inspected without executing the file. This does not pin the complete JBR installation or establish a valid signature. |
 
 These local facts inform the engineering command builders and private staging/cleanup. The
-signing owner has separately confirmed tested Windows ACL and SDK command-builder helpers; this
-read-only reference is not their test result or an operational provider claim. Strict result
-parsing/default SDK composition and other provider bindings remain distinguishable in the
-[implementation inventory](release-prerequisites.md#engineering-is-not-an-owner-attestation).
-The signing owner separately approves the material/access policy and supplies genuine
-signature/device evidence through the existing
+committed SDK provider at `efd7beba` now composes the inspected tools, strict unsigned/signature
+classification, private staging and the supported missing-tool fallback check. Its non-secret
+input fields are mapped in the [SDK signing consumer contract](release-prerequisites.md#sdk-signing-consumer-contract).
+The source owner reported read-only checks of synthetic unsigned/corrupt inputs with the actual
+JBR/SDK, not a real signing run or successful verification of an actual signed release HAP.
+This handoff independently checked only the local metadata/schema/help and binary identities
+listed above; it did not invoke that provider.
+
+The [implementation inventory](release-prerequisites.md#engineering-is-not-an-owner-attestation)
+keeps the remaining AGC binding work separate. The signing owner still approves the
+material/access policy and supplies genuine signature/device evidence through the existing
 [release prerequisite fields](release-prerequisites.md#release-and-provider-ownership).
-Neither an owner approval nor this read-only help replaces missing implementation.
+Neither an implementation inventory nor this read-only reference replaces that certification.
 
 ## Hosted owner handoff
 
