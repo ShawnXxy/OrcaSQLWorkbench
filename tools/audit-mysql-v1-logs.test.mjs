@@ -4,7 +4,9 @@ import { readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { auditMysqlV1Logs, MYSQL_V1_LOG_CANARY_CATEGORIES } from './audit-mysql-v1-logs.mjs';
+import {
+  auditMysqlV1Logs, MYSQL_V1_LOG_AUDIT_COVERAGE, MYSQL_V1_LOG_CANARY_CATEGORIES
+} from './audit-mysql-v1-logs.mjs';
 import {
   replaceSyntheticLog, syntheticLogBundle, syntheticLogLine, writeSyntheticEvidence, writeSyntheticJson
 } from './mysql-v1-verifier-test-fixtures.mjs';
@@ -32,6 +34,14 @@ test('complete benign active and rotated logs pass with bounded non-sensitive su
   assert.equal(result.summary.rotatedFiles, 2);
   assert.equal(result.summary.canaryCategories, 18);
   assert.equal(result.summary.coveredTags, 10);
+  assert.equal(result.summary.completeWithinScope, true);
+  assert.deepEqual(result.summary.coverage, {
+    requiredSources: ['main-file', 'engine-file', 'native-hilog'],
+    supportedSources: ['main-file', 'engine-file'],
+    unsupportedSources: ['native-hilog'],
+    complete: false
+  });
+  assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
   assert.deepEqual(readFileSync(join(bundle.root, 'manifest.json')), before);
 });
 
@@ -50,6 +60,7 @@ test('privacy auditing rejects each forbidden category without echoing sensitive
     ['object=synthetic-private-object', 'raw-identifier'],
     ['error=synthetic-private-exception', 'raw-error-text'],
     ['payload=0123456789abcdef', 'credential-or-auth-material'],
+    ['passphrase=synthetic-private-passphrase', 'credential-or-auth-material'],
     ['sql=SELECT private_fixture_value', 'sql-text'],
     ['SeLeCt/**/private_fixture_value', 'sql-text'],
     ['SEL/**/ECT private_fixture_value', 'sql-text'],
@@ -166,6 +177,18 @@ test('record byte limit is enforced on UTF-8 bytes rather than character count',
   assert.match(auditMysqlV1Logs(bundle.options).violations.join(' '), /UTF-8 limit/);
 });
 
+test('long hexadecimal, dotted, and unterminated-comment inputs remain bounded', (t) => {
+  const benign = makeBundle(t);
+  appendMessage(benign, 'a'.repeat(15000));
+  assert.equal(auditMysqlV1Logs(benign.options).passed, true);
+  const dotted = makeBundle(t);
+  appendMessage(dotted, 'a.'.repeat(7000));
+  assert.match(auditMysqlV1Logs(dotted.options).violations.join(' '), /oversized-dotted-identifier/);
+  const commented = makeBundle(t);
+  appendMessage(commented, 'SELECT ' + '/* '.repeat(4000));
+  assert.match(auditMysqlV1Logs(commented.options).violations.join(' '), /sql-text/);
+});
+
 test('authentication, packet and query diagnostic formats reject raw unlabeled payloads', (t) => {
   for (const [tag, message] of [
     ['Orcas.Auth', 'scramble 0123456789abcdef'],
@@ -193,6 +216,8 @@ test('coverage and source-completeness omissions are not evidence of a clean cap
     (m) => { m.capture.sinkWriteErrors = 1; },
     (m) => { m.capture.initialFiles = ['main.log']; },
     (m) => { m.capture.level = 'INFO'; },
+    (m) => { m.capture.format = 'native-hilog'; },
+    (m) => { m.hilog = { complete: true }; },
     (m) => { m.capture.rotationCounts.engine = 0; },
     (m) => { m.files.pop(); },
     (m) => { m.files[0].recordCount++; },
