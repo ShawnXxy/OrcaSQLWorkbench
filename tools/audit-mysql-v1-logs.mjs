@@ -14,6 +14,13 @@ export const MYSQL_V1_LOG_CANARY_CATEGORIES = Object.freeze([
   'result-value', 'metric-value', 'process-detail', 'exception-message'
 ]);
 
+export const MYSQL_V1_LOG_AUDIT_COVERAGE = Object.freeze({
+  requiredSources: Object.freeze(['main-file', 'engine-file', 'native-hilog']),
+  supportedSources: Object.freeze(['main-file', 'engine-file']),
+  unsupportedSources: Object.freeze(['native-hilog']),
+  complete: false
+});
+
 const TAGS = Object.freeze({
   main: ['Orcas.Ability', 'Orcas.App', 'Orcas.Store', 'Orcas.Rpc'],
   engine: ['Orcas.Worker', 'Orcas.Conn', 'Orcas.Auth', 'Orcas.Proto', 'Orcas.Net', 'Orcas.Query']
@@ -42,7 +49,8 @@ const TOKEN = /^#[a-f0-9]{4}$/;
 const SECRET_FIELDS = new Set([
   'password', 'pwd', 'passwd', 'secret', 'token', 'authorization', 'credential', 'credentials',
   'accesstoken', 'refreshtoken', 'connectionstring', 'authresponse', 'authdata', 'authpayload',
-  'scramble', 'authscramble', 'salt', 'handshakesalt', 'serversalt', 'challenge', 'payload'
+  'scramble', 'authscramble', 'salt', 'handshakesalt', 'serversalt', 'challenge', 'payload',
+  'passphrase', 'passwordhash', 'scramblebytes', 'saltbytes', 'authresponsedata'
 ]);
 const KEY_FIELDS = new Set([
   'privatekey', 'clientprivatekey', 'publickey', 'rsakey', 'rsaciphertext', 'ciphertext',
@@ -193,7 +201,8 @@ function auditCapture(input, manifest, binding) {
   return {
     violations, observation: null,
     summary: {
-      scope: 'orcasql-filesink-v1', complete: true, fileCount: manifest.files.length,
+      scope: 'orcasql-filesink-v1', completeWithinScope: true,
+      coverage: structuredClone(MYSQL_V1_LOG_AUDIT_COVERAGE), fileCount: manifest.files.length,
       recordCount, byteLength, activeFiles: 2,
       rotatedFiles: manifest.files.length - 2,
       canaryCategories: MYSQL_V1_LOG_CANARY_CATEGORIES.length,
@@ -279,17 +288,14 @@ function canaryEncodings(value) {
   ];
 }
 
-function sensitivePatterns(message, inspectFields = true) {
+function sensitivePatterns(message, recordBoundariesIntact = true) {
   const violations = new Set();
   const decoded = decodeDiagnosticEscapes(message).replace(/\p{Cf}/gu, '');
-  const statements = [
-    decoded.replace(/\/\*[\s\S]*?\*\//g, ' '),
-    decoded.replace(/\/\*[\s\S]*?\*\//g, '')
-  ];
+  const statements = [withoutBlockComments(decoded, ' '), withoutBlockComments(decoded, '')];
   const sql = /(?:^|[\s;='"(])(?:select\s+\S|insert\s+(?:ignore\s+)?into\b|replace\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|(?:create|alter|drop|truncate)\s+(?:table|database|schema|user|view|index|procedure|function|trigger)\b|with\s+\S+\s+as\s*\(|call\s+\S|show\s+(?:databases|tables|processlist|variables|status)\b|explain\s+(?:select|insert|update|delete)\b|use\s+[`"a-z0-9_]+|(?:grant|revoke)\s+\S|set\s+[@a-z0-9_.]+\s*=)/i;
   if (statements.some((value) => sql.test(value))) violations.add('sql-text');
   const labels = /["']?\b([A-Za-z_][A-Za-z0-9_-]{0,63})["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;)}\]]*)/g;
-  for (const match of inspectFields ? decoded.matchAll(labels) : []) {
+  for (const match of recordBoundariesIntact && /[:=]/.test(decoded) ? decoded.matchAll(labels) : []) {
     const key = match[1].replace(/[_-]/g, '').toLowerCase();
     const value = match[2].replace(/^(['"])(.*)\1$/s, '$2');
     if (SECRET_FIELDS.has(key)) violations.add('credential-or-auth-material');
@@ -305,16 +311,43 @@ function sensitivePatterns(message, inspectFields = true) {
   if (/-----\s*(?:begin|end)\s+[a-z0-9 ]*(?:key|certificate)[a-z0-9 ]*\s*-----/i.test(decoded)) {
     violations.add('key-material');
   }
-  if (/[a-z][a-z0-9+.-]*:\/\/\S/i.test(decoded) ||
+  if (decoded.includes('://') ||
     /\b(?:file|content|datashare):\S/i.test(decoded)) violations.add('raw-uri');
-  if (/(?:^|[^a-z0-9-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?=$|[^a-z0-9-])/i.test(decoded)) {
-    violations.add('raw-hostname');
+  for (const match of decoded.matchAll(/[a-z0-9.-]+/gi)) {
+    const token = match[0].replace(/^\.+|\.+$/g, '');
+    if (!token.includes('.')) continue;
+    if (token.length > 253) {
+      if (recordBoundariesIntact) violations.add('oversized-dotted-identifier');
+      continue;
+    }
+    const parts = token.split('.');
+    if (/^[a-z]{2,63}$/i.test(parts.at(-1)) &&
+      parts.every((part) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part))) {
+      violations.add('raw-hostname');
+    }
   }
-  for (const match of decoded.matchAll(/(?:\d{1,3}\.){3}\d{1,3}|[a-f0-9:]*:[a-f0-9:.]+/gi)) {
-    if (isIP(match[0]) !== 0) violations.add('raw-ip-address');
+  for (const pattern of [/(?:\d{1,3}\.){3}\d{1,3}/g, /[a-f0-9:.]+/gi]) {
+    for (const match of decoded.matchAll(pattern)) {
+      if (match[0].length <= 45 && isIP(match[0]) !== 0) violations.add('raw-ip-address');
+    }
   }
   if (/(?:orcasql|mysql)[-_]canary/i.test(decoded)) violations.add('synthetic-canary');
   return violations;
+}
+
+function withoutBlockComments(value, replacement) {
+  const parts = [];
+  let offset = 0;
+  let start = value.indexOf('/*');
+  while (start !== -1) {
+    const end = value.indexOf('*/', start + 2);
+    if (end === -1) break;
+    parts.push(value.slice(offset, start), replacement);
+    offset = end + 2;
+    start = value.indexOf('/*', offset);
+  }
+  parts.push(value.slice(offset));
+  return parts.join('');
 }
 
 function addViolation(violations, violation) {

@@ -373,6 +373,14 @@ Failure diagnostics contain fixed categories and record ordinals, never offendin
 marker values, or captured identifiers. `binding` is the validated caller binding (or `null`),
 not a mismatched capture identity; `observation` is always `null` for this tool.
 
+**A successful file audit cannot close `logging-pii-audit`.** Its summary has
+`scope: "orcasql-filesink-v1"`, `completeWithinScope: true`, and `coverage` equal to the exported
+`MYSQL_V1_LOG_AUDIT_COVERAGE`: required sources are `main-file`, `engine-file`, and `native-hilog`;
+supported sources are only `main-file` and `engine-file`; `unsupportedSources` contains
+`native-hilog`; and `complete` is `false`. Native HiLog's capture/parser contract remains an
+engineering blocker, not merely an unsigned human certification. Campaign/gate integration must
+retain that blocker and must not promote a logging row from a successful file-only audit.
+
 The exact common binding fields are `campaignId`, `runId`, `scenarioId`, `deviceFixture`,
 `sourceCommit`, `sourceFingerprint`, `productionHapSha256`, `testHapSha256` (nullable), `attemptId`,
 `repetition` (one-based), `procedureId`, `procedurePurpose`, `startedAtUtc`, and `finishedAtUtc`.
