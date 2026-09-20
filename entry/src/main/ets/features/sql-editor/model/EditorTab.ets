@@ -1,9 +1,9 @@
 export const EDITOR_WORKSPACE_VERSION: number = 2;
 export const MAX_EDITOR_SCROLL_OFFSET: number = 1000000000;
+export const MAX_EDITOR_TABS: number = 100;
+export const MAX_EDITOR_WORKSPACE_CHARS: number = 16 * 1024 * 1024;
 
-const MAX_TABS: number = 100;
 const MAX_DOCUMENT_CHARS: number = 4 * 1024 * 1024;
-const MAX_WORKSPACE_CHARS: number = 16 * 1024 * 1024;
 const MAX_ID_CHARS: number = 256;
 const MAX_TITLE_CHARS: number = 512;
 const MAX_SCHEMA_CHARS: number = 4096;
@@ -28,6 +28,17 @@ export class EditorWorkspaceSnapshot {
   version: number = EDITOR_WORKSPACE_VERSION;
   activeTabId: string = '';
   tabs: EditorTab[] = [];
+}
+
+export function createRecoveryScratchTab(uniqueId: string, profileId: string, schema: string): EditorTab {
+  const tab = new EditorTab();
+  // The profile's default tab id may belong to an unreadable saved draft.
+  tab.id = 'recovery-' + uniqueId;
+  tab.title = 'Recovery scratch';
+  tab.dirty = true;
+  tab.profileId = profileId;
+  tab.schema = schema;
+  return tab;
 }
 
 interface RawEditorTab {
@@ -56,7 +67,7 @@ export function encodeEditorWorkspace(snapshot: EditorWorkspaceSnapshot): string
 }
 
 export function decodeEditorWorkspace(json: string): EditorWorkspaceSnapshot {
-  if (json.length === 0 || json.length > MAX_WORKSPACE_CHARS) {
+  if (json.length === 0 || json.length > MAX_EDITOR_WORKSPACE_CHARS) {
     throw new Error('Invalid editor workspace size.');
   }
   let raw: RawEditorWorkspaceSnapshot;
@@ -67,7 +78,7 @@ export function decodeEditorWorkspace(json: string): EditorWorkspaceSnapshot {
   }
   if (raw === null || (raw.version !== 1 && raw.version !== EDITOR_WORKSPACE_VERSION) ||
     !validText(raw.activeTabId, MAX_ID_CHARS, true) || !Array.isArray(raw.tabs) ||
-    raw.tabs.length > MAX_TABS) {
+    raw.tabs.length > MAX_EDITOR_TABS) {
     throw new Error('Invalid editor workspace manifest.');
   }
 
@@ -80,7 +91,7 @@ export function decodeEditorWorkspace(json: string): EditorWorkspaceSnapshot {
     if (ids.has(tab.id)) throw new Error('Duplicate editor tab id.');
     ids.add(tab.id);
     totalDocumentChars += tab.text.length;
-    if (totalDocumentChars > MAX_WORKSPACE_CHARS) {
+    if (totalDocumentChars > MAX_EDITOR_WORKSPACE_CHARS) {
       throw new Error('Editor workspace documents are too large.');
     }
     snapshot.tabs.push(tab);

@@ -10,14 +10,14 @@ import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rp
 import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { metadataRefreshTokenMatchesProfile } from '../../../infrastructure/metadata/MetadataCatalog';
-import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
+import { EditorWorkspaceLoadState, EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
 import { QueryHistoryStore } from '../data/QueryHistoryStore';
 import { ResultExportFileService } from '../data/ResultExportFileService';
 import { SqlDocumentFileService, sqlDocumentTitle } from '../data/SqlDocumentFileService';
 import { SqlEditorSettingsStore } from '../data/SqlEditorSettingsStore';
 import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, EditorSnapshotPayload,
   historyExecutionRequest } from '../model/EditorBridgeMessages';
-import { EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
+import { createRecoveryScratchTab, EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
 import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
 import { ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, ROW_LIMIT_LABELS, SqlEditorContext,
@@ -65,6 +65,10 @@ enum TabCloseResolution {
   Dirty = 'dirty'
 }
 
+const DRAFT_RECOVERY_WARNING: string =
+  'Some local drafts could not be recovered. Saved files are unchanged. ' +
+  'Autosave is paused; use Save As to keep current edits, then retry recovery.';
+
 class PendingDocumentSave {
   requestId: string = '';
   tabId: string = '';
@@ -95,6 +99,8 @@ export struct SqlWorkspace {
   @Prop objectActionSchema: string;
   @Prop objectActionText: string;
   @State private editorStatus: string = 'Loading local editor...';
+  @State private draftRecoveryRequired: boolean = false;
+  @State private draftRecoveryMessage: string = DRAFT_RECOVERY_WARNING;
   @State private loadedRows: number = 0;
   @State @Watch('onEditorGuardStateChanged') private running: boolean = false;
   @State private resultRevision: number = 0;
@@ -536,14 +542,9 @@ export struct SqlWorkspace {
     if (this.pendingDocumentSave !== null && event.requestId === this.pendingDocumentSave.requestId) {
       this.completeDocumentSaveSnapshot(event, payload.text);
     }
-    if (this.workspaceStore === null) return;
-    try {
-      this.workspaceStore.scheduleSave(this.workspaceModel.snapshot());
-      if ((event.requestId === 'persist-background' || event.requestId === 'persist-disappear') &&
-        !this.workspaceStore.flush()) {
-        this.editorStatus = 'Local draft could not be saved';
-      }
-    } catch (error) {
+    if (!this.scheduleWorkspaceSave() || this.workspaceStore === null) return;
+    if ((event.requestId === 'persist-background' || event.requestId === 'persist-disappear') &&
+      !this.workspaceStore.flush()) {
       this.editorStatus = 'Local draft could not be saved';
     }
   }
@@ -551,6 +552,10 @@ export struct SqlWorkspace {
   private onEditorUnavailable(message: string): void {
     if (this.pendingInsertObjectRevision > 0) {
       this.finishObjectNameInsert('Insert qualified name failed');
+    }
+    if (this.draftRecoveryRequired) {
+      this.editorStatus = 'Editor unavailable · draft recovery is paused';
+      return;
     }
     if (this.workspaceStore !== null && !this.workspaceStore.flush()) {
       this.editorStatus = 'Editor unavailable · local draft could not be saved';
@@ -572,28 +577,71 @@ export struct SqlWorkspace {
   private restoreEditorDraft(): void {
     const ctx = getContext(this) as common.Context;
     const privateDir = ctx.filesDir + '/sql-editor-private';
-    this.workspaceStore = new EditorWorkspaceStore(privateDir);
     this.settingsStore = new SqlEditorSettingsStore(ctx);
     const settings = this.settingsStore.load();
     this.applyEditorSettings(settings);
     this.historyStore = new QueryHistoryStore(privateDir, historyLimitsFromSettings(settings));
-    this.historyEntries = this.historyStore.load();
-    if (!this.workspaceModel.isInitialized) {
-      this.workspaceModel.restore(this.workspaceStore.load());
+    try {
+      this.historyEntries = this.historyStore.load();
+    } catch (error) {
+      this.historyStorageFailed = true;
     }
+    this.recoverStoredDrafts();
     const active = this.workspaceModel.activeTab();
     let recovered = active !== null ? active : this.workspaceModel.tabById(this.defaultTabId());
     const profileTabs = this.workspaceModel.tabsForProfile(this.profileId);
     if (recovered === null && profileTabs.length > 0) recovered = profileTabs[0];
     if (recovered === null) {
-      recovered = this.workspaceModel.openTab(this.newEditorTab(this.defaultTabId(), 'Query 1'));
+      recovered = this.workspaceModel.openTab(this.newFallbackEditorTab());
     } else {
       this.workspaceModel.activateTab(recovered.id);
     }
     this.applyActiveTab(recovered);
     this.onActiveProfileChanged(recovered.profileId);
     this.refreshVisibleTabs();
-    this.editorStatus = recovered.documentVersion > 0 ? 'Recovered local draft' : 'MySQL editor ready';
+    this.editorStatus = this.draftRecoveryRequired ? 'Local draft recovery is paused' :
+      (recovered.documentVersion > 0 ? 'Recovered local draft' : 'MySQL editor ready');
+  }
+
+  private recoverStoredDrafts(): void {
+    const ctx = getContext(this) as common.Context;
+    const privateDir = ctx.filesDir + '/sql-editor-private';
+    const store = this.workspaceStore !== null ? this.workspaceStore : new EditorWorkspaceStore(privateDir);
+    const recovered = store.load();
+    this.draftRecoveryRequired = true;
+    this.draftRecoveryMessage = DRAFT_RECOVERY_WARNING;
+    try {
+      this.workspaceModel.mergeRecovered(recovered.snapshot);
+    } catch (error) {
+      this.workspaceStore = null;
+      this.draftRecoveryMessage =
+        'Recovered drafts could not be added within the workspace limits. Saved files are unchanged. ' +
+        'Autosave is paused; use Save As, close unused tabs, then retry recovery.';
+      return;
+    }
+    this.workspaceStore = store;
+    this.draftRecoveryRequired = recovered.state === EditorWorkspaceLoadState.RecoveryRequired;
+  }
+
+  private retryDraftRecovery(): void {
+    if (!this.draftRecoveryRequired) return;
+    this.recoverStoredDrafts();
+    this.refreshVisibleTabs();
+    if (this.draftRecoveryRequired) {
+      this.editorStatus = 'Local draft recovery is still paused';
+      return;
+    }
+    this.editorStatus = 'Recovered local drafts · current edits preserved';
+    this.scheduleWorkspaceSave();
+  }
+
+  private newFallbackEditorTab(): EditorTab {
+    if (this.draftRecoveryRequired) {
+      const profileId = this.currentProfileId();
+      return createRecoveryScratchTab(util.generateRandomUUID(true),
+        profileId, this.defaultSchemaFor(profileId));
+    }
+    return this.newEditorTab(this.defaultTabId(), 'Query 1');
   }
 
   private newEditorTab(tabId: string, title: string): EditorTab {
@@ -1260,7 +1308,7 @@ export struct SqlWorkspace {
           let remaining = this.workspaceModel.tabs();
           let next: EditorTab;
           if (remaining.length === 0) {
-            next = this.workspaceModel.openTab(this.newEditorTab(this.defaultTabId(), 'Query 1'));
+            next = this.workspaceModel.openTab(this.newFallbackEditorTab());
             remaining = [next];
           } else {
             next = remaining[Math.min(closingIndex, remaining.length - 1)];
@@ -1299,12 +1347,19 @@ export struct SqlWorkspace {
     return 'Query ' + number;
   }
 
-  private scheduleWorkspaceSave(): void {
-    if (this.workspaceStore === null) return;
+  private scheduleWorkspaceSave(): boolean {
+    if (this.workspaceStore === null || this.draftRecoveryRequired) return false;
     try {
-      this.workspaceStore.scheduleSave(this.workspaceModel.snapshot());
+      if (!this.workspaceStore.scheduleSave(this.workspaceModel.snapshot())) {
+        this.draftRecoveryRequired = true;
+        this.draftRecoveryMessage = DRAFT_RECOVERY_WARNING;
+        this.editorStatus = 'Local draft recovery is paused';
+        return false;
+      }
+      return true;
     } catch (error) {
       this.editorStatus = 'Local draft could not be saved';
+      return false;
     }
   }
 
@@ -2880,7 +2935,7 @@ export struct SqlWorkspace {
     this.editorInsertRequestId = '';
     this.editorExecutionRequestId = '';
     this.pendingInsertObjectRevision = 0;
-    if (this.workspaceStore !== null) this.workspaceStore.flush();
+    if (this.workspaceStore !== null && !this.draftRecoveryRequired) this.workspaceStore.flush();
     this.timeoutIndex = 0;
     this.showForceDisconnectConfirm = false;
     this.showAutocommitResolution = false;
@@ -2892,6 +2947,26 @@ export struct SqlWorkspace {
 
   build() {
     Column() {
+      if (this.draftRecoveryRequired) {
+        Column({ space: 6 }) {
+          Text(this.draftRecoveryMessage)
+            .width('100%')
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.warn)
+          Button('Retry recovery')
+            .height(44)
+            .fontSize(AppFonts.xs)
+            .backgroundColor(AppColors.panel)
+            .fontColor(AppColors.text)
+            .accessibilityText('Retry local draft recovery without replacing current edits')
+            .onClick((): void => this.retryDraftRecovery())
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding(12)
+        .backgroundColor(AppColors.warnBg)
+      }
+
       Row({ space: 6 }) {
         List({ space: 4 }) {
           ForEach(this.visibleTabs, (tab: EditorTab) => {

@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-08-26 |
+| **Last updated** | 2026-09-20 |
 | **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -190,6 +190,9 @@ The lower pane can be hidden, restored, maximized, or moved beside the editor. A
 5. Closing a dirty document prompts **Save · Discard · Cancel**.
 6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection/scroll, and editor text. Do not recover result values or transaction state.
 7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
+8. Failed or incomplete draft recovery shows a persistent warning and **Retry recovery**. Readable
+   tabs remain available, but autosave is paused and **Save As** keeps current edits outside the
+   recovery store. Retry adds recovered tabs without replacing current edits or running SQL.
 
 The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Save · Discard · Cancel** for dirty drafts. Save requests a fresh tab-addressed Web snapshot before writing. A bound URI is written directly; unavailable or expired access falls back to the system Save As picker. Picker cancellation keeps the dirty tab and close prompt intact. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed.
 
@@ -976,6 +979,33 @@ export class CatalogObject {
 
 The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection/scroll, lower-pane mode, narrow choice, Below/Beside orientation, and independent divider sizes. Workspace schema v2 migrates v1 manifests with zero scroll offsets; bridge v2 captures the active DOM viewport on debounced snapshots and tab switches, then restores the retained viewport after state activation. It restores the globally active mixed-profile tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Repeatable retained-host validation across profile changes is tracked by [roadmap S3](../roadmap.md#s3).
 
+`EditorWorkspaceStore.load()` returns an explicit `Absent`, `Loaded`, or `RecoveryRequired`
+result with a validated snapshot. A new store rejects `scheduleSave()` and `flush()` until load
+establishes absence or complete recovery. Existence/read/parse errors, unsupported manifests,
+invalid or missing draft entries, duplicate identities, and budget violations require recovery;
+they are not successful empty workspaces. A missing manifest with leftover draft or workspace
+temporary files also requires recovery. Filesystem existence-check errors propagate rather than
+being treated as missing files; only the documented file-not-found code is normalized to absence.
+
+Each manifest entry is validated independently, within the existing 100-tab, per-document, and
+serialized-workspace limits. Readable valid tabs are returned even when another entry fails,
+with a valid remaining active tab if necessary. The original manifest and every draft remain
+untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while
+recovery is incomplete. Loading cancels queued pre-load saves; a successful retry does not replay
+one of those stale snapshots.
+
+`SqlWorkspace` keeps the recovery warning visible independently of transient editor status.
+When nothing is readable it opens a uniquely identified, empty in-memory **Recovery scratch**
+tab, not a replacement saved workspace. Recovery scratch tabs use a fresh UUID and a separate
+identity prefix, including the fallback after closing the last tab, so they cannot reuse an
+unreadable profile-default query's identity. Initial recovery and retries use
+`WorkspaceViewModel.mergeRecovered()` to add missing tabs without replacing current documents,
+active-tab selection, or live runtimes. Added tabs start offline; recovery never executes SQL.
+If the combined workspace exceeds its limits, the merge changes nothing and autosave remains
+paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery
+and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused;
+there is no automatic reset, discard, or deletion of the previous generation.
+
 Do not persist:
 
 - result rows or full cell values;
@@ -1114,6 +1144,7 @@ Three deliberate placements:
 | Worker crash | Reject pending requests/streams, keep documents and already decoded results, mark sessions disconnected |
 | Web editor load failure | Show recoverable error with retry and preserve document in ArkTS/store; do not silently replace with a feature-incompatible editor |
 | Completion metadata failure | Keep editing/keyword completion; show non-blocking stale/unavailable state |
+| Recovery read/parse/validation failure | Preserve the manifest and all drafts, expose valid tabs, pause autosave, and show persistent Retry recovery / Save As guidance |
 | History/recovery write failure | Keep in-memory document, show storage warning, retry on next flush |
 | Result memory limit | Stop accepting rows, cancel/close safely, retain bounded rows and explain limit |
 | Cancel race | Successful completed statement wins if completion arrived first; no error on late KILL |

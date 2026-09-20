@@ -1,11 +1,22 @@
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace,
-  EDITOR_WORKSPACE_VERSION } from '../model/EditorTab';
+  EDITOR_WORKSPACE_VERSION, MAX_EDITOR_TABS, MAX_EDITOR_WORKSPACE_CHARS } from '../model/EditorTab';
 import { HarmonyPrivateFileSystem, PrivateFileSystem } from './PrivateFileSystem';
 
 const MANIFEST_NAME: string = 'manifest.json';
 const MAX_MANIFEST_BYTES: number = 1024 * 1024;
 const MAX_DRAFT_BYTES: number = 16 * 1024 * 1024;
 const DEFAULT_DEBOUNCE_MS: number = 500;
+
+export enum EditorWorkspaceLoadState {
+  Absent = 'absent',
+  Loaded = 'loaded',
+  RecoveryRequired = 'recoveryRequired'
+}
+
+export class EditorWorkspaceLoadResult {
+  state: EditorWorkspaceLoadState = EditorWorkspaceLoadState.RecoveryRequired;
+  snapshot: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
+}
 
 class StoredEditorTab {
   id: string = '';
@@ -35,6 +46,7 @@ export class EditorWorkspaceStore {
   private pending: EditorWorkspaceSnapshot | null = null;
   private timerId: number = 0;
   private saveSequence: number = 0;
+  private writable: boolean = false;
   private files: PrivateFileSystem;
 
   constructor(privateDir: string, debounceMs: number = DEFAULT_DEBOUNCE_MS,
@@ -45,59 +57,110 @@ export class EditorWorkspaceStore {
     this.files = files;
   }
 
-  load(): EditorWorkspaceSnapshot {
-    if (!this.exists(this.manifestPath)) return new EditorWorkspaceSnapshot();
+  load(): EditorWorkspaceLoadResult {
+    this.writable = false;
+    this.pending = null;
+    if (this.timerId !== 0) {
+      clearTimeout(this.timerId);
+      this.timerId = 0;
+    }
+    const result = new EditorWorkspaceLoadResult();
     try {
+      if (!this.exists(this.manifestPath)) {
+        if (this.exists(this.dir) && this.files.list(this.dir).some((name: string): boolean =>
+          name === MANIFEST_NAME || name === MANIFEST_NAME + '.tmp' ||
+          /^draft-[0-9]+-[0-9]+-[0-9]+\.sql(\.tmp)?$/.test(name))) {
+          return result;
+        }
+        result.state = EditorWorkspaceLoadState.Absent;
+        this.writable = true;
+        return result;
+      }
       if (this.files.statSize(this.manifestPath) > MAX_MANIFEST_BYTES) {
-        return new EditorWorkspaceSnapshot();
+        return result;
       }
       const raw = JSON.parse(this.files.readText(this.manifestPath)) as StoredWorkspaceManifest;
       if (raw === null || (raw.version !== 1 && raw.version !== EDITOR_WORKSPACE_VERSION) ||
-        typeof raw.activeTabId !== 'string' || !Array.isArray(raw.tabs)) {
-        return new EditorWorkspaceSnapshot();
+        !Array.isArray(raw.tabs)) {
+        return result;
       }
-      const snapshot = new EditorWorkspaceSnapshot();
-      snapshot.activeTabId = raw.activeTabId;
+      const snapshot = result.snapshot;
+      let complete = raw.tabs.length <= MAX_EDITOR_TABS;
+      let workspaceChars = encodeEditorWorkspace(snapshot).length;
       const draftFiles = new Set<string>();
-      for (const stored of raw.tabs) {
-        if (stored === null || typeof stored.draftFile !== 'string' ||
-          !/^draft-[0-9]+-[0-9]+-[0-9]+\.sql$/.test(stored.draftFile) ||
-          draftFiles.has(stored.draftFile)) {
-          return new EditorWorkspaceSnapshot();
+      const tabIds = new Set<string>();
+      for (const stored of raw.tabs.slice(0, MAX_EDITOR_TABS)) {
+        try {
+          if (stored === null || typeof stored.draftFile !== 'string' ||
+            !/^draft-[0-9]+-[0-9]+-[0-9]+\.sql$/.test(stored.draftFile) ||
+            draftFiles.has(stored.draftFile)) {
+            complete = false;
+            continue;
+          }
+          draftFiles.add(stored.draftFile);
+          const tab = this.readTab(stored, raw.version);
+          const activeTabId = snapshot.tabs.length === 0 || tab.id === raw.activeTabId ?
+            tab.id : snapshot.activeTabId;
+          // Bound serialized size without repeatedly encoding all recovered SQL.
+          const nextChars = workspaceChars + JSON.stringify(tab).length +
+            (snapshot.tabs.length > 0 ? 1 : 0) +
+            JSON.stringify(activeTabId).length - JSON.stringify(snapshot.activeTabId).length;
+          if (tabIds.has(tab.id) || nextChars > MAX_EDITOR_WORKSPACE_CHARS) {
+            complete = false;
+            continue;
+          }
+          tabIds.add(tab.id);
+          snapshot.tabs.push(tab);
+          snapshot.activeTabId = activeTabId;
+          workspaceChars = nextChars;
+        } catch (error) {
+          complete = false;
         }
-        draftFiles.add(stored.draftFile);
-        const draftPath = this.dir + '/' + stored.draftFile;
-        if (!this.exists(draftPath) || this.files.statSize(draftPath) > MAX_DRAFT_BYTES) {
-          return new EditorWorkspaceSnapshot();
-        }
-        const tab = new EditorTab();
-        tab.id = stored.id;
-        tab.title = stored.title;
-        tab.text = this.files.readText(draftPath);
-        tab.documentVersion = stored.documentVersion;
-        tab.dirty = stored.dirty;
-        tab.profileId = stored.profileId;
-        tab.schema = stored.schema;
-        tab.documentUri = stored.documentUri;
-        tab.selectionAnchor = stored.selectionAnchor;
-        tab.selectionHead = stored.selectionHead;
-        tab.scrollLeft = raw.version === 1 ? 0 : stored.scrollLeft;
-        tab.scrollTop = raw.version === 1 ? 0 : stored.scrollTop;
-        snapshot.tabs.push(tab);
       }
-      return decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
+      if (snapshot.activeTabId !== raw.activeTabId) complete = false;
+      if (complete) {
+        result.state = EditorWorkspaceLoadState.Loaded;
+        this.writable = true;
+      }
+      return result;
     } catch (error) {
-      return new EditorWorkspaceSnapshot();
+      return result;
     }
   }
 
-  scheduleSave(snapshot: EditorWorkspaceSnapshot): void {
+  private readTab(stored: StoredEditorTab, sourceVersion: number): EditorTab {
+    const draftPath = this.dir + '/' + stored.draftFile;
+    if (this.files.statSize(draftPath) > MAX_DRAFT_BYTES) {
+      throw new Error('Editor draft is too large.');
+    }
+    const tab = new EditorTab();
+    tab.id = stored.id;
+    tab.title = stored.title;
+    tab.text = this.files.readText(draftPath);
+    tab.documentVersion = stored.documentVersion;
+    tab.dirty = stored.dirty;
+    tab.profileId = stored.profileId;
+    tab.schema = stored.schema;
+    tab.documentUri = stored.documentUri;
+    tab.selectionAnchor = stored.selectionAnchor;
+    tab.selectionHead = stored.selectionHead;
+    tab.scrollLeft = sourceVersion === 1 ? 0 : stored.scrollLeft;
+    tab.scrollTop = sourceVersion === 1 ? 0 : stored.scrollTop;
+    const candidate = new EditorWorkspaceSnapshot();
+    candidate.activeTabId = tab.id;
+    candidate.tabs = [tab];
+    return decodeEditorWorkspace(encodeEditorWorkspace(candidate)).tabs[0];
+  }
+
+  scheduleSave(snapshot: EditorWorkspaceSnapshot): boolean {
+    if (!this.writable) return false;
     this.pending = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
     if (this.timerId !== 0) clearTimeout(this.timerId);
     this.timerId = setTimeout((): void => {
       this.timerId = 0;
       this.flush();
     }, this.debounceMs);
+    return true;
   }
 
   flush(): boolean {
@@ -105,6 +168,7 @@ export class EditorWorkspaceStore {
       clearTimeout(this.timerId);
       this.timerId = 0;
     }
+    if (!this.writable) return false;
     const snapshot = this.pending;
     if (snapshot === null) return true;
     try {

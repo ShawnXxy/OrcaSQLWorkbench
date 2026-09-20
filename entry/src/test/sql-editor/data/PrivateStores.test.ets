@@ -1,14 +1,17 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { EditorWorkspaceStore } from
+import { EditorWorkspaceLoadState, EditorWorkspaceStore } from
   '../../../main/ets/features/sql-editor/data/EditorWorkspaceStore';
 import { PrivateFileSystem } from
   '../../../main/ets/features/sql-editor/data/PrivateFileSystem';
 import { QueryHistoryStore } from
   '../../../main/ets/features/sql-editor/data/QueryHistoryStore';
-import { EditorTab, EditorWorkspaceSnapshot } from
+import { createRecoveryScratchTab, decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot,
+  encodeEditorWorkspace } from
   '../../../main/ets/features/sql-editor/model/EditorTab';
 import { QueryHistoryEntry, QueryHistoryLimits, QueryHistoryOutcome } from
   '../../../main/ets/features/sql-editor/model/QueryHistory';
+import { WorkspaceViewModel } from
+  '../../../main/ets/features/sql-editor/services/WorkspaceViewModel';
 
 class MemoryPrivateFileSystem implements PrivateFileSystem {
   files: Map<string, string> = new Map<string, string>();
@@ -16,16 +19,39 @@ class MemoryPrivateFileSystem implements PrivateFileSystem {
   operations: string[] = [];
   failRenameTarget: string = '';
   failWriteTarget: string = '';
+  failReadTarget: string = '';
+  failExistsTarget: string = '';
+  failStatTarget: string = '';
+  failList: boolean = false;
+  sizes: Map<string, number> = new Map<string, number>();
+  reads: string[] = [];
 
   exists(path: string): boolean {
+    if (path === this.failExistsTarget) {
+      this.failExistsTarget = '';
+      throw new Error('Injected existence check failure');
+    }
     return this.files.has(path) || this.directories.has(path);
   }
 
   statSize(path: string): number {
-    return this.readText(path).length;
+    if (path === this.failStatTarget) {
+      this.failStatTarget = '';
+      throw new Error('Injected stat failure');
+    }
+    const size = this.sizes.get(path);
+    if (size !== undefined) return size;
+    const value = this.files.get(path);
+    if (value === undefined) throw new Error('Missing memory file');
+    return value.length;
   }
 
   readText(path: string): string {
+    this.reads.push(path);
+    if (path === this.failReadTarget) {
+      this.failReadTarget = '';
+      throw new Error('Injected read failure');
+    }
     const value = this.files.get(path);
     if (value === undefined) throw new Error('Missing memory file: ' + path);
     return value;
@@ -52,6 +78,10 @@ class MemoryPrivateFileSystem implements PrivateFileSystem {
   }
 
   list(directory: string): string[] {
+    if (this.failList) {
+      this.failList = false;
+      throw new Error('Injected directory read failure');
+    }
     const names: string[] = [];
     const prefix = directory + '/';
     for (const path of this.files.keys()) {
@@ -82,6 +112,7 @@ export default function privateStoresTest() {
     it('writesDraftBeforeManifestAndRecoversTheCommittedSnapshot', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const store = new EditorWorkspaceStore('/private', 60000, files);
+      expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Absent);
       store.scheduleSave(workspace('first'));
       expect(store.flush()).assertTrue();
 
@@ -92,14 +123,16 @@ export default function privateStoresTest() {
       expect(manifestWrite > draftWrite).assertTrue();
 
       const recovered = new EditorWorkspaceStore('/private', 60000, files).load();
-      expect(recovered.tabs.length).assertEqual(1);
-      expect(recovered.tabs[0].text).assertEqual('first');
-      expect(recovered.tabs[0].scrollTop).assertEqual(240);
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(recovered.snapshot.tabs.length).assertEqual(1);
+      expect(recovered.snapshot.tabs[0].text).assertEqual('first');
+      expect(recovered.snapshot.tabs[0].scrollTop).assertEqual(240);
     });
 
     it('keepsTheOldWorkspaceRecoverableWhenManifestRenameFails', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const store = new EditorWorkspaceStore('/private', 60000, files);
+      store.load();
       store.scheduleSave(workspace('committed'));
       expect(store.flush()).assertTrue();
 
@@ -107,12 +140,362 @@ export default function privateStoresTest() {
       store.scheduleSave(workspace('not committed'));
       expect(store.flush()).assertFalse();
       expect(files.exists('/private/manifest.json.tmp')).assertFalse();
-      expect(new EditorWorkspaceStore('/private', 60000, files).load().tabs[0].text)
+      expect(new EditorWorkspaceStore('/private', 60000, files).load().snapshot.tabs[0].text)
         .assertEqual('committed');
 
       expect(store.flush()).assertTrue();
-      expect(new EditorWorkspaceStore('/private', 60000, files).load().tabs[0].text)
+      expect(new EditorWorkspaceStore('/private', 60000, files).load().snapshot.tabs[0].text)
         .assertEqual('not committed');
+    });
+
+    it('preservesCommittedDraftsAndRejectsAutosaveAfterAReadFailure', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const writer = new EditorWorkspaceStore('/private', 60000, files);
+      writer.load();
+      writer.scheduleSave(workspace('recoverable draft'));
+      expect(writer.flush()).assertTrue();
+      const manifest = files.readText('/private/manifest.json');
+      const draft = files.list('/private').filter((name: string): boolean => name.endsWith('.sql'))[0];
+      const operations = files.operations.length;
+      files.failReadTarget = '/private/' + draft;
+
+      const reader = new EditorWorkspaceStore('/private', 60000, files);
+      const recovered = reader.load();
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(reader.scheduleSave(recovered.snapshot)).assertFalse();
+      const saved = reader.flush();
+
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.readText('/private/' + draft)).assertEqual('recoverable draft');
+      expect(files.operations.length).assertEqual(operations);
+      expect(saved).assertFalse();
+    });
+
+    it('recoversOtherValidTabsWithoutReplacingAPartlyInvalidManifest', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+      store.load();
+      const original = workspace('invalid tab metadata');
+      const healthy = workspace('healthy draft').tabs[0];
+      healthy.id = 'healthy';
+      original.tabs.push(healthy);
+      store.scheduleSave(original);
+      expect(store.flush()).assertTrue();
+      const manifest = files.readText('/private/manifest.json')
+        .replace('"documentVersion":1', '"documentVersion":-1');
+      files.seed('/private/manifest.json', manifest);
+      const operations = files.operations.length;
+
+      const recovered = store.load();
+
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(recovered.snapshot.tabs.length).assertEqual(1);
+      expect(recovered.snapshot.tabs[0].id).assertEqual('healthy');
+      expect(recovered.snapshot.tabs[0].text).assertEqual('healthy draft');
+      expect(recovered.snapshot.activeTabId).assertEqual('healthy');
+      expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.list('/private').filter((name: string): boolean => name.endsWith('.sql')).length)
+        .assertEqual(2);
+      expect(files.operations.length).assertEqual(operations);
+    });
+
+    it('requiresSuccessfulLoadBeforeAdmittingWritesAndDistinguishesAnEmptySavedWorkspace', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+      const empty = new EditorWorkspaceSnapshot();
+      expect(store.scheduleSave(empty)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.operations.length).assertEqual(0);
+      expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Absent);
+      expect(store.scheduleSave(empty)).assertTrue();
+      expect(store.flush()).assertTrue();
+
+      const recovered = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(recovered.snapshot.tabs.length).assertEqual(0);
+      expect(recovered.snapshot.activeTabId).assertEqual('');
+    });
+
+    it('retriesWithoutSavingAPartialSnapshotOrReplacingCurrentEdits', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, twoTabWorkspace());
+      const manifest = files.readText('/private/manifest.json');
+      const operations = files.operations.length;
+      files.failReadTarget = draftPath(files, 0);
+      const reader = new EditorWorkspaceStore('/private', 60000, files);
+      const partial = reader.load();
+      expect(partial.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(partial.snapshot.tabs.length).assertEqual(1);
+      expect(partial.snapshot.activeTabId).assertEqual('healthy');
+      const model = new WorkspaceViewModel(partial.snapshot);
+      model.updateDocument('healthy', 'edited healthy draft', 2, true, 0, 0, 0, 0);
+      const scratch = workspace('new local draft').tabs[0];
+      scratch.id = 'scratch';
+      model.openTab(scratch);
+      expect(reader.scheduleSave(model.snapshot())).assertFalse();
+      expect(reader.flush()).assertFalse();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.operations.length).assertEqual(operations);
+
+      const retried = reader.load();
+      expect(retried.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      model.mergeRecovered(retried.snapshot);
+      expect(model.activeTab()!.id).assertEqual('scratch');
+      expect(model.tabById('tab')!.text).assertEqual('first draft');
+      expect(model.tabById('healthy')!.text).assertEqual('edited healthy draft');
+      expect(model.tabById('scratch')!.text).assertEqual('new local draft');
+      expect(reader.flush()).assertTrue();
+      expect(files.operations.length).assertEqual(operations);
+
+      expect(reader.scheduleSave(model.snapshot())).assertTrue();
+      expect(reader.flush()).assertTrue();
+      const restored = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(restored.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(encodeEditorWorkspace(restored.snapshot)).assertEqual(encodeEditorWorkspace(model.snapshot()));
+    });
+
+    it('neverReplaysAPendingSaveAfterFailedRecoveryAndSuccessfulRetry', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const store = seedWorkspace(files, workspace('committed'));
+      const manifest = files.readText('/private/manifest.json');
+      const operations = files.operations.length;
+      expect(store.scheduleSave(workspace('queued before recovery'))).assertTrue();
+      files.failReadTarget = '/private/manifest.json';
+
+      expect(store.load().state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(store.flush()).assertFalse();
+      const retried = store.load();
+      expect(retried.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(retried.snapshot.tabs[0].text).assertEqual('committed');
+      expect(store.flush()).assertTrue();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.operations.length).assertEqual(operations);
+    });
+
+    it('preservesNewFallbackEditsAndAnUnreadableDefaultTabAfterRetryAndSave', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const original = workspace('previously saved SQL');
+      original.tabs[0].id = 'query-profile';
+      original.activeTabId = 'query-profile';
+      seedWorkspace(files, original);
+      const manifest = files.readText('/private/manifest.json');
+      files.failReadTarget = '/private/manifest.json';
+      const reader = new EditorWorkspaceStore('/private', 60000, files);
+      const failed = reader.load();
+      expect(failed.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(failed.snapshot.tabs.length).assertEqual(0);
+      const model = new WorkspaceViewModel(failed.snapshot);
+      const scratch = createRecoveryScratchTab('unique-recovery', 'profile', '');
+      model.openTab(scratch);
+      model.updateDocument(scratch.id, 'new fallback edits', 1, true, 0, 0, 0, 0);
+      expect(reader.scheduleSave(model.snapshot())).assertFalse();
+      expect(reader.flush()).assertFalse();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+
+      const retried = reader.load();
+      expect(retried.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      model.mergeRecovered(retried.snapshot);
+      expect(reader.scheduleSave(model.snapshot())).assertTrue();
+      expect(reader.flush()).assertTrue();
+
+      const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(persisted.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(persisted.snapshot.tabs.length).assertEqual(2);
+      const restored = new WorkspaceViewModel(persisted.snapshot);
+      expect(restored.activeTab()!.id).assertEqual(scratch.id);
+      expect(restored.tabById(scratch.id)!.text).assertEqual('new fallback edits');
+      expect(restored.tabById('query-profile')!.text).assertEqual('previously saved SQL');
+    });
+
+    it('preservesDraftFilesAcrossMalformedAndUnsupportedManifests', 0, () => {
+      const invalidManifests: string[] = [
+        '{',
+        'null',
+        '{"version":99,"activeTabId":"","tabs":[]}',
+        '{"version":2,"activeTabId":"","tabs":null}'
+      ];
+      for (const invalid of invalidManifests) {
+        const files = new MemoryPrivateFileSystem();
+        const store = seedWorkspace(files, workspace('recoverable'));
+        const manifest = files.readText('/private/manifest.json');
+        const draft = draftPath(files, 0);
+        files.seed('/private/manifest.json', invalid);
+        const operations = files.operations.length;
+
+        expect(store.load().state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(store.scheduleSave(workspace('replacement'))).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.readText('/private/manifest.json')).assertEqual(invalid);
+        expect(files.readText(draft)).assertEqual('recoverable');
+        expect(files.operations.length).assertEqual(operations);
+
+        files.seed('/private/manifest.json', manifest);
+        const retried = store.load();
+        expect(retried.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+        expect(retried.snapshot.tabs[0].text).assertEqual('recoverable');
+      }
+    });
+
+    it('doesNotTreatExistenceOrStatFailuresAsAnAbsentWorkspace', 0, () => {
+      for (const operation of ['exists', 'stat', 'read']) {
+        const files = new MemoryPrivateFileSystem();
+        const store = seedWorkspace(files, workspace('recoverable'));
+        const manifest = files.readText('/private/manifest.json');
+        const operations = files.operations.length;
+        if (operation === 'exists') files.failExistsTarget = '/private/manifest.json';
+        if (operation === 'stat') files.failStatTarget = '/private/manifest.json';
+        if (operation === 'read') files.failReadTarget = '/private/manifest.json';
+
+        expect(store.load().state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(store.scheduleSave(new EditorWorkspaceSnapshot())).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.operations.length).assertEqual(operations);
+        expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+        expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      }
+    });
+
+    it('doesNotTreatMissingManifestWithRecoveryFilesAsFirstRun', 0, () => {
+      for (const name of ['draft-1-1-0.sql', 'draft-1-1-0.sql.tmp', 'manifest.json.tmp']) {
+        const files = new MemoryPrivateFileSystem();
+        files.directories.add('/private');
+        files.seed('/private/' + name, 'recoverable');
+        const store = new EditorWorkspaceStore('/private', 60000, files);
+        expect(store.load().state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(store.scheduleSave(workspace('replacement'))).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.readText('/private/' + name)).assertEqual('recoverable');
+        expect(files.operations.length).assertEqual(0);
+      }
+      const files = new MemoryPrivateFileSystem();
+      files.directories.add('/private');
+      files.failList = true;
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+      expect(store.load().state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(store.flush()).assertFalse();
+      expect(files.operations.length).assertEqual(0);
+      expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Absent);
+    });
+
+    it('recoversValidTabsAroundMissingUnreadableOrOversizedDrafts', 0, () => {
+      for (const failure of ['missing', 'stat', 'read', 'size']) {
+        const files = new MemoryPrivateFileSystem();
+        const store = seedWorkspace(files, twoTabWorkspace());
+        const failedDraft = draftPath(files, 0);
+        const text = files.readText(failedDraft);
+        const manifest = files.readText('/private/manifest.json');
+        if (failure === 'missing') files.files.delete(failedDraft);
+        if (failure === 'stat') files.failStatTarget = failedDraft;
+        if (failure === 'read') files.failReadTarget = failedDraft;
+        if (failure === 'size') files.sizes.set(failedDraft, 16 * 1024 * 1024 + 1);
+        const operations = files.operations.length;
+
+        const recovered = store.load();
+        expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(recovered.snapshot.tabs.length).assertEqual(1);
+        expect(recovered.snapshot.tabs[0].id).assertEqual('healthy');
+        expect(recovered.snapshot.tabs[0].text).assertEqual('healthy draft');
+        expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+        expect(files.operations.length).assertEqual(operations);
+
+        files.seed(failedDraft, text);
+        files.sizes.delete(failedDraft);
+        expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      }
+    });
+
+    it('keepsValidDraftsWhenActiveTabOrIndividualManifestEntriesAreInvalid', 0, () => {
+      const invalidEntries: string[] = [
+        'null',
+        storedTab('bad', '../outside.sql'),
+        storedTab('healthy', 'draft-1-1-1.sql'),
+        storedTab('duplicate-file', 'draft-1-1-0.sql')
+      ];
+      for (const invalid of invalidEntries) {
+        const files = new MemoryPrivateFileSystem();
+        files.seed('/private/draft-1-1-0.sql', 'healthy draft');
+        files.seed('/private/draft-1-1-1.sql', 'other draft');
+        const manifest = '{"version":2,"activeTabId":"missing","tabs":[' +
+          storedTab('healthy', 'draft-1-1-0.sql') + ',' + invalid + ']}';
+        files.seed('/private/manifest.json', manifest);
+        const store = new EditorWorkspaceStore('/private', 60000, files);
+
+        const recovered = store.load();
+        expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(recovered.snapshot.tabs.length).assertEqual(1);
+        expect(recovered.snapshot.activeTabId).assertEqual('healthy');
+        expect(recovered.snapshot.tabs[0].text).assertEqual('healthy draft');
+        expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+        expect(files.reads.includes('/private/../outside.sql')).assertFalse();
+        expect(files.operations.length).assertEqual(0);
+      }
+    });
+
+    it('capsRecoveryAtOneHundredTabsWithoutDeletingTheUnloadedDraft', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const tabs: string[] = [];
+      for (let index = 0; index < 101; index++) {
+        const draft = 'draft-1-1-' + index + '.sql';
+        files.seed('/private/' + draft, 'draft ' + index);
+        tabs.push(storedTab('tab-' + index, draft));
+      }
+      files.seed('/private/manifest.json',
+        '{"version":2,"activeTabId":"tab-0","tabs":[' + tabs.join(',') + ']}');
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+
+      const recovered = store.load();
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(recovered.snapshot.tabs.length).assertEqual(100);
+      expect(files.reads.includes('/private/draft-1-1-100.sql')).assertFalse();
+      expect(decodeEditorWorkspace(encodeEditorWorkspace(recovered.snapshot)).tabs.length).assertEqual(100);
+      expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.files.size).assertEqual(102);
+      expect(files.operations.length).assertEqual(0);
+    });
+
+    it('boundsRecoveredTextWithoutDiscardingLaterSmallValidDrafts', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const tabs: string[] = [];
+      for (let index = 0; index < 5; index++) {
+        const draft = 'draft-1-1-' + index + '.sql';
+        files.seed('/private/' + draft, index < 4 ? 'a'.repeat(4 * 1024 * 1024) : 'small draft');
+        tabs.push(storedTab('tab-' + index, draft));
+      }
+      files.seed('/private/manifest.json',
+        '{"version":2,"activeTabId":"tab-4","tabs":[' + tabs.join(',') + ']}');
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+
+      const recovered = store.load();
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(recovered.snapshot.tabs.length).assertEqual(4);
+      expect(recovered.snapshot.activeTabId).assertEqual('tab-4');
+      expect(recovered.snapshot.tabs[3].text).assertEqual('small draft');
+      expect(decodeEditorWorkspace(encodeEditorWorkspace(recovered.snapshot)).tabs.length).assertEqual(4);
+      expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.files.size).assertEqual(6);
+      expect(files.operations.length).assertEqual(0);
+    });
+
+    it('rejectsOversizedManifestBeforeReadingIt', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const store = seedWorkspace(files, workspace('recoverable'));
+      files.sizes.set('/private/manifest.json', 1024 * 1024 + 1);
+      files.reads = [];
+      const operations = files.operations.length;
+
+      expect(store.load().state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(files.reads.length).assertEqual(0);
+      expect(store.scheduleSave(workspace('replacement'))).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.operations.length).assertEqual(operations);
     });
 
     it('migratesAStoredVersionOneWorkspaceWithZeroScroll', 0, () => {
@@ -124,23 +507,25 @@ export default function privateStoresTest() {
         '"documentUri":"","selectionAnchor":1,"selectionHead":2}]}');
 
       const recovered = new EditorWorkspaceStore('/private', 60000, files).load();
-      expect(recovered.version).assertEqual(2);
-      expect(recovered.tabs.length).assertEqual(1);
-      expect(recovered.tabs[0].text).assertEqual('legacy');
-      expect(recovered.tabs[0].scrollLeft).assertEqual(0);
-      expect(recovered.tabs[0].scrollTop).assertEqual(0);
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(recovered.snapshot.version).assertEqual(2);
+      expect(recovered.snapshot.tabs.length).assertEqual(1);
+      expect(recovered.snapshot.tabs[0].text).assertEqual('legacy');
+      expect(recovered.snapshot.tabs[0].scrollLeft).assertEqual(0);
+      expect(recovered.snapshot.tabs[0].scrollTop).assertEqual(0);
     });
 
     it('removesPartialTemporaryFilesWhenDurableWriteFails', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const store = new EditorWorkspaceStore('/private', 60000, files);
+      store.load();
       files.failWriteTarget = '/manifest.json.tmp';
       store.scheduleSave(workspace('partial'));
 
       expect(store.flush()).assertFalse();
       expect(files.exists('/private/manifest.json.tmp')).assertFalse();
       expect(store.flush()).assertTrue();
-      expect(new EditorWorkspaceStore('/private', 60000, files).load().tabs[0].text)
+      expect(new EditorWorkspaceStore('/private', 60000, files).load().snapshot.tabs[0].text)
         .assertEqual('partial');
     });
 
@@ -202,6 +587,36 @@ function workspace(text: string): EditorWorkspaceSnapshot {
   snapshot.activeTabId = tab.id;
   snapshot.tabs.push(tab);
   return snapshot;
+}
+
+function twoTabWorkspace(): EditorWorkspaceSnapshot {
+  const snapshot = workspace('first draft');
+  const healthy = workspace('healthy draft').tabs[0];
+  healthy.id = 'healthy';
+  snapshot.tabs.push(healthy);
+  snapshot.activeTabId = 'healthy';
+  return snapshot;
+}
+
+function seedWorkspace(files: MemoryPrivateFileSystem,
+  snapshot: EditorWorkspaceSnapshot): EditorWorkspaceStore {
+  const store = new EditorWorkspaceStore('/private', 60000, files);
+  expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Absent);
+  expect(store.scheduleSave(snapshot)).assertTrue();
+  expect(store.flush()).assertTrue();
+  return store;
+}
+
+function draftPath(files: MemoryPrivateFileSystem, index: number): string {
+  const name = files.list('/private').find((value: string): boolean => value.endsWith('-' + index + '.sql'));
+  if (name === undefined) throw new Error('Missing test draft');
+  return '/private/' + name;
+}
+
+function storedTab(id: string, draftFile: string): string {
+  return '{"id":"' + id + '","title":"Query","draftFile":"' + draftFile + '",' +
+    '"documentVersion":1,"dirty":true,"profileId":"profile","schema":"",' +
+    '"documentUri":"","selectionAnchor":0,"selectionHead":0,"scrollLeft":0,"scrollTop":0}';
 }
 
 function historyEntry(id: string, timestampMs: number): QueryHistoryEntry {

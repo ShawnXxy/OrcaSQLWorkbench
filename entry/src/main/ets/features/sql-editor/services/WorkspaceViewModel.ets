@@ -63,6 +63,23 @@ export class WorkspaceViewModel {
     this.revision++;
   }
 
+  mergeRecovered(snapshot: EditorWorkspaceSnapshot): void {
+    const recovered = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
+    const merged = this.snapshot();
+    const added: string[] = [];
+    if (merged.tabs.length === 0) merged.activeTabId = recovered.activeTabId;
+    for (const tab of recovered.tabs) {
+      if (this.indexOf(tab.id) >= 0) continue;
+      merged.tabs.push(tab);
+      added.push(tab.id);
+    }
+    const validated = decodeEditorWorkspace(encodeEditorWorkspace(merged));
+    this.durable = validated;
+    for (const tabId of added) this.runtimeByTab.set(tabId, runtimeFor(tabId));
+    this.initialized = true;
+    this.revision++;
+  }
+
   snapshot(): EditorWorkspaceSnapshot {
     return decodeEditorWorkspace(encodeEditorWorkspace(this.durable));
   }

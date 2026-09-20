@@ -23,6 +23,59 @@ export default function workspaceViewModelTest() {
       expect(encoded.includes('executionState')).assertFalse();
     });
 
+    it('mergesRecoveredTabsWithoutReplacingCurrentEditsOrLiveRuntime', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('existing', true));
+      model.updateDocument('existing', 'edited while recovery paused', 2, true, 2, 5, 10, 120);
+      model.setSessionState('existing', WorkspaceSessionState.Ready, 'live-session',
+        true, false, true);
+      model.setExecutionState('existing', WorkspaceExecutionState.Running);
+      model.openTab(tab('local', true));
+      const recovered = new EditorWorkspaceSnapshot();
+      recovered.tabs = [tab('existing', false), tab('missing', true)];
+      recovered.activeTabId = 'missing';
+
+      model.mergeRecovered(recovered);
+      model.mergeRecovered(recovered);
+
+      expect(model.tabs().map((value: EditorTab): string => value.id).join(','))
+        .assertEqual('existing,local,missing');
+      expect(model.activeTab()!.id).assertEqual('local');
+      expect(model.tabById('existing')!.text).assertEqual('edited while recovery paused');
+      expect(model.tabById('existing')!.documentVersion).assertEqual(2);
+      expect(model.tabById('existing')!.selectionHead).assertEqual(5);
+      expect(model.tabById('existing')!.scrollTop).assertEqual(120);
+      expect(model.runtime('existing').sessionId).assertEqual('live-session');
+      expect(model.runtime('existing').inTransaction).assertTrue();
+      expect(model.runtime('existing').executionState).assertEqual(WorkspaceExecutionState.Running);
+      expect(model.runtime('missing').sessionState).assertEqual(WorkspaceSessionState.Offline);
+      expect(model.runtime('missing').executionState).assertEqual(WorkspaceExecutionState.Idle);
+    });
+
+    it('rejectsRecoveryOverTheTabBudgetWithoutChangingCurrentDocumentsOrRuntime', 0, () => {
+      const current = new EditorWorkspaceSnapshot();
+      for (let index = 0; index < 100; index++) current.tabs.push(tab('tab-' + index, true));
+      current.activeTabId = 'tab-0';
+      const model = new WorkspaceViewModel(current);
+      model.setSessionState('tab-0', WorkspaceSessionState.Ready, 'live-session', true, false, true);
+      const recovered = new EditorWorkspaceSnapshot();
+      recovered.tabs = [tab('additional', true)];
+      recovered.activeTabId = 'additional';
+      let rejected = false;
+
+      try {
+        model.mergeRecovered(recovered);
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(encodeEditorWorkspace(model.snapshot())).assertEqual(encodeEditorWorkspace(current));
+      expect(model.tabById('additional')).assertEqual(null);
+      expect(model.runtime('tab-0').sessionId).assertEqual('live-session');
+      expect(model.runtime('tab-0').inTransaction).assertTrue();
+    });
+
     it('keepsOrderAndSelectsTheAdjacentTabAfterClose', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('one', false));
