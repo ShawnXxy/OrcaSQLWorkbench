@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { linkSync, mkdirSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
@@ -156,4 +158,122 @@ test('repository contract reads are restricted to the two explicit immutable inp
   assert.equal(readMysqlV1VerificationContract('acceptance').engine, 'mysql');
   assert.equal(readMysqlV1VerificationContract('backup-exclusion').allowToBackupRestore, true);
   assert.throws(() => readMysqlV1VerificationContract('..\\credentials'), /unsupported/);
+});
+
+const LARGE_INODE = 2n ** 54n;
+const FIXED_STAT_TIME_NS = 1700000000000000000n;
+
+function withSyntheticStatIdentity(t, target, sample, action) {
+  const realLstat = fs.lstatSync;
+  const realFstat = fs.fstatSync;
+  const original = realLstat(target, { bigint: true });
+  const numeric = realLstat(target);
+  const metadata = (operation, options) => {
+    const exact = {
+      ...original, ino: LARGE_INODE,
+      mtimeNs: FIXED_STAT_TIME_NS, ctimeNs: FIXED_STAT_TIME_NS, ...sample(operation)
+    };
+    const bigint = options?.bigint === true;
+    const result = Object.assign(
+      Object.create(Object.getPrototypeOf(bigint ? original : numeric)), bigint ? original : numeric);
+    for (const [key, value] of Object.entries(exact)) {
+      if (!key.endsWith('Ns')) result[key] = typeof value === 'bigint' && !bigint ? Number(value) : value;
+    }
+    for (const field of ['mtime', 'ctime']) {
+      if (bigint) {
+        result[`${field}Ns`] = exact[`${field}Ns`];
+        result[`${field}Ms`] = exact[`${field}Ns`] / 1000000n;
+      } else {
+        result[`${field}Ms`] = Number(exact[`${field}Ns`]) / 1000000;
+      }
+    }
+    return result;
+  };
+  const pathMock = t.mock.method(fs, 'lstatSync', (path, options) =>
+    path === target ? metadata('path', options) : realLstat(path, options));
+  const descriptorMock = t.mock.method(fs, 'fstatSync', (descriptor, options) => {
+    const actual = realFstat(descriptor, { bigint: true });
+    return actual.dev === original.dev && actual.ino === original.ino
+      ? metadata('descriptor', options) : realFstat(descriptor, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    action();
+  } finally {
+    pathMock.mock.restore();
+    descriptorMock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
+for (const boundary of ['before-open', 'opened-descriptor', 'after-read', 'final-path', 'bundle-recheck']) {
+  test(`stat identity rejects distinct same-content inodes at ${boundary}`, (t) => {
+    assert.notEqual(LARGE_INODE, LARGE_INODE + 1n);
+    assert.equal(Number(LARGE_INODE), Number(LARGE_INODE + 1n));
+    const root = syntheticEvidenceRoot(t);
+    const reference = writeSyntheticEvidence(root, 'capture.txt', 'unchanged synthetic bytes\n');
+    let replacement = false;
+    let pathReads = 0;
+    let descriptorReads = 0;
+    withSyntheticStatIdentity(t, join(root, 'capture.txt'), (operation) => {
+      if (operation === 'path') pathReads++;
+      else descriptorReads++;
+      const replaced = replacement ||
+        (boundary === 'opened-descriptor' && operation === 'descriptor') ||
+        (boundary === 'after-read' && operation === 'descriptor' && descriptorReads === 2) ||
+        (boundary === 'final-path' && operation === 'path' && pathReads === 3);
+      return { ino: LARGE_INODE + (replaced ? 1n : 0n) };
+    }, () => {
+      const input = new MysqlV1EvidenceInput(root);
+      if (boundary === 'before-open') replacement = true;
+      if (boundary === 'bundle-recheck') {
+        assert.equal(input.referenced(reference, 'capture').text, 'unchanged synthetic bytes\n');
+        replacement = true;
+        assert.throws(() => input.complete(), /bundle changed/);
+      } else {
+        assert.throws(() => input.referenced(reference, 'capture'), /evidence.*changed/);
+      }
+    });
+  });
+}
+
+test('stat identity rejects a different inventory directory with identical times and children', (t) => {
+  const root = syntheticEvidenceRoot(t);
+  const reference = writeSyntheticEvidence(root, 'capture\\part.txt', 'unchanged synthetic bytes\n');
+  let replacement = false;
+  withSyntheticStatIdentity(t, join(root, 'capture'),
+    () => ({ ino: LARGE_INODE + (replacement ? 1n : 0n) }), () => {
+      const input = new MysqlV1EvidenceInput(root);
+      input.referenced(reference, 'capture');
+      replacement = true;
+      assert.throws(() => input.complete(), /bundle changed/);
+    });
+});
+
+for (const field of ['mtimeNs', 'ctimeNs']) {
+  test(`stat identity preserves one-nanosecond ${field} changes`, (t) => {
+    assert.equal(Number(FIXED_STAT_TIME_NS) / 1000000, Number(FIXED_STAT_TIME_NS + 1n) / 1000000);
+    const root = syntheticEvidenceRoot(t);
+    writeSyntheticEvidence(root, 'capture.txt', 'unchanged synthetic bytes\n');
+    let changed = false;
+    withSyntheticStatIdentity(t, join(root, 'capture.txt'),
+      () => ({ [field]: FIXED_STAT_TIME_NS + (changed ? 1n : 0n) }), () => {
+        const input = new MysqlV1EvidenceInput(root);
+        changed = true;
+        assert.throws(() => input.read('capture.txt'), /changed before reading/);
+      });
+  });
+}
+
+test('stat identity admits unchanged large inodes and keeps public byte lengths numeric', (t) => {
+  const root = syntheticEvidenceRoot(t);
+  const reference = writeSyntheticEvidence(root, 'capture.txt', 'unchanged synthetic bytes\n');
+  withSyntheticStatIdentity(t, join(root, 'capture.txt'), () => ({}), () => {
+    const input = new MysqlV1EvidenceInput(root);
+    const result = input.referenced(reference, 'capture');
+    assert.equal(result.byteLength, reference.byteLength);
+    assert.equal(typeof result.byteLength, 'number');
+    assert.equal(JSON.parse(JSON.stringify(result)).byteLength, reference.byteLength);
+    input.complete();
+  });
 });

@@ -412,7 +412,9 @@ All files in the bundle must be referenced: missing captures, undeclared rotatio
 or directories, path traversal, aliases, symlinks/junctions, hard links, changed files, duplicate
 JSON fields, malformed UTF-8, and binary controls fail closed. Limits are 8 MiB per file, 1 MiB
 per JSON document, 32 MiB per bundle, 256 directory entries, eight path components, 16 KiB per log
-record, and 400,000 records total. FileSink lines must end in LF; an incomplete final record is
+record, and 400,000 records total. File and directory identity comparisons retain exact BigInt
+device/inode values and nanosecond modification/change times; file sizes are bounded before
+conversion to numeric read lengths. FileSink lines must end in LF; an incomplete final record is
 rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic sequences also
 fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter,
 complete interval, never truncated to pass.
