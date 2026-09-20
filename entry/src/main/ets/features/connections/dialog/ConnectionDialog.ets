@@ -3,6 +3,7 @@ import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../data/DbDrivers';
 import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
+import { CredentialSaveError, editedPassword } from '../data/CredentialPersistence';
 import {
   ConnectionConfig,
   ConnectionConfigField,
@@ -40,7 +41,8 @@ export function invokeConnectionSave(action: () => Promise<void>): Promise<void>
 }
 
 export function connectionSaveErrorMessage(error: Object): string {
-  return error instanceof ProfileLifecycleError ? error.message : 'Connection could not be saved. Retry.';
+  return error instanceof ProfileLifecycleError || error instanceof CredentialSaveError ?
+    error.message : 'Connection could not be saved. Retry.';
 }
 
 export function connectionValidationMessageForField(
@@ -75,8 +77,8 @@ export function connectionValidationMessageForField(
 export struct ConnectionDialog {
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => Promise<void> =
-    (cfg: ConnectionConfig, password: string, connect: boolean): Promise<void> => Promise.resolve();
+  onSaved: (cfg: ConnectionConfig, password: string | undefined, connect: boolean) => Promise<void> =
+    (cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> => Promise.resolve();
   onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
     (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
@@ -260,7 +262,8 @@ export struct ConnectionDialog {
   private startConnectionSave(config: ConnectionConfig, connect: boolean): void {
     this.savePending = true;
     invokeConnectionSave(
-      (): Promise<void> => this.onSaved(config, this.password, connect)
+      (): Promise<void> => this.onSaved(config,
+        editedPassword(this.editTarget !== null, this.initialPassword, this.password), connect)
     ).then(
       (): void => {
         this.savePending = false;

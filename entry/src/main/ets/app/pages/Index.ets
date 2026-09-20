@@ -129,6 +129,7 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
   private savePasswordAction: (profileId: string, password: string) => Promise<void>;
   private persistProfileAction: (profile: ConnectionProfile) => Promise<void>;
   private connectProfileAction: (profile: ConnectionProfile) => void;
+  private restoreProfilesAction: () => Promise<void>;
 
   constructor(authorizeEndpointChangeAction: (profileId: string) => Promise<void>,
     beginProfileTeardownAction: (profileId: string) => void,
@@ -136,7 +137,8 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
     projectProfileDisconnectedAction: (profileId: string, outcome: ProfileTeardownOutcome) => void,
     savePasswordAction: (profileId: string, password: string) => Promise<void>,
     persistProfileAction: (profile: ConnectionProfile) => Promise<void>,
-    connectProfileAction: (profile: ConnectionProfile) => void) {
+    connectProfileAction: (profile: ConnectionProfile) => void,
+    restoreProfilesAction: () => Promise<void>) {
     this.authorizeEndpointChangeAction = authorizeEndpointChangeAction;
     this.beginProfileTeardownAction = beginProfileTeardownAction;
     this.closeProfileAction = closeProfileAction;
@@ -144,6 +146,7 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
     this.savePasswordAction = savePasswordAction;
     this.persistProfileAction = persistProfileAction;
     this.connectProfileAction = connectProfileAction;
+    this.restoreProfilesAction = restoreProfilesAction;
   }
 
   authorizeEndpointChange(profileId: string): Promise<void> {
@@ -164,6 +167,14 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
 
   savePassword(profileId: string, password: string): Promise<void> {
     return this.savePasswordAction(profileId, password);
+  }
+
+  readPassword(profileId: string): Promise<string | null> {
+    return SecretStore.readPassword(profileId);
+  }
+
+  restoreProfiles(): Promise<void> {
+    return this.restoreProfilesAction();
   }
 
   persistProfile(profile: ConnectionProfile): Promise<void> {
@@ -1156,6 +1167,7 @@ struct Index {
   private connectionLifecyclePort(profileId: string, persistProfile: (profile: ConnectionProfile) => Promise<void>):
     ConnectionProfileLifecyclePort {
     const contextPort = this.profileContextPort(profileId);
+    let previousProfiles: ConnectionProfile[] | null = null;
     return new IndexConnectionProfileLifecyclePort(
       (id: string): Promise<void> => this.profileContextCoordinator.request(
         id, ProfileContextAction.SaveEndpoint, contextPort),
@@ -1175,8 +1187,18 @@ struct Index {
         }
       },
       (profileId: string, password: string): Promise<void> => SecretStore.savePassword(profileId, password),
-      persistProfile,
-      (profile: ConnectionProfile): void => this.connectProfile(profile)
+      (profile: ConnectionProfile): Promise<void> => {
+        previousProfiles = this.connections.slice();
+        return persistProfile(profile);
+      },
+      (profile: ConnectionProfile): void => this.connectProfile(profile),
+      async (): Promise<void> => {
+        if (previousProfiles === null) throw new Error('Profile recovery snapshot is unavailable.');
+        const restoredProfiles = previousProfiles;
+        await ConnectionStore.saveAll(getContext(this) as common.Context, restoredProfiles);
+        this.connections = restoredProfiles;
+        this.rebuildForest();
+      }
     );
   }
 
@@ -1396,7 +1418,7 @@ struct Index {
   }
 
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): Promise<void> {
+  private saveConn(cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> {
     const ctx = getContext(this) as common.Context;
     const profile = this.deriveProfile(cfg);
     let repointed = false;
@@ -1494,7 +1516,7 @@ struct Index {
       endpointTransactionCount: this.profileContextTransactionCount,
       onResolveEndpoint: (commit: boolean): void => this.resolvePendingProfileContext(commit),
       onCancelEndpoint: (): void => this.cancelProfileContextResolution(),
-      onSaved: (cfg: ConnectionConfig, password: string,
+      onSaved: (cfg: ConnectionConfig, password: string | undefined,
         connect: boolean): Promise<void> => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
@@ -1548,7 +1570,12 @@ struct Index {
       .catch((e: Object): void => {
         if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
         if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
-        this.dialogController.open();
+        AlertDialog.show({
+          title: 'Saved password unavailable',
+          message: 'The saved password could not be read. Connection settings were not opened to prevent ' +
+            'accidentally replacing it. Unlock the device and retry.',
+          confirm: { value: 'OK', action: (): void => {} }
+        });
       });
   }
 

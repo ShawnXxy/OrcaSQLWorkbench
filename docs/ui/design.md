@@ -114,9 +114,9 @@ Worker identity. New editor/session work is blocked while a profile change is pe
 responses must still match the pending request, tab binding, session id, and in-memory session
 revision; a replaced or disconnected session cannot be authorized by a late reply, even when its id
 is reused. Worker failure or root shutdown invalidates a held request and prevents further commands.
-Only after authorization does an endpoint edit dispose metrics, close the existing profile, save the
-password, persist the profile, and dispatch its original optional reconnect. New and display-only
-saves do not require teardown or transaction resolution. A final close or password-save failure leaves
+Only after authorization does an endpoint edit dispose metrics, close the existing profile, apply the
+credential keep/replace/remove intent, persist the profile, and dispatch its original optional reconnect.
+New and display-only saves do not require teardown or transaction resolution. A final close or password-save failure leaves
 the dialog open with fixed error text. A final close failure clears live identity, metrics capability,
 workspace runtime, metadata, and navigator children; it retains the saved profile and requires an
 explicit reconnect. A rejected pre-close guard leaves the live session untouched.

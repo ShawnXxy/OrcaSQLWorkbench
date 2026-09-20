@@ -45,7 +45,9 @@ class ProfileContextHarness implements ConnectionProfileLifecyclePort, ProfileCo
   readonly transaction: Deferred<DatabaseSessionStatus> = new Deferred<DatabaseSessionStatus>();
   readonly transactionResults: Promise<DatabaseSessionStatus>[] = [];
   closeCount: number = 0;
+  passwordReadCount: number = 0;
   passwordCount: number = 0;
+  lastSavedPassword: string | undefined = undefined;
   reconnectCount: number = 0;
   saved: ConnectionProfile | null = null;
   exists: boolean = true;
@@ -95,8 +97,18 @@ class ProfileContextHarness implements ConnectionProfileLifecyclePort, ProfileCo
     this.workspace.markProfileDisconnected(profileId);
   }
 
+  readPassword(profileId: string): Promise<string | null> {
+    this.passwordReadCount++;
+    return Promise.resolve('previous-synthetic');
+  }
+
   savePassword(profileId: string, password: string): Promise<void> {
     this.passwordCount++;
+    this.lastSavedPassword = password;
+    return Promise.resolve();
+  }
+
+  restoreProfiles(): Promise<void> {
     return Promise.resolve();
   }
 
@@ -121,6 +133,7 @@ export default function profileContextCoordinatorTest(): void {
       expect(harness.state.action).assertEqual(ProfileContextAction.SaveEndpoint);
       expect(harness.lifecycle.isProfileSavePending('profile')).assertTrue();
       expect(harness.closeCount).assertEqual(0);
+      expect(harness.passwordReadCount).assertEqual(0);
       expect(harness.passwordCount).assertEqual(0);
       expect(harness.saved).assertNull();
       expect(harness.commands.length).assertEqual(0);
@@ -140,6 +153,69 @@ export default function profileContextCoordinatorTest(): void {
       expect(harness.reconnectCount).assertEqual(1);
       expect(harness.state.action).assertEqual(ProfileContextAction.None);
       expect(harness.lifecycle.isProfileSavePending('profile')).assertFalse();
+    });
+
+    it('preservesKeepRemoveAndReplaceAfterEndpointAuthorization', 0, async () => {
+      const passwords: (string | undefined)[] = [undefined, '', 'replacement-synthetic'];
+      for (const password of passwords) {
+        const harness = new ProfileContextHarness();
+        harness.addTransaction('query');
+        const saving = harness.lifecycle.save(
+          new ConnectionSaveRequest('profile', endpointProfile(), password, true), harness);
+        await flush();
+        expect(harness.passwordReadCount).assertEqual(0);
+        expect(harness.passwordCount).assertEqual(0);
+        expect(harness.closeCount).assertEqual(0);
+
+        harness.transaction.resolve(resolvedStatus());
+        await harness.context.resolve(false);
+        await saving;
+        expect(harness.passwordReadCount).assertEqual(password === undefined ? 0 : 1);
+        expect(harness.passwordCount).assertEqual(password === undefined ? 0 : 1);
+        expect(harness.lastSavedPassword === password).assertTrue();
+        expect(harness.saved!.host).assertEqual('new-host');
+        expect(harness.closeCount).assertEqual(1);
+        expect(harness.reconnectCount).assertEqual(1);
+      }
+    });
+
+    it('cancelsEveryCredentialIntentBeforeAnyCredentialAccess', 0, async () => {
+      const passwords: (string | undefined)[] = [undefined, '', 'replacement-synthetic'];
+      for (const password of passwords) {
+        const harness = new ProfileContextHarness();
+        harness.addTransaction('query');
+        const saving = harness.lifecycle.save(
+          new ConnectionSaveRequest('profile', endpointProfile(), password, true), harness).then(
+          (): string => '',
+          (error: Object): string => (error as Error).message);
+        await flush();
+        harness.context.cancel();
+        expect((await saving).includes('cancelled')).assertTrue();
+        expect(harness.passwordReadCount).assertEqual(0);
+        expect(harness.passwordCount).assertEqual(0);
+        expect(harness.saved).assertNull();
+        expect(harness.closeCount).assertEqual(0);
+        expect(harness.workspace.runtime('query').inTransaction).assertTrue();
+      }
+    });
+
+    it('rejectsPendingCommandsBeforeAnyCredentialIntentCanReadOrWrite', 0, async () => {
+      const passwords: (string | undefined)[] = [undefined, '', 'replacement-synthetic'];
+      for (const password of passwords) {
+        const harness = new ProfileContextHarness();
+        harness.addTransaction('query');
+        harness.workspace.setCommandPending('query', true);
+        const outcome = await harness.lifecycle.save(
+          new ConnectionSaveRequest('profile', endpointProfile(), password, true), harness).then(
+          (): string => '',
+          (error: Object): string => (error as Error).message);
+        expect(outcome).assertEqual('Wait for the pending session command before saving endpoint changes.');
+        expect(harness.passwordReadCount).assertEqual(0);
+        expect(harness.passwordCount).assertEqual(0);
+        expect(harness.saved).assertNull();
+        expect(harness.closeCount).assertEqual(0);
+        expect(harness.lifecycle.isProfileSavePending('profile')).assertFalse();
+      }
     });
 
     it('ignoresAReplyFromThePreviousSessionEvenWhenItsIdIsReused', 0, async () => {
