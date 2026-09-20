@@ -9,12 +9,20 @@ import {
 } from './mysql-v1-campaign.mjs';
 import {
   completeFunctionalFixture, createCampaignFixture, fixturePorts, saveCampaignFixture,
-  writeReceipt
+  withDistinctInodeReads, writeReceipt
 } from './mysql-v1-campaign-fixtures.mjs';
 import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CAMPAIGN = new URL('../docs/release/mysql-v1-evidence/campaign.json', import.meta.url);
+
+test('campaign preflight rejects distinct Windows file identities that alias as Number', async (t) => {
+  const first = 2n ** 54n;
+  assert.equal(Number(first), Number(first + 1n));
+  await withDistinctInodeReads(t, fileURLToPath(CAMPAIGN), async () => {
+    await assert.rejects(assessMysqlV1Campaign({ root: ROOT }), { code: 'changed-file' });
+  });
+});
 
 test('preflight leaves the complete blocked campaign unchanged and refuses execution', async () => {
   const before = await readFile(CAMPAIGN);
