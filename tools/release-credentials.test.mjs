@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
 import {
-  boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, hashRegularArtifact,
+  boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, encodeJavaArguments, hashRegularArtifact,
   inspectReleaseBindings, protectWindowsDirectory, providerCall, readApprovedContract,
   ReleaseOperationError, requireAbsent, requireProviderMethods, resolveOperationAdapter,
   runBoundedProcess, sameIdentity, usingSecrets, validateArtifact, validateIdentity,
@@ -18,10 +18,12 @@ test('provider inspection reports genuine default-binding implementation blocker
   assert.equal(result.schemaVersion, 1);
   assert.deepEqual(result.operations.map((value) => value.operation),
     ['materialize-signing', 'run-fallback-signing', 'agc-publish']);
-  for (const value of result.operations) {
-    assert.deepEqual(value.providerIds, []);
-    assert.ok(value.implementationBlockers.every((blocker) => typeof blocker === 'string' && blocker.length > 0));
+  for (const value of result.operations.slice(0, 2)) {
+    assert.deepEqual(value.providerIds, ['harmonyos-sdk-hap-sign-tool-v1']);
+    assert.deepEqual(value.implementationBlockers, []);
   }
+  assert.deepEqual(result.operations[2].providerIds, []);
+  assert.equal(result.operations[2].implementationBlockers.length, 3);
 });
 
 test('adapter, provider and identity validators reject incomplete and ambiguous contracts', async (t) => {
@@ -295,7 +297,9 @@ test('private credential staging uses exclusive owner-only files, canonical deco
     assert.equal(await fs.readFile(credentialFiles.get('FIXTURE_TEXT'), 'utf8'), 'fixture-text');
     await writePrivateFile('configuration.fixture', Buffer.from('fixture-configuration'));
     await assert.rejects(writePrivateFile('configuration.fixture', Buffer.from('overwrite')), { code: 'EEXIST' });
-    await assert.rejects(writePrivateFile('..\\escape', Buffer.from('unsafe')), { code: 'RELEASE_CREDENTIAL_INVALID' });
+    for (const name of ['..\\escape', 'CON', 'AUX.fixture', 'trailing.']) {
+      await assert.rejects(writePrivateFile(name, Buffer.from('unsafe')), { code: 'RELEASE_CREDENTIAL_INVALID' });
+    }
     return 'complete';
   });
   assert.equal(result, 'complete');
@@ -475,6 +479,39 @@ test('installed-SDK command builders use verified option spelling and private Ja
   assert.ok(verifier.args.includes('-outCertChain'));
   assert.ok(!verifier.args.includes('-outCertchain'));
   assert.equal(verifier.args[2], 'verify-app');
+});
+
+test('Java argument encoding preserves quoted special characters and refuses every ASCII control character', () => {
+  const values = ['--disable-@files', '@leading', '#comment-like', 'space and "quote"', 'trailing\\',
+    '\\n is literal', "'single quotes'", '&|$;*<>%', ''];
+  const encoded = encodeJavaArguments(values);
+  assert.deepEqual(encoded.toString().trimEnd().split('\n').map((line) => JSON.parse(line)), values);
+  encoded.fill(0);
+  for (const code of [...Array.from({ length: 32 }, (_, index) => index), 127]) {
+    assert.throws(() => encodeJavaArguments([`fixture${String.fromCharCode(code)}value`]),
+      { code: 'RELEASE_COMMAND_INVALID' });
+  }
+  assert.throws(() => encodeJavaArguments([]), { code: 'RELEASE_COMMAND_INVALID' });
+});
+
+test('private argument preparation rejects control-character passwords and cleans the complete staging workspace', async (t) => {
+  const fixture = await sdkFixture(t);
+  const root = await temporaryRoot(t);
+  const values = new Map(Object.values(fixture.sdk.credentialNames)
+    .map((name) => [name, Buffer.from(name.endsWith('PASSWORD') ? 'fixture\tpassword' : 'synthetic-material')]));
+  await assert.rejects(withCredentialFiles({
+    temporaryDirectory: root,
+    files: [...values.keys()].map((secretName) => ({
+      secretName, fileName: `${secretName}.fixture`, encoding: 'utf8', maximumBytes: 1024
+    })),
+    approvedNames: [...values.keys()], readSecret: (name) => values.get(name),
+    platform: 'win32', protectDirectory: () => ({ restricted: true, verified: true })
+  }, ({ directory, credentialFiles, writePrivateFile }) => buildSdkSigningCommand({
+    sdk: fixture.sdk, directory, credentialFiles, writePrivateFile,
+    inputPath: join(directory, 'input.hap'), outputPath: join(directory, 'output.hap')
+  })), { code: 'RELEASE_CREDENTIAL_INVALID' });
+  assert.deepEqual(await fs.readdir(root), []);
+  for (const value of values.values()) assert.deepEqual(value, Buffer.alloc(value.length));
 });
 
 test('SDK command preparation rejects wrong tool identity, mapping, password encoding and unsafe output', async (t) => {
