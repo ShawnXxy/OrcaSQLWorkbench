@@ -5,6 +5,7 @@ import { HarmonyPrivateFileSystem, PrivateFileSystem } from './PrivateFileSystem
 const MANIFEST_NAME: string = 'manifest.json';
 const MAX_MANIFEST_BYTES: number = 1024 * 1024;
 const MAX_DRAFT_BYTES: number = 16 * 1024 * 1024;
+const MAX_WORKSPACE_READ_BYTES: number = MAX_EDITOR_WORKSPACE_CHARS * 4;
 const DEFAULT_DEBOUNCE_MS: number = 500;
 
 export enum EditorWorkspaceLoadState {
@@ -87,6 +88,7 @@ export class EditorWorkspaceStore {
       const snapshot = result.snapshot;
       let complete = raw.tabs.length <= MAX_EDITOR_TABS;
       let workspaceChars = encodeEditorWorkspace(snapshot).length;
+      let draftBytesRead = 0;
       const draftFiles = new Set<string>();
       const tabIds = new Set<string>();
       for (const stored of raw.tabs.slice(0, MAX_EDITOR_TABS)) {
@@ -97,7 +99,13 @@ export class EditorWorkspaceStore {
             complete = false;
             continue;
           }
-          draftFiles.add(stored.draftFile);
+          const draftBytes = this.files.statSize(this.dir + '/' + stored.draftFile);
+          if (!Number.isSafeInteger(draftBytes) || draftBytes < 0 || draftBytes > MAX_DRAFT_BYTES ||
+            draftBytes > MAX_WORKSPACE_READ_BYTES - draftBytesRead) {
+            complete = false;
+            continue;
+          }
+          draftBytesRead += draftBytes;
           const tab = this.readTab(stored, raw.version);
           const activeTabId = snapshot.tabs.length === 0 || tab.id === raw.activeTabId ?
             tab.id : snapshot.activeTabId;
@@ -109,6 +117,7 @@ export class EditorWorkspaceStore {
             complete = false;
             continue;
           }
+          draftFiles.add(stored.draftFile);
           tabIds.add(tab.id);
           snapshot.tabs.push(tab);
           snapshot.activeTabId = activeTabId;
@@ -130,9 +139,6 @@ export class EditorWorkspaceStore {
 
   private readTab(stored: StoredEditorTab, sourceVersion: number): EditorTab {
     const draftPath = this.dir + '/' + stored.draftFile;
-    if (this.files.statSize(draftPath) > MAX_DRAFT_BYTES) {
-      throw new Error('Editor draft is too large.');
-    }
     const tab = new EditorTab();
     tab.id = stored.id;
     tab.title = stored.title;

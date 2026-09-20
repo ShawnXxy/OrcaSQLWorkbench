@@ -44,7 +44,9 @@ export class WorkspaceTabRuntime {
 export class WorkspaceViewModel {
   private durable: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
   private runtimeByTab: Map<string, WorkspaceTabRuntime> = new Map<string, WorkspaceTabRuntime>();
+  private closedTabIds: Set<string> = new Set<string>();
   private initialized: boolean = false;
+  draftRecoveryPending: boolean = false;
   revision: number = 0;
 
   get isInitialized(): boolean {
@@ -57,6 +59,8 @@ export class WorkspaceViewModel {
 
   restore(snapshot: EditorWorkspaceSnapshot): void {
     this.durable = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
+    this.closedTabIds.clear();
+    this.draftRecoveryPending = false;
     this.runtimeByTab.clear();
     for (const tab of this.durable.tabs) this.runtimeByTab.set(tab.id, runtimeFor(tab.id));
     this.initialized = true;
@@ -67,11 +71,16 @@ export class WorkspaceViewModel {
     const recovered = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
     const merged = this.snapshot();
     const added: string[] = [];
-    if (merged.tabs.length === 0) merged.activeTabId = recovered.activeTabId;
     for (const tab of recovered.tabs) {
-      if (this.indexOf(tab.id) >= 0) continue;
+      if (this.indexOf(tab.id) >= 0 || this.closedTabIds.has(tab.id)) continue;
       merged.tabs.push(tab);
       added.push(tab.id);
+    }
+    if (merged.activeTabId.length === 0 && merged.tabs.length > 0) {
+      merged.activeTabId = merged.tabs[0].id;
+      for (const tab of merged.tabs) {
+        if (tab.id === recovered.activeTabId) merged.activeTabId = tab.id;
+      }
     }
     const validated = decodeEditorWorkspace(encodeEditorWorkspace(merged));
     this.durable = validated;
@@ -118,6 +127,7 @@ export class WorkspaceViewModel {
     candidate.tabs.push(copyTab(tab));
     candidate.activeTabId = tab.id;
     this.durable = decodeEditorWorkspace(encodeEditorWorkspace(candidate));
+    this.closedTabIds.delete(tab.id);
     this.runtimeByTab.set(tab.id, runtimeFor(tab.id));
     this.initialized = true;
     this.revision++;
@@ -288,6 +298,7 @@ export class WorkspaceViewModel {
     }
     const index = this.indexOf(tabId);
     this.durable.tabs.splice(index, 1);
+    this.closedTabIds.add(tabId);
     this.runtimeByTab.delete(tabId);
     if (this.durable.activeTabId === tabId) {
       const nextIndex = Math.min(index, this.durable.tabs.length - 1);

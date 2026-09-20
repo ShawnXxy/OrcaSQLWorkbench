@@ -7,6 +7,8 @@ import { EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace } from
   '../../../../main/ets/features/sql-editor/model/EditorTab';
 import { WorkspaceExecutionState, WorkspaceSessionState, WorkspaceViewModel } from
   '../../../../main/ets/features/sql-editor/services/WorkspaceViewModel';
+import { WorkspaceDraftRecovery, WorkspaceDraftRecoveryStatus } from
+  '../../../../main/ets/features/sql-editor/services/WorkspaceDraftRecovery';
 
 export default function workspaceDeviceTest(): void {
   describe('SqlEditorWorkspaceDevice', () => {
@@ -105,6 +107,45 @@ export default function workspaceDeviceTest(): void {
         expect(encodeEditorWorkspace(retried.snapshot)).assertEqual(encodeEditorWorkspace(snapshot));
         expect(reader.flush()).assertTrue();
         expect(fileIo.readTextSync(directory + '/manifest.json')).assertEqual(manifest);
+      } finally {
+        removeDirectory(directory);
+      }
+    });
+
+    it('keepsClosedSandboxDraftsClosedAcrossAppearanceAndRetry', 0, () => {
+      const context = abilityDelegatorRegistry.getAbilityDelegator().getAppContext();
+      const directory = context.filesDir + '/sql-editor-device-close-' + Date.now().toString();
+      removeDirectory(directory);
+      try {
+        const snapshot = new EditorWorkspaceSnapshot();
+        snapshot.activeTabId = 'second';
+        snapshot.tabs = [
+          tab('first', 'profile-a', 'schema-a', 'first draft', 0, 0, 0, 0),
+          tab('second', 'profile-b', 'schema-b', 'second draft', 0, 0, 0, 0)
+        ];
+        const writer = new EditorWorkspaceStore(directory, 0);
+        writer.load();
+        expect(writer.scheduleSave(snapshot)).assertTrue();
+        expect(writer.flush()).assertTrue();
+        const model = new WorkspaceViewModel();
+        const recovery = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore(directory, 0));
+        recovery.appear();
+        recovery.closeTab('first', true, (paused: boolean): EditorTab =>
+          tab('fallback', 'profile', '', '', 0, 0, 0, 0));
+        recovery.appear();
+        const remounted = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore(directory, 0));
+        remounted.appear();
+        remounted.retry();
+
+        expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+        expect(model.tabs().length).assertEqual(1);
+        expect(model.tabById('first')).assertEqual(null);
+        expect(model.activeTab()!.id).assertEqual('second');
+        expect(remounted.scheduleSave()).assertTrue();
+        expect(remounted.flush()).assertTrue();
+        const persisted = new EditorWorkspaceStore(directory).load();
+        expect(persisted.snapshot.tabs.length).assertEqual(1);
+        expect(persisted.snapshot.tabs[0].text).assertEqual('second draft');
       } finally {
         removeDirectory(directory);
       }

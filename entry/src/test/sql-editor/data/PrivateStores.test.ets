@@ -10,8 +10,10 @@ import { createRecoveryScratchTab, decodeEditorWorkspace, EditorTab, EditorWorks
   '../../../main/ets/features/sql-editor/model/EditorTab';
 import { QueryHistoryEntry, QueryHistoryLimits, QueryHistoryOutcome } from
   '../../../main/ets/features/sql-editor/model/QueryHistory';
-import { WorkspaceViewModel } from
+import { WorkspaceSessionState, WorkspaceViewModel } from
   '../../../main/ets/features/sql-editor/services/WorkspaceViewModel';
+import { WorkspaceDraftRecovery, WorkspaceDraftRecoveryStatus } from
+  '../../../main/ets/features/sql-editor/services/WorkspaceDraftRecovery';
 
 class MemoryPrivateFileSystem implements PrivateFileSystem {
   files: Map<string, string> = new Map<string, string>();
@@ -274,6 +276,225 @@ export default function privateStoresTest() {
       expect(files.operations.length).assertEqual(operations);
     });
 
+    it('doesNotReloadOrReopenAClosedDraftOnOrdinaryReappearance', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, twoTabWorkspace());
+      const model = new WorkspaceViewModel();
+      const recovery = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+      recovery.appear();
+      recovery.closeTab('tab', true,
+        (paused: boolean): EditorTab => createRecoveryScratchTab('unused', 'profile', ''));
+      expect(recovery.scheduleSave()).assertTrue();
+      files.failRenameTarget = '/manifest.json';
+      expect(recovery.flush()).assertFalse();
+      const readCount = files.reads.length;
+
+      recovery.appear();
+
+      expect(model.tabs().length).assertEqual(1);
+      expect(model.tabById('tab')).assertEqual(null);
+      expect(model.activeTab()!.id).assertEqual('healthy');
+      expect(files.reads.length).assertEqual(readCount);
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+      expect(recovery.flush()).assertTrue();
+      const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(persisted.snapshot.tabs.length).assertEqual(1);
+      expect(persisted.snapshot.tabs[0].id).assertEqual('healthy');
+    });
+
+    it('keepsTheLiveModelAuthoritativeWhenTheWorkspaceRemounts', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, twoTabWorkspace());
+      const model = new WorkspaceViewModel();
+      const first = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore('/private', 60000, files));
+      first.appear();
+      first.closeTab('tab', true,
+        (paused: boolean): EditorTab => createRecoveryScratchTab('unused', 'profile', ''));
+      expect(first.scheduleSave()).assertTrue();
+      files.failRenameTarget = '/manifest.json';
+      expect(first.flush()).assertFalse();
+      model.updateDocument('healthy', 'current live edits', 2, true, 0, 0, 0, 0);
+      const remounted = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+
+      remounted.appear();
+
+      expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+      expect(model.tabs().length).assertEqual(1);
+      expect(model.tabById('tab')).assertEqual(null);
+      expect(model.activeTab()!.text).assertEqual('current live edits');
+      expect(remounted.scheduleSave()).assertTrue();
+      expect(remounted.flush()).assertTrue();
+      const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(persisted.snapshot.tabs.length).assertEqual(1);
+      expect(persisted.snapshot.tabs[0].text).assertEqual('current live edits');
+    });
+
+    it('keepsRecoveryPausedAcrossRemountUntilAnExplicitRetryMergesUnreadTabs', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, twoTabWorkspace());
+      const manifest = files.readText('/private/manifest.json');
+      files.failReadTarget = draftPath(files, 0);
+      const operations = files.operations.length;
+      const model = new WorkspaceViewModel();
+      const first = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore('/private', 60000, files));
+      first.appear();
+      model.updateDocument('healthy', 'current live edits', 2, true, 0, 0, 0, 0);
+      model.setSessionState('healthy', WorkspaceSessionState.Ready, 'live-session', true, false, true);
+      const remounted = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+
+      remounted.appear();
+
+      expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.RecoveryRequired);
+      expect(model.tabs().length).assertEqual(1);
+      expect(remounted.scheduleSave()).assertFalse();
+      expect(remounted.flush()).assertFalse();
+      expect(files.operations.length).assertEqual(operations);
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      remounted.retry();
+      expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+      expect(model.tabs().length).assertEqual(2);
+      expect(model.tabById('tab')!.text).assertEqual('first draft');
+      expect(model.tabById('healthy')!.text).assertEqual('current live edits');
+      expect(model.runtime('healthy').sessionId).assertEqual('live-session');
+      expect(model.runtime('healthy').inTransaction).assertTrue();
+      expect(model.runtime('tab').sessionState).assertEqual(WorkspaceSessionState.Offline);
+      expect(encodeEditorWorkspace(model.snapshot()).includes('draftRecoveryPending')).assertFalse();
+    });
+
+    it('keepsAConfirmedCloseClosedAcrossRecoveryRetryAndPersistence', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, twoTabWorkspace());
+      files.failReadTarget = draftPath(files, 0);
+      const model = new WorkspaceViewModel();
+      const recovery = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+      recovery.appear();
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.RecoveryRequired);
+      const local = workspace('new local work').tabs[0];
+      local.id = 'local';
+      model.openTab(local);
+      recovery.closeTab('healthy', true,
+        (paused: boolean): EditorTab => createRecoveryScratchTab('unused', 'profile', ''));
+      expect(recovery.scheduleSave()).assertFalse();
+      expect(recovery.flush()).assertFalse();
+
+      recovery.retry();
+
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+      expect(model.tabs().length).assertEqual(2);
+      expect(model.tabById('healthy')).assertEqual(null);
+      expect(model.tabById('tab')!.text).assertEqual('first draft');
+      expect(model.tabById('local')!.text).assertEqual('new local work');
+      expect(recovery.scheduleSave()).assertTrue();
+      expect(recovery.flush()).assertTrue();
+      const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(persisted.snapshot.tabs.length).assertEqual(2);
+      expect(new WorkspaceViewModel(persisted.snapshot).tabById('healthy')).assertEqual(null);
+    });
+
+    it('recoversAFullWorkspaceAfterClosingTheOnlyScratchWithoutCreatingAnother', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const original = new EditorWorkspaceSnapshot();
+      for (let index = 0; index < 100; index++) {
+        const tab = workspace('saved draft ' + index).tabs[0];
+        tab.id = 'tab-' + index;
+        original.tabs.push(tab);
+      }
+      original.activeTabId = 'tab-42';
+      seedWorkspace(files, original);
+      const manifest = files.readText('/private/manifest.json');
+      files.failReadTarget = '/private/manifest.json';
+      const model = new WorkspaceViewModel();
+      const recovery = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+      recovery.appear();
+      const scratch = createRecoveryScratchTab('initial', 'profile', '');
+      model.openTab(scratch);
+      model.updateDocument(scratch.id, 'unsaved scratch', 1, true, 0, 0, 0, 0);
+      recovery.retry();
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.WorkspaceLimit);
+      expect(model.tabs().length).assertEqual(1);
+      expect(model.activeTab()!.text).assertEqual('unsaved scratch');
+      expect(recovery.flush()).assertFalse();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      let fallbackCount = 0;
+
+      const active = recovery.closeTab(scratch.id, true, (paused: boolean): EditorTab => {
+        fallbackCount++;
+        return createRecoveryScratchTab('replacement', 'profile', '');
+      });
+
+      expect(model.tabs().length).assertEqual(100);
+      expect(fallbackCount).assertEqual(0);
+      expect(active.id).assertEqual('tab-42');
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+      expect(encodeEditorWorkspace(model.snapshot())).assertEqual(encodeEditorWorkspace(original));
+      expect(recovery.scheduleSave()).assertTrue();
+      expect(recovery.flush()).assertTrue();
+      const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(encodeEditorWorkspace(persisted.snapshot)).assertEqual(encodeEditorWorkspace(original));
+    });
+
+    it('doesNotDiscardAnEditedScratchWithoutCloseConfirmation', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, workspace('saved'));
+      files.failReadTarget = '/private/manifest.json';
+      const operations = files.operations.length;
+      const model = new WorkspaceViewModel();
+      const recovery = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+      recovery.appear();
+      const scratch = createRecoveryScratchTab('edited', 'profile', '');
+      model.openTab(scratch);
+      model.updateDocument(scratch.id, 'unsaved work', 1, true, 0, 0, 0, 0);
+      const readCount = files.reads.length;
+      let rejected = false;
+      try {
+        recovery.closeTab(scratch.id, false,
+          (paused: boolean): EditorTab => createRecoveryScratchTab('replacement', 'profile', ''));
+      } catch (error) {
+        rejected = true;
+      }
+      expect(rejected).assertTrue();
+      expect(model.activeTab()!.id).assertEqual(scratch.id);
+      expect(model.activeTab()!.text).assertEqual('unsaved work');
+      expect(files.reads.length).assertEqual(readCount);
+      expect(files.operations.length).assertEqual(operations);
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.RecoveryRequired);
+    });
+
+    it('keepsSavesBlockedWhenRecoveryAfterTheLastCloseStillFails', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, workspace('saved'));
+      const manifest = files.readText('/private/manifest.json');
+      const operations = files.operations.length;
+      files.failReadTarget = '/private/manifest.json';
+      const model = new WorkspaceViewModel();
+      const recovery = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+      recovery.appear();
+      const scratch = createRecoveryScratchTab('initial', 'profile', '');
+      model.openTab(scratch);
+      files.failReadTarget = '/private/manifest.json';
+      let fallbackPaused = false;
+
+      const active = recovery.closeTab(scratch.id, true, (paused: boolean): EditorTab => {
+        fallbackPaused = paused;
+        return createRecoveryScratchTab('replacement', 'profile', '');
+      });
+
+      expect(fallbackPaused).assertTrue();
+      expect(active.id).assertEqual('recovery-replacement');
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.RecoveryRequired);
+      expect(recovery.scheduleSave()).assertFalse();
+      expect(recovery.flush()).assertFalse();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.operations.length).assertEqual(operations);
+    });
+
     it('preservesNewFallbackEditsAndAnUnreadableDefaultTabAfterRetryAndSave', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const original = workspace('previously saved SQL');
@@ -437,6 +658,28 @@ export default function privateStoresTest() {
       }
     });
 
+    it('doesNotLetAnInvalidEntryHideAValidEntryForTheSameDraftFile', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      files.seed('/private/draft-1-1-0.sql', 'recoverable');
+      const invalid = storedTab('invalid', 'draft-1-1-0.sql')
+        .replace('"documentVersion":1', '"documentVersion":-1');
+      const valid = storedTab('valid', 'draft-1-1-0.sql');
+      const manifest = '{"version":2,"activeTabId":"valid","tabs":[' + invalid + ',' + valid + ']}';
+      files.seed('/private/manifest.json', manifest);
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+
+      const recovered = store.load();
+
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(recovered.snapshot.tabs.length).assertEqual(1);
+      expect(recovered.snapshot.tabs[0].id).assertEqual('valid');
+      expect(recovered.snapshot.tabs[0].text).assertEqual('recoverable');
+      expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.operations.length).assertEqual(0);
+    });
+
     it('capsRecoveryAtOneHundredTabsWithoutDeletingTheUnloadedDraft', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const tabs: string[] = [];
@@ -457,6 +700,31 @@ export default function privateStoresTest() {
       expect(store.scheduleSave(recovered.snapshot)).assertFalse();
       expect(store.flush()).assertFalse();
       expect(files.files.size).assertEqual(102);
+      expect(files.operations.length).assertEqual(0);
+    });
+
+    it('boundsCumulativeReadsOfInvalidDraftsAndStillLoadsASmallLaterDraft', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const tabs: string[] = [];
+      const oversized = 'a'.repeat(4 * 1024 * 1024 + 1);
+      for (let index = 0; index < 100; index++) {
+        const draft = 'draft-1-1-' + index + '.sql';
+        files.seed('/private/' + draft, index < 99 ? oversized : 'recoverable');
+        tabs.push(storedTab('tab-' + index, draft));
+      }
+      files.seed('/private/manifest.json',
+        '{"version":2,"activeTabId":"tab-99","tabs":[' + tabs.join(',') + ']}');
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+
+      const recovered = store.load();
+
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(recovered.snapshot.tabs.length).assertEqual(1);
+      expect(recovered.snapshot.tabs[0].text).assertEqual('recoverable');
+      expect(files.reads.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(16);
+      expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.files.size).assertEqual(101);
       expect(files.operations.length).assertEqual(0);
     });
 

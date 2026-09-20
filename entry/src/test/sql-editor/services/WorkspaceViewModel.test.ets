@@ -76,6 +76,27 @@ export default function workspaceViewModelTest() {
       expect(model.runtime('tab-0').inTransaction).assertTrue();
     });
 
+    it('keepsConfirmedCloseIntentOutOfRecoveryAndOutOfThePersistedSnapshot', 0, () => {
+      const original = new EditorWorkspaceSnapshot();
+      original.tabs = [tab('first', true), tab('second', true)];
+      original.activeTabId = 'second';
+      const model = new WorkspaceViewModel(original);
+      model.closeTab('first', true);
+      model.closeTab('second', true);
+
+      model.mergeRecovered(original);
+
+      expect(model.tabs().length).assertEqual(0);
+      expect(model.snapshot().activeTabId).assertEqual('');
+      expect(encodeEditorWorkspace(model.snapshot()).includes('closedTabIds')).assertFalse();
+      model.openTab(tab('first', false));
+      model.mergeRecovered(original);
+      expect(model.tabs().length).assertEqual(1);
+      expect(model.activeTab()!.id).assertEqual('first');
+      model.restore(original);
+      expect(model.tabs().length).assertEqual(2);
+    });
+
     it('keepsOrderAndSelectsTheAdjacentTabAfterClose', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('one', false));

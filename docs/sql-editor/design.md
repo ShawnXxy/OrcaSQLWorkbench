@@ -988,8 +988,14 @@ temporary files also requires recovery. Filesystem existence-check errors propag
 being treated as missing files; only the documented file-not-found code is normalized to absence.
 
 Each manifest entry is validated independently, within the existing 100-tab, per-document, and
-serialized-workspace limits. Readable valid tabs are returned even when another entry fails,
-with a valid remaining active tab if necessary. The original manifest and every draft remain
+serialized-workspace limits. A recovery attempt also has a 64-MiB cumulative draft-read budget,
+checked using file sizes before reading or allocating draft text. Attempted reads consume this
+budget even if I/O or validation fails; oversized candidates are skipped so a later small draft
+can still fit. The budget allows up to four UTF-8 bytes per character of a valid workspace
+without raising any document or tab limit. A filename is reserved only after its entry passes
+validation and fits the workspace, so an invalid earlier entry cannot hide a later valid one.
+Readable valid tabs are returned even when another entry fails, with a valid remaining active
+tab if necessary. The original manifest and every draft remain
 untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while
 recovery is incomplete. Loading cancels queued pre-load saves; a successful retry does not replay
 one of those stale snapshots.
@@ -1000,11 +1006,23 @@ tab, not a replacement saved workspace. Recovery scratch tabs use a fresh UUID a
 identity prefix, including the fallback after closing the last tab, so they cannot reuse an
 unreadable profile-default query's identity. Initial recovery and retries use
 `WorkspaceViewModel.mergeRecovered()` to add missing tabs without replacing current documents,
-active-tab selection, or live runtimes. Added tabs start offline; recovery never executes SQL.
+active-tab selection, or live runtimes. Confirmed closes are remembered in the live model and
+excluded from later recovery merges; these close intentions and the pending-recovery gate are
+never serialized. Added tabs start offline; recovery never executes SQL.
 If the combined workspace exceeds its limits, the merge changes nothing and autosave remains
 paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery
 and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused;
 there is no automatic reset, discard, or deletion of the previous generation.
+
+`WorkspaceDraftRecovery` owns the appearance, retry, resolved-close, and write-admission commands
+used by `SqlWorkspace`. Ordinary reappearance does not reload or re-merge disk state, nor cancel
+the current pending save. A remounted controller checks its new store's write admission without
+replacing the already-initialized model; an existing recovery pause stays latched until explicit
+retry. After the last tab's close has been resolved, recovery is attempted before creating another
+fallback. A previously unreadable 100-tab workspace can therefore occupy all 100 slots after the
+user saves or explicitly discards and closes the scratch, without silently dropping that scratch
+or increasing the tab budget. If recovery still fails, a fresh scratch remains available and
+persistence stays paused.
 
 Do not persist:
 
@@ -1332,12 +1350,13 @@ the approved fixtures and fault injection listed in the evidence contract.
 
 ### 20.3 Application state/services (`entry`)
 
-`features/sql-editor/` is organised as `services/` (21 files), `model/` (7), `data/` (6),
+`features/sql-editor/` is organised as `services/` (22 files), `model/` (7), `data/` (6),
 `components/` (3), `dialog/` (1). The load-bearing pieces:
 
 | File/module | Responsibility |
 |---|---|
 | `services/WorkspaceViewModel.ets` | Tabs, active document, layout; splits durable `EditorTab` from runtime `WorkspaceTabRuntime` |
+| `services/WorkspaceDraftRecovery.ets` | Initial recovery, authoritative live reappearance, explicit retries, confirmed-close recovery, and guarded persistence |
 | `services/WorkspaceExecutionRegistry.ets` | Immutable tab→profile execution contexts; owned by `Index.ets` |
 | `services/SqlExecutionCoordinator.ets` | Sequential script runs, events, results/messages/history |
 | `services/WorkspaceResultStore.ets` | Per-tab result sets and the retention budget |
