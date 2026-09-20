@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { SslMode } from '@arkdb/mysql';
+import { CredentialSaveError } from '../../main/ets/features/connections/data/CredentialPersistence';
 import { DbKind, ConnectionProfile } from '../../main/ets/features/connections/model/ConnectionProfile';
 import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
   ProfileTeardownOutcome } from
@@ -28,6 +29,12 @@ class Deferred<T> {
 
 class FakeConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePort {
   readonly operations: string[] = [];
+  storedPassword: string = 'old-password';
+  storedProfile: ConnectionProfile | null = profile('profile', 'old-host');
+  previousProfile: ConnectionProfile | null = null;
+  serializedProfile: string = '';
+  failRead: boolean = false;
+  restoreResults: Promise<void>[] = [];
   closeResults: Promise<void>[] = [];
   passwordResults: Promise<void>[] = [];
   persistenceResults: Promise<void>[] = [];
@@ -48,11 +55,24 @@ class FakeConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePo
 
   savePassword(profileId: string, password: string): Promise<void> {
     this.operations.push('password:' + profileId);
-    return this.next(this.passwordResults);
+    return this.next(this.passwordResults).then((): void => { this.storedPassword = password; });
+  }
+
+  readPassword(profileId: string): Promise<string | null> {
+    if (this.failRead) return Promise.reject(new Error('synthetic unreadable credential'));
+    return Promise.resolve(this.storedPassword.length === 0 ? null : this.storedPassword);
+  }
+
+  restoreProfiles(): Promise<void> {
+    this.operations.push('restore:profiles');
+    return this.next(this.restoreResults).then((): void => { this.storedProfile = this.previousProfile; });
   }
 
   persistProfile(profile: ConnectionProfile): Promise<void> {
     this.operations.push('persist:' + profile.id);
+    this.previousProfile = this.storedProfile;
+    this.storedProfile = profile;
+    this.serializedProfile = JSON.stringify(profile);
     if (this.persistProfileAction !== null) {
       return this.persistProfileAction(profile);
     }
@@ -70,6 +90,152 @@ class FakeConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePo
 
 export default function connectionProfileLifecycleCoordinatorTest(): void {
   describe('ConnectionProfileLifecycleCoordinator', () => {
+    it('restoresThePreviousCredentialWhenProfilePersistenceRejects', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.persistenceResults.push(Promise.reject(new Error('synthetic persistence rejection')));
+      let rejected = false;
+      await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'new-host'),
+        'new-password', false), port).catch((): void => { rejected = true; });
+      expect(rejected).assertTrue();
+      expect(port.storedPassword).assertEqual('old-password');
+      expect(port.storedProfile!.host).assertEqual('old-host');
+    });
+
+    it('keepsCredentialsUntouchedForDisplayOnlySaveEvenIfReadingWouldFail', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.failRead = true;
+      await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'old-host'),
+        undefined, true), port);
+      expect(port.operations.join(',')).assertEqual('persist:profile,connect:profile');
+      expect(port.storedPassword).assertEqual('old-password');
+    });
+
+    it('abortsReplaceAndRemoveWhenReadingThePreviousCredentialFails', 0, async () => {
+      for (const password of ['', 'new-password']) {
+        const coordinator = new ConnectionProfileLifecycleCoordinator();
+        const port = new FakeConnectionProfileLifecyclePort();
+        port.failRead = true;
+        let rejected = false;
+        await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'host'),
+          password, true), port).catch((): void => { rejected = true; });
+        expect(rejected).assertTrue();
+        expect(port.operations.length).assertEqual(0);
+        expect(port.storedPassword).assertEqual('old-password');
+        expect(coordinator.isProfileSavePending('profile')).assertFalse();
+      }
+    });
+
+    it('restoresRemovedCredentialsAndRemovesNewCredentialsWhenProfileWriteFails', 0, async () => {
+      for (const isNew of [true, false]) {
+        const coordinator = new ConnectionProfileLifecycleCoordinator();
+        const port = new FakeConnectionProfileLifecyclePort();
+        if (isNew) {
+          port.storedPassword = '';
+          port.storedProfile = null;
+        }
+        port.persistenceResults.push(Promise.reject(new Error('synthetic partial profile write')));
+        let rejected = false;
+        await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'new-host'),
+          isNew ? 'new-password' : '', true), port).catch((): void => { rejected = true; });
+        expect(rejected).assertTrue();
+        expect(port.storedPassword).assertEqual(isNew ? '' : 'old-password');
+        expect(isNew ? port.storedProfile === null : port.storedProfile!.host === 'old-host').assertTrue();
+        expect(port.operations.indexOf('connect:profile')).assertEqual(-1);
+        expect(port.serializedProfile.indexOf('password')).assertEqual(-1);
+      }
+    });
+
+    it('restoresProfilesWithoutAccessingCredentialsWhenKeepPersistenceFails', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.failRead = true;
+      port.persistenceResults.push(Promise.reject(new Error('synthetic partial write')));
+      let rejected = false;
+      await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'new-host'),
+        undefined, false), port).catch((): void => { rejected = true; });
+      expect(rejected).assertTrue();
+      expect(port.operations.join(',')).assertEqual('persist:profile,restore:profiles');
+      expect(port.storedProfile!.host).assertEqual('old-host');
+    });
+
+    it('reportsEachCompensationFailureAndStillAttemptsBothRecoveriesWithoutReconnect', 0, async () => {
+      for (const failProfileRecovery of [true, false]) {
+        const coordinator = new ConnectionProfileLifecycleCoordinator();
+        const port = new FakeConnectionProfileLifecyclePort();
+        port.persistenceResults.push(Promise.reject(new Error('synthetic secret in error')));
+        if (failProfileRecovery) {
+          port.restoreResults.push(Promise.reject(new Error('synthetic profile restore rejection')));
+        } else {
+          port.passwordResults.push(Promise.resolve());
+          port.passwordResults.push(Promise.reject(new Error('synthetic credential restore rejection')));
+        }
+        let failed = false;
+        await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'new-host'),
+          'new-password', true), port).catch((error: Object): void => {
+          failed = true;
+          expect(error instanceof CredentialSaveError).assertTrue();
+          const saveError = error as CredentialSaveError;
+          expect(saveError.profileRecoveryFailed).assertEqual(failProfileRecovery);
+          expect(saveError.credentialRecoveryFailed).assertEqual(!failProfileRecovery);
+          expect(saveError.message.indexOf('could not be restored') >= 0).assertTrue();
+          expect(saveError.message.indexOf('synthetic')).assertEqual(-1);
+        });
+        expect(failed).assertTrue();
+        expect(port.operations.join(',')).assertEqual(
+          'password:profile,persist:profile,restore:profiles,password:profile');
+        expect(coordinator.isProfileSavePending('profile')).assertFalse();
+      }
+    });
+
+    it('reportsBothFailedRecoveriesWithoutLeakingEitherBackendError', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.persistenceResults.push(Promise.reject(new Error('synthetic profile write')));
+      port.restoreResults.push(Promise.reject(new Error('synthetic profile restore')));
+      port.passwordResults.push(Promise.resolve());
+      port.passwordResults.push(Promise.reject(new Error('synthetic credential restore')));
+      let failed = false;
+      await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'new-host'),
+        'new-password', true), port).catch((error: Object): void => {
+        failed = true;
+        const saveError = error as CredentialSaveError;
+        expect(saveError.profileRecoveryFailed).assertTrue();
+        expect(saveError.credentialRecoveryFailed).assertTrue();
+        expect(saveError.message.indexOf('synthetic')).assertEqual(-1);
+      });
+      expect(failed).assertTrue();
+      expect(port.operations.indexOf('connect:profile')).assertEqual(-1);
+    });
+
+    it('holdsPendingStateUntilBothCompensationsFinish', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const restoreProfiles = new Deferred<void>();
+      const restorePassword = new Deferred<void>();
+      port.persistenceResults.push(Promise.reject(new Error('synthetic persistence rejection')));
+      port.restoreResults.push(restoreProfiles.promise);
+      port.passwordResults.push(Promise.resolve());
+      port.passwordResults.push(restorePassword.promise);
+      let rejected = false;
+      const saving = coordinator.save(new ConnectionSaveRequest('', profile('profile', 'new-host'),
+        'new-password', true), port).catch((): void => { rejected = true; });
+      await flush();
+      expect(coordinator.isProfileSavePending('profile')).assertTrue();
+      expect(rejected).assertFalse();
+      restoreProfiles.resolve();
+      await flush();
+      expect(coordinator.isProfileSavePending('profile')).assertTrue();
+      expect(rejected).assertFalse();
+      restorePassword.resolve();
+      await saving;
+      expect(coordinator.isProfileSavePending('profile')).assertFalse();
+      expect(rejected).assertTrue();
+      expect(port.storedPassword).assertEqual('old-password');
+      expect(port.operations.indexOf('connect:profile')).assertEqual(-1);
+    });
+
     it('awaitsEndpointTeardownPasswordPersistenceAndReconnectForTheSameProfileId', 0, async () => {
       const coordinator = new ConnectionProfileLifecycleCoordinator();
       const port = new FakeConnectionProfileLifecyclePort();
@@ -158,7 +324,8 @@ export default function connectionProfileLifecycleCoordinatorTest(): void {
       );
 
       expect(rejected).assertTrue();
-      expect(port.operations.join(',')).assertEqual('password:new-profile,persist:new-profile');
+      expect(port.operations.join(',')).assertEqual(
+        'password:new-profile,persist:new-profile,restore:profiles,password:new-profile');
       expect(coordinator.isProfileSavePending('new-profile')).assertFalse();
     });
 
@@ -243,7 +410,7 @@ export default function connectionProfileLifecycleCoordinatorTest(): void {
 
       expect(firstRejected).assertTrue();
       expect(port.operations.join(',')).assertEqual(
-        'password:first,persist:first,password:second,persist:second');
+        'password:first,persist:first,restore:profiles,password:first,password:second,persist:second');
       expect(coordinator.isProfileSavePending('first')).assertFalse();
       expect(coordinator.isProfileSavePending('second')).assertFalse();
     });
