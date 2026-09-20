@@ -468,6 +468,21 @@ borders and messages without adding UI concepts to the HAR.
 
 Connection metadata (everything except the password) is persisted with `@ohos.data.preferences`. The **password/key material is stored separately in the Asset Store Kit**, referenced by `ConnectionConfig.id`. See [../architecture.md](../architecture.md#5-security).
 
+Profile recovery is fail-closed. `ConnectionStore` admits full-list writes only after a
+successful load for the application storage directory. A missing Preferences key defaults to
+`[]`; an explicitly saved empty list is also valid. Access/read failures, a non-string value,
+invalid JSON, invalid profile fields (including unknown `DbKind` values), or missing/duplicate
+identities fail recovery rather than yielding an empty or partial list. Legacy numeric identities
+and SSL modes, absent-field defaults,
+and removal of the retired `serverVersion` field remain supported.
+
+The shell retains any previously displayed profiles and shows a persistent recovery error with
+**Retry recovery**. New/edit/delete admission and persistence are blocked until retry successfully
+loads the saved list; neither failure nor retry clears or replaces the stored payload. There is
+no automatic reset. `RecoverableConnectionStore` uses an injectable storage port for deterministic
+read-failure, malformed-payload, retry, and first-run tests; its production adapter owns the
+Preferences access. This guard is separate from credential persistence and session teardown.
+
 ### Credential save safety
 
 The dialog's save boundary distinguishes **keep** (`undefined`, unchanged on edit),

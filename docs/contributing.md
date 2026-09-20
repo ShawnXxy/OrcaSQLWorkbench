@@ -124,7 +124,11 @@ API-24 devices against operator-verified isolated synthetic fixtures.
 ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). It
 includes `test:release-tools` and
 `check:release-readiness`, so changes to release evidence, workflows, `AppScope/app.json5`, or
-`build-profile.json5` cannot introduce a release path before its authoritative inputs are recorded.
+`build-profile.json5` must preserve the distinction between dormant admission and activation.
+Explicitly classified offline tests, import-safe guarded source, and hard-disabled workflows may
+be added before external approval. Activating an operation still requires its approved capability
+and exact enablement flag where applicable; unknown executable paths remain rejected. See
+[release design](release/design.md#dormant-implementation-and-operation-activation).
 **CI does not compile ArkTS and does not run the Hypium tests** — that remains
 [roadmap R3–R6](roadmap.md#r3) and [L26](roadmap.md#l26). Core-only changes do trigger the fast
 Node gate. Until hosted jobs land, run `npm run check` locally before pushing.
