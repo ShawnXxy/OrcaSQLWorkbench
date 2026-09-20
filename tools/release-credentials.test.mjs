@@ -1,0 +1,477 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import * as fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import test from 'node:test';
+import {
+  boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, hashRegularArtifact,
+  inspectReleaseBindings, protectWindowsDirectory, providerCall, readApprovedContract,
+  ReleaseOperationError, requireAbsent, requireProviderMethods, resolveOperationAdapter,
+  runBoundedProcess, sameIdentity, usingSecrets, validateArtifact, validateIdentity,
+  validateSignature, verifyPublicationEvidence, withCredentialFiles
+} from './release-credentials.mjs';
+
+test('provider inspection reports genuine default-binding implementation blockers without effects', () => {
+  const result = inspectReleaseBindings();
+  assert.equal(result.schemaVersion, 1);
+  assert.deepEqual(result.operations.map((value) => value.operation),
+    ['materialize-signing', 'run-fallback-signing', 'agc-publish']);
+  for (const value of result.operations) {
+    assert.deepEqual(value.providerIds, []);
+    assert.ok(value.implementationBlockers.every((blocker) => typeof blocker === 'string' && blocker.length > 0));
+  }
+});
+
+test('adapter, provider and identity validators reject incomplete and ambiguous contracts', async (t) => {
+  const root = await temporaryRoot(t);
+  await assert.rejects(resolveOperationAdapter(undefined), { code: 'RELEASE_PROVIDER_REQUIRED' });
+  await assert.rejects(resolveOperationAdapter({ input: {} }), { code: 'RELEASE_INPUT_INVALID' });
+  await assert.rejects(resolveOperationAdapter({ root, input: { schemaVersion: 1 } }),
+    { code: 'RELEASE_PROVIDER_REQUIRED' });
+  const adapter = { root, input: { schemaVersion: 1 }, provider: {} };
+  assert.equal(await resolveOperationAdapter(async () => adapter), adapter);
+  await assert.rejects(resolveOperationAdapter(() => { throw new Error('sensitive-factory-diagnostic'); }),
+    (error) => error.code === 'RELEASE_PROVIDER_FAILED' &&
+      !String(error.stack).includes('sensitive-factory-diagnostic'));
+  assert.throws(() => requireProviderMethods({}, ['read']), { code: 'RELEASE_PROVIDER_REQUIRED' });
+  assert.throws(() => validateIdentity({}), { code: 'RELEASE_IDENTITY_INVALID' });
+  const identity = { releaseTag: 'v1-fixture', tagObject: 'a'.repeat(40),
+    sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
+  assert.deepEqual(validateIdentity(identity), identity);
+  assert.throws(() => sameIdentity(identity, { ...identity, releaseTag: 'different' }),
+    { code: 'RELEASE_IDENTITY_CHANGED' });
+  assert.throws(() => validateArtifact({}), { code: 'RELEASE_ARTIFACT_INVALID' });
+  assert.throws(() => validateSignature({}, { sha256: 'd'.repeat(64) }, null, 'unsigned'),
+    { code: 'RELEASE_SIGNATURE_INVALID' });
+  assert.throws(() => boundedInteger(Infinity, 1, 3, 'test'), { code: 'RELEASE_INPUT_INVALID' });
+  const failure = new ReleaseOperationError('RELEASE_PROCESS_FAILED', 'safe message');
+  await assert.rejects(providerCall('fixture', () => { throw failure; }), (error) => error === failure);
+  await assert.rejects(providerCall('fixture', () => { throw new Error('private-diagnostic'); }), (error) => {
+    assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+    assert.ok(!String(error.stack).includes('private-diagnostic'));
+    return true;
+  });
+  await assert.rejects(readApprovedContract(root, 'signing', { reference: 'fixture' }),
+    { code: 'RELEASE_CONTRACT_INVALID' });
+  await fs.mkdir(join(root, 'docs', 'release'), { recursive: true });
+  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'),
+    JSON.stringify({ schemaVersion: 1, signing: { approved: true, references: ['fixture'] } }));
+  assert.equal((await readApprovedContract(root, 'signing', { reference: 'fixture' })).approved, true);
+  await assert.rejects(readApprovedContract(root, 'signing', { reference: 'unknown' }),
+    { code: 'RELEASE_CONTRACT_INVALID' });
+});
+
+test('artifact hashing is bounded and detects symlinks, truncation, replacement, length and digest changes', async (t) => {
+  const root = await temporaryRoot(t);
+  const path = join(root, 'input.hap');
+  const bytes = Buffer.alloc(200_000, 42);
+  await fs.writeFile(path, bytes);
+  const expected = { byteLength: bytes.length, sha256: digest(bytes) };
+  assert.deepEqual(await hashRegularArtifact(path, expected),
+    { fileName: 'input.hap', ...expected });
+  assert.equal((await hashRegularArtifact(path)).sha256, expected.sha256);
+  await assert.rejects(hashRegularArtifact('relative.hap'), { code: 'RELEASE_ARTIFACT_INVALID' });
+  await assert.rejects(hashRegularArtifact(join(root, 'missing.hap')), { code: 'RELEASE_ARTIFACT_IO' });
+  await assert.rejects(hashRegularArtifact(root), { code: 'RELEASE_ARTIFACT_INVALID' });
+  await assert.rejects(hashRegularArtifact(path, { ...expected, byteLength: 2 }),
+    { code: 'RELEASE_ARTIFACT_CHANGED' });
+  await assert.rejects(hashRegularArtifact(path, { ...expected, sha256: 'f'.repeat(64) }),
+    { code: 'RELEASE_ARTIFACT_CHANGED' });
+  await assert.rejects(hashRegularArtifact(path, expected, {
+    ...fs, lstat: async () => ({ isFile: () => true, isSymbolicLink: () => true, size: bytes.length })
+  }), { code: 'RELEASE_ARTIFACT_INVALID' });
+  for (const failure of ['open-identity', 'truncated', 'changed-after-read', 'close']) {
+    await t.test(failure, async () => {
+      const io = {
+        ...fs,
+        async open(...args) {
+          const handle = await fs.open(...args);
+          let statCalls = 0;
+          return {
+            async stat() {
+              const value = await handle.stat();
+              statCalls++;
+              if (failure === 'open-identity' || (failure === 'changed-after-read' && statCalls > 1)) {
+                value.ino += 1;
+              }
+              return value;
+            },
+            read: (...args) => failure === 'truncated'
+              ? { bytesRead: 0 } : handle.read(...args),
+            async close() {
+              await handle.close();
+              if (failure === 'close') throw new Error('sensitive-close-diagnostic');
+            }
+          };
+        }
+      };
+      await assert.rejects(hashRegularArtifact(path, expected, io),
+        { code: failure === 'close' ? 'RELEASE_ARTIFACT_IO' : 'RELEASE_ARTIFACT_CHANGED' });
+    });
+  }
+  await requireAbsent(join(root, 'absent'));
+  await assert.rejects(requireAbsent(path), { code: 'RELEASE_OUTPUT_EXISTS' });
+  await assert.rejects(requireAbsent(path, {
+    lstat: () => { throw new Error('sensitive-path-diagnostic'); }
+  }), { code: 'RELEASE_OUTPUT_IO' });
+});
+
+test('credential readers access only approved names and erase buffers on success, partial reads, and operation failure', async () => {
+  for (const failing of [false, 'read', 'operation']) {
+    const first = Buffer.from('fixture-one');
+    const second = Buffer.from('fixture-two');
+    const names = [];
+    const work = usingSecrets(['FIXTURE_ONE', 'FIXTURE_TWO'], (name) => {
+      names.push(name);
+      if (name === 'FIXTURE_TWO' && failing === 'read') throw new Error('private-read-diagnostic');
+      return name === 'FIXTURE_ONE' ? first : second;
+    }, (values) => {
+      assert.equal(values.get('FIXTURE_ONE').toString(), 'fixture-one');
+      if (failing === 'operation') throw new Error('fixture operation failure');
+      return 'complete';
+    });
+    if (failing) await assert.rejects(work);
+    else assert.equal(await work, 'complete');
+    assert.deepEqual(names, ['FIXTURE_ONE', 'FIXTURE_TWO']);
+    assert.deepEqual(first, Buffer.alloc(first.length));
+    if (failing !== 'read') assert.deepEqual(second, Buffer.alloc(second.length));
+  }
+  await assert.rejects(usingSecrets(['FIXTURE_ONE', 'FIXTURE_ONE'], () => {}, () => {}),
+    { code: 'RELEASE_CREDENTIAL_INVALID' });
+  await assert.rejects(usingSecrets(['lowercase'], () => {}, () => {}), { code: 'RELEASE_CREDENTIAL_INVALID' });
+  await assert.rejects(usingSecrets(['FIXTURE_ONE'], undefined, () => {}), { code: 'RELEASE_PROVIDER_REQUIRED' });
+  await assert.rejects(usingSecrets(['FIXTURE_ONE'], () => 'immutable-string', () => {}),
+    { code: 'RELEASE_CREDENTIAL_INVALID' });
+  const oversized = Buffer.alloc(1024 * 1024 + 1, 7);
+  await assert.rejects(usingSecrets(['FIXTURE_ONE'], () => oversized, () => {}),
+    { code: 'RELEASE_CREDENTIAL_INVALID' });
+  assert.deepEqual(oversized, Buffer.alloc(oversized.length));
+});
+
+test('actual Windows ACL setup restricts only a new synthetic workspace and supports inherited private files', async (t) => {
+  const root = await temporaryRoot(t);
+  const path = await fs.mkdtemp(join(root, 'orcasql-signing-'));
+  if (process.platform === 'win32') {
+    assert.deepEqual(await protectWindowsDirectory(path), { restricted: true, verified: true });
+    await fs.writeFile(join(path, 'synthetic.fixture'), 'no-real-credentials', { mode: 0o600 });
+    await assert.rejects(protectWindowsDirectory(path), { code: 'RELEASE_PRIVATE_ACL_REQUIRED' });
+  } else {
+    let invoked = false;
+    const result = await protectWindowsDirectory(path, {
+      systemRoot: root,
+      invoke(_file, args, options) {
+        invoked = true;
+        assert.ok(args.includes('-NoProfile'));
+        assert.ok(args[args.length - 1].includes('SetAccessRuleProtection'));
+        assert.ok(args[args.length - 1].includes('GetAccessRules'));
+        assert.equal(options.env.ORCASQL_PRIVATE_DIRECTORY, path);
+        return { status: 0, signal: null, stdout: Buffer.from('{"restricted":true,"verified":true}') };
+      }
+    });
+    assert.deepEqual(result, { restricted: true, verified: true });
+    assert.equal(invoked, true);
+  }
+});
+
+test('private ACL setup fails closed on existing paths, invocation failures, and incorrect readback', async (t) => {
+  const root = await temporaryRoot(t);
+  await assert.rejects(protectWindowsDirectory(root, { systemRoot: root }),
+    { code: 'RELEASE_PRIVATE_ACL_REQUIRED' });
+  const path = await fs.mkdtemp(join(root, 'orcasql-signing-'));
+  for (const invoke of [
+    () => { throw new Error('private-native-diagnostic'); },
+    () => ({ status: 1, signal: null, stderr: Buffer.from('private-native-diagnostic') }),
+    () => ({ status: 0, signal: null, stdout: Buffer.from('{"restricted":true,"verified":false}') }),
+    () => ({ status: null, signal: 'SIGKILL', error: { code: 'ETIMEDOUT' } })
+  ]) {
+    await assert.rejects(protectWindowsDirectory(path, { systemRoot: root, invoke }), (error) => {
+      assert.equal(error.code, 'RELEASE_PRIVATE_ACL_REQUIRED');
+      assert.ok(!String(error.stack).includes('private-native-diagnostic'));
+      return true;
+    });
+  }
+});
+
+test('private credential staging uses exclusive owner-only files, canonical decoding and deterministic cleanup', async (t) => {
+  const root = await temporaryRoot(t);
+  const values = new Map([
+    ['FIXTURE_BINARY', Buffer.from(Buffer.from([0, 1, 2, 255]).toString('base64'))],
+    ['FIXTURE_TEXT', Buffer.from('fixture-text')]
+  ]);
+  const opens = [];
+  const modes = [];
+  const io = {
+    ...fs,
+    async open(path, flags, mode) {
+      opens.push(flags);
+      modes.push(mode);
+      return fs.open(path, flags, mode);
+    }
+  };
+  const result = await withCredentialFiles({
+    temporaryDirectory: root,
+    files: [
+      { secretName: 'FIXTURE_BINARY', fileName: 'binary.fixture', encoding: 'base64', maximumBytes: 100 },
+      { secretName: 'FIXTURE_TEXT', fileName: 'text.fixture', encoding: 'utf8', maximumBytes: 100 }
+    ],
+    approvedNames: [...values.keys()], readSecret: (name) => values.get(name),
+    fs: io, platform: 'win32', protectDirectory: () => ({ restricted: true, verified: true })
+  }, async ({ directory, credentialFiles, writePrivateFile }) => {
+    assert.ok(basename(directory).startsWith('orcasql-signing-'));
+    assert.deepEqual(await fs.readFile(credentialFiles.get('FIXTURE_BINARY')), Buffer.from([0, 1, 2, 255]));
+    assert.equal(await fs.readFile(credentialFiles.get('FIXTURE_TEXT'), 'utf8'), 'fixture-text');
+    await writePrivateFile('configuration.fixture', Buffer.from('fixture-configuration'));
+    await assert.rejects(writePrivateFile('configuration.fixture', Buffer.from('overwrite')), { code: 'EEXIST' });
+    await assert.rejects(writePrivateFile('..\\escape', Buffer.from('unsafe')), { code: 'RELEASE_CREDENTIAL_INVALID' });
+    return 'complete';
+  });
+  assert.equal(result, 'complete');
+  assert.ok(opens.every((flags) => (flags & constants.O_EXCL) !== 0));
+  assert.ok(modes.every((mode) => mode === 0o600));
+  assert.deepEqual(await fs.readdir(root), []);
+  for (const value of values.values()) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
+test('POSIX mode verification is explicit and never treated as Windows ACL verification', async (t) => {
+  const root = await temporaryRoot(t);
+  const modes = [];
+  const io = {
+    ...fs,
+    async chmod(path, mode) { modes.push(mode); await fs.chmod(path, mode); },
+    async lstat(path) {
+      const value = await fs.lstat(path);
+      value.mode = (value.mode & ~0o777) | 0o700;
+      return value;
+    },
+    async open(...args) {
+      const handle = await fs.open(...args);
+      return {
+        stat: async () => { const value = await handle.stat(); value.mode = (value.mode & ~0o777) | 0o600; return value; },
+        writeFile: (...args) => handle.writeFile(...args), sync: () => handle.sync(), close: () => handle.close()
+      };
+    }
+  };
+  await withCredentialFiles({
+    temporaryDirectory: root, files: [{ secretName: 'FIXTURE', fileName: 'fixture', encoding: 'utf8', maximumBytes: 30 }],
+    approvedNames: ['FIXTURE'], readSecret: () => Buffer.from('fixture'), fs: io, platform: 'linux'
+  }, () => 'complete');
+  assert.deepEqual(modes, [0o700]);
+  await assert.rejects(withCredentialFiles({
+    temporaryDirectory: root, files: [], approvedNames: [], platform: 'win32', protectDirectory: null
+  }, () => assert.fail('unverified ACL')), { code: 'RELEASE_PRIVATE_ACL_REQUIRED' });
+});
+
+test('credential failures at ACL, read, decode, write, operation and cleanup cannot return success or leak buffers', async (t) => {
+  for (const failure of ['acl', 'read', 'base64', 'canonical-padding', 'empty', 'utf8',
+    'maximum', 'write', 'operation', 'cleanup']) {
+    await t.test(failure, async (subtest) => {
+      const root = await temporaryRoot(subtest);
+      const secret = failure === 'utf8' ? Buffer.from([0xff]) :
+        Buffer.from(failure === 'base64' ? '!bad!' : failure === 'canonical-padding' ? 'Zh==' :
+          failure === 'empty' ? '' : Buffer.from('fixture').toString('base64'));
+      let reads = 0;
+      let cleanup = 0;
+      const io = {
+        ...fs,
+        async rm(...args) {
+          cleanup++;
+          if (failure === 'cleanup') throw new Error('sensitive-cleanup-diagnostic');
+          return fs.rm(...args);
+        },
+        async open(...args) {
+          if (failure === 'write') throw new Error('sensitive-write-diagnostic');
+          return fs.open(...args);
+        }
+      };
+      await assert.rejects(withCredentialFiles({
+        temporaryDirectory: root, approvedNames: ['FIXTURE'], fs: io, platform: 'win32',
+        protectDirectory: () => ({ restricted: true, verified: failure !== 'acl' }),
+        files: [{ secretName: 'FIXTURE', fileName: 'fixture', encoding: failure === 'utf8' ? 'utf8' : 'base64',
+          maximumBytes: failure === 'maximum' ? 1 : 100 }],
+        readSecret: () => {
+          reads++;
+          if (failure === 'read') throw new Error('sensitive-read-diagnostic');
+          return secret;
+        }
+      }, async ({ directory }) => {
+        await fs.mkdir(join(directory, 'nested'));
+        await fs.writeFile(join(directory, 'nested', 'fixture'), 'synthetic');
+        if (failure === 'operation') throw new Error('sensitive-operation-diagnostic');
+        return 'complete';
+      }), (error) => {
+        assert.match(error.code, /^RELEASE_/);
+        assert.ok(!String(error.stack).includes('sensitive-'));
+        if (failure === 'cleanup') assert.equal(error.code, 'RELEASE_CLEANUP_FAILED');
+        return true;
+      });
+      assert.equal(cleanup, 1);
+      if (failure === 'acl') assert.equal(reads, 0);
+      else if (failure !== 'read') assert.deepEqual(secret, Buffer.alloc(secret.length));
+      if (failure !== 'cleanup') assert.deepEqual(await fs.readdir(root), []);
+    });
+  }
+});
+
+test('unsafe credential paths, duplicate descriptors and unapproved names fail before any staging or reads', async (t) => {
+  const root = await temporaryRoot(t);
+  for (const descriptor of [
+    { fileName: '..\\escape' }, { fileName: 'NUL' }, { fileName: 'secret.' },
+    { fileName: 'CON.fixture' }, { secretName: 'UNAPPROVED' }, { encoding: 'hex' }, { maximumBytes: 0 }
+  ]) {
+    const file = { secretName: 'FIXTURE', fileName: 'fixture', encoding: 'base64', maximumBytes: 100, ...descriptor };
+    await assert.rejects(withCredentialFiles({
+      temporaryDirectory: root, files: [file], approvedNames: ['FIXTURE'],
+      readSecret: () => assert.fail('invalid credential read')
+    }, () => assert.fail('invalid operation')));
+  }
+  const file = { secretName: 'FIXTURE', fileName: 'fixture', encoding: 'base64', maximumBytes: 100 };
+  await assert.rejects(withCredentialFiles({
+    temporaryDirectory: root, files: [file, file], approvedNames: ['FIXTURE']
+  }, () => {}), { code: 'RELEASE_CREDENTIAL_INVALID' });
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('bounded child process uses no shell or ambient environment and suppresses all child output', async (t) => {
+  const root = await temporaryRoot(t);
+  const command = { file: process.execPath, args: ['-e', 'process.stdout.write("fixture")'], cwd: root, environment: [] };
+  const limits = { processTimeoutMs: 5000, maximumOutputBytes: 64 * 1024 };
+  assert.deepEqual(runBoundedProcess(command, limits), { exitCode: 0 });
+  const raw = Buffer.from('sensitive-process-diagnostic');
+  assert.deepEqual(runBoundedProcess(command, limits, (_file, _args, options) => {
+    assert.equal(options.shell, false);
+    assert.equal(options.killSignal, 'SIGKILL');
+    assert.equal(options.timeout, 5000);
+    assert.deepEqual(Object.keys(options.env), []);
+    return { status: 0, signal: null, stdout: raw, stderr: raw };
+  }), { exitCode: 0 });
+  assert.deepEqual(raw, Buffer.alloc(raw.length));
+  for (const [result, code] of [
+    [{ status: 9, signal: null }, 'RELEASE_PROCESS_FAILED'],
+    [{ status: 0, signal: 'SIGTERM' }, 'RELEASE_PROCESS_FAILED'],
+    [{ error: { code: 'ETIMEDOUT' } }, 'RELEASE_PROCESS_TIMEOUT'],
+    [{ error: { code: 'ENOBUFS' } }, 'RELEASE_PROCESS_OUTPUT_LIMIT'],
+    [undefined, 'RELEASE_PROCESS_FAILED']
+  ]) {
+    assert.throws(() => runBoundedProcess(command, limits, () => result), { code });
+  }
+  assert.throws(() => runBoundedProcess(command, limits, () => { throw new Error('sensitive-spawn-diagnostic'); }),
+    { code: 'RELEASE_PROCESS_FAILED' });
+  assert.throws(() => runBoundedProcess({ ...command, file: join(root, 'script.cmd') }, limits),
+    { code: 'RELEASE_COMMAND_INVALID' });
+  assert.throws(() => runBoundedProcess({ ...command, args: 'interpolated command' }, limits),
+    { code: 'RELEASE_COMMAND_INVALID' });
+  assert.throws(() => runBoundedProcess({ ...command, file: join(root, 'cmd.exe') }, limits),
+    { code: 'RELEASE_COMMAND_INVALID' });
+  assert.throws(() => runBoundedProcess({ ...command, environment: new Proxy({}, {
+    ownKeys() { assert.fail('ambient environment enumeration'); }
+  }) }, limits), { code: 'RELEASE_COMMAND_INVALID' });
+  for (const name of ['NODE_OPTIONS', 'JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS', 'LD_PRELOAD']) {
+    assert.throws(() => runBoundedProcess({ ...command, environment: [{ name, value: 'forbidden' }] }, limits),
+      { code: 'RELEASE_COMMAND_INVALID' });
+  }
+  assert.throws(() => runBoundedProcess({ ...command, args: ['-e', 'setTimeout(() => {}, 100000)'] },
+    { ...limits, processTimeoutMs: 50 }), { code: 'RELEASE_PROCESS_TIMEOUT' });
+  assert.throws(() => runBoundedProcess({ ...command, args: ['-e', 'process.stdout.write("x".repeat(65536))'] },
+    { ...limits, maximumOutputBytes: 32 }), { code: 'RELEASE_PROCESS_OUTPUT_LIMIT' });
+});
+
+test('installed-SDK command builders use verified option spelling and private Java argument files, not password argv', async (t) => {
+  const fixture = await sdkFixture(t);
+  let saved;
+  const command = await buildSdkSigningCommand({
+    ...fixture,
+    writePrivateFile: async (name, bytes) => {
+      saved = Buffer.from(bytes);
+      await fs.writeFile(join(fixture.directory, name), bytes);
+      return join(fixture.directory, name);
+    }
+  });
+  assert.deepEqual(command.args, [`@${join(fixture.directory, 'java-sign.args')}`]);
+  assert.ok(!JSON.stringify(command).includes('fixture-password'));
+  const argumentsText = saved.toString();
+  for (const option of ['"sign-app"', '"localSign"', '"-compatibleVersion"', '"-profileSigned"', '"-keystorePwd"', '"-keyPwd"']) {
+    assert.ok(argumentsText.includes(option));
+  }
+  assert.ok(argumentsText.includes('"fixture-password \\"quoted\\" \\\\slash"'));
+  saved.fill(0);
+  const verifier = buildSdkVerificationCommand({
+    sdk: fixture.sdk, directory: fixture.directory, inputPath: fixture.outputPath,
+    certificatePath: join(fixture.directory, 'verified-chain.cer'),
+    profilePath: join(fixture.directory, 'verified-profile.p7b')
+  });
+  assert.ok(verifier.args.includes('-outCertChain'));
+  assert.ok(!verifier.args.includes('-outCertchain'));
+  assert.equal(verifier.args[2], 'verify-app');
+});
+
+test('SDK command preparation rejects wrong tool identity, mapping, password encoding and unsafe output', async (t) => {
+  for (const change of [
+    (f) => { f.sdk.apiLevel = 23; },
+    (f) => { f.sdk.signToolSha256 = '9'.repeat(64); },
+    (f) => { f.sdk.keyAlias = 'key\noption'; },
+    (f) => { f.sdk.credentialNames.profile = 'UNKNOWN'; },
+    async (f) => { await fs.writeFile(f.credentialFiles.get('STORE_PASSWORD'), Buffer.from([0xff])); }
+  ]) {
+    await t.test('reject unsupported command', async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      await change(fixture);
+      await assert.rejects(buildSdkSigningCommand({
+        ...fixture, writePrivateFile: () => assert.fail('unsafe argument file creation')
+      }));
+    });
+  }
+  const fixture = await sdkFixture(t);
+  await assert.rejects(buildSdkSigningCommand({
+    ...fixture, writePrivateFile: () => { throw new Error('sensitive-command-diagnostic'); }
+  }), { code: 'RELEASE_COMMAND_INVALID' });
+  assert.throws(() => buildSdkVerificationCommand({
+    ...fixture, certificatePath: fixture.inputPath, profilePath: fixture.inputPath
+  }), { code: 'RELEASE_COMMAND_INVALID' });
+});
+
+test('publication evidence default uses the trusted checker and rejects blocked/missing campaign without publishing', async (t) => {
+  const root = await temporaryRoot(t);
+  const identity = { releaseTag: 'fixture-v1', sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
+  await assert.rejects(verifyPublicationEvidence({ root }, identity, {}), { code: 'RELEASE_EVIDENCE_REQUIRED' });
+  const path = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  await fs.mkdir(path, { recursive: true });
+  await fs.writeFile(join(path, 'campaign.json'), '{"status":"blocked"}');
+  await assert.rejects(verifyPublicationEvidence({ root }, identity, {}), { code: 'RELEASE_EVIDENCE_REQUIRED' });
+});
+
+async function temporaryRoot(t) {
+  const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-credentials-test-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+async function sdkFixture(t) {
+  const directory = await temporaryRoot(t);
+  const jar = Buffer.from('synthetic-tool-identity-not-executable');
+  const signToolPath = join(directory, 'hap-sign-tool.jar');
+  await fs.writeFile(signToolPath, jar);
+  const credentialNames = {
+    storeFile: 'STORE_FILE', storePassword: 'STORE_PASSWORD', keyPassword: 'KEY_PASSWORD',
+    certpath: 'CERTIFICATE', profile: 'PROFILE'
+  };
+  const credentialFiles = new Map();
+  for (const name of Object.values(credentialNames)) {
+    const path = join(directory, `${name}.fixture`);
+    await fs.writeFile(path, name.endsWith('PASSWORD') ? 'fixture-password "quoted" \\slash' : 'synthetic-material');
+    credentialFiles.set(name, path);
+  }
+  return {
+    directory, credentialFiles, inputPath: join(directory, 'input.hap'), outputPath: join(directory, 'output.hap'),
+    sdk: {
+      toolchainVersion: '6.1.1.125', apiLevel: 24, compatibleVersion: 24, keyAlias: 'fixture-key',
+      javaPath: join(directory, process.platform === 'win32' ? 'java.exe' : 'java'),
+      signToolPath, signToolByteLength: jar.length, signToolSha256: digest(jar), credentialNames
+    }
+  };
+}
+
+function digest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
