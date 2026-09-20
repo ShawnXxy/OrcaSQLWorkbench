@@ -25,9 +25,9 @@
 | Connector (`orcasql_core`) | [`connector/design.md`](connector/design.md) | Implemented for the MySQL v1 scope — plain TCP + TLS; MariaDB compatibility is experimental, and the live matrix remains [C4](#c4) |
 | Object browser | [`object-browser/design.md`](object-browser/design.md) | Shipping — schema/table/view/routine/trigger/event tree |
 | SQL editor | [`sql-editor/design.md`](sql-editor/design.md) | Shipping — CodeMirror 6 host, streaming grid, cancellation; S3 physical evidence remains blocked |
-| Logging | [`logging/design.md`](logging/design.md) | Shipping — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete |
+| Logging | [`logging/design.md`](logging/design.md) | HiLog + rotating file sinks and bounded FileSink audit tooling exist; native HiLog verification and full device audit remain incomplete |
 | UI shell | [`ui/design.md`](ui/design.md) | Shipping — 2in1 + tablet adaptive shell |
-| Build & release | [`release/design.md`](release/design.md) | Two PR workflows; no ArkTS build or release path — see [§4.6](#46-build--release) |
+| Build & release | [`release/design.md`](release/design.md) | Local native checks, dormant hosted templates, guarded version/HAR/SDK-signing tools, and strict code/delivery gates exist; activation and executed certification remain [§4.6](#46-build--release) |
 | Server metrics | [`server-metrics/design.md`](server-metrics/design.md) | In progress — MySQL 5.7/8.x/9.x source selection and deterministic coverage exist; live evidence remains [M4](#m4) |
 
 ---
@@ -108,7 +108,8 @@ and a signed artifact that can reach AppGallery.
 
 1. **TLS live matrix** — exercise the implemented TLS path on target devices and real servers.
    See [C4](#c4) and [L1](#l1).
-2. **CI/CD** — nothing beyond two PR workflows exists. The current state is documented in
+2. **CI/CD** — exercise the guarded implementations and explicitly dormant templates only after
+   their independent prerequisites are approved. Current behavior is in
    [`release/design.md`](release/design.md); pending work is [§4.6](#46-build--release).
 3. **MariaDB experimental compatibility** — optional observations that do not block MySQL v1.
    See [C5](#c5).
@@ -226,6 +227,9 @@ documented 64 MiB production limit and reject before continuation payload read/a
 configured limit would be exceeded; exact-limit and valid fragmented packets remain accepted
 (`PacketChannel.ets`, `PacketChannel.test.ets`,
 [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md)).
+The neutral `TcpTransport.ets` additionally bounds unread data to 32 MiB with at most one 64 KiB
+backing-block slack. Exact-limit, TLS, close-deadline, 64 MiB logical-read, and terminal failure
+while awaiting a result ACK are covered by the registered transport/channel/query suites.
 
 <a id="g4"></a>
 **G4 — Complete: bounded query failure diagnostics.**
@@ -246,16 +250,22 @@ validation, event-consumer payload failure, script-continuation policy, interrup
 classification, accessibility message selection, and failure-listener isolation. Application wiring
 also keeps local/profile teardown and
 editor/metadata commands from creating a replacement Worker before reconnect.
-Closure remains blocked on an approved test-only Worker fault injection and an approved API-24
-target-device run confirming one visible recovery notification, no hanging request, retained
-UI-owned state, and no SQL replay.
+`CampaignRecoveryDevice.test.ets` and `CampaignWorkerPort.ets` add compiled deterministic
+terminal-signal/snapshot/reconnect coverage. They do not implement a real ThreadWorker-death or
+ArkWeb-render fault capture. Closure remains blocked on the complete reviewed physical runner
+([R14](#r14)), approved fault procedures, and an API-24 run confirming one visible recovery
+notification, no hanging request, retained UI-owned state, and no SQL replay.
 
 <a id="g6"></a>
 **G6 — On-device PII audit.**
 A sweep of real UI and Worker logs, including retained rotations, to confirm no server-supplied
 string leaks user data. `LoggerPrivacy.test.ets` now records a synthetic exception canary at the
 sink boundary, and the architecture guard rejects known raw-error forms at `Logger.*` call sites.
-Closure still requires physical device capture.
+`tools/audit-mysql-v1-logs.mjs` verifies bound, complete FileSink active/retained rotations and
+privacy canaries. **Engineering remains:** implement the reviewed native HiLog capture/parser
+contract; `MYSQL_V1_LOG_AUDIT_COVERAGE` reports `native-hilog` unsupported and the campaign keeps
+`native-hilog-contract` blocked. File-only `completeWithinScope` is not full audit completion.
+Closure also requires approved physical capture and its privacy evidence.
 
 ### 4.4 SQL editor
 
@@ -267,16 +277,19 @@ Connection profiles and SQL editor settings use `@ohos.data.preferences` and are
 restore, while passwords use Asset Store Kit and must be absent on a destination device. Execute
 the approved platform backup/migration flow and compare every outcome with
 [`release/mysql-v1-acceptance.json`](release/mysql-v1-acceptance.json).
+`tools/verify-mysql-v1-migration.mjs` implements bounded, independently bound concrete snapshot
+and explicit-absence comparisons. It does not perform backup/migration or replace a physical
+observation; procedure execution/capture bindings remain part of [R14](#r14).
 
 <a id="s3"></a>
 **S3 — Complete repeatable target-device SQL editor evidence.**
 The repository now stores the schema, structural/privacy checker, and blocked tablet/2in1 matrix in
 [`sql-editor/device-evidence/`](sql-editor/device-evidence/README.md). Registered `ohosTest` source
 covers retained tab state, app-sandbox workspace recovery, stale snapshot rejection, runtime failure
-projection, and 50,000-row `IDataSource` navigation. No approved physical fixture, exact OS build,
-install/run command, isolated synthetic server fixture, accessibility/font configuration, or
-test-only Worker/Web fault injection is evidenced, so every physical scenario remains blocked and
-no device observation has been recorded.
+projection, 50,000-row `IDataSource` navigation, and deterministic campaign recovery with
+test-only Worker/timer ports. The HDC helper supplies admitted install ports only; full default
+execution/capture, actual ThreadWorker/ArkWeb faults, and approved device/server/accessibility/font
+inputs remain missing. Every physical scenario remains blocked; compilation is not a device observation.
 
 ### 4.5 UI shell
 
@@ -287,11 +300,11 @@ listener. (The *editor* has its own theme setting; that is separate.)
 
 ### 4.6 Build & release
 
-[`release/design.md`](release/design.md) documents the current automation. What exists today is
-two GitHub Actions workflows — `sql-editor-checks.yml` and `copilot-pr-review.yml` — plus the
-toolchain-free independent-capability contract in `tools/check-release-readiness.mjs`. The checker
-always allows those two baseline workflows, rejects unknown YAML workflows and executable release
-tools, and derives these fail-closed lanes:
+[`release/design.md`](release/design.md) documents the current automation: two active Node/review
+workflows, dormant `build.yml`/`release.yml`, a setup action, guarded operations, and the
+independent-capability contract in `tools/check-release-readiness.mjs`. The checker permits the
+exact reviewed source/test/helper paths and rejects unknown executable tools and workflows. Its
+fail-closed activation lanes remain:
 
 | Capability | Activation/configuration scope when ready |
 |---|---|
@@ -316,7 +329,7 @@ called native test registration, clean local builds, strict native result record
 artifacts. Its implementation/source and concrete-provider obligations can remain red without
 demanding human certification; `--offline-only` never stamps completeness. See
 [the code gate contract](release/design.md#code-completeness-and-local-reproducibility).
-Everything below remains unbuilt hosted or release automation.
+The remaining work below distinguishes implementation from external approval and executed evidence.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
@@ -324,25 +337,43 @@ API client, add the corresponding repository secrets, replace the placeholder
 `"vendor": "example"` in `AppScope/app.json5:4`, and set the `RELEASE_SIGNING_ENABLED` /
 `RELEASE_AGC_ENABLED` repository variables. The exact missing decisions and non-secret fields are
 recorded in [`release/release-prerequisites.md`](release/release-prerequisites.md); the repository
-guard rejects premature release paths rather than supplying defaults.
+guard rejects premature activation rather than supplying defaults.
 
 <a id="r3"></a>**R3** — Establish an approved noninteractive distribution for the verified
 Command Line Tools `6.1.1.300` / SDK `6.1.1(24)` set. Redistribution permission, the exact archive
 URL and SHA-256, executable layout, hosted-runner choice, secret or public access, and fork access
 remain blocked in [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
-<a id="r4"></a>**R4** — `.github/actions/setup-harmonyos` composite action (inputs: CLT version, token; outputs: SDK home, `hvigorw` path).
+<a id="r4"></a>**R4** — Validate the implemented `.github/actions/setup-harmonyos` and
+`tools/setup-harmonyos.mjs` with the approved real archive/layout and runner. Local/public-HTTPS
+acquisition and bounded extraction/build composition exist; authenticated acquisition, cache, and
+`GITHUB_ENV` persistence do not. Unsupported real archive formats/size need an explicit engineering
+change, not an approval override.
 <a id="r5"></a>**R5** — Toolchain spike: confirm hvigor builds headlessly on a GitHub-hosted runner.
-<a id="r6"></a>**R6** — `build.yml` — compile the HAR and HAP on every pull request. This is the gap behind [L26](#l26).
-<a id="r7"></a>**R7** — `tools/set-app-version.mjs` to derive `versionName` / `versionCode` from the release tag. See [L27](#l27).
-<a id="r8"></a>**R8** — `release.yml` — on tag, build and attach the `@arkdb/mysql` HAR to a draft GitHub Release.
-<a id="r9"></a>**R9** — Signing step, dormant behind `RELEASE_SIGNING_ENABLED`.
-<a id="r10"></a>**R10** — Fallback signing mechanism for when the primary path is unavailable.
-<a id="r11"></a>**R11** — `tools/agc-publish.mjs` — AppGallery Connect upload client.
-<a id="r12"></a>**R12** — AGC upload step, dormant behind `RELEASE_AGC_ENABLED`.
-<a id="r13"></a>**R13** — A regression test proving both gated paths stay dormant when their variables are unset.
-The current readiness regression proves that no credential-bearing path exists while Phase 0 and
-R3-R6 are blocked, and that an independently approved lane does not unlock another lane. It is not
-evidence for the enabled or disabled behavior of a future workflow.
+<a id="r6"></a>**R6** — Approve and activate the implemented, manual-only `build.yml` template
+with a real runner and intended PR coverage; all jobs currently remain `if: false`. See [L26](#l26).
+<a id="r7"></a>**R7** — Approve the explicit tag/version mapping and exercise the implemented
+`tools/set-app-version.mjs`; current source versions remain unchanged. See [L27](#l27).
+<a id="r8"></a>**R8** — Exercise `tools/release-har.mjs` and the dormant `release.yml` draft-HAR
+path with approved real inputs; establish hosted/build/upload evidence and an authorized trigger.
+<a id="r9"></a>**R9** — Exercise the implemented guarded SDK primary signer with approved real
+credentials/profile/tool pins, then capture signed-artifact and device-smoke evidence.
+<a id="r10"></a>**R10** — Exercise the independently approved SDK fallback and its rechecked
+pre-signing missing-tool trigger; code exists, but actual fallback signing is not certified.
+<a id="r11"></a>**R11** — Complete the default AppGallery transport behind `tools/agc-publish.mjs`.
+Orchestration exists; HarmonyOS HAP/package support, remote digest/final-status schemas, and atomic
+same-tag idempotency/retry semantics remain explicit engineering blockers in
+`tools/release-credentials.mjs:inspectReleaseBindings`.
+<a id="r12"></a>**R12** — Add the approved AppGallery workflow operation and execute real
+publication only after R11, signed-smoke prerequisites, and exact `RELEASE_AGC_ENABLED` enablement;
+current repository approval records keep the operation blocked.
+<a id="r13"></a>**R13** — Deterministic admission, disabled-getter/factory, rollback, and
+cross-lane regressions are implemented and run in the Node gate. Preserve them while validating
+the real enabled paths after approval; fixture success is not live workflow evidence.
+<a id="r14"></a>**R14** — Complete reviewed default physical campaign bindings.
+`tools/mysql-v1-campaign.mjs` implements assertion/receipt orchestration and
+`tools/mysql-v1-hdc-install.mjs` supplies admitted install ports. Default launch, scenario execution,
+backup/migration, and capture composition remain incomplete (`reviewed-default-runner`); supplied
+test ports and compiled target tests do not close this gap. Full logging also requires [G6](#g6).
 Also missing: `CODEOWNERS` and a pull-request template.
 
 ---
@@ -486,8 +517,9 @@ failure behavior, and the SQL-editor web bundle, but a change that breaks the Hv
 caught until someone runs the local full gate. See [R6](#r6).
 
 <a id="l27"></a>
-**L27 — The app version is frozen.** `AppScope/app.json5:5-6` pins `versionName 1.0.0` /
-`versionCode 1000000`, and nothing derives them from a tag. See [R7](#r7).
+**L27 — The app version remains unchanged pending approved mapping.** `AppScope/app.json5`
+still pins `versionName 1.0.0` / `versionCode 1000000`; the implemented guarded
+`tools/set-app-version.mjs` has not changed production identities. See [R7](#r7).
 
 <a id="l28"></a>
 **L28 — Hosted toolchain distribution is unverified.** The compatible Command Line Tools
