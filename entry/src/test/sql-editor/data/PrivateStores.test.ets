@@ -26,6 +26,7 @@ class MemoryPrivateFileSystem implements PrivateFileSystem {
   failStatTarget: string = '';
   failList: boolean = false;
   sizes: Map<string, number> = new Map<string, number>();
+  stats: string[] = [];
   reads: string[] = [];
 
   exists(path: string): boolean {
@@ -37,6 +38,7 @@ class MemoryPrivateFileSystem implements PrivateFileSystem {
   }
 
   statSize(path: string): number {
+    this.stats.push(path);
     if (path === this.failStatTarget) {
       this.failStatTarget = '';
       throw new Error('Injected stat failure');
@@ -680,6 +682,36 @@ export default function privateStoresTest() {
       expect(files.operations.length).assertEqual(0);
     });
 
+    it('rejectsAcceptedDuplicateIdsBeforeTheyCanConsumeTheReadBudget', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const large = 'a'.repeat(4 * 1024 * 1024);
+      const tabs: string[] = [storedTab('same', 'draft-1-1-0.sql')];
+      files.seed('/private/draft-1-1-0.sql', 'first');
+      for (let index = 1; index <= 16; index++) {
+        const draft = 'draft-1-1-' + index + '.sql';
+        files.seed('/private/' + draft, large);
+        tabs.push(storedTab('same', draft));
+      }
+      files.seed('/private/draft-1-1-17.sql', large);
+      tabs.push(storedTab('unique', 'draft-1-1-17.sql'));
+      files.seed('/private/manifest.json',
+        '{"version":2,"activeTabId":"unique","tabs":[' + tabs.join(',') + ']}');
+      const store = new EditorWorkspaceStore('/private', 60000, files);
+
+      const recovered = store.load();
+
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(recovered.snapshot.tabs.length).assertEqual(2);
+      expect(recovered.snapshot.activeTabId).assertEqual('unique');
+      expect(recovered.snapshot.tabs[1].text.length).assertEqual(4 * 1024 * 1024);
+      expect(files.stats.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(2);
+      expect(files.reads.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(2);
+      expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+      expect(store.flush()).assertFalse();
+      expect(files.files.size).assertEqual(19);
+      expect(files.operations.length).assertEqual(0);
+    });
+
     it('capsRecoveryAtOneHundredTabsWithoutDeletingTheUnloadedDraft', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const tabs: string[] = [];
@@ -811,6 +843,90 @@ export default function privateStoresTest() {
       expect(store.clear()).assertTrue();
       expect(files.exists('/private/history.json')).assertFalse();
       expect(store.all(2).length).assertEqual(0);
+    });
+
+    it('surfacesHistoryLoadFailureWithoutOverwritingItOrThrowingFromLaterActions', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const writer = new QueryHistoryStore('/private', historyLimits(10), files);
+      expect(writer.append(historyEntry('committed', 1), 2)).assertTrue();
+      const committed = files.readText('/private/history.json');
+      const reader = new QueryHistoryStore('/private', historyLimits(10), files);
+      files.failExistsTarget = '/private/history.json';
+
+      expect(reader.load(2).length).assertEqual(0);
+      expect(reader.hasLoadFailure).assertTrue();
+      files.failRenameTarget = '/history.json';
+      expect(reader.clear()).assertFalse();
+      const operations = files.operations.length;
+      files.failExistsTarget = '/private/history.json';
+      expect(reader.all(2).length).assertEqual(0);
+      files.failExistsTarget = '/private/history.json';
+      expect(reader.append(historyEntry('not-recorded', 2), 2)).assertFalse();
+      files.failExistsTarget = '/private/history.json';
+      expect(reader.updateLimits(historyLimits(1), 2)).assertFalse();
+      expect(files.readText('/private/history.json')).assertEqual(committed);
+      expect(files.operations.length).assertEqual(operations);
+      expect(reader.hasLoadFailure).assertTrue();
+
+      const retried = reader.load(2);
+      expect(retried.length).assertEqual(1);
+      expect(retried[0].id).assertEqual('committed');
+      expect(reader.hasLoadFailure).assertFalse();
+      expect(reader.append(historyEntry('after-retry', 2), 2)).assertTrue();
+      expect(reader.all(2).length).assertEqual(2);
+      const recovered = new QueryHistoryStore('/private', historyLimits(10), files).load(2);
+      expect(recovered.length).assertEqual(2);
+      expect(recovered.map((entry: QueryHistoryEntry): string => entry.id).sort().join(','))
+        .assertEqual('after-retry,committed');
+    });
+
+    it('retainsCachedHistoryAndBlocksWritesWhenAReadFails', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const store = new QueryHistoryStore('/private', historyLimits(10), files);
+      expect(store.append(historyEntry('committed', 1), 2)).assertTrue();
+      const committed = files.readText('/private/history.json');
+      const operations = files.operations.length;
+      files.failReadTarget = '/private/history.json';
+
+      const cached = store.load(2);
+
+      expect(cached.length).assertEqual(1);
+      expect(cached[0].id).assertEqual('committed');
+      expect(store.hasLoadFailure).assertTrue();
+      files.failReadTarget = '/private/history.json';
+      expect(store.all(2)[0].id).assertEqual('committed');
+      files.failReadTarget = '/private/history.json';
+      expect(store.search('SELECT', 2).length).assertEqual(1);
+      files.failReadTarget = '/private/history.json';
+      expect(store.append(historyEntry('not-recorded', 2), 2)).assertFalse();
+      files.failReadTarget = '/private/history.json';
+      expect(store.updateLimits(historyLimits(1), 2)).assertFalse();
+      expect(store.hasLoadFailure).assertTrue();
+      expect(files.readText('/private/history.json')).assertEqual(committed);
+      expect(files.operations.length).assertEqual(operations);
+      expect(store.load(2)[0].id).assertEqual('committed');
+      expect(store.hasLoadFailure).assertFalse();
+    });
+
+    it('preservesCachedHistoryAfterParseFailureUntilExplicitClearSucceeds', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const store = new QueryHistoryStore('/private', historyLimits(10), files);
+      expect(store.append(historyEntry('committed', 1), 2)).assertTrue();
+      files.seed('/private/history.json', '{');
+
+      expect(store.load(2)[0].id).assertEqual('committed');
+      expect(store.hasLoadFailure).assertTrue();
+      expect(store.append(historyEntry('not-recorded', 2), 2)).assertFalse();
+      expect(store.updateLimits(historyLimits(1), 2)).assertFalse();
+      expect(files.readText('/private/history.json')).assertEqual('{');
+      files.failRenameTarget = '/history.json';
+      expect(store.clear()).assertFalse();
+      expect(store.all(2)[0].id).assertEqual('committed');
+      expect(store.hasLoadFailure).assertTrue();
+      expect(store.clear()).assertTrue();
+      expect(store.hasLoadFailure).assertFalse();
+      expect(store.all(2).length).assertEqual(0);
+      expect(files.exists('/private/history.json')).assertFalse();
     });
 
     it('keepsCommittedHistoryWhenAtomicRenameFails', 0, () => {

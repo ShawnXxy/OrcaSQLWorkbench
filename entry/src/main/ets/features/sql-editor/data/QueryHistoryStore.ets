@@ -12,6 +12,7 @@ export class QueryHistoryStore {
   private limits: QueryHistoryLimits;
   private snapshot: QueryHistorySnapshot = new QueryHistorySnapshot();
   private loaded: boolean = false;
+  private loadFailed: boolean = false;
   private files: PrivateFileSystem;
 
   constructor(privateDir: string, limits: QueryHistoryLimits = new QueryHistoryLimits(),
@@ -22,13 +23,18 @@ export class QueryHistoryStore {
     this.files = files;
   }
 
+  get hasLoadFailure(): boolean {
+    return this.loadFailed;
+  }
+
   load(nowMs: number = Date.now()): QueryHistoryEntry[] {
-    if (!this.exists(this.path)) {
-      this.snapshot = new QueryHistorySnapshot();
-      this.loaded = true;
-      return [];
-    }
     try {
+      if (!this.exists(this.path)) {
+        this.snapshot = new QueryHistorySnapshot();
+        this.loaded = true;
+        this.loadFailed = false;
+        return [];
+      }
       if (this.files.statSize(this.path) > MAX_HISTORY_FILE_BYTES) {
         throw new Error('Query history file is too large.');
       }
@@ -36,6 +42,7 @@ export class QueryHistoryStore {
       const compacted = compactQueryHistory(decoded.entries, this.limits, nowMs);
       this.snapshot = compacted;
       this.loaded = true;
+      this.loadFailed = false;
       if (encodeQueryHistory(decoded) !== encodeQueryHistory(compacted)) {
         try {
           this.writeAtomic(compacted);
@@ -44,14 +51,15 @@ export class QueryHistoryStore {
       }
       return compacted.entries.slice();
     } catch (error) {
-      this.snapshot = new QueryHistorySnapshot();
       this.loaded = true;
-      return [];
+      this.loadFailed = true;
+      return this.snapshot.entries.slice();
     }
   }
 
   append(entry: QueryHistoryEntry, nowMs: number = Date.now()): boolean {
     this.ensureLoaded(nowMs);
+    if (this.loadFailed) return false;
     this.snapshot = appendQueryHistory(this.snapshot, entry, this.limits, nowMs);
     try {
       this.writeAtomic(this.snapshot);
@@ -72,6 +80,7 @@ export class QueryHistoryStore {
 
   updateLimits(limits: QueryHistoryLimits, nowMs: number = Date.now()): boolean {
     this.ensureLoaded(nowMs);
+    if (this.loadFailed) return false;
     this.limits = limits;
     this.snapshot = compactQueryHistory(this.snapshot.entries, limits, nowMs);
     try {
@@ -92,6 +101,7 @@ export class QueryHistoryStore {
       }
       this.snapshot = empty;
       this.loaded = true;
+      this.loadFailed = false;
       return true;
     } catch (error) {
       return false;
@@ -99,7 +109,7 @@ export class QueryHistoryStore {
   }
 
   private ensureLoaded(nowMs: number): void {
-    if (!this.loaded) this.load(nowMs);
+    if (!this.loaded || this.loadFailed) this.load(nowMs);
   }
 
   private writeAtomic(snapshot: QueryHistorySnapshot): void {

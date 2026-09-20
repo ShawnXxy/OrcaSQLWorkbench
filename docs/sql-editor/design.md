@@ -903,6 +903,14 @@ Oldest entries are compacted first. Settings provide **Enable history**, retenti
 
 The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Target-device mixed-profile validation is tracked by [roadmap S3](../roadmap.md#s3).
 
+Existence-check, read, and parse failures retain the store's cached entries and expose
+`hasLoadFailure`; the UI preserves its displayed history and shows the existing storage warning.
+Append and retention changes return failure without replacing the history file until a later
+load succeeds. Read/list/search retries remain guarded, including after a failed Clear, so
+storage errors do not escape statement completion or the history actions. Explicitly confirmed
+Clear remains available: failure preserves the cache, while success empties it and resets the
+load-failure state.
+
 ### 12.3 Logging privacy
 
 The existing `Logger` remains for operational diagnostics, but SQL text is sensitive and must not be logged. Log only:
@@ -994,6 +1002,7 @@ budget even if I/O or validation fails; oversized candidates are skipped so a la
 can still fit. The budget allows up to four UTF-8 bytes per character of a valid workspace
 without raising any document or tab limit. A filename is reserved only after its entry passes
 validation and fits the workspace, so an invalid earlier entry cannot hide a later valid one.
+Already accepted tab IDs are rejected before any draft stat/read or read-budget consumption.
 Readable valid tabs are returned even when another entry fails, with a valid remaining active
 tab if necessary. The original manifest and every draft remain
 untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while

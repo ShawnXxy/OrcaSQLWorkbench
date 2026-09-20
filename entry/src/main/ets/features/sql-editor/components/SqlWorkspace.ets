@@ -583,7 +583,9 @@ export struct SqlWorkspace {
     this.applyEditorSettings(settings);
     this.historyStore = new QueryHistoryStore(privateDir, historyLimitsFromSettings(settings));
     try {
-      this.historyEntries = this.historyStore.load();
+      const entries = this.historyStore.load();
+      this.historyStorageFailed = this.historyStore.hasLoadFailure;
+      if (!this.historyStorageFailed) this.historyEntries = entries;
     } catch (error) {
       this.historyStorageFailed = true;
     }
@@ -2610,8 +2612,9 @@ export struct SqlWorkspace {
       }
     }
     try {
-      this.historyStorageFailed = !this.historyStore.append(entry, now);
-      this.historyEntries = this.historyStore.all(now);
+      const saved = this.historyStore.append(entry, now);
+      const refreshed = this.refreshHistoryEntries(now);
+      this.historyStorageFailed = !saved || !refreshed;
     } catch (error) {
       this.historyStorageFailed = true;
     }
@@ -2637,9 +2640,17 @@ export struct SqlWorkspace {
   private clearHistory(): boolean {
     if (this.historyStore === null) return false;
     const cleared = this.historyStore.clear();
-    this.historyEntries = this.historyStore.all();
-    this.historyStorageFailed = !cleared;
+    const refreshed = this.refreshHistoryEntries();
+    this.historyStorageFailed = !cleared || !refreshed;
     return cleared;
+  }
+
+  private refreshHistoryEntries(nowMs: number = Date.now()): boolean {
+    if (this.historyStore === null) return false;
+    const entries = this.historyStore.all(nowMs);
+    if (this.historyStore.hasLoadFailure) return false;
+    this.historyEntries = entries;
+    return true;
   }
 
   private currentEditorSettings(): SqlEditorSettings {
@@ -2697,10 +2708,11 @@ export struct SqlWorkspace {
       this.settingsStore.save(settings);
       this.applyEditorSettings(settings);
       const saved = this.historyStore.updateLimits(historyLimitsFromSettings(settings));
-      this.historyEntries = this.historyStore.all();
-      this.historyStorageFailed = !saved;
+      const refreshed = this.refreshHistoryEntries();
+      this.historyStorageFailed = !saved || !refreshed;
       return saved;
     } catch (error) {
+      this.historyStorageFailed = true;
       return false;
     }
   }

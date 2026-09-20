@@ -95,7 +95,7 @@ export class EditorWorkspaceStore {
         try {
           if (stored === null || typeof stored.draftFile !== 'string' ||
             !/^draft-[0-9]+-[0-9]+-[0-9]+\.sql$/.test(stored.draftFile) ||
-            draftFiles.has(stored.draftFile)) {
+            draftFiles.has(stored.draftFile) || tabIds.has(stored.id)) {
             complete = false;
             continue;
           }
@@ -113,7 +113,7 @@ export class EditorWorkspaceStore {
           const nextChars = workspaceChars + JSON.stringify(tab).length +
             (snapshot.tabs.length > 0 ? 1 : 0) +
             JSON.stringify(activeTabId).length - JSON.stringify(snapshot.activeTabId).length;
-          if (tabIds.has(tab.id) || nextChars > MAX_EDITOR_WORKSPACE_CHARS) {
+          if (nextChars > MAX_EDITOR_WORKSPACE_CHARS) {
             complete = false;
             continue;
           }
