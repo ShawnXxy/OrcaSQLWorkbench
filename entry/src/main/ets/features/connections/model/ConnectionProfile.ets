@@ -161,6 +161,11 @@ function validateStoredProfileFields(entry: ConnectionProfile): void {
       throw new Error('Saved connections contain an invalid text field.');
     }
   }
+  const kinds: DbKind[] = [DbKind.MySQL, DbKind.PostgreSQL, DbKind.SQLite,
+    DbKind.SqlServer, DbKind.Oracle, DbKind.MongoDB, DbKind.Redis];
+  if (entry.kind !== undefined && !kinds.includes(entry.kind)) {
+    throw new Error('Saved connections contain an invalid database kind.');
+  }
   if (entry.port !== undefined &&
     (!Number.isSafeInteger(entry.port) || entry.port < 0 || entry.port > 65535)) {
     throw new Error('Saved connections contain an invalid port.');

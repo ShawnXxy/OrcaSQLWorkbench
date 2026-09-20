@@ -471,8 +471,9 @@ Connection metadata (everything except the password) is persisted with `@ohos.da
 Profile recovery is fail-closed. `ConnectionStore` admits full-list writes only after a
 successful load for the application storage directory. A missing Preferences key defaults to
 `[]`; an explicitly saved empty list is also valid. Access/read failures, a non-string value,
-invalid JSON, invalid profile fields, or missing/duplicate identities fail recovery rather than
-yielding an empty or partial list. Legacy numeric identities and SSL modes, absent-field defaults,
+invalid JSON, invalid profile fields (including unknown `DbKind` values), or missing/duplicate
+identities fail recovery rather than yielding an empty or partial list. Legacy numeric identities
+and SSL modes, absent-field defaults,
 and removal of the retired `serverVersion` field remain supported.
 
 The shell retains any previously displayed profiles and shows a persistent recovery error with

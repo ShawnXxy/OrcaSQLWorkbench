@@ -68,6 +68,19 @@ export default function connectionProfileCodecTest() {
       for (const json of invalid) expect(decodeRejected(json)).assertTrue();
     });
 
+    it('rejectsUnknownDatabaseKindsButPreservesKnownKindsAndLegacyDefault', 0, () => {
+      expect(decodeRejected('[{"id":"p","kind":"unknown"}]')).assertTrue();
+      expect(decodeRejected('[{"id":"p","kind":""}]')).assertTrue();
+      expect(decodeRejected('[{"id":"p","kind":"mysql"}]')).assertTrue();
+      expect(decodeConnectionProfiles('[{"id":"p"}]')[0].kind).assertEqual(DbKind.MySQL);
+      const kinds: DbKind[] = [DbKind.MySQL, DbKind.PostgreSQL, DbKind.SQLite,
+        DbKind.SqlServer, DbKind.Oracle, DbKind.MongoDB, DbKind.Redis];
+      for (const kind of kinds) {
+        const profiles = decodeConnectionProfiles('[{"id":"p","kind":"' + kind + '"}]');
+        expect(profiles[0].kind).assertEqual(kind);
+      }
+    });
+
     it('preservesLegacyNumericIdentitiesAndEverySupportedSslMode', 0, () => {
       for (let index = 0; index < 5; index++) {
         const modes = [SslMode.DISABLED, SslMode.PREFERRED, SslMode.REQUIRED,

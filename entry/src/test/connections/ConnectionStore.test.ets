@@ -76,7 +76,8 @@ export default function connectionStoreTest(): void {
 
     it('failedDecodeNeverBecomesAnAuthoritativeEmptyLoad', 0, async () => {
       const invalid = ['not json', '', '{}', 'null', '[null]', '[{"name":"lost"}]',
-        '[{"id":"good"},{"id":""}]', '[{"id":"duplicate"},{"id":"duplicate"}]'];
+        '[{"id":"good"},{"id":""}]', '[{"id":"duplicate"},{"id":"duplicate"}]',
+        '[{"id":"good","kind":"MySQL"},{"id":"bad","kind":"unknown"}]'];
       for (const json of invalid) {
         const port = new MemoryConnectionProfileStorage();
         port.json = json;
