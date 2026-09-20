@@ -413,7 +413,8 @@ or directories, path traversal, aliases, symlinks/junctions, hard links, changed
 JSON fields, malformed UTF-8, and binary controls fail closed. Limits are 8 MiB per file, 1 MiB
 per JSON document, 32 MiB per bundle, 256 directory entries, eight path components, 16 KiB per log
 record, and 400,000 records total. FileSink lines must end in LF; an incomplete final record is
-rejected rather than silently ignored. Oversized evidence must be recaptured in a shorter,
+rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic sequences also
+fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter,
 complete interval, never truncated to pass.
 
 The audit recognizes prohibited SQL/credential/authentication/key/identifier/value patterns and

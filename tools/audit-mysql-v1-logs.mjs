@@ -265,9 +265,9 @@ function decodeDiagnosticEscapes(value) {
     decoded = decoded.replace(/(?:%[a-f0-9]{2})+/gi, (sequence) => {
       try {
         return decodeURIComponent(sequence);
-      } catch {
-        // Keep malformed escaping visible to the field/format checks.
-        return sequence;
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        evidenceCheck(false, 'capture: invalid percent-encoded diagnostic');
       }
     });
   }
@@ -292,7 +292,7 @@ function sensitivePatterns(message, recordBoundariesIntact = true) {
   const violations = new Set();
   const decoded = decodeDiagnosticEscapes(message).replace(/\p{Cf}/gu, '');
   const statements = [withoutBlockComments(decoded, ' '), withoutBlockComments(decoded, '')];
-  const sql = /(?:^|[\s;='"(])(?:select\s+\S|insert\s+(?:ignore\s+)?into\b|replace\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|(?:create|alter|drop|truncate)\s+(?:table|database|schema|user|view|index|procedure|function|trigger)\b|with\s+\S+\s+as\s*\(|call\s+\S|show\s+(?:databases|tables|processlist|variables|status)\b|explain\s+(?:select|insert|update|delete)\b|use\s+[`"a-z0-9_]+|(?:grant|revoke)\s+\S|set\s+[@a-z0-9_.]+\s*=)/i;
+  const sql = /(?:^|[\s;:=>'"([{])(?:select(?:\s+|\s*\()\S|insert\s+(?:ignore\s+)?into\b|replace\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|(?:create|alter|drop|truncate)\s+(?:temporary\s+)?(?:table|database|schema|user|view|index|procedure|function|trigger)\b|with\s+\S+\s+as\s*\(|call\s+\S|show\s+(?:databases|tables|processlist|variables|status)\b|explain\s+(?:select|insert|update|delete)\b|use(?:\s+|(?=[`"]))[`"a-z0-9_]+|(?:grant|revoke)\s+\S|set\s+[@a-z0-9_.]+\s*=)/i;
   if (statements.some((value) => sql.test(value))) violations.add('sql-text');
   const labels = /["']?\b([A-Za-z_][A-Za-z0-9_-]{0,63})["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;)}\]]*)/g;
   for (const match of recordBoundariesIntact && /[:=]/.test(decoded) ? decoded.matchAll(labels) : []) {
