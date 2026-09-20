@@ -4,6 +4,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join, parse, relative, resolve, win32 } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
 export const MYSQL_V1_INPUT_LIMITS = Object.freeze({
   fileBytes: 8 * 1024 * 1024,
@@ -214,6 +215,73 @@ function parseEvidenceJson(text, label) {
   return value;
 }
 
+function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
+  evidenceCheck(original.isFile() && !original.isSymbolicLink() && original.nlink === 1,
+    'input: regular single-link files are required');
+  evidenceCheck(Number.isSafeInteger(original.size) && original.size > 0 &&
+    original.size <= maximumBytes, 'input: evidence exceeds its format limit');
+  let descriptor;
+  let bytes;
+  let opened;
+  try {
+    requireSafeDirectory(parse(absolutePath).dir);
+    const before = lstatSync(absolutePath);
+    evidenceCheck(!before.isSymbolicLink() && before.isFile() && before.nlink === 1 &&
+      sameFile(original, before), 'input: evidence changed before reading');
+    descriptor = openSync(absolutePath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    opened = fstatSync(descriptor);
+    // NTFS can finalize a newly written file's change time on its first reopen.
+    evidenceCheck(sameFile(before, opened, process.platform !== 'win32'),
+      'input: evidence identity changed');
+    bytes = Buffer.alloc(before.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(descriptor, bytes, offset, Math.min(65536, bytes.length - offset), offset);
+      evidenceCheck(count > 0, 'input: truncated evidence');
+      offset += count;
+    }
+    evidenceCheck(readSync(descriptor, Buffer.alloc(1), 0, 1, offset) === 0 &&
+      sameFile(opened, fstatSync(descriptor)), 'input: evidence changed while reading');
+    requireSafeDirectory(parse(absolutePath).dir);
+    evidenceCheck(sameFile(opened, lstatSync(absolutePath)),
+      'input: evidence path changed while reading');
+  } catch (error) {
+    if (error instanceof MysqlV1EvidenceError) throw error;
+    throw new MysqlV1EvidenceError('input: evidence file is unreadable');
+  } finally {
+    if (descriptor !== undefined) closeSync(descriptor);
+  }
+  let text;
+  try {
+    text = DECODER.decode(bytes);
+  } catch {
+    throw new MysqlV1EvidenceError('input: evidence is not valid UTF-8');
+  }
+  evidenceCheck(!UNSAFE_TEXT.test(text), 'input: binary controls, BOM, or lone carriage return');
+  return {
+    metadata: opened, text,
+    sha256: createHash('sha256').update(bytes).digest('hex'), byteLength: bytes.length
+  };
+}
+
+export function readMysqlV1VerificationContract(kind) {
+  const contracts = {
+    acceptance: ['docs', 'release', 'mysql-v1-acceptance.json'],
+    'backup-exclusion': ['entry', 'src', 'main', 'resources', 'base', 'profile', 'backup_config.json']
+  };
+  evidenceCheck(Object.hasOwn(contracts, kind), 'contract: unsupported verification contract');
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const path = join(root, ...contracts[kind]);
+  try {
+    const contents = readRegularEvidenceFile(path, lstatSync(path), MYSQL_V1_INPUT_LIMITS.jsonBytes);
+    return parseEvidenceJson(contents.text, 'contract');
+  } catch (error) {
+    if (error instanceof MysqlV1EvidenceError) throw error;
+    throw new MysqlV1EvidenceError('contract: required repository contract is unreadable');
+  }
+}
+
 export class MysqlV1EvidenceInput {
   constructor(inputRoot) {
     evidenceCheck(typeof inputRoot === 'string' && isAbsolute(inputRoot) &&
@@ -264,51 +332,13 @@ export class MysqlV1EvidenceInput {
     const normalized = evidenceRelativePath(path);
     const original = this.inventory.get(normalized);
     evidenceCheck(original?.isFile(), 'input: required evidence file is missing');
-    evidenceCheck(original.size <= maximumBytes, 'input: evidence exceeds its format limit');
     const absolutePath = join(this.root, ...normalized.split('/'));
-    let descriptor;
-    let bytes;
-    try {
-      requireSafeDirectory(parse(absolutePath).dir);
-      const before = lstatSync(absolutePath);
-      evidenceCheck(!before.isSymbolicLink() && before.isFile() && before.nlink === 1 &&
-        sameFile(original, before), 'input: evidence changed before reading');
-      descriptor = openSync(absolutePath,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-      const opened = fstatSync(descriptor);
-      // NTFS can finalize a newly written file's change time on its first reopen.
-      evidenceCheck(sameFile(before, opened, process.platform !== 'win32'),
-        'input: evidence identity changed');
-      bytes = Buffer.alloc(before.size);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const count = readSync(descriptor, bytes, offset, Math.min(65536, bytes.length - offset), offset);
-        evidenceCheck(count > 0, 'input: truncated evidence');
-        offset += count;
-      }
-      evidenceCheck(readSync(descriptor, Buffer.alloc(1), 0, 1, offset) === 0 &&
-        sameFile(opened, fstatSync(descriptor)), 'input: evidence changed while reading');
-      requireSafeDirectory(parse(absolutePath).dir);
-      evidenceCheck(sameFile(opened, lstatSync(absolutePath)),
-        'input: evidence path changed while reading');
-      this.inventory.set(normalized, opened);
-    } catch (error) {
-      if (error instanceof MysqlV1EvidenceError) throw error;
-      throw new MysqlV1EvidenceError('input: evidence file is unreadable');
-    } finally {
-      if (descriptor !== undefined) closeSync(descriptor);
-    }
-    let text;
-    try {
-      text = DECODER.decode(bytes);
-    } catch {
-      throw new MysqlV1EvidenceError('input: evidence is not valid UTF-8');
-    }
-    evidenceCheck(!UNSAFE_TEXT.test(text), 'input: binary controls, BOM, or lone carriage return');
+    const result = readRegularEvidenceFile(absolutePath, original, maximumBytes);
+    this.inventory.set(normalized, result.metadata);
     for (let index = 1; index <= normalized.split('/').length; index++) {
       this.used.add(normalized.split('/').slice(0, index).join('/'));
     }
-    return { text, sha256: createHash('sha256').update(bytes).digest('hex'), byteLength: bytes.length };
+    return { text: result.text, sha256: result.sha256, byteLength: result.byteLength };
   }
 
   json(path, label) {

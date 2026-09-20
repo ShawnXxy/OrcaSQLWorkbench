@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { linkSync, mkdirSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
   MYSQL_V1_INPUT_LIMITS, MysqlV1EvidenceInput, evidenceRelativePath,
-  validateMysqlV1EvidenceBinding, verifyMysqlV1OfflineInput
+  readMysqlV1VerificationContract, validateMysqlV1EvidenceBinding, verifyMysqlV1OfflineInput
 } from './mysql-v1-evidence-input.mjs';
 import {
   syntheticBinding, syntheticEvidenceRoot, writeSyntheticEvidence, writeSyntheticJson
@@ -123,4 +123,37 @@ test('offline wrapper rejects missing/stale binding and never returns captured i
   assert.deepEqual(result.binding, expectedBinding);
   assert.equal(JSON.stringify(result).includes('untrusted-identifier'), false);
   assert.equal(verifyMysqlV1OfflineInput({}, 'logging-pii-audit', () => {}).passed, false);
+});
+
+test('unreadable evidence remains a reported failure and never becomes empty evidence', (t) => {
+  const root = syntheticEvidenceRoot(t);
+  writeSyntheticEvidence(root, 'observed.txt', 'synthetic\n');
+  const input = new MysqlV1EvidenceInput(root);
+  unlinkSync(join(root, 'observed.txt'));
+  assert.throws(() => input.read('observed.txt'), /unreadable/);
+});
+
+test('cumulative byte, entry and JSON format budgets are enforced before unbounded reads', (t) => {
+  const bytesRoot = syntheticEvidenceRoot(t);
+  for (let index = 0; index < 4; index++) {
+    const path = join(bytesRoot, `capture-${index}.txt`);
+    writeFileSync(path, 'a');
+    truncateSync(path, MYSQL_V1_INPUT_LIMITS.fileBytes);
+  }
+  writeSyntheticEvidence(bytesRoot, 'overflow.txt', 'a');
+  assert.throws(() => new MysqlV1EvidenceInput(bytesRoot), /oversized/);
+  const entriesRoot = syntheticEvidenceRoot(t);
+  for (let index = 0; index <= MYSQL_V1_INPUT_LIMITS.entries; index++) {
+    writeSyntheticEvidence(entriesRoot, `entry-${index}.txt`, 'a');
+  }
+  assert.throws(() => new MysqlV1EvidenceInput(entriesRoot), /too many entries/);
+  const jsonRoot = syntheticEvidenceRoot(t);
+  writeSyntheticEvidence(jsonRoot, 'large.json', 'a'.repeat(MYSQL_V1_INPUT_LIMITS.jsonBytes + 1));
+  assert.throws(() => new MysqlV1EvidenceInput(jsonRoot).json('large.json', 'large'), /format limit/);
+});
+
+test('repository contract reads are restricted to the two explicit immutable input locations', () => {
+  assert.equal(readMysqlV1VerificationContract('acceptance').engine, 'mysql');
+  assert.equal(readMysqlV1VerificationContract('backup-exclusion').allowToBackupRestore, true);
+  assert.throws(() => readMysqlV1VerificationContract('..\\credentials'), /unsupported/);
 });

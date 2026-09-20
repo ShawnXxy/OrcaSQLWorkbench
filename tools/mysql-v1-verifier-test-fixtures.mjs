@@ -113,3 +113,102 @@ export function replaceSyntheticLog(bundle, stream, rotation, text) {
   else bundle.manifest.files[index] = file;
   return file;
 }
+
+export function syntheticMigrationBundle(t, purpose = 'restore-backup') {
+  const root = syntheticEvidenceRoot(t);
+  const binding = syntheticBinding('backup-restore-migration');
+  binding.procedurePurpose = purpose;
+  const profiles = {
+    storeName: 'orcasql_connections', key: 'profiles', readStatus: 'ok', complete: true,
+    values: [1, 2].map((number) => ({
+      id: `synthetic-profile-${number}`, name: `Synthetic profile ${number}`,
+      host: `synthetic-${number}.invalid`, port: 3306, user: `synthetic_user_${number}`,
+      kind: 'MySQL', ssl: 'verify_identity', lastUsed: '', glyph: '?', driverId: 'mysql',
+      schema: `synthetic_schema_${number}`, autocommit: false, connectTimeoutMs: 10000
+    }))
+  };
+  const settings = {
+    storeName: 'orcasql_sql_editor', key: 'settings', readStatus: 'ok', complete: true,
+    value: {
+      version: 7, historyEnabled: false, historyMaxAgeDays: 7, historyMaxEntries: 100,
+      historyMaxBytesMiB: 1, keywordCase: 'lower', lowerPaneMode: 'collapsed',
+      lowerPaneHeight: 320, narrowPrimaryPane: 'results', editorTheme: 'dark',
+      tabKeyBehavior: 'focus', readOnly: false, paneOrientation: 'below', besidePaneWidth: 480
+    }
+  };
+  const privateState = (present) => ({
+    root: 'file://<files>/sql-editor-private', inspection: 'complete',
+    ...Object.fromEntries(['workspaceDrafts', 'queryHistory', 'documentUriBindings'].map((key) =>
+      [key, { status: present ? 'present' : 'absent', count: present ? 2 : 0 }]))
+  });
+  const artifact = { artifactId: 'synthetic-backup-record', sha256: '5'.repeat(64), byteLength: 4096 };
+  const snapshot = (phase) => {
+    const source = phase === 'source-before';
+    const empty = phase === 'destination-before';
+    const after = phase === 'destination-after';
+    return {
+      schemaVersion: 1, kind: 'mysql-v1-migration-snapshot', binding: structuredClone(binding), phase,
+      deviceFixture: source ? binding.deviceFixture : binding.destinationDeviceFixture,
+      observedAtUtc: after ? '2026-09-20T00:00:55.000Z' : '2026-09-20T00:00:10.000Z',
+      backupArtifactSha256: after ? artifact.sha256 : null,
+      profiles: empty ? { ...structuredClone(profiles), values: [], readStatus: 'not-found' }
+        : structuredClone(profiles),
+      settings: empty ? { ...structuredClone(settings), value: null, readStatus: 'not-found' }
+        : structuredClone(settings),
+      passwordProbes: {
+        store: 'asset-store', complete: true,
+        aliases: source ? profiles.values.map((profile) => profile.id) : [],
+        results: profiles.values.map((profile) => ({
+          profileId: profile.id, readStatus: source ? 'present' : 'not-found'
+        }))
+      },
+      privateState: privateState(source),
+      runtimeState: {
+        inspection: 'complete',
+        ...Object.fromEntries(['results', 'sessions', 'transactions'].map((key) =>
+          [key, { status: source ? 'present' : 'absent', count: source ? 2 : 0 }]))
+      }
+    };
+  };
+  const sourceBefore = snapshot('source-before');
+  const destinationBefore = snapshot('destination-before');
+  const destinationAfter = snapshot('destination-after');
+  const procedure = (create) => ({
+    procedureId: create ? binding.backupProcedureId : binding.procedureId,
+    purpose: create ? 'create-backup' : binding.procedurePurpose,
+    deviceFixture: create ? binding.deviceFixture : binding.destinationDeviceFixture,
+    artifactSha256: artifact.sha256, observedExitCode: 0,
+    startedAtUtc: create ? '2026-09-20T00:00:20.000Z' : '2026-09-20T00:00:40.000Z',
+    finishedAtUtc: create ? '2026-09-20T00:00:30.000Z' : '2026-09-20T00:00:50.000Z'
+  });
+  const backup = {
+    schemaVersion: 1, kind: 'mysql-v1-backup-observation', binding: structuredClone(binding),
+    artifact: structuredClone(artifact), sourceDeviceFixture: binding.deviceFixture,
+    destinationDeviceFixture: binding.destinationDeviceFixture,
+    create: procedure(true), apply: procedure(false), inventoryComplete: true, entryCount: 2,
+    entries: [
+      { path: 'preferences\\orcasql_connections.xml', type: 'file', sha256: '6'.repeat(64), byteLength: 512 },
+      { path: 'preferences\\orcasql_sql_editor.xml', type: 'file', sha256: '7'.repeat(64), byteLength: 256 }
+    ],
+    profilesEntryPath: 'preferences\\orcasql_connections.xml',
+    settingsEntryPath: 'preferences\\orcasql_sql_editor.xml',
+    profiles: structuredClone(profiles), settings: structuredClone(settings), privateState: privateState(false)
+  };
+  const manifest = {
+    schemaVersion: 1, kind: 'mysql-v1-migration-capture', binding: structuredClone(binding),
+    backupArtifact: artifact, sourceBefore: null, destinationBefore: null, backup: null, destinationAfter: null
+  };
+  const bundle = {
+    root, binding, manifest, sourceBefore, destinationBefore, backup, destinationAfter,
+    options: { inputRoot: root, manifestPath: 'manifest.json', expectedBinding: binding },
+    save() {
+      for (const [field, name] of [
+        ['sourceBefore', 'source-before'], ['destinationBefore', 'destination-before'],
+        ['backup', 'backup'], ['destinationAfter', 'destination-after']
+      ]) manifest[field] = writeSyntheticJson(root, `observations\\${name}.json`, this[field]);
+      writeSyntheticJson(root, 'manifest.json', manifest);
+    }
+  };
+  bundle.save();
+  return bundle;
+}
