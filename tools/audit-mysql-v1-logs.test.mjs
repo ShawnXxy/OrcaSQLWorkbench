@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { auditMysqlV1Logs, MYSQL_V1_LOG_CANARY_CATEGORIES } from './audit-mysql-v1-logs.mjs';
+import {
+  replaceSyntheticLog, syntheticLogBundle, syntheticLogLine, writeSyntheticEvidence, writeSyntheticJson
+} from './mysql-v1-verifier-test-fixtures.mjs';
+
+const script = fileURLToPath(new URL('audit-mysql-v1-logs.mjs', import.meta.url));
+const makeBundle = (t) => syntheticLogBundle(t, MYSQL_V1_LOG_CANARY_CATEGORIES);
+
+function appendMessage(bundle, message, stream = 'main', rotation = 0, tag = 'Orcas.App') {
+  const file = bundle.manifest.files.find((item) => item.stream === stream && item.rotation === rotation);
+  const text = readFileSync(join(bundle.root, ...file.file.path.split(/[\\/]/)), 'utf8');
+  replaceSyntheticLog(bundle, stream, rotation,
+    text + syntheticLogLine(tag, message, rotation === 0 ? 20 : 10));
+  bundle.save();
+}
+
+test('complete benign active and rotated logs pass with bounded non-sensitive summary', (t) => {
+  const bundle = makeBundle(t);
+  const before = readFileSync(join(bundle.root, 'manifest.json'));
+  const result = auditMysqlV1Logs(bundle.options);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(result.violations, []);
+  assert.deepEqual(result.binding, bundle.binding);
+  assert.equal(result.observation, null);
+  assert.equal(result.summary.activeFiles, 2);
+  assert.equal(result.summary.rotatedFiles, 2);
+  assert.equal(result.summary.canaryCategories, 18);
+  assert.equal(result.summary.coveredTags, 10);
+  assert.deepEqual(readFileSync(join(bundle.root, 'manifest.json')), before);
+});
+
+test('privacy auditing rejects each forbidden category without echoing sensitive contents', (t) => {
+  const messages = [
+    ['password=synthetic-private-password', 'credential-or-auth-material'],
+    ['rpc.auth_response=0123456789abcdef', 'credential-or-auth-material'],
+    ['handshake_salt=0123456789abcdef', 'credential-or-auth-material'],
+    ['rsa_ciphertext=0123456789abcdef', 'key-material'],
+    ['private_key=synthetic-private-key', 'key-material'],
+    ['credential=#abcd', 'credential-or-auth-material'],
+    ['host=synthetic-private-host', 'raw-identifier'],
+    ['user=synthetic-private-user', 'raw-identifier'],
+    ['schema=synthetic-private-schema', 'raw-identifier'],
+    ['table=synthetic-private-table', 'raw-identifier'],
+    ['object=synthetic-private-object', 'raw-identifier'],
+    ['error=synthetic-private-exception', 'raw-error-text'],
+    ['payload=0123456789abcdef', 'credential-or-auth-material'],
+    ['sql=SELECT private_fixture_value', 'sql-text'],
+    ['SeLeCt/**/private_fixture_value', 'sql-text'],
+    ['SEL/**/ECT private_fixture_value', 'sql-text'],
+    ['statement=DROP TABLE private_fixture', 'sql-text'],
+    ['query=WITH fixture AS (SELECT 1) SELECT * FROM fixture', 'sql-text'],
+    ['CALL private_fixture()', 'sql-text'],
+    ['result_value=synthetic-private-result', 'result-metric-or-process-detail'],
+    ['metricValue=987654321', 'result-metric-or-process-detail'],
+    ['process_detail=private-fixture', 'result-metric-or-process-detail'],
+    ['connectionString=mysql://private.invalid', 'credential-or-auth-material'],
+    ['endpoint=tcp://synthetic.invalid:3306', 'raw-uri'],
+    ['synthetic-private.internal', 'raw-hostname'],
+    ['192.0.2.44', 'raw-ip-address'], ['[2001:db8::44]', 'raw-ip-address'],
+    ['-----BEGIN PRIVATE KEY-----', 'key-material'],
+    ['MYSQL_CANARY_ADVERSARIAL', 'synthetic-canary'],
+    ['plugin=synthetic-private-plugin', 'unmasked-auth-plugin']
+  ];
+  for (const [message, category] of messages) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, message);
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false, message);
+    assert.ok(result.violations.some((violation) => violation.includes(`prohibited ${category}`)), message);
+    assert.equal(JSON.stringify(result).includes(message), false, message);
+    assert.equal(result.summary, null);
+  }
+});
+
+test('canary checks cover encodings, Unicode and fragments across rotation boundaries', (t) => {
+  const marker = 'opaque-synthetic-value-849572';
+  for (const encode of [
+    (value) => value,
+    (value) => Buffer.from(value).toString('hex'),
+    (value) => Buffer.from(value).toString('base64'),
+    (value) => Buffer.from(value).toString('base64url'),
+    (value) => [...Buffer.from(value)].map((byte) => `%${byte.toString(16)}`).join(''),
+    (value) => [...value].map((char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''),
+    (value) => [...value].map((char) => `\\x${char.charCodeAt(0).toString(16)}`).join(''),
+    (value) => [...value].join('\u200b')
+  ]) {
+    const bundle = makeBundle(t);
+    bundle.manifest.canaries[0].value = marker;
+    appendMessage(bundle, encode(marker));
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.match(result.violations.join(' '), /configured canary/);
+    assert.equal(JSON.stringify(result).includes(marker), false);
+  }
+  const bundle = makeBundle(t);
+  bundle.manifest.canaries[0].value = 'opaque-\u79c1\u5bc6-value-\u2460';
+  const split = 'opaque-\u79c1\u5bc6-';
+  appendMessage(bundle, split, 'main', 1);
+  const active = bundle.manifest.files.find((item) => item.stream === 'main' && item.rotation === 0);
+  const original = readFileSync(join(bundle.root, ...active.file.path.split(/[\\/]/)), 'utf8');
+  replaceSyntheticLog(bundle, 'main', 0, syntheticLogLine('Orcas.App', 'value-1', 20) + original);
+  bundle.save();
+  const result = auditMysqlV1Logs(bundle.options);
+  assert.equal(result.passed, false);
+  assert.match(result.violations.join(' '), /configured canary/);
+});
+
+test('each active or rotated stream is audited, not just current main.log', (t) => {
+  for (const [stream, rotation] of [['main', 0], ['main', 1], ['engine', 0], ['engine', 1]]) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, 'password=synthetic-leak', stream, rotation,
+      stream === 'main' ? 'Orcas.App' : 'Orcas.Worker');
+    assert.equal(auditMysqlV1Logs(bundle.options).passed, false, `${stream}:${rotation}`);
+  }
+});
+
+test('the oldest retained rotation is covered and fragmented SQL is rejected', (t) => {
+  const bundle = makeBundle(t);
+  bundle.manifest.capture.rotationCounts = { main: 5, engine: 5 };
+  for (const stream of ['main', 'engine']) {
+    for (let rotation = 2; rotation <= 5; rotation++) {
+      replaceSyntheticLog(bundle, stream, rotation,
+        syntheticLogLine(stream === 'main' ? 'Orcas.App' : 'Orcas.Worker', 'startup', 5));
+    }
+  }
+  bundle.save();
+  assert.equal(auditMysqlV1Logs(bundle.options).passed, true);
+  replaceSyntheticLog(bundle, 'engine', 5, syntheticLogLine('Orcas.Worker', 'password=synthetic', 5));
+  bundle.save();
+  assert.equal(auditMysqlV1Logs(bundle.options).passed, false);
+  const split = makeBundle(t);
+  appendMessage(split, 'SE');
+  appendMessage(split, 'LECT private_fixture');
+  assert.match(auditMysqlV1Logs(split.options).violations.join(' '), /sql-text at record boundary/);
+});
+
+test('safe auth metadata, masks and numeric query diagnostics are not secret disclosures', (t) => {
+  const bundle = makeBundle(t);
+  for (const message of [
+    'scramble plugin=caching_sha2_password (fast)', 'unsupported auth plugin=#1234',
+    'auth-switch -> #1234', 'caching_sha2 fast-auth ok', 'caching_sha2 full-auth required',
+    'full-auth via TLS cleartext', 'full-auth via RSA public key'
+  ]) appendMessage(bundle, message, 'engine', 0, 'Orcas.Auth');
+  for (const message of [
+    'LOCAL INFILE requested by server \u2014 rejected (security)', 'ok affectedRows=0 warnings=1',
+    'result-set index=0 cols=3', 'query stream ok results=2 rows=50000/50001 dur=3.5ms',
+    'query failed kind=network dur=0ms error=#1111'
+  ]) appendMessage(bundle, message, 'engine', 0, 'Orcas.Query');
+  appendMessage(bundle, 'host=#1234 user=#1234 schema=#1234 table=#1234 object=#1234 sql=#1234 error=#1234');
+  assert.equal(auditMysqlV1Logs(bundle.options).passed, true);
+});
+
+test('record byte limit is enforced on UTF-8 bytes rather than character count', (t) => {
+  const bundle = makeBundle(t);
+  const prefix = syntheticLogLine('Orcas.App', '', 20).slice(0, -1);
+  const message = 'x'.repeat(16384 - Buffer.byteLength(prefix));
+  appendMessage(bundle, message);
+  assert.equal(auditMysqlV1Logs(bundle.options).passed, true);
+  appendMessage(bundle, message + 'x');
+  assert.match(auditMysqlV1Logs(bundle.options).violations.join(' '), /UTF-8 limit/);
+});
+
+test('authentication, packet and query diagnostic formats reject raw unlabeled payloads', (t) => {
+  for (const [tag, message] of [
+    ['Orcas.Auth', 'scramble 0123456789abcdef'],
+    ['Orcas.Auth', 'auth-switch -> private_plugin'],
+    ['Orcas.Auth', 'full-auth via RSA public key 0123456789abcdef'],
+    ['Orcas.Proto', 'packet sequence gap expected=1 actual=2 extra-payload'],
+    ['Orcas.Query', 'query stream ok results=1 rows=1/1 dur=2ms private-cell']
+  ]) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, message, 'engine', 0, tag);
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.match(result.violations.join(' '), /unsafe authentication\/protocol\/query format/);
+  }
+});
+
+test('coverage and source-completeness omissions are not evidence of a clean capture', (t) => {
+  for (const mutate of [
+    (m) => { delete m.capture.buffersDrained; },
+    (m) => { m.capture.inventoryComplete = false; },
+    (m) => { m.capture.writersQuiesced = false; },
+    (m) => { m.capture.droppedRecords = 1; },
+    (m) => { m.capture.prunedFiles = 1; },
+    (m) => { m.capture.sourceReadErrors = 1; },
+    (m) => { m.capture.sinkWriteErrors = 1; },
+    (m) => { m.capture.initialFiles = ['main.log']; },
+    (m) => { m.capture.level = 'INFO'; },
+    (m) => { m.capture.rotationCounts.engine = 0; },
+    (m) => { m.files.pop(); },
+    (m) => { m.files[0].recordCount++; },
+    (m) => { m.files[0].firstRecordAtUtc = '2026-09-20T00:00:11.000Z'; },
+    (m) => { m.files[0].rotation = 2; },
+    (m) => { m.files[1] = m.files[0]; },
+    (m) => { m.canaries.pop(); },
+    (m) => { m.canaries[0].category = m.canaries[1].category; },
+    (m) => { m.canaries[0].value = '#abcd'; },
+    (m) => { m.canaries[0].anchor.line = 999; },
+    (m) => { m.canaries[0].exercisedAtUtc = '2026-09-20T00:00:11.000Z'; },
+    (m) => { m.canaries[0].anchor = { stream: 'engine', rotation: 1, line: 5 }; }
+  ]) {
+    const bundle = makeBundle(t);
+    mutate(bundle.manifest);
+    bundle.save();
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false, JSON.stringify(bundle.manifest.capture));
+    assert.equal(result.summary, null);
+  }
+});
+
+test('all declared rotations and actual directory entries must match exactly', (t) => {
+  const missing = makeBundle(t);
+  unlinkSync(join(missing.root, 'logs', 'engine.1.log'));
+  assert.match(auditMysqlV1Logs(missing.options).violations.join(' '), /missing/);
+  const extra = makeBundle(t);
+  writeSyntheticEvidence(extra.root, 'logs\\main.2.log', syntheticLogLine('Orcas.App', 'onCreate'));
+  assert.match(auditMysqlV1Logs(extra.options).violations.join(' '), /unreferenced/);
+  const stale = makeBundle(t);
+  stale.manifest.files[0].file.sha256 = '9'.repeat(64);
+  stale.save();
+  assert.match(auditMysqlV1Logs(stale.options).violations.join(' '), /digest/);
+});
+
+test('malformed, truncated, oversized, out-of-window and misordered records fail closed', (t) => {
+  for (const text of [
+    syntheticLogLine('Orcas.App', 'onCreate').trimEnd(),
+    syntheticLogLine('Orcas.App', 'onCreate') + 'partial\n',
+    syntheticLogLine('Orcas.Unknown', 'onCreate'),
+    syntheticLogLine('Orcas.App', 'onCreate').replace('  I  ', ' I '),
+    syntheticLogLine('Orcas.App', 'onCreate').replace('2026-09-20', '2026-02-30'),
+    syntheticLogLine('Orcas.App', 'onCreate').replace('00:00:10', '00:02:10'),
+    syntheticLogLine('Orcas.App', 'line\r\ncontinuation'),
+    syntheticLogLine('Orcas.App', '\u00e9'.repeat(9000)),
+    syntheticLogLine('Orcas.App', 'onCreate', 30) + syntheticLogLine('Orcas.App', 'onCreate', 10)
+  ]) {
+    const bundle = makeBundle(t);
+    replaceSyntheticLog(bundle, 'main', 0, text);
+    bundle.save();
+    assert.equal(auditMysqlV1Logs(bundle.options).passed, false);
+  }
+  const bundle = makeBundle(t);
+  const rotated = bundle.manifest.files.find((file) => file.stream === 'main' && file.rotation === 1);
+  const text = readFileSync(join(bundle.root, ...rotated.file.path.split(/[\\/]/)), 'utf8')
+    .replaceAll('00:00:10', '00:00:30');
+  replaceSyntheticLog(bundle, 'main', 1, text);
+  bundle.save();
+  assert.match(auditMysqlV1Logs(bundle.options).violations.join(' '), /out of order/);
+});
+
+test('CLI requires independent binding and emits sanitized results without writing artifacts', (t) => {
+  const bundle = makeBundle(t);
+  writeSyntheticJson(bundle.root, 'expected.json', bundle.binding);
+  const child = spawnSync(process.execPath, [script, '--input', bundle.root,
+    '--manifest', 'manifest.json', '--expected', 'expected.json'], { encoding: 'utf8' });
+  assert.equal(child.status, 0, child.stdout + child.stderr);
+  assert.equal(JSON.parse(child.stdout).passed, true);
+  const missing = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.equal(JSON.parse(missing.stdout).passed, false);
+  const duplicate = spawnSync(process.execPath, [script, '--input', 'synthetic-private-path',
+    '--input', bundle.root], { encoding: 'utf8' });
+  assert.equal(duplicate.status, 1);
+  assert.equal(duplicate.stdout.includes('synthetic-private-path'), false);
+});
+
+test('stale run/artifact/device/repetition/procedure capture identity never satisfies caller binding', (t) => {
+  for (const [field, value] of [
+    ['attemptId', 'previous-attempt'], ['repetition', 2], ['deviceFixture', 'other-device'],
+    ['sourceCommit', '9'.repeat(40)], ['sourceFingerprint', '9'.repeat(64)],
+    ['productionHapSha256', '9'.repeat(64)], ['procedureId', 'other-procedure']
+  ]) {
+    const bundle = makeBundle(t);
+    bundle.manifest.binding[field] = value;
+    bundle.save();
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.deepEqual(result.binding, bundle.binding);
+    assert.match(result.violations.join(' '), /manifest.binding/);
+  }
+});
+
+test('module import performs no default capture discovery or command execution', (t) => {
+  const bundle = makeBundle(t);
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `const m = await import(${JSON.stringify(new URL('audit-mysql-v1-logs.mjs', import.meta.url).href)}); ` +
+    'console.log(typeof m.auditMysqlV1Logs);'], { cwd: bundle.root, encoding: 'utf8' });
+  assert.equal(child.status, 0);
+  assert.equal(child.stdout.trim(), 'function');
+  assert.equal(child.stderr, '');
+});

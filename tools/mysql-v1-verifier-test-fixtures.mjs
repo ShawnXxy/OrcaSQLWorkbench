@@ -38,3 +38,78 @@ export function writeSyntheticEvidence(root, path, content) {
 export function writeSyntheticJson(root, path, value) {
   return writeSyntheticEvidence(root, path, `${JSON.stringify(value, null, 2)}\n`);
 }
+
+export function syntheticLogLine(tag, message, second = 10, level = 'I') {
+  return `2026-09-20T00:00:${String(second).padStart(2, '0')}.000Z  ${level}  ` +
+    `${tag.padEnd(14, ' ')}  ${message}\n`;
+}
+
+export function syntheticLogBundle(t, categories) {
+  const root = syntheticEvidenceRoot(t);
+  const binding = syntheticBinding();
+  const manifest = {
+    schemaVersion: 1, kind: 'mysql-v1-log-capture', binding: structuredClone(binding),
+    capture: {
+      format: 'orcasql-filesink-v1', level: 'DEBUG', initialFiles: [],
+      inventoryComplete: true, writersQuiesced: true, buffersDrained: true,
+      droppedRecords: 0, prunedFiles: 0, sourceReadErrors: 0, sinkWriteErrors: 0,
+      maxFiles: 5, rotationCounts: { main: 1, engine: 1 }
+    },
+    files: [], canaries: []
+  };
+  const bundle = {
+    root, binding, manifest,
+    options: { inputRoot: root, manifestPath: 'manifest.json', expectedBinding: binding },
+    save: () => writeSyntheticJson(root, 'manifest.json', manifest)
+  };
+  replaceSyntheticLog(bundle, 'main', 1,
+    syntheticLogLine('Orcas.Ability', 'onCreate') +
+    syntheticLogLine('Orcas.Store', 'getPassword keystore error code=123 conn=42'));
+  replaceSyntheticLog(bundle, 'main', 0,
+    syntheticLogLine('Orcas.App', 'accessibility announcement failed error=#1234', 20) +
+    syntheticLogLine('Orcas.Rpc', '<- connect id=42 ok=true dur=85ms server=8.0.44', 20));
+  replaceSyntheticLog(bundle, 'engine', 1,
+    syntheticLogLine('Orcas.Net', 'tcp connected host=#abcd port=3306') +
+    syntheticLogLine('Orcas.Conn', 'ready host=#abcd user=#3456') +
+    syntheticLogLine('Orcas.Auth', 'scramble plugin=mysql_native_password') +
+    syntheticLogLine('Orcas.Proto', 'packet sequence gap expected=1 actual=2') +
+    syntheticLogLine('Orcas.Query', 'query ok rows=1 cols=2 dur=3ms'));
+  replaceSyntheticLog(bundle, 'engine', 0,
+    syntheticLogLine('Orcas.Worker', 'op=serverMetrics sessions=1', 20) +
+    syntheticLogLine('Orcas.Query', 'query failed kind=server code=1064 sqlState=42000 dur=25ms error=#abcd', 20));
+  for (const category of categories) {
+    let anchor = { stream: 'engine', rotation: 1, line: 5 };
+    if (['password', 'credential'].includes(category)) anchor = { stream: 'main', rotation: 1, line: 2 };
+    if (['auth-scramble', 'handshake-salt', 'rsa-ciphertext', 'private-key'].includes(category)) {
+      anchor = { stream: 'engine', rotation: 1, line: 3 };
+    }
+    if (['host', 'ip-address', 'user'].includes(category)) anchor = { stream: 'engine', rotation: 1, line: 2 };
+    if (category === 'uri') anchor = { stream: 'main', rotation: 1, line: 1 };
+    if (['metric-value', 'process-detail'].includes(category)) {
+      anchor = { stream: 'engine', rotation: 0, line: 1 };
+    }
+    if (category === 'exception-message') anchor = { stream: 'main', rotation: 0, line: 1 };
+    manifest.canaries.push({
+      category, value: `ORCASQL_CANARY_${category.replaceAll('-', '_').toUpperCase()}_2468`,
+      exercisedAtUtc: anchor.rotation === 1
+        ? '2026-09-20T00:00:10.000Z' : '2026-09-20T00:00:20.000Z',
+      anchor
+    });
+  }
+  bundle.save();
+  return bundle;
+}
+
+export function replaceSyntheticLog(bundle, stream, rotation, text) {
+  const path = `logs\\${stream}${rotation === 0 ? '' : `.${rotation}`}.log`;
+  const lines = text.trimEnd().split('\n');
+  const file = {
+    stream, rotation, recordCount: lines.length,
+    firstRecordAtUtc: lines[0].slice(0, 24), lastRecordAtUtc: lines.at(-1).slice(0, 24),
+    file: writeSyntheticEvidence(bundle.root, path, text)
+  };
+  const index = bundle.manifest.files.findIndex((item) => item.stream === stream && item.rotation === rotation);
+  if (index === -1) bundle.manifest.files.push(file);
+  else bundle.manifest.files[index] = file;
+  return file;
+}
