@@ -42,21 +42,42 @@ export default function connectionProfileCodecTest() {
       expect(profiles[0].ssl).assertEqual(SslMode.DISABLED);
     });
 
-    it('returnsEmptyForUnreadableOrNonArrayPayloads', 0, () => {
-      expect(decodeConnectionProfiles('not json').length).assertEqual(0);
-      expect(decodeConnectionProfiles('{"id":"x"}').length).assertEqual(0);
-      expect(decodeConnectionProfiles('').length).assertEqual(0);
+    it('onlyReturnsEmptyForAValidEmptyList', 0, () => {
+      expect(decodeRejected('not json')).assertTrue();
+      expect(decodeRejected('{"id":"x"}')).assertTrue();
+      expect(decodeRejected('')).assertTrue();
       expect(decodeConnectionProfiles('[]').length).assertEqual(0);
+      expect(decodeConnectionProfiles(' \n [] \n ').length).assertEqual(0);
     });
 
-    it('skipsEntriesWithoutAUsableIdentity', 0, () => {
+    it('rejectsTheWholeListRatherThanDroppingAnUnreadableEntry', 0, () => {
       const mixed = '[{"name":"no id"},{"id":"","name":"blank"},' +
         '{"id":"good","name":"Good","host":"h","port":1,"user":"u","kind":"MySQL","ssl":0,' +
         '"lastUsed":"","glyph":"D","driverId":"mysql"}]';
-      const profiles = decodeConnectionProfiles(mixed);
+      expect(decodeRejected(mixed)).assertTrue();
+    });
 
-      expect(profiles.length).assertEqual(1);
-      expect(profiles[0].id).assertEqual('good');
+    it('rejectsMalformedFieldTypesAndAmbiguousIdentities', 0, () => {
+      const invalid = ['null', '[null]', '[[]]', '[42]', '["profile"]',
+        '[{"id":{}}]', '[{"id":true}]', '[{"id":"same"},{"id":"same"}]',
+        '[{"id":"p","name":null}]', '[{"id":"p","host":{}}]',
+        '[{"id":"p","port":"3306"}]', '[{"id":"p","port":65536}]',
+        '[{"id":"p","autocommit":"false"}]', '[{"id":"p","ssl":"unknown"}]',
+        '[{"id":"p","ssl":["required"]}]',
+        '[{"id":"p","connectTimeoutMs":0}]', '[{"id":"p","caCertPath":[]}]'];
+      for (const json of invalid) expect(decodeRejected(json)).assertTrue();
+    });
+
+    it('preservesLegacyNumericIdentitiesAndEverySupportedSslMode', 0, () => {
+      for (let index = 0; index < 5; index++) {
+        const modes = [SslMode.DISABLED, SslMode.PREFERRED, SslMode.REQUIRED,
+          SslMode.VERIFY_CA, SslMode.VERIFY_IDENTITY];
+        const legacy = decodeConnectionProfiles('[{"id":7,"ssl":' + index + '}]');
+        const current = decodeConnectionProfiles('[{"id":"7","ssl":"' + modes[index] + '"}]');
+        expect(legacy[0].id).assertEqual('7');
+        expect(legacy[0].ssl).assertEqual(modes[index]);
+        expect(current[0].ssl).assertEqual(modes[index]);
+      }
     });
 
     it('upsertsAgainstTheCurrentListWithoutDroppingAnEarlierSavedProfile', 0, () => {
@@ -73,6 +94,15 @@ export default function connectionProfileCodecTest() {
       expect(updated[1].host).assertEqual('new-second-host');
     });
   });
+}
+
+function decodeRejected(json: string): boolean {
+  try {
+    decodeConnectionProfiles(json);
+    return false;
+  } catch (error) {
+    return true;
+  }
 }
 
 function profile(id: string, host: string): ConnectionProfile {

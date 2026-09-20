@@ -101,22 +101,30 @@ export function upsertConnectionProfile(current: ConnectionProfile[],
 /**
  * Decodes the persisted profile list. Legacy payloads carrying the retired
  * `serverVersion` field stay readable; the field is dropped here and therefore
- * disappears from storage on the next save. Unreadable payloads yield an empty list.
+ * disappears from storage on the next save. Unreadable payloads throw instead of
+ * returning a partial/empty list that could later overwrite the original data.
  */
 export function decodeConnectionProfiles(json: string): ConnectionProfile[] {
   const profiles: ConnectionProfile[] = [];
-  if (json.length === 0) return profiles;
   let raw: ConnectionProfile[];
   try {
     raw = JSON.parse(json) as ConnectionProfile[];
   } catch (e) {
-    return profiles;
+    throw new Error('Saved connections contain invalid JSON.');
   }
-  if (!Array.isArray(raw)) return profiles;
+  if (!Array.isArray(raw)) throw new Error('Saved connections must be a list.');
+  const ids: Set<string> = new Set();
   for (const entry of raw) {
-    if (entry === null || entry === undefined) continue;
-    const id: string = entry.id !== undefined && entry.id !== null ? String(entry.id) : '';
-    if (id.length === 0) continue;
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('Saved connections contain an invalid profile.');
+    }
+    const id = typeof entry.id === 'string' ? entry.id :
+      typeof entry.id === 'number' && Number.isSafeInteger(entry.id) ? String(entry.id) : '';
+    if (id.trim().length === 0 || ids.has(id)) {
+      throw new Error('Saved connections contain a missing or duplicate identity.');
+    }
+    ids.add(id);
+    validateStoredProfileFields(entry);
     const profile: ConnectionProfile = {
       id: id,
       name: entry.name !== undefined ? entry.name : '',
@@ -130,22 +138,47 @@ export function decodeConnectionProfiles(json: string): ConnectionProfile[] {
       driverId: entry.driverId !== undefined ? entry.driverId : 'mysql',
       schema: entry.schema !== undefined ? entry.schema : '',
       autocommit: entry.autocommit !== undefined ? entry.autocommit : true,
-      connectTimeoutMs: entry.connectTimeoutMs !== undefined &&
-        Number.isSafeInteger(entry.connectTimeoutMs) && entry.connectTimeoutMs > 0 ?
-        entry.connectTimeoutMs : undefined,
-      caCertPath: entry.caCertPath !== undefined ? String(entry.caCertPath) : undefined,
-      clientCertPath: entry.clientCertPath !== undefined ? String(entry.clientCertPath) : undefined,
-      clientKeyPath: entry.clientKeyPath !== undefined ? String(entry.clientKeyPath) : undefined,
-      tlsVersions: entry.tlsVersions !== undefined ? String(entry.tlsVersions) : undefined,
-      cipherSuites: entry.cipherSuites !== undefined ? String(entry.cipherSuites) : undefined
+      connectTimeoutMs: entry.connectTimeoutMs,
+      caCertPath: entry.caCertPath,
+      clientCertPath: entry.clientCertPath,
+      clientKeyPath: entry.clientKeyPath,
+      tlsVersions: entry.tlsVersions,
+      cipherSuites: entry.cipherSuites
     };
     profiles.push(profile);
   }
   return profiles;
 }
 
+function validateStoredProfileFields(entry: ConnectionProfile): void {
+  const strings: (string | undefined)[] = [
+    entry.name, entry.host, entry.user, entry.kind, entry.lastUsed, entry.glyph,
+    entry.driverId, entry.schema, entry.caCertPath, entry.clientCertPath,
+    entry.clientKeyPath, entry.tlsVersions, entry.cipherSuites
+  ];
+  for (const value of strings) {
+    if (value !== undefined && typeof value !== 'string') {
+      throw new Error('Saved connections contain an invalid text field.');
+    }
+  }
+  if (entry.port !== undefined &&
+    (!Number.isSafeInteger(entry.port) || entry.port < 0 || entry.port > 65535)) {
+    throw new Error('Saved connections contain an invalid port.');
+  }
+  if (entry.autocommit !== undefined && typeof entry.autocommit !== 'boolean') {
+    throw new Error('Saved connections contain an invalid autocommit setting.');
+  }
+  if (entry.connectTimeoutMs !== undefined &&
+    (!Number.isSafeInteger(entry.connectTimeoutMs) || entry.connectTimeoutMs <= 0)) {
+    throw new Error('Saved connections contain an invalid timeout.');
+  }
+}
+
 function decodeSslMode(value: SslMode | number | null | undefined): SslMode {
   if (value === undefined || value === null) return SslMode.DISABLED;
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw new Error('Saved connections contain an invalid SSL mode type.');
+  }
   const encoded = String(value);
   switch (encoded) {
     case '0':
@@ -164,6 +197,6 @@ function decodeSslMode(value: SslMode | number | null | undefined): SslMode {
     case 'verify_identity':
       return SslMode.VERIFY_IDENTITY;
     default:
-      return SslMode.PREFERRED;
+      throw new Error('Saved connections contain an invalid SSL mode.');
   }
 }
