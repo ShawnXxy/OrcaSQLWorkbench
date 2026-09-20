@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+
 export const RELEASE_ENABLEMENT = Object.freeze({
   signingVariable: 'RELEASE_SIGNING_ENABLED',
   appGalleryVariable: 'RELEASE_AGC_ENABLED',
@@ -12,7 +14,6 @@ const OPERATION_VARIABLES = new Map([
   ['fallbackReady', RELEASE_ENABLEMENT.signingVariable],
   ['appGalleryReady', RELEASE_ENABLEMENT.appGalleryVariable]
 ]);
-const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const COMMENT_ONLY = /^(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/u;
 
 export function defineReleaseOperation(capability, execute) {
@@ -56,14 +57,29 @@ export function releaseSourceViolation(content, capability) {
   if (!source.startsWith(prefix) || !source.endsWith(suffix)) {
     return `must be inert comments or an import-safe defineReleaseOperation('${capability}', ...) declaration`;
   }
-  const body = source.slice(prefix.length, -suffix.length);
-  try {
-    // Parse the body independently, without executing it, to reject wrapper breakouts.
-    new AsyncFunction('adapter', `"use strict";\n${body}`);
-  } catch {
-    return 'must contain a valid guarded operation body';
+  const sourceViolation = moduleSyntaxViolation(source, 'ES module');
+  if (sourceViolation !== null) {
+    return sourceViolation;
   }
-  return null;
+  const body = source.slice(prefix.length, -suffix.length);
+  // A declaration cannot accept the call-closing ")" or argument "," of a wrapper breakout.
+  return moduleSyntaxViolation(
+    `async function releaseOperation(adapter) {\n${body}\n}\n`, 'guarded operation body');
+}
+
+function moduleSyntaxViolation(source, label) {
+  const result = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: source,
+    encoding: 'utf8',
+    env: {},
+    timeout: 5000,
+    maxBuffer: 64 * 1024,
+    windowsHide: true
+  });
+  if (result.error !== undefined || result.signal !== null || result.status === null) {
+    return `could not complete its bounded ${label} syntax check`;
+  }
+  return result.status === 0 ? null : `must contain valid ${label} syntax`;
 }
 
 export function isDormantReleaseWorkflow(content) {

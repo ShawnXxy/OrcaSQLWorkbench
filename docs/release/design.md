@@ -101,10 +101,14 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
 });
 ```
 
-`tools/release-policy.mjs` inspects the exact declaration shape and parses the callback body
-independently without executing it. Top-level effects, extra imports, a different lane, and guard
-tokens placed in comments or strings do not satisfy admission. The checker never imports the
-prospective implementation. CRLF is accepted; the declaration otherwise uses the shown format.
+`tools/release-policy.mjs` inspects the exact declaration shape and uses bounded Node
+`--check --input-type=module` parses of both the complete candidate and its independently wrapped
+async-function body, without evaluating either. The complete-module parse enforces the actual
+ESM async-arrow grammar; the independent declaration rejects escapes from the guarded callback.
+Both parses use an empty environment, so environment preloads cannot execute candidate code.
+Top-level effects, extra imports, a different lane, and guard tokens placed in comments or strings
+do not satisfy admission. The checker never imports the prospective implementation. CRLF is
+accepted; the declaration otherwise uses the shown format.
 The callback can contain implementation code and deferred imports; module import itself neither
 reads credentials nor runs the callback. Directly running the module only defines the operation.
 

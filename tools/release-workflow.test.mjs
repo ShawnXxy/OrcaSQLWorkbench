@@ -259,6 +259,70 @@ test('rejects source guard spoofing and top-level effects even after approval', 
   assert.deepEqual((await releaseReadiness(root)).violations, []);
 });
 
+test('rejects new.target in a module-level guarded async arrow', async (t) => {
+  const root = await createBlockedFixture(t);
+  const source = guardedSource('appGalleryReady', '  return new.target;');
+  const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: source,
+    encoding: 'utf8',
+    env: {}
+  });
+  assert.equal(syntax.status, 1, syntax.stderr);
+  await writeFixture(root, 'tools/agc-publish.mjs', source);
+
+  assert.match((await releaseReadiness(root)).violations.join('\n'),
+    /agc-publish\.mjs must /);
+});
+
+test('accepts import.meta in guarded source without evaluating the module', async (t) => {
+  const root = await createBlockedFixture(t);
+  const source = guardedSource('appGalleryReady', [
+    "  throw new Error('readiness must not evaluate this callback');",
+    '  return import.meta.url;'
+  ].join('\n'));
+  const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: source,
+    encoding: 'utf8',
+    env: {}
+  });
+  assert.equal(syntax.status, 0, syntax.stderr);
+  await writeFixture(root, 'tools/agc-publish.mjs', source);
+
+  assert.deepEqual((await releaseReadiness(root)).violations, []);
+});
+
+test('accepts module grammar and nested new.target without resolving deferred imports', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const body of [
+    '  return import /* module context */ . meta.url;',
+    "  return await import('./nonexistent-client.mjs');",
+    '  class Local { constructor() { this.target = new.target; } }\n  return Local;',
+    "  const brace = /[})]/u;\n  const text = `value:${'}'}`;\n  return [brace, text, import.meta.url];"
+  ]) {
+    await writeFixture(root, 'tools/agc-publish.mjs', guardedSource('appGalleryReady', body));
+    assert.deepEqual((await releaseReadiness(root)).violations, []);
+  }
+});
+
+test('rejects callback breakouts that still form syntactically valid ES modules', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const body of [
+    '});\nawait perform();\n(() => {',
+    '}, await perform(), async (adapter) => {'
+  ]) {
+    const source = guardedSource('appGalleryReady', body);
+    const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+      input: source,
+      encoding: 'utf8',
+      env: {}
+    });
+    assert.equal(syntax.status, 0, syntax.stderr);
+    await writeFixture(root, 'tools/agc-publish.mjs', source);
+    assert.match((await releaseReadiness(root)).violations.join('\n'),
+      /agc-publish\.mjs must contain valid guarded operation body syntax/);
+  }
+});
+
 test('keeps every current delivery requirement fail-closed', () => {
   const requirements = [
     ['--require-hosted-ci-ready', 'hostedCiReady'],
