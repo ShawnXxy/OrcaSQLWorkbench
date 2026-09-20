@@ -1,5 +1,8 @@
 import { util } from '@kit.ArkTS';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo } from '@kit.CoreFileKit';
+
+const FILE_NOT_FOUND: number = 13900002;
 
 export interface PrivateFileSystem {
   exists(path: string): boolean;
@@ -17,7 +20,8 @@ export class HarmonyPrivateFileSystem implements PrivateFileSystem {
     try {
       return fileIo.accessSync(path);
     } catch (error) {
-      return false;
+      if ((error as BusinessError).code === FILE_NOT_FOUND) return false;
+      throw error as Error;
     }
   }
 

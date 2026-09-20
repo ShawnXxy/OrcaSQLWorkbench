@@ -46,12 +46,19 @@ export class WorkspaceTabRuntime {
 export class WorkspaceViewModel {
   private durable: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
   private runtimeByTab: Map<string, WorkspaceTabRuntime> = new Map<string, WorkspaceTabRuntime>();
+  private closedTabIds: Set<string> = new Set<string>();
+  private recoverySourceIds: Set<string> = new Set<string>();
   private nextSessionRevision: number = 0;
   private initialized: boolean = false;
+  draftRecoveryPending: boolean = false;
   revision: number = 0;
 
   get isInitialized(): boolean {
     return this.initialized;
+  }
+
+  get retainedCloseCount(): number {
+    return this.closedTabIds.size;
   }
 
   constructor(snapshot?: EditorWorkspaceSnapshot) {
@@ -60,9 +67,47 @@ export class WorkspaceViewModel {
 
   restore(snapshot: EditorWorkspaceSnapshot): void {
     this.durable = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
+    this.closedTabIds.clear();
+    this.setRecoverySources(this.durable.tabs.map((tab: EditorTab): string => tab.id));
+    this.draftRecoveryPending = false;
     this.runtimeByTab.clear();
     for (const tab of this.durable.tabs) {
       this.runtimeByTab.set(tab.id, runtimeFor(tab.id, ++this.nextSessionRevision));
+    }
+    this.initialized = true;
+    this.revision++;
+  }
+
+  setRecoverySources(tabIds: string[]): void {
+    this.recoverySourceIds = new Set<string>(tabIds);
+    const retained = new Set<string>();
+    for (const tabId of this.closedTabIds) {
+      if (this.recoverySourceIds.has(tabId)) retained.add(tabId);
+    }
+    this.closedTabIds = retained;
+  }
+
+  mergeRecovered(snapshot: EditorWorkspaceSnapshot, sourceTabIds?: string[]): void {
+    const recovered = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
+    const merged = this.snapshot();
+    const added: string[] = [];
+    for (const tab of recovered.tabs) {
+      if (this.indexOf(tab.id) >= 0 || this.closedTabIds.has(tab.id)) continue;
+      merged.tabs.push(tab);
+      added.push(tab.id);
+    }
+    if (merged.activeTabId.length === 0 && merged.tabs.length > 0) {
+      merged.activeTabId = merged.tabs[0].id;
+      for (const tab of merged.tabs) {
+        if (tab.id === recovered.activeTabId) merged.activeTabId = tab.id;
+      }
+    }
+    const validated = decodeEditorWorkspace(encodeEditorWorkspace(merged));
+    this.setRecoverySources(sourceTabIds !== undefined ? sourceTabIds :
+      recovered.tabs.map((tab: EditorTab): string => tab.id));
+    this.durable = validated;
+    for (const tabId of added) {
+      this.runtimeByTab.set(tabId, runtimeFor(tabId, ++this.nextSessionRevision));
     }
     this.initialized = true;
     this.revision++;
@@ -106,6 +151,7 @@ export class WorkspaceViewModel {
     candidate.tabs.push(copyTab(tab));
     candidate.activeTabId = tab.id;
     this.durable = decodeEditorWorkspace(encodeEditorWorkspace(candidate));
+    this.closedTabIds.delete(tab.id);
     this.runtimeByTab.set(tab.id, runtimeFor(tab.id, ++this.nextSessionRevision));
     this.initialized = true;
     this.revision++;
@@ -278,6 +324,7 @@ export class WorkspaceViewModel {
     }
     const index = this.indexOf(tabId);
     this.durable.tabs.splice(index, 1);
+    if (this.recoverySourceIds.has(tabId)) this.closedTabIds.add(tabId);
     this.runtimeByTab.delete(tabId);
     if (this.durable.activeTabId === tabId) {
       const nextIndex = Math.min(index, this.durable.tabs.length - 1);

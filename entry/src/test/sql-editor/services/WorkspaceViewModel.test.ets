@@ -23,6 +23,119 @@ export default function workspaceViewModelTest() {
       expect(encoded.includes('executionState')).assertFalse();
     });
 
+    it('mergesRecoveredTabsWithoutReplacingCurrentEditsOrLiveRuntime', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('existing', true));
+      model.updateDocument('existing', 'edited while recovery paused', 2, true, 2, 5, 10, 120);
+      model.setSessionState('existing', WorkspaceSessionState.Ready, 'live-session',
+        true, false, true);
+      model.setExecutionState('existing', WorkspaceExecutionState.Running);
+      model.openTab(tab('local', true));
+      const recovered = new EditorWorkspaceSnapshot();
+      recovered.tabs = [tab('existing', false), tab('missing', true)];
+      recovered.activeTabId = 'missing';
+
+      model.mergeRecovered(recovered);
+      model.mergeRecovered(recovered);
+
+      expect(model.tabs().map((value: EditorTab): string => value.id).join(','))
+        .assertEqual('existing,local,missing');
+      expect(model.activeTab()!.id).assertEqual('local');
+      expect(model.tabById('existing')!.text).assertEqual('edited while recovery paused');
+      expect(model.tabById('existing')!.documentVersion).assertEqual(2);
+      expect(model.tabById('existing')!.selectionHead).assertEqual(5);
+      expect(model.tabById('existing')!.scrollTop).assertEqual(120);
+      expect(model.runtime('existing').sessionId).assertEqual('live-session');
+      expect(model.runtime('existing').inTransaction).assertTrue();
+      expect(model.runtime('existing').executionState).assertEqual(WorkspaceExecutionState.Running);
+      expect(model.runtime('missing').sessionState).assertEqual(WorkspaceSessionState.Offline);
+      expect(model.runtime('missing').executionState).assertEqual(WorkspaceExecutionState.Idle);
+    });
+
+    it('allocatesFreshRecoveryRevisionsWithoutChangingLiveSessionIdentity', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('existing', true));
+      model.setSessionState('existing', WorkspaceSessionState.Ready, 'live-session', true, false, true);
+      const liveRevision = model.runtime('existing').sessionRevision;
+      model.openTab(tab('local', true));
+      const localRevision = model.runtime('local').sessionRevision;
+      const recovered = new EditorWorkspaceSnapshot();
+      recovered.tabs = [tab('existing', false), tab('first', true), tab('second', true)];
+      recovered.activeTabId = 'second';
+
+      model.mergeRecovered(recovered);
+
+      const firstRevision = model.runtime('first').sessionRevision;
+      const secondRevision = model.runtime('second').sessionRevision;
+      expect(firstRevision > localRevision).assertTrue();
+      expect(secondRevision > firstRevision).assertTrue();
+      expect(model.runtime('existing').sessionRevision).assertEqual(liveRevision);
+      expect(model.runtime('existing').sessionId).assertEqual('live-session');
+      expect(model.runtime('existing').inTransaction).assertTrue();
+      expect(model.runtime('first').sessionState).assertEqual(WorkspaceSessionState.Offline);
+      model.mergeRecovered(recovered);
+      expect(model.runtime('first').sessionRevision).assertEqual(firstRevision);
+      expect(model.runtime('second').sessionRevision).assertEqual(secondRevision);
+      model.closeTab('first', true);
+      expect(model.retainedCloseCount).assertEqual(1);
+      model.openTab(tab('first', false));
+      expect(model.retainedCloseCount).assertEqual(0);
+      expect(model.runtime('first').sessionRevision > secondRevision).assertTrue();
+      expect(model.runtime('existing').sessionRevision).assertEqual(liveRevision);
+      expect(encodeEditorWorkspace(model.snapshot()).includes('sessionRevision')).assertFalse();
+      const reopenedRevision = model.runtime('first').sessionRevision;
+      model.restore(model.snapshot());
+      for (const restored of model.tabs()) {
+        expect(model.runtime(restored.id).sessionRevision > reopenedRevision).assertTrue();
+        expect(model.runtime(restored.id).sessionState).assertEqual(WorkspaceSessionState.Offline);
+      }
+    });
+
+    it('rejectsRecoveryOverTheTabBudgetWithoutChangingCurrentDocumentsOrRuntime', 0, () => {
+      const current = new EditorWorkspaceSnapshot();
+      for (let index = 0; index < 100; index++) current.tabs.push(tab('tab-' + index, true));
+      current.activeTabId = 'tab-0';
+      const model = new WorkspaceViewModel(current);
+      model.setSessionState('tab-0', WorkspaceSessionState.Ready, 'live-session', true, false, true);
+      const recovered = new EditorWorkspaceSnapshot();
+      recovered.tabs = [tab('additional', true)];
+      recovered.activeTabId = 'additional';
+      let rejected = false;
+
+      try {
+        model.mergeRecovered(recovered);
+      } catch (error) {
+        rejected = true;
+      }
+
+      expect(rejected).assertTrue();
+      expect(encodeEditorWorkspace(model.snapshot())).assertEqual(encodeEditorWorkspace(current));
+      expect(model.tabById('additional')).assertEqual(null);
+      expect(model.runtime('tab-0').sessionId).assertEqual('live-session');
+      expect(model.runtime('tab-0').inTransaction).assertTrue();
+    });
+
+    it('keepsConfirmedCloseIntentOutOfRecoveryAndOutOfThePersistedSnapshot', 0, () => {
+      const original = new EditorWorkspaceSnapshot();
+      original.tabs = [tab('first', true), tab('second', true)];
+      original.activeTabId = 'second';
+      const model = new WorkspaceViewModel(original);
+      model.closeTab('first', true);
+      model.closeTab('second', true);
+
+      model.mergeRecovered(original);
+
+      expect(model.tabs().length).assertEqual(0);
+      expect(model.snapshot().activeTabId).assertEqual('');
+      expect(encodeEditorWorkspace(model.snapshot()).includes('closedTabIds')).assertFalse();
+      model.openTab(tab('first', false));
+      model.mergeRecovered(original);
+      expect(model.tabs().length).assertEqual(1);
+      expect(model.activeTab()!.id).assertEqual('first');
+      model.restore(original);
+      expect(model.tabs().length).assertEqual(2);
+    });
+
     it('keepsOrderAndSelectsTheAdjacentTabAfterClose', 0, () => {
       const model = new WorkspaceViewModel();
       model.openTab(tab('one', false));

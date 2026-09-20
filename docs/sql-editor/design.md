@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-08-26 |
+| **Last updated** | 2026-09-20 |
 | **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -190,6 +190,9 @@ The lower pane can be hidden, restored, maximized, or moved beside the editor. A
 5. Closing a dirty document prompts **Save · Discard · Cancel**.
 6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection/scroll, and editor text. Do not recover result values or transaction state.
 7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
+8. Failed or incomplete draft recovery shows a persistent warning and **Retry recovery**. Readable
+   tabs remain available, but autosave is paused and **Save As** keeps current edits outside the
+   recovery store. Retry adds recovered tabs without replacing current edits or running SQL.
 
 The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Save · Discard · Cancel** for dirty drafts. Save requests a fresh tab-addressed Web snapshot before writing. A bound URI is written directly; unavailable or expired access falls back to the system Save As picker. Picker cancellation keeps the dirty tab and close prompt intact. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed.
 
@@ -900,6 +903,16 @@ Oldest entries are compacted first. Settings provide **Enable history**, retenti
 
 The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Target-device mixed-profile validation is tracked by [roadmap S3](../roadmap.md#s3).
 
+Existence-check, read, and parse failures retain the store's cached entries and expose
+`hasLoadFailure`; the UI preserves its displayed history and shows the existing storage warning.
+Append and retention changes return failure without replacing the history file until a later
+load succeeds. Requested retention limits are kept even when that read fails, so later recovery
+uses the policy already saved and displayed by the UI. Read/list/search retries remain guarded,
+including after a failed Clear, so
+storage errors do not escape statement completion or the history actions. Explicitly confirmed
+Clear remains available: failure preserves the cache, while success empties it and resets the
+load-failure state.
+
 ### 12.3 Logging privacy
 
 The existing `Logger` remains for operational diagnostics, but SQL text is sensitive and must not be logged. Log only:
@@ -975,6 +988,73 @@ export class CatalogObject {
 - active tab and layout preferences.
 
 The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection/scroll, lower-pane mode, narrow choice, Below/Beside orientation, and independent divider sizes. Workspace schema v2 migrates v1 manifests with zero scroll offsets; bridge v2 captures the active DOM viewport on debounced snapshots and tab switches, then restores the retained viewport after state activation. It restores the globally active mixed-profile tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Repeatable retained-host validation across profile changes is tracked by [roadmap S3](../roadmap.md#s3).
+
+`EditorWorkspaceStore.load()` returns an explicit `Absent`, `Loaded`, or `RecoveryRequired`
+result with a validated snapshot. A new store rejects `scheduleSave()` and `flush()` until load
+establishes absence or complete recovery. Existence/read/parse errors, unsupported manifests,
+invalid or missing draft entries, duplicate identities, and budget violations require recovery;
+they are not successful empty workspaces. A missing manifest with leftover draft or workspace
+temporary files also requires recovery. Filesystem existence-check errors propagate rather than
+being treated as missing files; only the documented file-not-found code is normalized to absence.
+The writer checks the complete manifest against the same 1-MiB UTF-8 byte limit before creating
+or writing any draft generation. Oversized metadata fails the flush without replacing the prior
+manifest or removing its drafts; the byte count reuses the deterministic history UTF-8 helper.
+Generation allocation inspects existing draft and draft-temporary filenames in the private
+directory and skips their generation identifiers. Existing names remain reserved across fresh
+store instances, restarts, and clock reuse; timestamp resolution and in-memory counters alone
+do not establish uniqueness. A directory-inspection failure rejects the write before mutation.
+
+Each manifest entry is validated independently, within the existing 100-tab, per-document, and
+serialized-workspace limits. The 100-tab allowance counts admitted valid tabs, not raw manifest
+records: scanning continues past malformed or unreadable entries within the 1-MiB manifest bound.
+A recovery attempt also has a 64-MiB cumulative draft-read budget,
+checked using file sizes before reading or allocating draft text. Attempted reads consume this
+budget even if I/O or validation fails; oversized candidates are skipped so a later small draft
+can still fit. The budget allows up to four UTF-8 bytes per character of a valid workspace
+without raising any document or tab limit. A filename is reserved only after its entry passes
+validation and fits the workspace, so an invalid earlier entry cannot hide a later valid one.
+Already accepted tab IDs are rejected before any draft stat/read or read-budget consumption.
+The shared tab validator checks all text-independent metadata before I/O. Within one load,
+already-read draft text is reused under the same cumulative byte budget so repeated aliases with
+invalid text-relative selections cannot hide a later valid reference. This reuse ends with the
+load attempt and does not cache across retries.
+Readable valid tabs are returned even when another entry fails, with a valid remaining active
+tab if necessary. The original manifest and every draft remain
+untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while
+recovery is incomplete. Loading cancels queued pre-load saves; a successful retry does not replay
+one of those stale snapshots.
+
+`SqlWorkspace` keeps the recovery warning visible independently of transient editor status.
+When nothing is readable it opens a uniquely identified, empty in-memory **Recovery scratch**
+tab, not a replacement saved workspace. Recovery scratch tabs use a fresh UUID and a separate
+identity prefix, including the fallback after closing the last tab, so they cannot reuse an
+unreadable profile-default query's identity. Initial recovery and retries use
+`WorkspaceViewModel.mergeRecovered()` to add missing tabs without replacing current documents,
+active-tab selection, or live runtimes. Confirmed closes are remembered in the live model and
+excluded from later recovery merges. Close bookkeeping is restricted to IDs still referenced by
+the observed manifest/committed generation or the pending save, rather than the app's lifetime
+history of closed tabs. Manifest references include unreadable drafts; an unreadable manifest
+retains prior known references. The source updates after manifest replacement, so fulfilled close
+intentions are pruned without clearing still-needed intentions merely because recovery is Ready.
+These intentions and the pending-recovery gate are never serialized. Added tabs start offline;
+each receives a fresh session revision for endpoint-lifecycle guards, while existing live
+revisions remain unchanged. Revisions are never persisted, and recovery never executes SQL.
+If the combined workspace exceeds its limits, the merge changes nothing and autosave remains
+paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery
+and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused;
+there is no automatic reset, discard, or deletion of the previous generation.
+
+`WorkspaceDraftRecovery` owns the appearance, retry, resolved-close, and write-admission commands
+used by `SqlWorkspace`. Ordinary reappearance does not reload or re-merge disk state, nor cancel
+the current pending save. A remounted controller checks its new store's write admission without
+replacing the already-initialized model; an existing recovery pause stays latched until explicit
+retry. When admission is complete, the remounted controller queues the authoritative model so a
+later flush persists it even without another edit. After the last tab's close has been resolved,
+recovery is attempted before creating another
+fallback. A previously unreadable 100-tab workspace can therefore occupy all 100 slots after the
+user saves or explicitly discards and closes the scratch, without silently dropping that scratch
+or increasing the tab budget. If recovery still fails, a fresh scratch remains available and
+persistence stays paused.
 
 Do not persist:
 
@@ -1114,6 +1194,7 @@ Three deliberate placements:
 | Worker crash | Reject pending requests/streams, keep documents and already decoded results, mark sessions disconnected |
 | Web editor load failure | Show recoverable error with retry and preserve document in ArkTS/store; do not silently replace with a feature-incompatible editor |
 | Completion metadata failure | Keep editing/keyword completion; show non-blocking stale/unavailable state |
+| Recovery read/parse/validation failure | Preserve the manifest and all drafts, expose valid tabs, pause autosave, and show persistent Retry recovery / Save As guidance |
 | History/recovery write failure | Keep in-memory document, show storage warning, retry on next flush |
 | Result memory limit | Stop accepting rows, cancel/close safely, retain bounded rows and explain limit |
 | Cancel race | Successful completed statement wins if completion arrived first; no error on late KILL |
@@ -1301,12 +1382,13 @@ the approved fixtures and fault injection listed in the evidence contract.
 
 ### 20.3 Application state/services (`entry`)
 
-`features/sql-editor/` is organised as `services/` (21 files), `model/` (7), `data/` (6),
+`features/sql-editor/` is organised as `services/` (22 files), `model/` (8), `data/` (6),
 `components/` (3), `dialog/` (1). The load-bearing pieces:
 
 | File/module | Responsibility |
 |---|---|
 | `services/WorkspaceViewModel.ets` | Tabs, active document, layout; splits durable `EditorTab` from runtime `WorkspaceTabRuntime` |
+| `services/WorkspaceDraftRecovery.ets` | Initial recovery, authoritative live reappearance, explicit retries, confirmed-close recovery, and guarded persistence |
 | `services/WorkspaceExecutionRegistry.ets` | Immutable tab→profile execution contexts; owned by `Index.ets` |
 | `services/SqlExecutionCoordinator.ets` | Sequential script runs, events, results/messages/history |
 | `services/WorkspaceResultStore.ets` | Per-tab result sets and the retention budget |
@@ -1317,6 +1399,7 @@ the approved fixtures and fault injection listed in the evidence contract.
 | `services/RetentionPressurePolicy.ets` · `ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Pure decision functions, unit-testable without UI |
 | `services/SqlAccessibility.ets` | Screen-reader announcements |
 | `model/EditorTab.ets` · `QueryExecution.ets` · `QueryHistory.ets` · `SqlEditorSettings.ets` · `SqlEditorContext.ets` · `SqlDialectProfile.ets` · `EditorBridgeMessages.ets` | Data shapes and bridge envelopes |
+| `model/Utf8Length.ets` | Shared allocation-free UTF-8 byte counting for draft manifests and history budgets |
 | `data/EditorWorkspaceStore.ets` | Draft and layout recovery (workspace schema v2) |
 | `data/PrivateFileSystem.ets` | Injectable durable-write adapter shared by the private stores |
 | `data/QueryHistoryStore.ets` | Capped private history |
