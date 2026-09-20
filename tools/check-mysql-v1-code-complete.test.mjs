@@ -472,6 +472,34 @@ test('missing public campaign test registration blocks execution even when its f
     assert.match(result.blockers.join('\n'), /package script test:mysql-v1-campaign must equal/);
   });
 
+test('web checks preserve the canonical package working directory without rewriting generated assets',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const contexts = [];
+    await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      runCommand(check) {
+        if (['sql-editor-behavior', 'generated-editor-assets'].includes(check.id)) {
+          contexts.push({ id: check.id, cwd: check.cwd, args: check.args });
+        }
+        return successfulCommand(check);
+      }
+    });
+    assert.deepEqual(contexts, [
+      {
+        id: 'sql-editor-behavior',
+        cwd: join(root, 'tools', 'sql-editor-web'),
+        args: ['scripts/test.mjs']
+      },
+      {
+        id: 'generated-editor-assets',
+        cwd: join(root, 'tools', 'sql-editor-web'),
+        args: ['scripts/check-generated.mjs']
+      }
+    ]);
+  });
+
 async function successfulCommand(check) {
   if (check.kind === 'native-artifacts') {
     const artifactRoot = check.args.at(-1);

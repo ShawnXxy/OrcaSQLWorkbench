@@ -349,13 +349,14 @@ export async function checkMysqlV1CodeComplete({
   plan.push({
     id: 'sql-editor-behavior',
     kind: 'node-test', native: false, executable: process.execPath,
-    args: ['tools/sql-editor-web/scripts/test.mjs'],
-    cwd: repositoryRoot, sources: [], timeout: 300_000
+    args: ['scripts/test.mjs'],
+    cwd: join(repositoryRoot, 'tools', 'sql-editor-web'), sources: [], timeout: 300_000
   }, {
     id: 'generated-editor-assets',
     kind: 'output', native: false, executable: process.execPath,
-    args: ['tools/sql-editor-web/scripts/check-generated.mjs'],
-    cwd: repositoryRoot, sources: [], expectedOutput: 'Generated SQL editor assets are current.',
+    args: ['scripts/check-generated.mjs'],
+    cwd: join(repositoryRoot, 'tools', 'sql-editor-web'),
+    sources: [], expectedOutput: 'Generated SQL editor assets are current.',
     timeout: 120_000
   });
   plan.push({
