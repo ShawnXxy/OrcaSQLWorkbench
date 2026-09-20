@@ -1,0 +1,401 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { run } from './agc-publish.mjs';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const enabled = { RELEASE_AGC_ENABLED: 'true' };
+
+test('AppGallery rejects non-exact flags, cross-lane flags, and unapproved policy with zero adapter effects', async (t) => {
+  const fixture = await publicationFixture(t);
+  const adapter = new Proxy({}, { get() { assert.fail('disabled adapter access'); } });
+  for (const value of [undefined, false, true, 'false', 'TRUE', ' true', 'true ', 1, null]) {
+    const environment = new Proxy({ RELEASE_AGC_ENABLED: value }, {
+      get(target, name) {
+        assert.equal(name, 'RELEASE_AGC_ENABLED');
+        return target[name];
+      },
+      ownKeys() { assert.fail('ambient environment enumeration'); }
+    });
+    await assert.rejects(run({ root: fixture.root, environment }, adapter), /must equal/);
+  }
+  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const document = JSON.parse(await readFile(path, 'utf8'));
+  document.appGallery.approved = false;
+  await writeFile(path, JSON.stringify(document));
+  await writeFile(join(fixture.root, 'AppScope', 'app.json5'), '{app:{vendor:"example"}}');
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, adapter), /appGalleryReady is required/);
+});
+
+test('approved synthetic publication validates signed evidence, uploads exact bytes, polls and independently verifies success', async (t) => {
+  const fixture = await publicationFixture(t);
+  const result = await run({ root: fixture.root, environment: enabled }, async () => fixture.adapter);
+  assert.deepEqual(result, {
+    status: 'published', identity: fixture.adapter.input.identity,
+    applicationId: 'fixture-app', destination: 'fixture-track',
+    signedArtifactSha256: fixture.adapter.input.artifact.sha256,
+    idempotencyKey: fixture.key, resultIdentifier: 'publication-1', resultStatus: 'published'
+  });
+  assert.deepEqual(fixture.steps, ['evidence', 'authenticate', 'lookup', 'createUpload',
+    'upload', 'publish', 'status', 'verifyPublication']);
+  assert.deepEqual(fixture.delays, [10]);
+  for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
+test('idempotent rerun verifies the same completed publication without upload or resubmission', async (t) => {
+  const fixture = await publicationFixture(t);
+  fixture.adapter.provider.lookup = () => {
+    fixture.steps.push('lookup');
+    return response(fixture.publication('published'));
+  };
+  const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(result.status, 'already-published');
+  assert.deepEqual(fixture.steps, ['evidence', 'authenticate', 'lookup', 'verifyPublication']);
+});
+
+test('idempotent pending publication resumes status polling without duplicate signing/upload/publish', async (t) => {
+  const fixture = await publicationFixture(t);
+  fixture.adapter.provider.lookup = () => response(fixture.publication('processing'));
+  assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status,
+    'already-published');
+  assert.ok(!fixture.steps.includes('upload'));
+  assert.ok(!fixture.steps.includes('publish'));
+  assert.ok(fixture.steps.includes('status'));
+});
+
+test('same application/destination/tag with a different signed artifact is an idempotency conflict', async (t) => {
+  const fixture = await publicationFixture(t);
+  fixture.adapter.provider.lookup = () => response({
+    ...fixture.publication('published'), artifactSha256: '9'.repeat(64)
+  });
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_PUBLICATION_CONFLICT' });
+  assert.ok(!fixture.steps.includes('upload'));
+  assert.ok(!fixture.steps.includes('publish'));
+});
+
+test('only approved safe retry steps/statuses retry with bounded exponential and provider-directed delays', async (t) => {
+  const fixture = await publicationFixture(t);
+  let calls = 0;
+  fixture.adapter.provider.createUpload = () => {
+    calls++;
+    if (calls === 1) return { httpStatus: 503 };
+    if (calls === 2) return { httpStatus: 429, retryAfterMs: 30 };
+    return response({ uploadIdentifier: 'upload-1', url: 'https://publisher.invalid/upload' });
+  };
+  const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(result.status, 'published');
+  assert.equal(calls, 3);
+  assert.deepEqual(fixture.delays, [10, 30, 10]);
+});
+
+test('HTTP failures never exceed the approved retry count and unsafe mutations are not retried', async (t) => {
+  for (const [statuses, safe, expectedCalls] of [
+    [[503], true, 3], [[500], true, 1], [[503], false, 1], [[401], true, 1]
+  ]) {
+    await t.test(`${statuses[0]}-${safe}`, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      if (!safe) fixture.adapter.input.binding.retrySafeSteps = ['lookup'];
+      let calls = 0;
+      fixture.adapter.provider.publish = () => { calls++; return { httpStatus: statuses[0] }; };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_REQUEST_FAILED' });
+      assert.equal(calls, expectedCalls);
+      assert.ok(!fixture.steps.includes('verifyPublication'));
+    });
+  }
+});
+
+test('publication validates contract, source, artifact and executed signed evidence before credentials/network', async (t) => {
+  for (const [name, change, code] of [
+    ['missing provider', (f) => { delete f.adapter.provider; }, 'RELEASE_PROVIDER_REQUIRED'],
+    ['wrong destination', (f) => { f.adapter.input.binding.destination = 'another-track'; }, 'RELEASE_CONTRACT_INVALID'],
+    ['unsafe idempotency', (f) => { f.adapter.input.binding.atomicIdempotency = false; }, 'RELEASE_CONTRACT_INVALID'],
+    ['retry count bound', async (f) => { await patchContract(f, { maximumRetries: 11 }); }, 'RELEASE_INPUT_INVALID'],
+    ['unsupported retry code', async (f) => { await patchContract(f, { retryableStatuses: [401] }); }, 'RELEASE_CONTRACT_INVALID'],
+    ['state overlap', (f) => { f.adapter.input.binding.pendingStatuses = ['published']; }, 'RELEASE_CONTRACT_INVALID'],
+    ['HTTP endpoint', async (f) => { await patchContract(f, { endpoints: ['http://publisher.invalid'] }); }, 'RELEASE_ENDPOINT_INVALID'],
+    ['malformed endpoint', async (f) => { await patchContract(f, { endpoints: ['not-a-url'] }); }, 'RELEASE_ENDPOINT_INVALID'],
+    ['foreign origin mapping', (f) => { f.adapter.input.binding.uploadOrigins = ['https://foreign.invalid']; }, 'RELEASE_CONTRACT_INVALID'],
+    ['oversize', async (f) => { await patchContract(f, { artifactSizeLimitBytes: 1 }); }, 'RELEASE_ARTIFACT_TOO_LARGE'],
+    ['digest mismatch', (f) => { f.adapter.input.artifact.sha256 = '9'.repeat(64); }, 'RELEASE_ARTIFACT_CHANGED'],
+    ['tag moved', (f) => {
+      f.adapter.provider.resolveIdentity = (identity) => ({ ...identity, tagObject: '9'.repeat(40) });
+    }, 'RELEASE_IDENTITY_CHANGED'],
+    ['unsigned', (f) => {
+      f.adapter.provider.inspectSignature = ({ artifact }) => ({ state: 'unsigned', sha256: artifact.sha256 });
+    }, 'RELEASE_SIGNATURE_INVALID'],
+    ['failed evidence', (f) => { f.adapter.validateCampaign = () => ['fixture blocker']; }, 'RELEASE_EVIDENCE_REQUIRED'],
+    ['unexecuted campaign', (f) => {
+      const read = f.adapter.readCampaign;
+      f.adapter.readCampaign = () => ({ ...read(), status: 'frozen' });
+    }, 'RELEASE_EVIDENCE_REQUIRED']
+  ]) {
+    await t.test(name, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      await change(fixture);
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), { code });
+      assert.ok(!fixture.steps.includes('authenticate'));
+      assert.equal(fixture.credentialReads(), 0);
+    });
+  }
+});
+
+test('authentication, upload and publication responses are strictly validated and never leak provider diagnostics', async (t) => {
+  for (const [name, method, replacement, code] of [
+    ['expired token', 'authenticate', () => response({ accessToken: Buffer.from('fixture-token'), expiresAtMs: 0 }),
+      'RELEASE_AUTH_INVALID'],
+    ['unowned token', 'authenticate', () => response({ accessToken: 'not-a-buffer', expiresAtMs: 9999999 }),
+      'RELEASE_AUTH_INVALID'],
+    ['malformed transport', 'lookup', () => ({ httpStatus: '200', value: null }), 'RELEASE_RESPONSE_INVALID'],
+    ['ambiguous lookup', 'lookup', () => response(undefined), 'RELEASE_RESPONSE_INVALID'],
+    ['raw provider exception', 'lookup', () => { throw new Error('do-not-leak-secret'); }, 'RELEASE_PROVIDER_FAILED'],
+    ['missing upload ID', 'createUpload', () => response({ url: 'https://publisher.invalid/upload' }),
+      'RELEASE_RESPONSE_INVALID'],
+    ['foreign upload', 'createUpload', () => response({ uploadIdentifier: 'u', url: 'https://foreign.invalid/upload' }),
+      'RELEASE_UPLOAD_ORIGIN'],
+    ['userinfo URL', 'createUpload', () => response({ uploadIdentifier: 'u', url: 'https://private:secret@publisher.invalid/upload' }),
+      'RELEASE_ENDPOINT_INVALID'],
+    ['wrong uploaded bytes', 'upload', () => response({ artifactIdentifier: 'a', byteLength: 7, artifactSha256: '9'.repeat(64) }),
+      'RELEASE_UPLOAD_MISMATCH'],
+    ['wrong publication identity', 'publish', (f) => response({ ...f.publication('processing'), destination: 'wrong' }),
+      'RELEASE_PUBLICATION_CONFLICT'],
+    ['terminal failure', 'publish', (f) => response(f.publication('failed')), 'RELEASE_PUBLICATION_FAILED'],
+    ['unknown status', 'publish', (f) => response(f.publication('undocumented')), 'RELEASE_RESPONSE_INVALID'],
+    ['wrong result ID', 'status', (f) => response({ ...f.publication('published'), resultIdentifier: 'another-id' }),
+      'RELEASE_PUBLICATION_CONFLICT'],
+    ['verification not success', 'verifyPublication', (f) => response(f.publication('processing')),
+      'RELEASE_PUBLICATION_UNVERIFIED']
+  ]) {
+    await t.test(name, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.provider[method] = () => replacement(fixture);
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, code);
+        assert.ok(!String(error.stack).includes('do-not-leak-secret'));
+        assert.ok(!String(error.stack).includes('private:secret'));
+        return true;
+      });
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('poll count, retry delay, deadline, token expiry and request timeout are bounded', async (t) => {
+  for (const [name, setup, code] of [
+    ['poll bound', (f) => {
+      f.adapter.input.limits.maximumPolls = 2;
+      f.adapter.provider.status = () => response(f.publication('processing'));
+    }, 'RELEASE_POLL_LIMIT'],
+    ['retry delay', (f) => {
+      f.adapter.provider.lookup = () => ({ httpStatus: 503, retryAfterMs: 999999 });
+    }, 'RELEASE_INPUT_INVALID'],
+    ['deadline', (f) => { f.adapter.input.limits.maximumElapsedMs = 5; }, 'RELEASE_DEADLINE'],
+    ['expired during poll', (f) => {
+      f.adapter.provider.authenticate = () => response({
+        accessToken: Buffer.from('synthetic-access-token'), expiresAtMs: f.now() + 1
+      });
+    }, 'RELEASE_AUTH_EXPIRED'],
+    ['ambiguous timeout', (f) => {
+      f.adapter.input.limits.requestTimeoutMs = 5;
+      f.adapter.provider.publish = ({ signal }) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => {
+          f.steps.push('aborted');
+          reject(new Error('private-timeout-diagnostic'));
+        }, { once: true });
+      });
+    }, 'RELEASE_REQUEST_TIMEOUT']
+  ]) {
+    await t.test(name, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      setup(fixture);
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), { code });
+      assert.ok(!fixture.steps.includes('verifyPublication'));
+    });
+  }
+});
+
+test('post-upload artifact changes and late tag drift fail before success is reported', async (t) => {
+  for (const name of ['artifact', 'tag']) {
+    await t.test(name, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      if (name === 'artifact') {
+        const upload = fixture.adapter.provider.upload;
+        fixture.adapter.provider.upload = async (request) => {
+          const uploaded = await upload(request);
+          await writeFile(fixture.adapter.input.artifact.path, 'changed');
+          return uploaded;
+        };
+      } else {
+        let reads = 0;
+        fixture.adapter.provider.resolveIdentity = (identity) =>
+          ++reads < 3 ? identity : { ...identity, tagObject: '9'.repeat(40) };
+      }
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: name === 'artifact' ? 'RELEASE_ARTIFACT_CHANGED' : 'RELEASE_IDENTITY_CHANGED' });
+    });
+  }
+});
+
+test('timed-out authentication erases a late token without retrying an ambiguous request', async (t) => {
+  const fixture = await publicationFixture(t);
+  let complete;
+  let calls = 0;
+  fixture.adapter.input.limits.requestTimeoutMs = 5;
+  fixture.adapter.provider.authenticate = () => {
+    calls++;
+    return new Promise((resolve) => { complete = resolve; });
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_REQUEST_TIMEOUT' });
+  const token = Buffer.from('synthetic-late-token');
+  complete(response({ accessToken: token, expiresAtMs: 999999 }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(token, Buffer.alloc(token.length));
+  assert.equal(calls, 1);
+  assert.ok(!fixture.steps.includes('lookup'));
+});
+
+test('default clock and bounded sleep work without injected timers', async (t) => {
+  const fixture = await publicationFixture(t);
+  delete fixture.adapter.now;
+  delete fixture.adapter.sleep;
+  fixture.adapter.input.limits.delayMs = 1;
+  fixture.adapter.provider.authenticate = () => response({
+    accessToken: Buffer.from('synthetic-access-token'), expiresAtMs: Date.now() + 60_000
+  });
+  assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'published');
+});
+
+async function publicationFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'orcasql-publication-test-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prerequisites = JSON.parse(await readFile(
+    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
+  const contract = {
+    approved: true, applicationId: 'fixture-app', vendor: 'fixture-owner', destination: 'fixture-track',
+    acceptedArtifactType: 'hap', secretNames: ['FIXTURE_AGC_CREDENTIAL'], clientIdentity: 'fixture-client',
+    authenticationProcedure: 'fixture-auth', endpoints: ['https://publisher.invalid/api'],
+    artifactSizeLimitBytes: 1024, retryableStatuses: [429, 503], maximumRetries: 2,
+    idempotencyRule: 'fixture-atomic-application-track-tag', successStatus: 'published',
+    successVerification: 'fixture-independent-readback', references: ['offline-fixture-owner-contract']
+  };
+  prerequisites.appGallery = contract;
+  for (const [path, content] of [
+    ['docs/release/release-prerequisites.json', JSON.stringify(prerequisites)],
+    ['docs/release/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
+    ['AppScope/app.json5', '{app:{vendor:"fixture-owner"}}'],
+    ['build-profile.json5', '{app:{signingConfigs:[]}}']
+  ]) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  const bytes = Buffer.from('synthetic-signed-publication-HAP');
+  const path = join(root, 'signed.hap');
+  await writeFile(path, bytes);
+  const identity = { releaseTag: 'fixture-v1', tagObject: 'a'.repeat(40),
+    sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
+  const artifact = { role: 'hap', path, fileName: 'signed.hap',
+    byteLength: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const key = createHash('sha256').update(JSON.stringify([
+    contract.applicationId, contract.destination, identity.releaseTag
+  ])).digest('hex');
+  const steps = [];
+  const delays = [];
+  const ownedBuffers = [];
+  let clock = 1000;
+  let credentialReads = 0;
+  const publication = (status) => ({
+    applicationId: contract.applicationId, destination: contract.destination,
+    releaseTag: identity.releaseTag, sourceCommit: identity.sourceCommit,
+    sourceFingerprint: identity.sourceFingerprint, artifactSha256: artifact.sha256,
+    byteLength: artifact.byteLength, idempotencyKey: key,
+    resultIdentifier: 'publication-1', resultStatus: status
+  });
+  const adapter = {
+    root, input: {
+      schemaVersion: 1, identity, artifact,
+      binding: {
+        reference: 'offline-fixture-owner-contract', applicationId: contract.applicationId,
+        destination: contract.destination, clientIdentity: contract.clientIdentity,
+        authenticationProcedure: contract.authenticationProcedure,
+        successVerification: contract.successVerification, idempotencyRule: contract.idempotencyRule,
+        idempotencyScope: 'application-destination-tag', atomicIdempotency: true,
+        retrySafeSteps: ['authenticate', 'lookup', 'createUpload', 'upload', 'publish', 'status', 'verifyPublication'],
+        pendingStatuses: ['processing'], failureStatuses: ['failed'],
+        uploadOrigins: ['https://publisher.invalid'], expectedSignerSha256: 'd'.repeat(64)
+      },
+      limits: { requestTimeoutMs: 100, maximumElapsedMs: 10000, maximumPolls: 3,
+        delayMs: 10, maximumDelayMs: 100 }
+    },
+    now: () => clock,
+    sleep(milliseconds) { delays.push(milliseconds); clock += milliseconds; },
+    readSecret(name) {
+      assert.equal(name, 'FIXTURE_AGC_CREDENTIAL');
+      credentialReads++;
+      const value = Buffer.from('synthetic-auth-material');
+      ownedBuffers.push(value);
+      return value;
+    },
+    readCampaign: () => ({
+      status: 'executed', gitCommit: identity.sourceCommit, sourceFingerprint: identity.sourceFingerprint,
+      signedRuns: [{ signedArtifact: { ...artifact, releaseTag: identity.releaseTag, sourceCommit: identity.sourceCommit } }]
+    }),
+    validateCampaign(_campaign, _root, requirements) {
+      steps.push('evidence');
+      assert.equal(requirements.requireExecuted, true);
+      assert.equal(requirements.requireSignedSmoke, true);
+      assert.equal(requirements.requireAppGalleryPublication, false);
+      return [];
+    },
+    provider: {
+      resolveIdentity: (value) => value,
+      inspectSignature: () => ({ state: 'signed', sha256: artifact.sha256,
+        signerSha256: 'd'.repeat(64), verifier: 'fixture-verifier' }),
+      authenticate({ credentials }) {
+        steps.push('authenticate');
+        assert.equal(credentials.get('FIXTURE_AGC_CREDENTIAL').toString(), 'synthetic-auth-material');
+        const accessToken = Buffer.from('synthetic-access-token');
+        ownedBuffers.push(accessToken);
+        return response({ accessToken, expiresAtMs: 999999 });
+      },
+      lookup({ accessToken, idempotencyKey }) {
+        steps.push('lookup');
+        assert.equal(idempotencyKey, key);
+        assert.equal(accessToken.toString(), 'synthetic-access-token');
+        ownedBuffers.push(accessToken);
+        return response(null);
+      },
+      createUpload() {
+        steps.push('createUpload');
+        return response({ uploadIdentifier: 'upload-1', url: 'https://publisher.invalid/upload' });
+      },
+      async upload({ artifactPath, artifactSha256 }) {
+        steps.push('upload');
+        assert.deepEqual(await readFile(artifactPath), bytes);
+        assert.equal(artifactSha256, artifact.sha256);
+        return response({ artifactIdentifier: 'artifact-1', artifactSha256, byteLength: artifact.byteLength });
+      },
+      publish() { steps.push('publish'); return response(publication('processing')); },
+      status() { steps.push('status'); return response(publication('published')); },
+      verifyPublication() { steps.push('verifyPublication'); return response(publication('published')); }
+    }
+  };
+  return { root, adapter, key, publication, steps, delays, ownedBuffers,
+    credentialReads: () => credentialReads, now: () => clock };
+}
+
+async function patchContract(fixture, patch) {
+  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const document = JSON.parse(await readFile(path, 'utf8'));
+  Object.assign(document.appGallery, patch);
+  await writeFile(path, JSON.stringify(document));
+}
+
+function response(value) {
+  return { httpStatus: 200, value };
+}

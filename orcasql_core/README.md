@@ -90,6 +90,9 @@ The host app stores it in the Asset Store Kit, keyed by `ConnectionConfig.id`.
 `queryStream()` events, preserves additional protocol result sets under `additionalResults`, and
 returns normalized autocommit/transaction status. Streaming sinks are awaited to provide engine-level
 backpressure; row, decoded-byte, result-count, and synchronization-drain budgets are configurable.
+Awaiting a sink does not pause socket delivery. The neutral transport has a separate bounded
+receive queue and fails closed on overflow, including while a sink is awaiting an ACK; see
+[transport policy](../docs/connector/design.md#2-transport-layer).
 
 ### Driver factory and metadata
 
@@ -194,7 +197,7 @@ intentionally excluded.
 | `src/main/ets/core/model/QueryStream.ets` | Streaming budgets, chunks, summaries, sink contract, and byte estimators. |
 | `src/main/ets/core/model/ServerInfo.ets` | Connection state, server family, version, capabilities, and connection handle. |
 | `src/main/ets/core/time/MonotonicClock.ets` | Monotonic time source used by deadlines and execution timing. |
-| `src/main/ets/core/transport/TcpTransport.ets` | Neutral packet byte-transport seam plus the TCP adapter with exact reads/writes and in-place TLS upgrade. |
+| `src/main/ets/core/transport/TcpTransport.ets` | Neutral bounded TCP/TLS byte transport, exact reads/writes, disposable terminal-operation guards, and fail-closed socket lifecycle. |
 
 ### MySQL implementation
 
@@ -207,7 +210,7 @@ intentionally excluded.
 | `src/main/ets/mysql/auth/HandshakeResponse.ets` | Computes client capabilities and builds SSL Request and HandshakeResponse41 payloads. |
 | `src/main/ets/mysql/auth/NativePassword.ets` | Implements the `mysql_native_password` scramble. |
 | `src/main/ets/mysql/command/ColumnDefinition.ets` | Decodes `ColumnDefinition41` packets into neutral column models. |
-| `src/main/ets/mysql/command/Query.ets` | Builds `COM_QUERY` and parses buffered or streamed text-protocol results. |
+| `src/main/ets/mysql/command/Query.ets` | Builds `COM_QUERY`, parses buffered/streamed results, and guards awaited sinks against terminal transport failure. |
 | `src/main/ets/mysql/command/ResultPackets.ets` | Parses MySQL OK, ERR, and EOF packet variants. |
 | `src/main/ets/mysql/driver/MySqlDriverFactory.ets` | Wires the MySQL connection, metadata, cancellation, server-metrics provider, and capability implementations. |
 | `src/main/ets/mysql/execution/MySqlExecutionController.ets` | Validates connection handles and performs dedicated `KILL QUERY` cancellation. |
@@ -217,7 +220,7 @@ intentionally excluded.
 | `src/main/ets/mysql/metrics/MySqlServerMetricsProvider.ets` | Maps bounded MySQL metric source rows into neutral category snapshots; it remains internal to the package. |
 | `src/main/ets/mysql/protocol/Charsets.ets` | UTF-8 encoding and decoding helpers for protocol text. |
 | `src/main/ets/mysql/protocol/Constants.ets` | MySQL capability, command, packet, status, type, flag, and collation constants. |
-| `src/main/ets/mysql/protocol/PacketChannel.ets` | Frames MySQL packets over the transport and reassembles multi-packet payloads. |
+| `src/main/ets/mysql/protocol/PacketChannel.ets` | Frames/reassembles MySQL packets within the logical-payload limit and forwards the neutral transport-operation guard. |
 | `src/main/ets/mysql/protocol/PacketReader.ets` | Reads fixed-width and length-encoded values from packet payloads. |
 | `src/main/ets/mysql/protocol/PacketWriter.ets` | Writes fixed-width and length-encoded values into packet payloads. |
 | `src/main/ets/mysql/value/TypeMapper.ets` | Converts text-protocol fields into exact neutral SQL values. |

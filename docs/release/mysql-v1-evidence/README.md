@@ -87,3 +87,213 @@ release-only files are intentionally excluded from `sourceFingerprint`. Final re
 compare the tagged release tree fingerprint with the campaign fingerprint before accepting signed
 smoke evidence; `--require-signed-smoke` performs that comparison. Commit equality would incorrectly
 reject the planned versioning step.
+
+## Executor and read-only preflight
+
+[`mysql-v1-campaign.mjs`](../../../tools/mysql-v1-campaign.mjs) consumes the immutable acceptance
+and connector case definitions above. It does not create fixtures, approve procedures, freeze
+binaries, execute signing or publication, or automatically advance a campaign stage.
+
+```powershell
+node tools\mysql-v1-campaign.mjs --list-scenarios
+node tools\mysql-v1-campaign.mjs --preflight
+node tools\mysql-v1-campaign.mjs --preflight --phase functional --run-id tls-system-ca-fast-auth-tablet
+node tools\mysql-v1-campaign.mjs --preflight --phase logging
+node --test tools\mysql-v1-campaign.test.mjs tools\mysql-v1-hdc-install.test.mjs
+```
+
+No arguments means read-only preflight. `--root` selects another repository root; `--run-id` may
+repeat but duplicate IDs are rejected. Standard output is JSON; preflight exits nonzero unless
+the requested operation is ready. There is no executable-loading, arbitrary-command, shell-script,
+or activation flag. Importing the module does not access devices, networks, credentials, or evidence
+outputs.
+
+`campaignScenarioInventory()` returns all 20 functional scenario IDs with exact required assertion
+IDs, minimum repetitions, observation kinds, called native test registrations/cases, and the
+distinction between deterministic support and physical-only assertions. Its
+`defaultRunnerAvailable: false` and `implementationBlockers` are negative implementation evidence,
+not lab approval state. `supportedDefaultProcedurePurposes` identifies the narrower HDC install
+adapters; it does not claim a complete physical scenario runner.
+
+`assessMysqlV1Campaign({ root, runIds, phase, ports, migrationDestinations })` separates
+`contractReady` from `ready`. Even an approved, frozen campaign is not runnable through the default
+CLI without its complete reviewed bindings. The public execution API accepts explicit, reviewed
+purpose-bound ports:
+
+```text
+executeMysqlV1Campaign({
+  root, runIds, phase, ports, signal,
+  stepTimeoutMs, shutdownTimeoutMs, totalTimeoutMs,
+  migrationDestinations, persist
+})
+```
+
+Functional execution requires the exact `frozen` stage; logging requires `functional-executed`.
+Admission reuses the lab gate, canonical evidence checks, source fingerprint at the exact campaign
+commit, matching working-tree production fingerprint, artifact attestations/digests, and current
+projections. Every selected device/server must itself be approved and attested, including an
+explicitly selected experimental MariaDB row. Defaults select only blocked release-required rows
+in the requested phase. Already executed rows are not overwritten.
+
+## Purpose-bound operations and receipts
+
+Each member of `ports` is `{ procedureId, commandSha256, invoke }`. Its ID, purpose, and SHA-256 of
+the exact UTF-8 approved command must match the campaign. Commands in the campaign are approval
+identities, never strings that this executor evaluates as shell code.
+
+| Approved purpose | Port |
+|---|---|
+| `install-production-hap` | `installProductionHap` |
+| `install-test-hap` | `installTestHap` |
+| `launch-application` | `launchApplication` |
+| `run-device-tests` | `runDeviceTests` |
+| `capture-logs` | `captureLogs` |
+| `create-backup` | `createBackup` |
+| `restore-backup` | `restoreBackup` |
+| `migrate-device` | `migrateDevice` |
+
+The acceptance contract supplies the ordered `allOf` procedures and permitted `oneOf` alternatives.
+Exactly one migration alternative must be selected. A preselected row's `procedureIds` must match
+that sequence. `migrationDestinations` maps run IDs to distinct approved, attested destination
+device fixture IDs before any operation begins. Every repetition executes the complete procedure
+sequence; Worker/Web recovery requires at least three, not one receipt with a repetition count.
+
+`invoke(request, { signal })` receives an immutable request. The response must be
+`{ receipt: { path, sha256 } }`; only a capture/migration verification step may additionally return
+`privateBundle: { inputRoot, manifestPath }`. A command exit code alone, an empty callback result,
+a skipped assertion, or a deterministic test report cannot establish a scenario pass.
+
+The receipt is bounded UTF-8 JSON below this campaign's `artifacts/` directory with exactly:
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1` |
+| `binding` | The invocation binding below, plus `finishedAtUtc` |
+| `procedureWindow` | Exact current operation `startedAtUtc` and `finishedAtUtc` |
+| `sourceCaseId`, `serverFixture` | The immutable selected row's identities, including null where appropriate |
+| `inputSha256` | Executor-provided digest of the pinned contracts and original referenced evidence |
+| `procedureCommandSha256` | Exact approved command digest |
+| `artifactIdentity` | `harSha256`, `productionHapSha256`, and `testHapSha256` |
+| `evidenceKind` | `procedure` for setup operations; `physical-scenario` for the measurement |
+| `observedExitCode` | Observed code, equal to the approved procedure's expected code |
+| `assertions` | Exactly the measurement's declared `{ id, passed: true }` entries; empty for setup |
+| `connectorObservation` | Canonical connector observation for a connector measurement; otherwise null |
+
+The exact common binding fields are `campaignId`, `runId`, `scenarioId`, `deviceFixture`,
+`sourceCommit`, `sourceFingerprint`, `productionHapSha256`, `testHapSha256`, `attemptId`,
+`repetition`, `procedureId`, `procedurePurpose`, `startedAtUtc`, and `finishedAtUtc`.
+Migration measurement bindings additionally contain `destinationDeviceFixture` and
+`backupProcedureId`. The executor generates the attempt identity; adapters must not replace it.
+`startedAtUtc` bounds the whole repetition, including source/destination baseline observations
+and backup creation. `procedureWindow` records each actual step separately. Timestamps use canonical
+UTC milliseconds. A connector's `observedAtUtc` must be inside its current procedure window.
+
+The producer is responsible for executing and measuring the real approved scenario. Required
+assertion IDs are obligations, not instructions to manufacture successful assertions. The executor
+rejects missing, unknown, duplicate, false, or skipped assertions; wrong case/device/server/source/
+binary/procedure/repetition identities; replayed attempts; and observations outside the invocation.
+Negative TLS rows pass only when the observed outcome matches their required rejection.
+
+## Concrete HDC installation boundary
+
+[`mysql-v1-hdc-install.mjs`](../../../tools/mysql-v1-hdc-install.mjs) exports
+`createMysqlV1HdcInstallPorts({ root, procedureIds, runtime }, runProcess?)`.
+`procedureIds` has the non-secret keys `installProductionHap` and `installTestHap`.
+The optional process port is an offline system-boundary test seam; the default implementation
+starts HDC with a fixed argument array and `shell: false`.
+
+Private, operator-maintained `runtime` fields are `executable`, `executableSha256`,
+`deviceFixture`, `connectKey`, and `artifacts: { hap, testHap }`. Do not commit their values.
+The factory does not read those fields until independent canonical admission succeeds.
+The single connect key must correspond to the approved fixture; wildcard/all-device targets
+are rejected. Local regular executable/HAP files are hash-checked before and after the process;
+HAP length and digest must match the campaign's stored binary metadata. Inputs cannot use linked
+paths or hard links. Executables are bounded to 64 MiB and HAPs to 512 MiB.
+
+`MYSQL_V1_HDC_INSTALL_COMMANDS` exports the exact approval templates using
+`MYSQL_V1_HDC`, `MYSQL_V1_DEVICE_CONNECT_KEY`, and either `MYSQL_V1_PRODUCTION_HAP` or
+`MYSQL_V1_TEST_HAP`. The resulting argument vector is exactly
+`["-t", connectKey, "install", hapPath]`, with no supplied shell or extra arguments.
+This grammar was inspected with local HDC `3.2.0d` read-only help; no installation was performed
+to establish it. The child has bounded output and time; raw stdout/stderr and private arguments
+are not copied to evidence. Its receipt records a **procedure exit only**, with no scenario assertions.
+It does not prove application readiness, a Hypium pass, or installed application behavior.
+
+The generated test HAP contains `entry_test`, `TestAbility`, and the SDK's
+`OpenHarmonyTestRunner`. Generated runner metadata identifies the SDK bootstrap, not the campaign's
+scenario selection/observation protocol. The host-unit `tools/run-ohos-tests.mjs` is not a physical
+test runner. Complete native launch/readiness, scenario capture, and backup/provider bindings
+remain engineering boundaries; procedure approval does not implement those bindings.
+
+## Verification, interruption, and candidate persistence
+
+Migration invokes `verifyMysqlV1Migration({ inputRoot, manifestPath, expectedBinding })` from the
+independent verifier; logging uses the corresponding `auditMysqlV1Logs` boundary. No audit/migration
+parsers are duplicated here. Expected bindings are constructed from the current invocation, not
+accepted from the private manifest. Named injected verifier functions are supported for offline
+boundary tests. Private bundle roots must be local and outside the repository.
+
+The migration verifier's successful observation must exactly equal `backupMigrationExpected`.
+Its observation validation alone does not prove platform execution or hash the actual backup
+archive: those remain the native producer's responsibilities. The operator/private input schema
+and custody requirements are documented in the [release handoff](../release-prerequisites.md).
+The independent verifier CLIs use `--input`, `--manifest`, and `--expected`; they do not mutate
+campaign records.
+
+The existing log auditor supports `main-file` and `engine-file`, not native HiLog. The logging
+inventory explicitly reports `requiredSources`, `supportedSources`, `unsupportedSources`, and
+`complete: false`, with the `native-hilog-contract` implementation blocker. Therefore even a passing
+file-only audit **cannot admit or pass a logging campaign row**. There is no file-only bypass.
+
+Execution is serial, bounded to 256 campaign rows, 32 repetitions per row, and 4,096 selected
+procedure steps. Defaults are 120 seconds per operation, 5 seconds to settle cancellation, and
+one hour overall; maximum accepted values are 10 minutes, 30 seconds, and two hours respectively.
+Receipts are limited to 256 KiB; other input/evidence/candidate files are limited to 4 MiB.
+Contained regular-file, link, hard-link, UTF-8, digest, and privacy checks apply before acceptance.
+Inputs and production source are rechecked between operations and before candidate output.
+Filesystem identity comparisons use BigInt device/inode values and exact nanosecond metadata,
+including binary identity across an install and ownership checks before cleanup. A file-size
+conversion to Number occurs only after checking the bounded size; filesystem identities are never
+rounded into Number or added to the JSON API.
+
+Cancellation, a failed step, stale input, invalid evidence, or an incomplete repetition produces no
+accepted candidate and never advances the canonical campaign. Confirmed settlement releases the
+exclusive execution lock. If a port does not settle, or HDC only confirms local client termination
+without a remote device acknowledgement, the lock stays in place and the error is
+`termination-unconfirmed`. An operator must verify that the prior operation has really stopped
+before resolving that exact lock; this tool never clears another attempt's lock automatically.
+Producer-owned unreferenced receipts may remain after a failed attempt; they are not an accepted run.
+
+A successful API call returns `{ status: "candidate", attemptId, campaign, candidatePath }`.
+The candidate has the **same campaign status** as its input. With `persist: false` (default) it is
+in memory only; `persist: true` creates an exclusive, complete regular file under
+`candidates/<attemptId>.json`. Publication uses a flushed temporary file and an exclusive atomic
+link, then removes the temporary name, so the completed file has one link. Existing attempts are
+never overwritten or cleaned up by another attempt.
+
+The executor never overwrites `campaign.json` or writes projections. Review a candidate and its
+sanitized evidence before an explicit import; then regenerate with the existing projector and run
+the exact stage gate. This review/import boundary prevents a partial multi-file projection update
+from masquerading as a successful campaign transition.
+
+## Test-only recovery coverage
+
+The registered `MysqlV1CampaignRecoveryDevice` suite lives entirely under
+`entry/src/ohosTest/ets/test/sql-editor/`, together with `CampaignWorkerPort.ets`.
+It exercises the real `EngineRpcClient`, workspace model, and editor command interfaces using
+deterministic Worker/timer ports:
+
+| Case | Deterministic boundary exercised |
+|---|---|
+| `settlesPendingWorkAcrossTerminalFaults` | Exit, error, and message-error settle pending requests/execution once, clear timers, and disconnect both profile runtimes |
+| `rejectsLateChunksAndRequiresFreshClient` | Late chunks/ACKs are dropped and a fresh client is required; terminated requests are not replayed |
+| `restoresLatestDraftWithoutRestoringRuntime` | Latest text, selection, scroll, dirty state, and independent profiles survive; sessions/transactions do not restore |
+| `repeatsSnapshotReactivationWithoutAutomaticExecution` | Three snapshot/reactivation cycles reject stale versions and retain explicit, non-execution command identities |
+
+`WorkspaceDevice` and `LargeGridDevice` provide the existing sandbox-state and bounded-row
+component coverage listed by the scenario inventory. The new fault ports are not imported by
+production source. Building the test HAP compiles these registrations; it does **not** execute
+their assertions on hardware. Deterministic Worker callbacks are not an actual ThreadWorker death,
+and command/model reactivation is not an ArkWeb render crash or recovery. Physical accessibility,
+font scale, renderer behavior, live-server compatibility, and the remaining scenario assertions
+still require their approved producers and genuine observations.

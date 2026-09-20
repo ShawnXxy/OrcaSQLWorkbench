@@ -1,0 +1,22 @@
+{
+  "name": "Dormant HarmonyOS build",
+  "on": {
+    "workflow_dispatch": null
+  },
+  "permissions": {},
+  "jobs": {
+    "hosted-build": {
+      "if": false,
+      "runs-on": "unconfigured-approved-runner",
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+        },
+        {
+          "name": "Approved archive setup and bounded Hvigor command",
+          "run": "node tools/release-cli.mjs setup-harmonyos --input docs/release/hosted-build-input.json"
+        }
+      ]
+    }
+  }
+}

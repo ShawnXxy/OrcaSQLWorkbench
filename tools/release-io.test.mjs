@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict';
+import { promises as mutableFs } from 'node:fs';
+import * as fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { deflateRawSync, gzipSync } from 'node:zlib';
+import test from 'node:test';
+import { crc32, extractArchive, inspectArchive, inspectArtifact, integer, object,
+  pathWithin, readFileWithin, readJsonWithin, relativePath, replaceFiles, sha256 } from './release-io.mjs';
+
+const limits = { format: 'zip', maximumEntries: 100, maximumEntryBytes: 4096, maximumExpandedBytes: 65536 };
+
+test('validates bounded scalar and portable path contracts', () => {
+  assert.equal(integer(4, 'value', 4), 4);
+  assert.equal(integer(0, 'value', 4, 0), 0);
+  for (const value of [0, 5, -1, 1.1, NaN, Infinity, '1']) {
+    assert.throws(() => integer(value, 'value', 4), /integer/);
+  }
+  assert.deepEqual(object({ x: 1 }, 'value'), { x: 1 });
+  for (const value of [undefined, null, [], 1]) assert.throws(() => object(value, 'value'));
+  assert.equal(relativePath('sdk/bin/tool.sh'), 'sdk/bin/tool.sh');
+  for (const path of ['', '/absolute', '../escape', 'a/../b', './a', 'a//b', 'C:/a', 'a\\b',
+    'CON.txt', 'aux', 'com1.log', 'NUL', 'a.', 'a ', 'a:b', 'a?b', 'a\nb', 'a\u0000b', 'x'.repeat(1025)]) {
+    assert.throws(() => relativePath(path), /safe portable/);
+  }
+  assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
+  assert.equal(sha256(Buffer.from('abc')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+test('reads bounded regular inputs and rejects links, aliases, and missing paths', async (t) => {
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'input.json'), '{"value":1}');
+  assert.deepEqual(await readJsonWithin(root, 'input.json'), { value: 1 });
+  assert.equal((await readFileWithin(root, 'input.json')).bytes.toString(), '{"value":1}');
+  await assert.rejects(readFileWithin(root, 'input.json', 2), /bounded regular/);
+  await assert.rejects(readFileWithin(root, 'input.json', 0), /integer/);
+  await assert.rejects(readFileWithin(root, 'absent'), { code: 'ENOENT' });
+  await assert.rejects(pathWithin(root, 'input.json/child'), /non-directories/);
+  await fs.link(join(root, 'input.json'), join(root, 'alias'));
+  await assert.rejects(readFileWithin(root, 'input.json'), /single-link/);
+  await fs.mkdir(join(root, 'directory'));
+  await assert.rejects(readFileWithin(root, 'directory'), /regular/);
+  await fs.symlink(join(root, 'directory'), join(root, 'junction'), 'junction');
+  await assert.rejects(pathWithin(root, 'junction/child', true), /links/);
+  await assert.rejects(pathWithin(join(root, 'junction'), 'child', true), /real directory/);
+  assert.equal(await pathWithin(root, 'missing/child', true), join(root, 'missing', 'child'));
+  await fs.writeFile(join(root, 'bad.json'), '{');
+  await assert.rejects(readJsonWithin(root, 'bad.json'), SyntaxError);
+});
+
+test('preserves exact large inode/device identities and nanosecond timestamps across file reads', async (t) => {
+  const original = 2n ** 54n;
+  const replacement = original + 1n;
+  assert.notEqual(original, replacement);
+  assert.equal(Number(original), Number(replacement));
+  const root = resolve('synthetic-release-stat-root');
+  const path = join(root, 'input.json');
+  const bytes = Buffer.from('abc');
+  let scenario;
+  let namedSnapshots;
+  let handleSnapshots;
+  let closed;
+  t.mock.method(mutableFs, 'lstat', async (file, options) => {
+    if (file === root) return { isDirectory: () => true, isSymbolicLink: () => false };
+    assert.equal(file, path);
+    if (options === undefined) return { isDirectory: () => false, isSymbolicLink: () => false };
+    assert.deepEqual(options, { bigint: true });
+    return snapshot(++namedSnapshots === 1 ? 'before' : 'named');
+  });
+  t.mock.method(mutableFs, 'open', async (file) => {
+    assert.equal(file, path);
+    return {
+      async stat(options) {
+        assert.deepEqual(options, { bigint: true });
+        return snapshot(++handleSnapshots === 1 ? 'opened' : 'after');
+      },
+      async read(buffer, offset, length, position) {
+        const bytesRead = Math.min(length, bytes.length - position);
+        bytes.copy(buffer, offset, position, position + bytesRead);
+        return { bytesRead };
+      },
+      async close() { closed += 1; }
+    };
+  });
+  syncBuiltinESMExports();
+  try {
+    for (scenario of ['stable', 'open-ctime-change', 'opened-inode', 'named-inode', 'opened-device', 'named-device',
+      'after-mtime', 'named-mtime', 'after-ctime', 'named-ctime']) {
+      namedSnapshots = 0;
+      handleSnapshots = 0;
+      closed = 0;
+      if (scenario === 'stable' || scenario === 'open-ctime-change') {
+        const result = await readFileWithin(root, 'input.json');
+        assert.deepEqual(result.bytes, bytes);
+        assert.equal(result.mode, 0o600);
+      } else {
+        await assert.rejects(readFileWithin(root, 'input.json'),
+          scenario.startsWith('opened-') ? /changed while opening/ : /changed while reading/);
+      }
+      assert.equal(closed, 1, scenario);
+    }
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+
+  function snapshot(phase) {
+    return {
+      ino: scenario === `${phase}-inode` ? replacement : original,
+      dev: scenario === `${phase}-device` ? replacement : original,
+      size: BigInt(bytes.length), nlink: 1n, mode: 0o600n,
+      mtimeNs: scenario === `${phase}-mtime` ? replacement : original,
+      // An open-time ctime change is allowed; later single-nanosecond changes are not.
+      ctimeNs: scenario === `${phase}-ctime` ? replacement
+        : scenario === 'open-ctime-change' && phase === 'before' ? original - 1n : original,
+      isFile: () => true, isSymbolicLink: () => false
+    };
+  }
+});
+
+test('parses stored/deflated ZIP and TAR/gzip with explicit nonempty member inspection', async (t) => {
+  const root = await fixture(t);
+  const members = [{ path: 'sdk/', directory: true }, { path: 'sdk/tool', text: 'run', executable: true },
+    { path: 'sdk/config.json', text: '{"ok":true}', compressed: true }];
+  for (const [format, bytes] of [['zip', zip(members)], ['tar', tar(members)],
+    ['tar.gz', gzipSync(tar(members))]]) {
+    const entries = inspectArchive(bytes, { ...limits, format });
+    assert.deepEqual(entries.map((entry) => [entry.path, entry.type, entry.bytes.toString()]), [
+      ['sdk', 'directory', ''], ['sdk/tool', 'file', 'run'], ['sdk/config.json', 'file', '{"ok":true}']
+    ]);
+    assert.equal(entries[1].mode, 0o700);
+    await fs.writeFile(join(root, 'artifact.har'), bytes);
+    const result = await inspectArtifact({ root, path: 'artifact.har', ...limits, format,
+      maximumBytes: 65536, requiredMembers: ['sdk/tool'] });
+    assert.equal(result.sha256, sha256(bytes));
+    assert.equal(result.byteLength, bytes.length);
+    assert.equal(result.members[1].byteLength, 3);
+  }
+  await assert.rejects(inspectArtifact({ root, path: 'artifact.har', ...limits, format: 'tar.gz',
+    maximumBytes: 65536, requiredMembers: ['missing'] }), /member missing/);
+  await assert.rejects(inspectArtifact({ root, requiredMembers: [] }), /explicit member/);
+});
+
+test('rejects traversal, duplicates, links, conflicting ancestors, and unsafe archive names', () => {
+  for (const format of ['zip', 'tar']) {
+    const build = format === 'zip' ? zip : tar;
+    for (const members of [
+      [{ path: '../escape', text: 'x' }],
+      [{ path: '/absolute', text: 'x' }],
+      [{ path: 'a\\..\\b', text: 'x' }],
+      [{ path: 'A', text: 'x' }, { path: 'a', text: 'y' }],
+      [{ path: 'a', text: 'x' }, { path: 'a/b', text: 'y' }],
+      [{ path: 'link', text: 'target', link: true }],
+      [{ path: 'nul.txt', text: 'x' }]
+    ]) assert.throws(() => inspectArchive(build(members), { ...limits, format }));
+  }
+  assert.throws(() => inspectArchive(Buffer.alloc(0), { ...limits, format: '7z' }), /unsupported archive/);
+  assert.throws(() => inspectArchive('zip', limits), /Buffer/);
+  assert.throws(() => inspectArchive(tar([]), { ...limits, format: 'tar' }), /empty/);
+});
+
+test('enforces ZIP checksums, size/range bounds, and unsupported format rejection', () => {
+  const bytes = zip([{ path: 'file', text: 'payload', compressed: true }]);
+  const directory = bytes.readUInt32LE(bytes.length - 6);
+  const corruptions = [
+    (copy) => copy.writeUInt16LE(1, copy.length - 18),
+    (copy) => copy.writeUInt16LE(0xffff, copy.length - 12),
+    (copy) => copy.writeUInt32LE(1, directory),
+    (copy) => copy.writeUInt16LE(1, directory + 8),
+    (copy) => copy.writeUInt16LE(99, directory + 10),
+    (copy) => copy.writeUInt32LE(0, directory + 16),
+    (copy) => copy.writeUInt32LE(0xffff, directory + 20),
+    (copy) => copy.writeUInt32LE(0xffff, directory + 24),
+    (copy) => copy.writeUInt16LE(0xffff, directory + 28),
+    (copy) => copy.writeUInt16LE(1, directory + 34),
+    (copy) => copy.writeUInt32LE(0xffffffff, directory + 42),
+    (copy) => copy.writeUInt16LE(8, 6),
+    (copy) => copy.writeUInt16LE(99, 8),
+    (copy) => copy.writeUInt32LE(0, 14),
+    (copy) => copy.writeUInt32LE(0, 18),
+    (copy) => copy.writeUInt32LE(0, 22),
+    (copy) => { copy[30] = 88; },
+    (copy) => { copy[34] ^= 0xff; }
+  ];
+  for (const corrupt of corruptions) {
+    const copy = Buffer.from(bytes);
+    corrupt(copy);
+    assert.throws(() => inspectArchive(copy, limits));
+  }
+  assert.throws(() => inspectArchive(bytes.subarray(0, bytes.length - 1), limits), /end record/);
+  assert.throws(() => inspectArchive(bytes, { ...limits, maximumEntryBytes: 2 }), /oversized/);
+  assert.throws(() => inspectArchive(zip([{ path: 'a', text: '123' }, { path: 'b', text: '123' }]),
+    { ...limits, maximumEntries: 1 }), /entry count/);
+  assert.throws(() => inspectArchive(zip([{ path: 'a', text: '123' }, { path: 'b', text: '123' }]),
+    { ...limits, maximumEntryBytes: 4, maximumExpandedBytes: 5 }), /oversized/);
+  const invalidName = zip([{ path: 'a', text: '1' }]);
+  invalidName[30] = 0xff;
+  invalidName[invalidName.readUInt32LE(invalidName.length - 6) + 46] = 0xff;
+  assert.throws(() => inspectArchive(invalidName, limits));
+});
+
+test('enforces TAR framing, header checksums, limits, and supported members', () => {
+  const build = (members) => inspectArchive(tar(members), { ...limits, format: 'tar' });
+  assert.throws(() => build([{ path: 'x', text: 'x', flag: 'x' }]), /extended headers/);
+  assert.throws(() => build([{ path: 'x', text: 'x', magic: 'other' }]), /header/);
+  const badChecksum = tar([{ path: 'x', text: 'abc' }]);
+  badChecksum[0] = 120 + 1;
+  assert.throws(() => inspectArchive(badChecksum, { ...limits, format: 'tar' }), /checksum/);
+  assert.throws(() => inspectArchive(tar([{ path: 'x', text: 'abc' }]).subarray(0, 512),
+    { ...limits, format: 'tar' }), /size/);
+  assert.throws(() => inspectArchive(tar([{ path: 'x', text: 'abc' }]).subarray(0, 1024),
+    { ...limits, format: 'tar' }), /end records/);
+  assert.throws(() => inspectArchive(tar([{ path: 'x', text: 'abc' }]),
+    { ...limits, format: 'tar', maximumEntryBytes: 2 }), /size/);
+  assert.throws(() => inspectArchive(tar([{ path: 'x', text: 'abc' }, { path: 'y', text: 'd' }]),
+    { ...limits, format: 'tar', maximumEntries: 1 }), /entry limit/);
+  assert.throws(() => inspectArchive(gzipSync(tar([{ path: 'x', text: 'abc' }])),
+    { ...limits, format: 'tar.gz', maximumExpandedBytes: 100, maximumEntryBytes: 10 }));
+});
+
+test('extracts exclusively, cleans incomplete trees, and preserves preexisting directories', async (t) => {
+  const root = await fixture(t);
+  const entries = inspectArchive(zip([{ path: 'a/', directory: true }, { path: 'a/file', text: 'ok' }]), limits);
+  await extractArchive(root, 'installed', entries);
+  assert.equal(await fs.readFile(join(root, 'installed', 'a', 'file'), 'utf8'), 'ok');
+  await assert.rejects(extractArchive(root, 'installed', entries), { code: 'EEXIST' });
+  assert.equal(await fs.readFile(join(root, 'installed', 'a', 'file'), 'utf8'), 'ok');
+  await assert.rejects(extractArchive(root, 'incomplete', [...entries, { path: '../escape', type: 'file' }]),
+    /safe portable/);
+  await assert.rejects(fs.stat(join(root, 'incomplete')), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(join(root, 'escape')), { code: 'ENOENT' });
+});
+
+test('atomically replaces version files and rolls back errors without losing originals', async (t) => {
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'a.json'), 'old a');
+  await fs.writeFile(join(root, 'b.json'), 'old b');
+  const changes = ['a', 'b'].map((name) => ({ path: `${name}.json`,
+    before: Buffer.from(`old ${name}`), after: Buffer.from(`new ${name}`) }));
+  await replaceFiles(root, []);
+  let calls = 0;
+  await assert.rejects(replaceFiles(root, changes, async (from, to) => {
+    if (++calls === 2) throw new Error('synthetic rename failure');
+    await fs.rename(from, to);
+  }), /synthetic rename failure/);
+  assert.equal(await fs.readFile(join(root, 'a.json'), 'utf8'), 'old a');
+  assert.equal(await fs.readFile(join(root, 'b.json'), 'utf8'), 'old b');
+  assert.deepEqual((await fs.readdir(root)).sort(), ['a.json', 'b.json']);
+  await assert.rejects(replaceFiles(root, [changes[0], changes[0]]), /duplicate transaction/);
+  await assert.rejects(replaceFiles(root, [{ ...changes[0], before: Buffer.from('stale') }]), /changed/);
+  await replaceFiles(root, changes);
+  assert.equal(await fs.readFile(join(root, 'a.json'), 'utf8'), 'new a');
+  assert.equal(await fs.readFile(join(root, 'b.json'), 'utf8'), 'new b');
+  await fs.writeFile(join(root, '.release-version.lock'), 'another invocation');
+  await assert.rejects(replaceFiles(root, changes), { code: 'EEXIST' });
+  assert.equal(await fs.readFile(join(root, '.release-version.lock'), 'utf8'), 'another invocation');
+});
+
+test('does not overwrite a concurrent edit during transaction rollback', async (t) => {
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'a'), 'a');
+  await fs.writeFile(join(root, 'b'), 'b');
+  let calls = 0;
+  await assert.rejects(replaceFiles(root, ['a', 'b'].map((path) => ({
+    path, before: Buffer.from(path), after: Buffer.from(`${path}+`)
+  })), async (from, to) => {
+    if (++calls === 2) {
+      await fs.writeFile(join(root, 'a'), 'concurrent user edit');
+      throw new Error('second replacement failed');
+    }
+    await fs.rename(from, to);
+  }), /rollback failed/);
+  assert.equal(await fs.readFile(join(root, 'a'), 'utf8'), 'concurrent user edit');
+  assert.equal(await fs.readFile(join(root, 'b'), 'utf8'), 'b');
+});
+
+async function fixture(t) {
+  const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-release-io-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+function zip(members) {
+  const records = [];
+  const directory = [];
+  let offset = 0;
+  for (const member of members) {
+    const name = Buffer.from(member.path);
+    const data = Buffer.from(member.text ?? '');
+    const content = member.compressed ? deflateRawSync(data) : data;
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50);
+    header.writeUInt16LE(member.compressed ? 8 : 0, 8);
+    header.writeUInt32LE(crc32(data), 14);
+    header.writeUInt32LE(content.length, 18);
+    header.writeUInt32LE(data.length, 22);
+    header.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50);
+    central.writeUInt16LE(member.compressed ? 8 : 0, 10);
+    central.writeUInt32LE(crc32(data), 16);
+    central.writeUInt32LE(content.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    const mode = (member.link ? 0xa000 : member.directory ? 0x4000 : 0x8000) |
+      (member.executable ? 0o700 : 0o600);
+    central.writeUInt32LE((mode << 16) >>> 0, 38);
+    central.writeUInt32LE(offset, 42);
+    records.push(header, name, content);
+    directory.push(central, name);
+    offset += header.length + name.length + content.length;
+  }
+  const central = Buffer.concat(directory);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(members.length, 8);
+  end.writeUInt16LE(members.length, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...records, central, end]);
+}
+
+function tar(members) {
+  const result = [];
+  for (const member of members) {
+    const bytes = Buffer.from(member.text ?? '');
+    const header = Buffer.alloc(512);
+    header.write(member.path, 0, 100);
+    header.write((member.executable ? 0o700 : 0o600).toString(8).padStart(7, '0'), 100);
+    header.write(bytes.length.toString(8).padStart(11, '0'), 124);
+    header.fill(32, 148, 156);
+    header.write(member.flag ?? (member.link ? '2' : member.directory ? '5' : '0'), 156);
+    if (member.link) header.write('target', 157);
+    header.write(member.magic ?? 'ustar', 257);
+    header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0'), 148);
+    header[154] = 0;
+    result.push(header, bytes, Buffer.alloc((512 - bytes.length % 512) % 512));
+  }
+  return Buffer.concat([...result, Buffer.alloc(1024)]);
+}

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { certificationViolations, deliveryReadiness } from './delivery-readiness.mjs';
+import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const releaseTag = 'delivery-fixture';
@@ -36,18 +37,28 @@ const sources = new Map([
   ])
 ]);
 
-test('the repository has missing implementation and certification, independently of approvals',
+test('repository entry points do not supply approvals, tagged availability, or executed certification',
   async () => {
-    const result = await deliveryReadiness(repoRoot, approvedCapabilities);
-    assert.equal(result.configurationReady, true);
+    const configuration = await releaseConfigurationReadiness(repoRoot);
+    const result = await deliveryReadiness(
+      repoRoot, configuration.capabilities, configuration.violations, undefined, '');
+    assert.equal(result.configurationReady, false);
     assert.equal(result.implementationAvailable, false);
     assert.equal(result.certificationComplete, false);
     assert.equal(result.deliveryReady, false);
     for (const path of sources.keys()) {
-      assert.ok(result.implementationBlockers.includes(`${path}: delivery source is missing`));
+      const metadata = await lstat(join(repoRoot, ...path.split('/')));
+      assert.equal(metadata.isFile() && !metadata.isSymbolicLink() && metadata.size > 0, true, path);
+      assert.equal(result.implementationBlockers.includes(`${path}: delivery source is missing`), false);
     }
+    assert.match(result.implementationBlockers.join('\n'), /tagged delivery sources:.*MYSQL_V1_TAG/);
     assert.match(result.certificationBlockers.join('\n'), /AppGallery publication evidence is required/);
     assert.match(result.certificationBlockers.join('\n'), /signed-HAP smoke/);
+
+    const approvalsAlone = await deliveryReadiness(repoRoot, approvedCapabilities, [], undefined, '');
+    assert.equal(approvalsAlone.configurationReady, true);
+    assert.equal(approvalsAlone.certificationComplete, false);
+    assert.equal(approvalsAlone.deliveryReady, false);
   });
 
 test('availability plus a successful certification validator permits aggregate readiness',
