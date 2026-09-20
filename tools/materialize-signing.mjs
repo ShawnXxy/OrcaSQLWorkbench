@@ -23,10 +23,18 @@ export const run = defineReleaseOperation('signingReady', async (adapter) => {
     requireRelease(typeof contract.fallbackTrigger === 'string' &&
       availability.trigger === contract.fallbackTrigger,
     'RELEASE_PRIMARY_UNAVAILABLE', 'Primary signing is unavailable without an approved fallback trigger');
-    return {
+    const outcome = {
       status: 'not-started', signingAttempted: false, trigger: availability.trigger,
       mechanism: contract.primaryMechanism, identity, artifactSha256: artifact.sha256
     };
+    if (availability.observation !== undefined) {
+      const { isAbsolute } = await import('node:path');
+      requireRelease(availability.observation?.kind === 'missing-file' &&
+        typeof availability.observation.path === 'string' && isAbsolute(availability.observation.path),
+      'RELEASE_PROVIDER_INVALID', 'A pre-signing missing-tool observation must identify an absolute file path');
+      outcome.observation = { kind: 'missing-file', path: availability.observation.path };
+    }
+    return outcome;
   }
   return signVerifiedArtifact(operations, contract, contract.primaryMechanism);
 });

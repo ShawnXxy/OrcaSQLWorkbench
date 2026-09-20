@@ -2,7 +2,7 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('fallbackReady', async (adapter) => {
   const {
-    readApprovedContract, requireRelease, resolveOperationAdapter, sameIdentity,
+    providerCall, readApprovedContract, requireRelease, resolveOperationAdapter, sameIdentity,
     signVerifiedArtifact, validateArtifact, validateIdentity
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
@@ -20,5 +20,11 @@ export const run = defineReleaseOperation('fallbackReady', async (adapter) => {
   'RELEASE_FALLBACK_REFUSED',
   'Fallback requires the approved explicit pre-signing trigger, never a failed or uncertain signing attempt');
   sameIdentity(identity, previous.identity);
+  if (typeof operations.provider.confirmFallbackTrigger === 'function') {
+    const confirmation = await providerCall('Fallback trigger confirmation',
+      () => operations.provider.confirmFallbackTrigger({ previous, approvedTrigger: contract.fallbackTrigger }));
+    requireRelease(confirmation?.confirmed === true && confirmation.trigger === contract.fallbackTrigger,
+      'RELEASE_FALLBACK_REFUSED', 'The concrete fallback provider did not confirm its approved trigger');
+  }
   return signVerifiedArtifact(operations, contract, contract.fallbackMechanism);
 });
