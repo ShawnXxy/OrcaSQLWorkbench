@@ -26,6 +26,7 @@ const COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const UNSAFE_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufeff]|\r(?!\n)/;
 const RESERVED_NAME = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 const DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const EXACT_STATS = Object.freeze({ bigint: true });
 
 export class MysqlV1EvidenceError extends Error {
   constructor(code) {
@@ -138,7 +139,7 @@ export function evidenceRelativePath(value) {
 
 function sameFile(left, right, checkChangeTime = true) {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size &&
-    left.mtimeMs === right.mtimeMs && (!checkChangeTime || left.ctimeMs === right.ctimeMs) &&
+    left.mtimeNs === right.mtimeNs && (!checkChangeTime || left.ctimeNs === right.ctimeNs) &&
     left.nlink === right.nlink && left.mode === right.mode;
 }
 
@@ -147,7 +148,7 @@ function requireSafeDirectory(absolutePath) {
   let current = root;
   for (const part of relative(root, absolutePath).split(/[\\/]/).filter(Boolean)) {
     current = join(current, part);
-    const metadata = lstatSync(current);
+    const metadata = lstatSync(current, EXACT_STATS);
     evidenceCheck(!metadata.isSymbolicLink() && metadata.isDirectory(),
       'input: linked or non-directory ancestor');
   }
@@ -216,25 +217,28 @@ function parseEvidenceJson(text, label) {
 }
 
 function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
-  evidenceCheck(original.isFile() && !original.isSymbolicLink() && original.nlink === 1,
+  evidenceCheck(original.isFile() && !original.isSymbolicLink() && original.nlink === 1n,
     'input: regular single-link files are required');
-  evidenceCheck(Number.isSafeInteger(original.size) && original.size > 0 &&
-    original.size <= maximumBytes, 'input: evidence exceeds its format limit');
+  evidenceCheck(Number.isSafeInteger(maximumBytes) && maximumBytes > 0 &&
+    maximumBytes <= MYSQL_V1_INPUT_LIMITS.fileBytes &&
+    original.size > 0n && original.size <= BigInt(maximumBytes),
+  'input: evidence exceeds its format limit');
+  const byteLength = Number(original.size);
   let descriptor;
   let bytes;
   let opened;
   try {
     requireSafeDirectory(parse(absolutePath).dir);
-    const before = lstatSync(absolutePath);
-    evidenceCheck(!before.isSymbolicLink() && before.isFile() && before.nlink === 1 &&
+    const before = lstatSync(absolutePath, EXACT_STATS);
+    evidenceCheck(!before.isSymbolicLink() && before.isFile() && before.nlink === 1n &&
       sameFile(original, before), 'input: evidence changed before reading');
     descriptor = openSync(absolutePath,
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    opened = fstatSync(descriptor);
+    opened = fstatSync(descriptor, EXACT_STATS);
     // NTFS can finalize a newly written file's change time on its first reopen.
     evidenceCheck(sameFile(before, opened, process.platform !== 'win32'),
       'input: evidence identity changed');
-    bytes = Buffer.alloc(before.size);
+    bytes = Buffer.alloc(byteLength);
     let offset = 0;
     while (offset < bytes.length) {
       const count = readSync(descriptor, bytes, offset, Math.min(65536, bytes.length - offset), offset);
@@ -242,9 +246,9 @@ function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
       offset += count;
     }
     evidenceCheck(readSync(descriptor, Buffer.alloc(1), 0, 1, offset) === 0 &&
-      sameFile(opened, fstatSync(descriptor)), 'input: evidence changed while reading');
+      sameFile(opened, fstatSync(descriptor, EXACT_STATS)), 'input: evidence changed while reading');
     requireSafeDirectory(parse(absolutePath).dir);
-    evidenceCheck(sameFile(opened, lstatSync(absolutePath)),
+    evidenceCheck(sameFile(opened, lstatSync(absolutePath, EXACT_STATS)),
       'input: evidence path changed while reading');
   } catch (error) {
     if (error instanceof MysqlV1EvidenceError) throw error;
@@ -274,7 +278,7 @@ export function readMysqlV1VerificationContract(kind) {
   const root = fileURLToPath(new URL('..', import.meta.url));
   const path = join(root, ...contracts[kind]);
   try {
-    const contents = readRegularEvidenceFile(path, lstatSync(path), MYSQL_V1_INPUT_LIMITS.jsonBytes);
+    const contents = readRegularEvidenceFile(path, lstatSync(path, EXACT_STATS), MYSQL_V1_INPUT_LIMITS.jsonBytes);
     return parseEvidenceJson(contents.text, 'contract');
   } catch (error) {
     if (error instanceof MysqlV1EvidenceError) throw error;
@@ -301,7 +305,7 @@ export class MysqlV1EvidenceInput {
   inspect() {
     const inventory = new Map();
     const aliases = new Set();
-    let bytes = 0;
+    let bytes = 0n;
     const visit = (directory, prefix) => {
       for (const name of readdirSync(directory).sort()) {
         const path = evidenceRelativePath(prefix === '' ? name : `${prefix}/${name}`);
@@ -309,18 +313,18 @@ export class MysqlV1EvidenceInput {
           !aliases.has(path.toLowerCase()), 'input: too many entries or ambiguous path aliases');
         aliases.add(path.toLowerCase());
         const absolutePath = join(this.root, ...path.split('/'));
-        const metadata = lstatSync(absolutePath);
+        const metadata = lstatSync(absolutePath, EXACT_STATS);
         evidenceCheck(!metadata.isSymbolicLink(), 'input: symbolic links and junctions are forbidden');
-        evidenceCheck(metadata.isDirectory() || (metadata.isFile() && metadata.nlink === 1),
+        evidenceCheck(metadata.isDirectory() || (metadata.isFile() && metadata.nlink === 1n),
           'input: regular single-link files are required');
         inventory.set(path, metadata);
         if (metadata.isDirectory()) {
           visit(absolutePath, path);
         } else {
           bytes += metadata.size;
-          evidenceCheck(Number.isSafeInteger(metadata.size) && metadata.size > 0 &&
-            metadata.size <= MYSQL_V1_INPUT_LIMITS.fileBytes &&
-            bytes <= MYSQL_V1_INPUT_LIMITS.bundleBytes, 'input: empty or oversized evidence');
+          evidenceCheck(metadata.size > 0n &&
+            metadata.size <= BigInt(MYSQL_V1_INPUT_LIMITS.fileBytes) &&
+            bytes <= BigInt(MYSQL_V1_INPUT_LIMITS.bundleBytes), 'input: empty or oversized evidence');
         }
       }
     };
