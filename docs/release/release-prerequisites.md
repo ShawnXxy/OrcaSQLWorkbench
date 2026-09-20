@@ -74,14 +74,18 @@ inventory reports `defaultRunnerAvailable: false` and `reviewed-default-runner`;
 procedure text does not supply that missing engineering. Compiled test-only fault helpers do not
 establish physical fault injection or recovery.
 
-The signing owner's binding inventory at committed milestone `b84de6f` also distinguishes tested
-helpers from clients:
-private Windows ACL restriction/read-back and pinned SDK signing/verification command builders
-exist, but `inspectReleaseBindings()` still reports empty `providerIds` for `materialize-signing`,
-`run-fallback-signing` and `agc-publish`. Strict unsigned-versus-invalid/signature-result parsing
-and default SDK composition, a concrete fallback provider/trigger observer, and complete AGC
-authentication/upload/status/idempotency wire mappings remain **engineering** dependencies.
-They must not be reassigned to the human approval queue or hidden by enabling flags. Inspect the
+The signing follow-up at `efd7beba` supersedes the helper-only `b84de6f` milestone.
+`inspectReleaseBindings()` now advertises the concrete `harmonyos-sdk-hap-sign-tool-v1` provider
+for `materialize-signing` and `run-fallback-signing`: pinned SDK composition, unsigned/signature
+result parsing, private staging and the supported missing-tool fallback observer are implemented.
+This is engineering availability, not approval or successful signing of a release candidate.
+The owner reported real read-only rejection/classification of synthetic unsigned and corrupt
+fixtures; no real signed-HAP validation or physical smoke certification follows from that result.
+
+`agc-publish` still has no concrete provider. Its **engineering** blockers are HAP-specific
+upload/packaging support, remote artifact-digest plus terminal publication/read-back schemas, and
+atomic same-tag idempotency/safe-retry semantics. Review submission is not publication. These
+must not be reassigned to the human approval queue or hidden by enabling flags. Inspect the
 integrated source inventory with the read-only command below; current implementation detail stays
 in [release design](design.md).
 
@@ -180,6 +184,60 @@ remain `RELEASE_SIGNING_ENABLED`, `RELEASE_AGC_ENABLED`, and the exact string `t
 never authorizes an unapproved contract. A wholly absent primary or fallback section can stay
 blocked while its complete sibling is configured; shared `signing.references` does not activate
 both lanes. Configuration inconsistency still fails closed.
+
+### SDK signing consumer contract
+
+After integrating `efd7beba` and its exact-filesystem-identity predecessor `ef1696d`, the CLI can
+compose the SDK provider lazily from the owner-controlled `--input` JSON. The consumed fields
+below are operation inputs, **not new approval fields** in `release-prerequisites.json`.
+Keep private paths, key aliases and credential descriptors in the operator's controlled input;
+no credential value, key, certificate or profile is supplied by this handoff.
+
+| Accountable role | Fields relative to the operation input | Required decision / evidence |
+|---|---|---|
+| Signing/security owner | `schemaVersion`, `binding.providerId`, `binding.reference`, `binding.mechanism`, `binding.expectedSignerSha256`, `binding.expectedProfileSha256` | Version `1`; provider `harmonyos-sdk-hap-sign-tool-v1`. Reference must occur in approved `signing.references`; mechanism must equal the selected primary or fallback mechanism. Independently pin the approved **non-CA leaf certificate's DER** SHA-256, not the PEM text/whole chain hash, and the exact profile-byte SHA-256. |
+| Release identity owner | `identity.releaseTag`, `identity.tagObject`, `identity.sourceCommit`, `identity.sourceFingerprint`, `gitPath` | Bind the real annotated tag, tag object, peeled commit and production fingerprint; use an explicitly selected absolute Git executable path. Commit/tag-object values are nonzero 40-character lowercase hex; digests are nonzero 64-character lowercase hex. The provider resolves these identities through real Git/fingerprint commands rather than trusting their input shape alone. |
+| Artifact/build owner | `artifact.role`, `artifact.path`, `artifact.fileName`, `artifact.byteLength`, `artifact.sha256`, `outputPath` | Role is `hap`; input is an absolute regular-file path matching its basename, positive byte count and SHA-256. Choose a distinct absolute `.hap` output that does not exist. An existing/uncertain signed output must not be overwritten or signed twice. |
+| Toolchain/supply-chain owner | `sdk.toolchainVersion`, `sdk.apiLevel`, `sdk.javaPath`, `sdk.javaSha256`, `sdk.javaByteLength`, `sdk.signToolPath`, `sdk.signToolSha256`, `sdk.signToolByteLength`, `sdk.compatibleVersion` | Supported binding is SDK `6.1.1.125`, API 24 and JBR `21.0.8`, with the inspected signing-JAR digest and explicit absolute Java/JAR paths and byte identities. HAP compatibility is an explicit integer 1-24, not inferred from the filename. See [local byte identities](toolchain-evidence.md#read-only-installed-signing-reference-2026-09-20); they are not a CLT redistribution approval. |
+| Credential custodian | `sdk.keyAlias`, `sdk.credentialNames.storeFile`, `.storePassword`, `.keyPassword`, `.certpath`, `.profile`; `credentials[].secretName`, `fileName`, `encoding`, `maximumBytes` | Map the five SDK material roles to distinct approved secret names. Each descriptor uses a unique safe private filename, `base64` or `utf8`, and a positive bound up to 1 MiB; raw material is not JSON input. Provision actual values only through the owner's approved secret process. Base64 must be canonical/unwrapped and is not encryption. |
+| Execution/security owner | `temporaryDirectory`, `limits.processTimeoutMs`, `limits.maximumOutputBytes` | Select an existing absolute, non-linked temporary parent and an output parent on the same filesystem for no-clobber promotion. The code creates/restricts its private staging directory and checks identity during cleanup. Process timeout is 1-900000 ms; captured output limit is 1 byte-1 MiB. Neither path selection nor a cleanup test proves a real signing run occurred. |
+| Fallback operator | `binding.primaryToolPath`, `primaryOutcome` | Supply the actual primary outcome and missing-tool identity described below; they are not an editable assertion that any signing error permits fallback. |
+
+The repository root is selected by the CLI (optionally `--root`), not an `input.root` field.
+`sdk.keyAlias` is a 1-128-character `[A-Za-z0-9._-]` identifier. At most 32 credential descriptors are supported;
+private filenames are simple ASCII names up to 128 characters, excluding Windows device names,
+trailing dots and traversal. SDK password files have the narrower limit of 4096 bytes of printable
+ASCII; Java argument paths/values reject ASCII controls and DEL. Unsupported material remains a
+binding constraint, not permission to alter credentials or silently normalize their values.
+The SDK binding uses ephemeral private staging and does not edit `build-profile.json5` or populate
+`signingConfigs`.
+
+For the SDK provider, the supported fallback trigger is exactly
+`sdk-tool-missing-before-signing`. The real primary result must have `status: "not-started"`,
+`signingAttempted: false`, that approved `trigger`, matching `mechanism`, `identity` and
+`artifactSha256`, and `observation: { kind: "missing-file", path }`. The absolute observed path
+must match `binding.primaryToolPath` and still be missing when the fallback provider rechecks it.
+A timeout, damaged artifact, invalid signature, permission error, attempted signing or a file
+that has reappeared is not this trigger. The fallback's own SDK tools must independently satisfy
+the same pinning/verification contract.
+
+Use `node tools\release-cli.mjs --inspect-code` for implementation inventory, and the separate
+`--require-signing-ready` / `--require-fallback-ready` configuration gates below. The guarded
+operations are `node tools\release-cli.mjs materialize-signing --input "$RelativeSigningInput"`
+and `node tools\release-cli.mjs run-fallback-signing --input "$RelativeFallbackInput"`.
+**Those operations are not read-only checks**: after the relevant approval and exact
+`RELEASE_SIGNING_ENABLED` flag, they can read approved credentials and create signed output.
+Neither is invoked by this documentation handoff.
+
+The SDK binding recognizes unsigned input only with the expected diagnostic set and the required
+unsigned ZIP layout; an arbitrary verifier exit 1 is not proof of an unsigned HAP. Signed-result
+acceptance requires SDK verification success, exactly one matching currently valid non-CA signer
+in the returned PEM chain, matching profile bytes, and unchanged artifact/tag identities.
+These checks do not supply application entitlement, a real signed-candidate receipt or device
+acceptance. The actual success result has `status`, `mechanism`, `identity`, `artifact` and
+`signature`; private paths and primary-outcome observations must be sanitized before any
+repository evidence import. Store the genuine signature evidence and perform the signed-device
+smoke steps below rather than copying an operation result directly into `signedRuns`.
 
 ### Version and HAR consumer contracts
 
