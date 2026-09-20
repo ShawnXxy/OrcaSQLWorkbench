@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Scope** | Non-secret decisions and external evidence required before release automation is added |
+| **Scope** | Non-secret decisions and external evidence required before release automation is activated |
 | **Machine-readable record** | [`release-prerequisites.json`](release-prerequisites.json) |
-| **Last reviewed** | 2026-08-31 |
+| **Last reviewed** | 2026-09-20 |
 | **Status** | Blocked; no release, signing, or AppGallery path is approved |
 
 This record contains no credentials or signing material. Empty and `null` fields in the
@@ -19,7 +19,7 @@ machine-readable record are unresolved inputs, not defaults.
 | Driver package version | `orcasql_core/oh-package.json5` contains `version: "1.0.0"`. The repository does not define whether it follows application tags. |
 | Application owner | `AppScope/app.json5` still contains the placeholder `vendor: "example"`. |
 | Signing | `build-profile.json5` contains an empty `signingConfigs` array. |
-| Release automation | `.github/workflows/release.yml`, `tools/set-app-version.mjs`, signing materialization tooling, and `tools/agc-publish.mjs` are absent. |
+| Release automation | `.github/workflows/release.yml`, `tools/set-app-version.mjs`, signing materialization tooling, and `tools/agc-publish.mjs` are absent. `tools/release-policy.mjs` provides guarded operation admission and activation, not an operational client. |
 
 ## Required decisions and evidence
 
@@ -62,29 +62,40 @@ machine-readable record are unresolved inputs, not defaults.
 ## Dormant behavior
 
 `RELEASE_SIGNING_ENABLED` and `RELEASE_AGC_ENABLED` are the only approved enablement variables.
-Only the exact string `true` enables the corresponding path. Until the required records are
-approved, the repository contains no tag-triggered release workflow, version mutation tool,
-signing configuration or materializer, fallback signer, or AppGallery client. Therefore absent,
-false, or malformed variables cannot request credentials or perform external writes.
+Only the exact string `true`, together with the corresponding approved contract, enables an
+operation. Explicitly classified dormant source and offline tests can be developed before external
+approval; admitting a file does not approve or activate it. The records remain false/null, signing
+configuration remains empty, and the application vendor remains the placeholder.
+
+`defineReleaseOperation` in `tools/release-policy.mjs` gates each invocation before accessing its
+injected side-effect adapter. Absent, false, malformed, or cross-lane flags, unapproved records,
+and invalid approved records cannot read credentials, call the network, mutate configuration, or
+perform external writes. The guard reads only the specific enablement flag from the supplied
+environment object; it does not read ambient environment secrets. The exact source declaration and
+dormant workflow format are documented in
+[current design](design.md#dormant-implementation-and-operation-activation).
 
 `tools/check-release-readiness.mjs` derives five capabilities independently:
 
-| Capability | Approved record | Files enabled by that capability |
+| Capability | Approved record | Activation/configuration scope |
 |---|---|---|
-| `hostedCiReady` | `toolchain-evidence.json` has `hostedConfigurationReady: true` | `.github/workflows/build.yml` |
-| `harReleaseReady` | Hosted CI, tag/version policy, and GitHub Release contract are all ready | `.github/workflows/release.yml` |
-| `signingReady` | The approved signing record has complete primary signing fields through `primaryMechanism` | `build-profile.json5` signing configuration and `tools/materialize-signing*.mjs` |
-| `fallbackReady` | The approved signing record separately defines `fallbackMechanism` and `fallbackTrigger` | `tools/run-fallback-signing*.mjs` |
-| `appGalleryReady` | The approved AppGallery application and publication contract is complete | `tools/agc-publish*.mjs` and the approved `AppScope/app.json5` vendor |
+| `hostedCiReady` | `toolchain-evidence.json` has `hostedConfigurationReady: true` | Active `.github/workflows/build.yml` and hosted CI operations |
+| `harReleaseReady` | Hosted CI, tag/version policy, and GitHub Release contract are all ready | Active `.github/workflows/release.yml` and HAR release operations |
+| `signingReady` | The approved signing record has complete primary signing fields through `primaryMechanism` | `build-profile.json5` signing configuration; primary operations also require `RELEASE_SIGNING_ENABLED === 'true'` |
+| `fallbackReady` | The approved signing record separately defines `fallbackMechanism` and `fallbackTrigger` | Fallback operations also require `RELEASE_SIGNING_ENABLED === 'true'` |
+| `appGalleryReady` | The approved AppGallery application and publication contract is complete | Approved `AppScope/app.json5` vendor; publication operations also require `RELEASE_AGC_ENABLED === 'true'` |
 
 Within the shared signing record, a wholly absent primary or fallback section remains blocked without
 invalidating a complete sibling lane. Shared reference evidence is required for either ready lane
 but does not activate the other lane. Once any lane-specific field is supplied, that lane must be
 complete or the consistency check fails.
 
-`tools/set-app-version*.mjs` remains gated by the approved tag/version policy used by
-`harReleaseReady`. The two existing baseline workflows are always allowed. Any other YAML workflow
-or unlisted executable release tool is rejected until it is explicitly classified.
+`tools/set-app-version.mjs` operations use the separately exposed `tagVersionReady` predicate from
+the approved tag/version policy; the presence of version source or tests is not gated by external
+approval. The two baseline workflows are always allowed. The classified `build.yml` and `release.yml`
+may also exist with manual-only triggers, no credential bindings or expressions, empty permissions,
+and every job explicitly disabled, in the canonical JSON form validated by the policy helper.
+Unknown YAML workflows and unclassified executable tools are still rejected, even after approval.
 
 `npm run check:release-readiness` validates record and repository consistency even while one or more
 capabilities are safely blocked. `npm run check:mysql-v1-delivery-ready` additionally requires all

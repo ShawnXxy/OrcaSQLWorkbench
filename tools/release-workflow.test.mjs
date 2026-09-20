@@ -4,8 +4,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { parseJson5Document } from './check-release-readiness.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseJson5Document, releaseReadiness } from './check-release-readiness.mjs';
+import { defineReleaseOperation } from './release-policy.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkerPath = join(repoRoot, 'tools', 'check-release-readiness.mjs');
@@ -14,6 +15,312 @@ test('accepts the repository while unsupported release paths remain absent', () 
   const result = runChecker(repoRoot, join(repoRoot, 'docs'));
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Release automation remains safely blocked\./);
+});
+
+test('accepts a classified dormant AppGallery test before contract approval', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'tools/agc-publish.test.mjs', '// Offline test placeholder.\n');
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Release automation remains safely blocked\./);
+});
+
+test('admits guarded source but rejects unapproved activation before adapter access', async (t) => {
+  const root = await createBlockedFixture(t);
+  await writeFixture(root, 'tools/agc-publish.mjs', guardedSource('appGalleryReady'));
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+  const run = await loadFixtureOperation(root, 'agc-publish.mjs');
+  const effects = [];
+  const adapter = {
+    get perform() {
+      effects.push('sensitive operation lookup');
+      return () => effects.push('sensitive operation');
+    }
+  };
+
+  await assert.rejects(
+    run({ root, environment: { RELEASE_AGC_ENABLED: 'true' } }, adapter),
+    /appGalleryReady is required for release activation/
+  );
+  assert.deepEqual(effects, []);
+});
+
+test('requires exact per-lane flags before any sensitive operation', async (t) => {
+  const lanes = [
+    ['materialize-signing.mjs', 'signingReady', 'RELEASE_SIGNING_ENABLED',
+      (root) => approveSigning(root, { fallback: false })],
+    ['run-fallback-signing.mjs', 'fallbackReady', 'RELEASE_SIGNING_ENABLED',
+      (root) => approveSigning(root, { primary: false })],
+    ['agc-publish.mjs', 'appGalleryReady', 'RELEASE_AGC_ENABLED', approveAppGallery]
+  ];
+  for (const [name, capability, variable, approve] of lanes) {
+    await t.test(capability, async (laneTest) => {
+      const root = await createBlockedFixture(laneTest);
+      await approve(root);
+      await writeFixture(root, `tools/${name}`, guardedSource(capability, [
+        '  const credentials = await adapter.readCredentials();',
+        '  await adapter.networkRequest(credentials);',
+        '  await adapter.mutateConfiguration();',
+        '  return adapter.externalWrite();'
+      ].join('\n')));
+      const run = await loadFixtureOperation(root, name);
+      const effects = [];
+      const adapter = sensitiveAdapter(effects);
+
+      await assert.rejects(run({ root }, adapter), new RegExp(variable));
+      assert.deepEqual(effects, []);
+      for (const value of [
+        undefined, null, false, true, 0, 1, '', 'false', 'FALSE', 'TRUE',
+        'True', ' true', 'true ', '1', 'yes', ['true'], { value: 'true' }
+      ]) {
+        const reads = [];
+        const environment = flagEnvironment(variable, value, reads);
+        await assert.rejects(run({ root, environment }, adapter),
+          new RegExp(`${variable} must equal the exact string "true"`));
+        assert.deepEqual(reads, [variable]);
+        assert.deepEqual(effects, []);
+      }
+
+      const reads = [];
+      const result = await run({
+        root,
+        environment: flagEnvironment(variable, 'true', reads)
+      }, adapter);
+      assert.equal(result, 'fixture-complete');
+      assert.deepEqual(reads, [variable]);
+      assert.deepEqual(effects, [
+        'credential read', 'network call', 'configuration mutation', 'external write'
+      ]);
+    });
+  }
+});
+
+test('keeps every unapproved operation blocked even with exact enablement', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const capability of [
+    'hostedCiReady', 'harReleaseReady', 'tagVersionReady',
+    'signingReady', 'fallbackReady', 'appGalleryReady'
+  ]) {
+    const effects = [];
+    const run = defineReleaseOperation(capability, async (adapter) => adapter.perform());
+    await assert.rejects(run({
+      root,
+      environment: { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' }
+    }, {
+      get perform() {
+        effects.push('sensitive operation lookup');
+        return () => effects.push('sensitive operation');
+      }
+    }), new RegExp(`${capability} is required for release activation`));
+    assert.deepEqual(effects, []);
+  }
+});
+
+test('does not activate a sibling lane through shared signing approval or flags', async (t) => {
+  const root = await createBlockedFixture(t);
+  const environment = { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' };
+  const effects = [];
+  const adapter = { perform: () => effects.push('sensitive operation') };
+
+  await approveSigning(root, { fallback: false });
+  for (const capability of ['fallbackReady', 'appGalleryReady']) {
+    const run = defineReleaseOperation(capability, (operations) => operations.perform());
+    await assert.rejects(run({ root, environment }, adapter),
+      new RegExp(`${capability} is required for release activation`));
+  }
+  await approveSigning(root, { primary: false });
+  const run = defineReleaseOperation('signingReady', (operations) => operations.perform());
+  await assert.rejects(run({ root, environment }, adapter),
+    /signingReady is required for release activation/);
+  assert.deepEqual(effects, []);
+});
+
+test('activates version mutation only from its own approved policy', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveDraftRelease(root);
+  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }, null, 2) + '\n');
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.githubRelease.approved = false;
+  await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+  await writeFixture(root, 'tools/set-app-version.mjs', guardedSource('tagVersionReady'));
+  const run = await loadFixtureOperation(root, 'set-app-version.mjs');
+  const effects = [];
+
+  await run({ root }, { perform: () => effects.push('fixture version mutation') });
+  assert.deepEqual(effects, ['fixture version mutation']);
+  const readiness = await releaseReadiness(root);
+  assert.equal(readiness.tagVersionReady, true);
+  assert.deepEqual(readiness.capabilities, {
+    hostedCiReady: false,
+    harReleaseReady: false,
+    signingReady: false,
+    fallbackReady: false,
+    appGalleryReady: false
+  });
+});
+
+test('rejects malformed approved policy before sensitive operations', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { fallback: false });
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.signing.secretNames = [];
+  prerequisites.enablement.enabledValue = 'TRUE';
+  await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+  const effects = [];
+  const run = defineReleaseOperation('signingReady', (adapter) => adapter.perform());
+
+  await assert.rejects(run({
+    root,
+    environment: { RELEASE_SIGNING_ENABLED: 'true' }
+  }, { perform: () => effects.push('sensitive operation') }), (error) => {
+    assert.match(error.message, /secretNames must be a non-empty string array/);
+    assert.match(error.message, /enabled value must be the exact string "true"/);
+    return true;
+  });
+  assert.deepEqual(effects, []);
+});
+
+test('rechecks policy on every operation and propagates adapter failures', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { fallback: false });
+  const environment = { RELEASE_SIGNING_ENABLED: 'true' };
+  const run = defineReleaseOperation('signingReady', (adapter) => adapter.perform());
+  const failure = new Error('fixture adapter failure');
+  await assert.rejects(run({ root, environment }, {
+    perform: () => { throw failure; }
+  }), (error) => error === failure);
+
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  const effects = [];
+  for (const approved of [false, 'true']) {
+    prerequisites.signing.approved = approved;
+    await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+    await assert.rejects(run({ root, environment }, {
+      perform: () => effects.push('sensitive operation')
+    }), /signingReady is required for release activation/);
+  }
+  assert.deepEqual(effects, []);
+});
+
+test('rejects unknown operation lanes and non-function operations', () => {
+  assert.throws(() => defineReleaseOperation('deliveryReady', () => {}),
+    /unknown release capability deliveryReady/);
+  assert.throws(() => defineReleaseOperation('appGalleryReady', null),
+    /release operation must be a function/);
+});
+
+test('admits only explicitly classified offline tests and inert source placeholders', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of [
+    'agc-publish', 'materialize-signing', 'run-fallback-signing', 'set-app-version'
+  ]) {
+    await writeFixture(root, `tools/${name}.test.mjs`,
+      "throw new Error('readiness must inspect tests, not execute them');\n");
+    await writeFixture(root, `tools/${name}.mjs`, '// Dormant.\r\n/* No operation. */\r\n');
+  }
+  assert.deepEqual((await releaseReadiness(root)).violations, []);
+
+  await writeFixture(root, 'tools/unclassified.test.mjs', '// Offline placeholder.\n');
+  assert.match((await releaseReadiness(root)).violations.join('\n'),
+    /unlisted executable tool tools\/unclassified\.test\.mjs/);
+});
+
+test('rejects source guard spoofing and top-level effects even after approval', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveDelivery(root);
+  const valid = guardedSource('appGalleryReady');
+  const sources = [
+    "await fetch('fixture-only');\n",
+    "// defineReleaseOperation('appGalleryReady', ...)\nawait perform();\n",
+    `"defineReleaseOperation('appGalleryReady', ...)";\nawait perform();\n`,
+    '/* inert */ await perform(); /* inert */\n',
+    '// inert\u2028await perform();\n',
+    '// inert\u2029await perform();\n',
+    `await perform();\n${valid}`,
+    `${valid}\nawait perform();\n`,
+    "import './unguarded-client.mjs';\n" + valid,
+    guardedSource('signingReady'),
+    guardedSource('appGalleryReady', '});\nawait perform();\n(() => {'),
+    guardedSource('appGalleryReady', '  return (')
+  ];
+  for (const source of sources) {
+    await writeFixture(root, 'tools/agc-publish.mjs', source);
+    const { violations } = await releaseReadiness(root);
+    assert.match(violations.join('\n'), /agc-publish\.mjs must /);
+  }
+  await writeFixture(root, 'tools/agc-publish.mjs', valid.replaceAll('\n', '\r\n'));
+  assert.deepEqual((await releaseReadiness(root)).violations, []);
+});
+
+test('rejects new.target in a module-level guarded async arrow', async (t) => {
+  const root = await createBlockedFixture(t);
+  const source = guardedSource('appGalleryReady', '  return new.target;');
+  const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: source,
+    encoding: 'utf8',
+    env: {}
+  });
+  assert.equal(syntax.status, 1, syntax.stderr);
+  await writeFixture(root, 'tools/agc-publish.mjs', source);
+
+  assert.match((await releaseReadiness(root)).violations.join('\n'),
+    /agc-publish\.mjs must /);
+});
+
+test('accepts import.meta in guarded source without evaluating the module', async (t) => {
+  const root = await createBlockedFixture(t);
+  const source = guardedSource('appGalleryReady', [
+    "  throw new Error('readiness must not evaluate this callback');",
+    '  return import.meta.url;'
+  ].join('\n'));
+  const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: source,
+    encoding: 'utf8',
+    env: {}
+  });
+  assert.equal(syntax.status, 0, syntax.stderr);
+  await writeFixture(root, 'tools/agc-publish.mjs', source);
+
+  assert.deepEqual((await releaseReadiness(root)).violations, []);
+});
+
+test('accepts module grammar and nested new.target without resolving deferred imports', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const body of [
+    '  return import /* module context */ . meta.url;',
+    "  return await import('./nonexistent-client.mjs');",
+    '  class Local { constructor() { this.target = new.target; } }\n  return Local;',
+    "  const brace = /[})]/u;\n  const text = `value:${'}'}`;\n  return [brace, text, import.meta.url];"
+  ]) {
+    await writeFixture(root, 'tools/agc-publish.mjs', guardedSource('appGalleryReady', body));
+    assert.deepEqual((await releaseReadiness(root)).violations, []);
+  }
+});
+
+test('rejects callback breakouts that still form syntactically valid ES modules', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const body of [
+    '});\nawait perform();\n(() => {',
+    '}, await perform(), async (adapter) => {'
+  ]) {
+    const source = guardedSource('appGalleryReady', body);
+    const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+      input: source,
+      encoding: 'utf8',
+      env: {}
+    });
+    assert.equal(syntax.status, 0, syntax.stderr);
+    await writeFixture(root, 'tools/agc-publish.mjs', source);
+    assert.match((await releaseReadiness(root)).violations.join('\n'),
+      /agc-publish\.mjs must contain valid guarded operation body syntax/);
+  }
 });
 
 test('keeps every current delivery requirement fail-closed', () => {
@@ -31,6 +338,23 @@ test('keeps every current delivery requirement fail-closed', () => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, new RegExp(`${capability} is required`));
   }
+});
+
+test('blocks real-repository sensitive operations even when both flags are true', async () => {
+  const effects = [];
+  for (const capability of ['signingReady', 'fallbackReady', 'appGalleryReady']) {
+    const run = defineReleaseOperation(capability, (adapter) => adapter.perform());
+    await assert.rejects(run({
+      root: repoRoot,
+      environment: { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' }
+    }, {
+      get perform() {
+        effects.push('sensitive operation lookup');
+        return () => effects.push('sensitive operation');
+      }
+    }), new RegExp(`${capability} is required for release activation`));
+  }
+  assert.deepEqual(effects, []);
 });
 
 test('exposes the exact delivery-ready package script', async () => {
@@ -62,6 +386,62 @@ test('matches equivalent YAML quoting styles for workflow paths', () => {
     '      - docs/release/**'
   ].join('\n');
   assert.equal(workflowPathCount(workflow, 'docs/release/**'), 3);
+});
+
+test('admits explicitly dormant planned workflows without enabling their capabilities', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of ['build.yml', 'release.yml']) {
+    await writeFixture(root, `.github/workflows/${name}`, dormantWorkflow());
+  }
+
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
+  for (const flag of ['--require-hosted-ci-ready', '--require-har-release-ready']) {
+    assert.equal(runChecker(root, root, [flag]).status, 1);
+  }
+});
+
+test('rejects partially dormant workflows, credential bindings, and ambiguous syntax', async (t) => {
+  const root = await createBlockedFixture(t);
+  const mutations = [
+    (workflow) => { workflow.jobs.planned.if = true; },
+    (workflow) => { workflow.jobs.planned.if = 'false'; },
+    (workflow) => { delete workflow.jobs.planned.if; },
+    (workflow) => { workflow.jobs.active = { 'runs-on': 'fixture-runner', steps: [] }; },
+    (workflow) => { workflow.on.push = { tags: ['*'] }; },
+    (workflow) => { workflow.on = { push: null }; },
+    (workflow) => { workflow.on.workflow_dispatch = { inputs: {} }; },
+    (workflow) => { workflow.permissions = { contents: 'write' }; },
+    (workflow) => { workflow.jobs.planned.permissions = { contents: 'write' }; },
+    (workflow) => { workflow.env = { TOKEN: '${{ secrets.TOKEN }}' }; },
+    (workflow) => { workflow.jobs.planned.env = { TOKEN: '${{ secrets.TOKEN }}' }; },
+    (workflow) => { workflow.jobs.planned.steps[0].run = 'echo ${{ github.token }}'; },
+    (workflow) => { workflow.jobs.planned.secrets = 'inherit'; },
+    (workflow) => { workflow.jobs.planned.environment = 'production'; },
+    (workflow) => { workflow.jobs = {}; },
+    (workflow) => { workflow.jobs = []; }
+  ];
+  for (const mutate of mutations) {
+    const workflow = JSON.parse(dormantWorkflow());
+    mutate(workflow);
+    await writeFixture(root, '.github/workflows/release.yml',
+      JSON.stringify(workflow, null, 2) + '\n');
+    assert.match((await releaseReadiness(root)).violations.join('\n'),
+      /release\.yml requires HAR release readiness unless explicitly dormant/);
+  }
+  for (const content of [
+    dormantWorkflow().replace('"if": false', '"if": true,\n      "if": false'),
+    '# all jobs if: false\nname: release\non: push\n',
+    'jobs: { dormant: &job { if: false }, active: { <<: *job, if: true } }\n'
+  ]) {
+    await writeFixture(root, '.github/workflows/release.yml', content);
+    assert.match((await releaseReadiness(root)).violations.join('\n'),
+      /release\.yml requires HAR release readiness unless explicitly dormant/);
+  }
+  await writeFixture(root, '.github/workflows/release.yml', dormantWorkflow());
+  await writeFixture(root, '.github/workflows/unclassified.yml', dormantWorkflow());
+  assert.match((await releaseReadiness(root)).violations.join('\n'),
+    /unexpected workflow unclassified\.yml/);
 });
 
 test('allows build.yml when hosted CI is ready and later lanes remain blocked', async (t) => {
@@ -149,25 +529,25 @@ test('rejects additional workflows while later release prerequisites remain bloc
     assert.match(result.stderr, /unexpected workflow publish\.yml/);
   });
 
-test('rejects a version tool before the tag and version policy is approved', async (t) => {
+test('rejects unguarded version mutation source', async (t) => {
   const root = await createBlockedFixture(t);
-  await writeFixture(root, 'tools/set-app-version.mjs', '');
+  await writeFixture(root, 'tools/set-app-version.mjs', 'await mutateVersion();\n');
 
   const result = runChecker(root);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /set-app-version\.mjs requires an approved tag\/version policy/);
+  assert.match(result.stderr, /set-app-version\.mjs must be inert comments or an import-safe/);
 });
 
 test('rejects signing configuration and tooling before signing is approved', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, 'build-profile.json5',
     '{ "app": { "signingConfigs": [{ "name": "configured" }] } }\n');
-  await writeFixture(root, 'tools/materialize-signing.mjs', '');
+  await writeFixture(root, 'tools/materialize-signing.mjs', 'await materializeSigning();\n');
 
   const result = runChecker(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /signingConfigs must remain empty until signing is approved/);
-  assert.match(result.stderr, /materialize-signing\.mjs requires approved signing inputs/);
+  assert.match(result.stderr, /materialize-signing\.mjs must be inert comments or an import-safe/);
 });
 
 test('rejects partially configured fallback details', async (t) => {
@@ -231,23 +611,20 @@ test('requires reference evidence for fallback readiness', async (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr,
     /fallback signing contract: references must be a non-empty string array when approved/);
-  assert.match(result.stderr,
-    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
 });
 
-test('rejects fallback and AppGallery clients before their contracts are approved', async (t) => {
+test('rejects unguarded fallback and AppGallery source while allowing offline tests', async (t) => {
   const root = await createBlockedFixture(t);
-  await writeFixture(root, 'tools/run-fallback-signing.mjs', '');
+  await writeFixture(root, 'tools/run-fallback-signing.mjs', 'await fallbackSigning();\n');
   await writeFixture(root, 'tools/run-fallback-signing.test.mjs', '');
-  await writeFixture(root, 'tools/agc-publish.mjs', '');
+  await writeFixture(root, 'tools/agc-publish.mjs', 'await publish();\n');
 
   const result = runChecker(root);
   assert.equal(result.status, 1);
   assert.match(result.stderr,
-    /run-fallback-signing\.mjs requires an approved signing contract with fallback fields/);
-  assert.match(result.stderr,
-    /run-fallback-signing\.test\.mjs requires an approved signing contract with fallback fields/);
-  assert.match(result.stderr, /agc-publish\.mjs requires an approved AppGallery contract/);
+    /run-fallback-signing\.mjs must be inert comments or an import-safe/);
+  assert.doesNotMatch(result.stderr, /run-fallback-signing\.test\.mjs requires/);
+  assert.match(result.stderr, /agc-publish\.mjs must be inert comments or an import-safe/);
 });
 
 test('requires an exact AppGallery success status when publication is approved', async (t) => {
@@ -673,6 +1050,65 @@ async function writeFixture(root, relativePath, content) {
   const path = join(root, relativePath);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content, 'utf8');
+}
+
+function guardedSource(capability, body = '  return adapter.perform();') {
+  return "import { defineReleaseOperation } from './release-policy.mjs';\n\n" +
+    `export const run = defineReleaseOperation('${capability}', async (adapter) => {\n` +
+    `${body}\n});\n`;
+}
+
+function sensitiveAdapter(effects) {
+  return {
+    readCredentials() {
+      effects.push('credential read');
+      return 'fixture-only';
+    },
+    networkRequest() { effects.push('network call'); },
+    mutateConfiguration() { effects.push('configuration mutation'); },
+    externalWrite() {
+      effects.push('external write');
+      return 'fixture-complete';
+    }
+  };
+}
+
+function flagEnvironment(variable, value, reads) {
+  const values = {
+    RELEASE_SIGNING_ENABLED: 'true',
+    RELEASE_AGC_ENABLED: 'true',
+    [variable]: value
+  };
+  return new Proxy(values, {
+    get(target, key) {
+      reads.push(key);
+      assert.equal(key, variable, 'must not read credentials or another lane from the environment');
+      return target[key];
+    },
+    ownKeys() { throw new Error('must not enumerate environment secrets'); }
+  });
+}
+
+function dormantWorkflow() {
+  return JSON.stringify({
+    name: 'Dormant release fixture',
+    on: { workflow_dispatch: null },
+    permissions: {},
+    jobs: {
+      planned: {
+        if: false,
+        'runs-on': 'fixture-runner',
+        steps: [{ run: 'node tools/agc-publish.mjs' }]
+      }
+    }
+  }, null, 2) + '\n';
+}
+
+async function loadFixtureOperation(root, name) {
+  const policyUrl = pathToFileURL(join(repoRoot, 'tools', 'release-policy.mjs')).href;
+  await writeFixture(root, 'tools/release-policy.mjs',
+    `export { defineReleaseOperation } from '${policyUrl}';\n`);
+  return (await import(pathToFileURL(join(root, 'tools', name)).href)).run;
 }
 
 function runChecker(root, cwd = root, args = []) {
