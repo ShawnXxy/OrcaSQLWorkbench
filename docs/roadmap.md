@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | MySQL v1; MariaDB compatibility is experimental and non-blocking |
 | **Companion docs** | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) · [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-08-30 |
+| **Last updated** | 2026-09-20 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -311,6 +311,11 @@ peeled from the annotated `MYSQL_V1_TAG`, and executed campaign, signed-HAP smok
 publication certification. Approved records alone cannot satisfy this post-execution closure gate;
 individual capability checks remain configuration-only preflight permissions. See
 [`release/design.md`](release/design.md) for the availability and certification contract.
+`npm run check:mysql-v1-code-complete` separately requires fresh executable behavior,
+called native test registration, clean local builds, strict native result records, and typed
+artifacts. Its implementation/source and concrete-provider obligations can remain red without
+demanding human certification; `--offline-only` never stamps completeness. See
+[the code gate contract](release/design.md#code-completeness-and-local-reproducibility).
 Everything below remains unbuilt hosted or release automation.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**

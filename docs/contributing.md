@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-08-26 |
+| **Last updated** | 2026-09-20 |
 
 ---
 
@@ -76,6 +76,8 @@ npm run build:entry
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run test:release-tools` | Tests the fail-closed Phase 0 release contract and rejects unsupported release, signing, fallback, or AppGallery paths | No |
 | `npm run check:release-readiness` | Validates the current non-secret release prerequisite record against the repository state | No |
+| `npm run test:mysql-v1-code-complete` | Exercises the code gate with isolated Git, process, registry, provider, and native-evidence fixtures; never runs the real toolchain | No |
+| `npm run check:mysql-v1-code-complete` | Runs fresh implementation/behavior checks, clean unsigned native builds, strict Hypium reports, and artifact-shape checks for a clean committed checkout; reports engineering and external blockers separately | Yes |
 | `npm run check:mysql-v1-delivery-ready` | Requires approved configuration, delivery entry-point availability, and strict executed/signed/publication evidence for `MYSQL_V1_TAG`; not a publishing preflight or a code-completeness proof | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
@@ -100,6 +102,15 @@ npm run build:entry
 Unit suites use static `List.test.ets` registries. `npm run check:ohos-tests` fails when a
 suite is outside its owning area or cannot be reached from the module root registry. Test source
 is compiled only by test targets and is not part of the production HAP or HAR.
+
+The [code-completeness gate](release/design.md#code-completeness-and-local-reproducibility)
+additionally follows unconditional registry calls, binds evidence to the unchanged source, and
+rejects missing or skipped required execution. Use
+`npm run check:mysql-v1-code-complete -- --offline-only` for an explicitly incomplete,
+toolchain-free assessment; it always exits nonzero, even when its offline checks pass.
+`--output DIRECTORY` selects the report parent and `--expected-commit SHA` pins the checkout.
+The full gate uses unsigned profiles and neither restores dependencies nor supplies approvals.
+When sharing a toolchain, serialize this command with all other Hvigor/Hypium work.
 
 The `entry/src/ohosTest/ets/test/sql-editor/` registry contains target-device source for retained
 tab state, app-sandbox workspace recovery through a fresh store, stale snapshot rejection and

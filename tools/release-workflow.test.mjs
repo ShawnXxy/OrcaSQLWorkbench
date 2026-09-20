@@ -17,6 +17,18 @@ test('accepts the repository while unsupported release paths remain absent', () 
   assert.match(result.stdout, /Release automation remains safely blocked\./);
 });
 
+test('admits only the exact code-completeness gate and fixture test entry points', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of ['check-mysql-v1-code-complete.mjs', 'check-mysql-v1-code-complete.test.mjs']) {
+    await writeFixture(root, `tools/${name}`, "throw new Error('readiness must not execute a code gate');\n");
+  }
+  assert.equal(runChecker(root).status, 0);
+  await writeFixture(root, 'tools/check-mysql-v1-code-complete-helper.mjs', '// Not classified.\n');
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unlisted executable tool tools\/check-mysql-v1-code-complete-helper\.mjs/);
+});
+
 test('accepts a classified dormant AppGallery test before contract approval', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, 'tools/agc-publish.test.mjs', '// Offline test placeholder.\n');
