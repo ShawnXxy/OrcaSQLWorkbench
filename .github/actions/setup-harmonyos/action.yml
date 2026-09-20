@@ -1,0 +1,14 @@
+{
+  "name": "Approved local HarmonyOS toolchain",
+  "description": "Fail-closed setup from an owner-approved local archive or bounded public HTTPS acquisition.",
+  "runs": {
+    "using": "composite",
+    "steps": [
+      {
+        "name": "Validate and install the approved archive",
+        "shell": "bash",
+        "run": "node tools/release-cli.mjs setup-harmonyos --input docs/release/hosted-setup-input.json"
+      }
+    ]
+  }
+}
