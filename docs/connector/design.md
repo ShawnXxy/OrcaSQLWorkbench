@@ -468,6 +468,42 @@ borders and messages without adding UI concepts to the HAR.
 
 Connection metadata (everything except the password) is persisted with `@ohos.data.preferences`. The **password/key material is stored separately in the Asset Store Kit**, referenced by `ConnectionConfig.id`. See [../architecture.md](../architecture.md#5-security).
 
+### Credential save safety
+
+The dialog's save boundary distinguishes **keep** (`undefined`, unchanged on edit),
+**replace** (nonempty string), and **remove** (an intentionally cleared password).
+These are transient arguments, not fields in `ConnectionConfig` or the persisted profile.
+`SecretStore.readPassword()` returns `null` only for an absent asset and rejects on read
+errors or malformed secret data. Editing does not open the settings dialog after a read
+failure; it displays a retry message instead of inventing an empty password.
+
+`CredentialPersistence.ets` supplies the small injectable `PasswordStorage` boundary.
+An existing secret is replaced with `asset.update`, never a remove/add pair.
+The installed API-24 SDK declaration
+`openharmony/ets/api/@ohos.security.asset.d.ts` documents
+`update(query, attributesToUpdate)` as accepting asset plaintext in the new attributes,
+with alias in the query. It also documents IPC and database errors, but does **not**
+promise that a rejected operation leaves storage unchanged. Accordingly, a rejected
+add/update/remove is followed by a read and restoration of the previous value if needed.
+An unreadable previous credential prevents any mutation.
+
+The lifecycle coordinator serializes saves, reads the previous credential before changing
+it, and writes the non-secret profile only after the credential operation succeeds.
+On profile persistence rejection it attempts **both** profile and credential restoration,
+even if one restoration fails. The profile snapshot is captured when the queued persistence
+operation actually begins, so it includes earlier completed saves/deletes. Restoration uses
+the same awaited `ConnectionStore.saveAll` boundary as a normal write, including its flush.
+Keep-intent saves never read or rewrite the credential.
+
+`CredentialSaveError` reports credential/profile restoration failures explicitly with
+fixed, secret-free text; the dialog remains open and no reconnect follows a failed save.
+Previous credentials exist only in memory during the operation, never in Preferences,
+profile JSON, or diagnostics. This is in-process compensation, not a cross-store crash
+transaction: process termination between writes or an unavailable recovery store cannot
+be represented as a successful rollback. Fake-store unit tests inject rejection before
+and after secret mutation, partial profile writes, and failed compensation. Platform
+durability across process/device failure is not claimed by those tests.
+
 The UI's **`ConnectionProfile`** is the matching single display projection for all engines — derived from a `ConnectionConfig` plus its `DbDriver` (glyph / engine name) and runtime `ServerInfo` (server version), not stored per engine. See [../ui/design.md](../ui/design.md#2-connection-manager--dialog).
 
 ## 10. Connection lifecycle
