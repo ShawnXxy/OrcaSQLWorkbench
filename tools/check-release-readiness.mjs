@@ -34,6 +34,8 @@ const BASELINE_TOOL_PATHS = new Set([
   'check-connector-evidence.test.mjs',
   'check-editor-device-evidence.mjs',
   'check-editor-device-evidence.test.mjs',
+  'check-mysql-v1-code-complete.mjs',
+  'check-mysql-v1-code-complete.test.mjs',
   'check-mysql-v1-evidence.mjs',
   'check-mysql-v1-evidence.test.mjs',
   'check-ohos-test-layout.mjs',

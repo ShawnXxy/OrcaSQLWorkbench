@@ -1,0 +1,670 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  CODE_COMPLETENESS_CONTRACT,
+  checkMysqlV1CodeComplete
+} from './check-mysql-v1-code-complete.mjs';
+import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
+
+const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
+const checkerPath = join(repositoryRoot, 'tools', 'check-mysql-v1-code-complete.mjs');
+
+test('a consistent blocked scaffold is not code complete and does not launch native tools',
+  async (t) => {
+    const root = await createScaffold(t);
+    const configuration = await releaseConfigurationReadiness(root);
+    assert.deepEqual(configuration.violations, []);
+    assert.equal(configuration.capabilities.hostedCiReady, false);
+
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      runCommand() {
+        assert.fail('missing implementations must stop execution before any command');
+      }
+    });
+
+    assert.equal(result.schemaVersion, 1);
+    assert.equal(result.codeComplete, false);
+    assert.match(result.blockers.join('\n'), /mysql-v1-campaign\.mjs.*missing/);
+    assert.match(result.blockers.join('\n'), /audit-mysql-v1-logs\.mjs.*missing/);
+    assert.match(result.blockers.join('\n'), /verify-mysql-v1-migration\.mjs.*missing/);
+    assert.equal(result.externalRequirements.some((requirement) =>
+      requirement.id === 'physical-campaign' && requirement.satisfied === false), true);
+  });
+
+test('binds an assessment to a clean checkout and rejects a different expected commit',
+  async (t) => {
+    const root = await createScaffold(t);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      expectedCommit: '1'.repeat(40)
+    });
+    assert.equal(result.codeComplete, false);
+    assert.equal(result.source.commit, git(root, ['rev-parse', 'HEAD']));
+    assert.match(result.blockers.join('\n'), /expected commit.*does not match/);
+    assert.match(result.source.inputSha256, /^[0-9a-f]{64}$/);
+    assert.match(result.source.productionSourceFingerprint, /^[0-9a-f]{64}$/);
+
+    await writeFixture(root, 'AppScope/app.json5', '{"app":{"vendor":"changed"}}');
+    const dirty = await checkMysqlV1CodeComplete({ root });
+    assert.equal(dirty.codeComplete, false);
+    assert.match(dirty.blockers.join('\n'), /clean checkout.*AppScope\/app\.json5/);
+  });
+
+test('comment-only implementation placeholders cannot satisfy the code obligations', async (t) => {
+  const root = await createScaffold(t);
+  await writeFixture(root, 'tools/audit-mysql-v1-logs.mjs',
+    '// All behavior is elsewhere.\n/* approved = true; */\n');
+  const result = await checkMysqlV1CodeComplete({ root });
+  assert.equal(result.codeComplete, false);
+  assert.match(result.blockers.join('\n'),
+    /audit-mysql-v1-logs\.mjs: implementation is empty or comment-only/);
+});
+
+test('an exit-zero no-op test command is failed rather than accepted as fresh evidence',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      runCommand: () => ({ status: 0, stdout: '', stderr: '' })
+    });
+    assert.equal(result.codeComplete, false);
+    assert.equal(result.checks[0].status, 'failed');
+    assert.match(result.blockers.join('\n'), /test report.*missing|no executed tests/);
+    assert.equal(result.checks.some((check) => check.native && check.status === 'passed'), false);
+    assert.match(result.reportPath, /report\.json$/);
+    const report = JSON.parse(await readFile(result.reportPath, 'utf8'));
+    assert.equal(report.runId, result.runId);
+    assert.equal(report.codeComplete, false);
+  });
+
+test('the CLI emits a fresh incomplete report and rejects flags that bypass required checks',
+  async (t) => {
+    const root = await createScaffold(t);
+    const result = spawnSync(process.execPath, [
+      checkerPath, '--root', root, '--offline-only'
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.codeComplete, false);
+    assert.equal(report.cleanCheckoutReproduced, false);
+    assert.match(report.blockers.join('\n'), /offline-only.*native checks were not run/);
+    assert.equal(JSON.parse(await readFile(report.reportPath, 'utf8')).runId, report.runId);
+
+    const bypass = spawnSync(process.execPath, [
+      checkerPath, '--root', root, '--skip-native', '--report-input', report.reportPath
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.equal(bypass.status, 1);
+    assert.match(bypass.stderr, /usage:/);
+  });
+
+test('importing a native suite without calling its registry does not register its tests',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    await writeFixture(root, 'orcasql_core/src/test/List.test.ets',
+      "import core from './core/List.test';\nexport default function testsuite(): void {}\n");
+    commitFixture(root);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      runCommand: successfulNodeCommand
+    });
+    assert.equal(result.codeComplete, false);
+    assert.match(result.blockers.join('\n'), /native registration:.*not called|suite is not registered/);
+    assert.equal(result.checks[0].status, 'not-run');
+  });
+
+test('disabled registry lookalikes and omitted required native cases remain incomplete',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const registry = 'entry/src/ohosTest/ets/test/List.test.ets';
+    const original = await readFile(join(root, ...registry.split('/')), 'utf8');
+    for (const body of [
+      '// area0();',
+      '/* area0(); */',
+      'if (false) { area0(); }'
+    ]) {
+      await writeFixture(root, registry, original.replace('area0();', body));
+      commitFixture(root);
+      const result = await checkMysqlV1CodeComplete({
+        root, offlineOnly: true, runCommand: successfulNodeCommand
+      });
+      assert.equal(result.checks[0].status, 'not-run');
+      assert.match(result.blockers.join('\n'), /native registration:/);
+    }
+    await writeFixture(root, registry, original);
+    const suitePath = 'entry/src/ohosTest/ets/test/sql-editor/CampaignRecoveryDevice.test.ets';
+    const suite = await readFile(join(root, ...suitePath.split('/')), 'utf8');
+    await writeFixture(root, suitePath,
+      suite.replace('settlesPendingWorkAcrossTerminalFaults', 'unrelatedFixtureCase'));
+    commitFixture(root);
+    const missingCase = await checkMysqlV1CodeComplete({
+      root, offlineOnly: true, runCommand: successfulNodeCommand
+    });
+    assert.match(missingCase.blockers.join('\n'),
+      /required case settlesPendingWorkAcrossTerminalFaults is missing/);
+  });
+
+test('a no-op guarded entry cannot pass the independent disabled-effects probe',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    await writeFixture(root, 'tools/materialize-signing.mjs', 'export const run = async () => {};\n');
+    commitFixture(root);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      runCommand(check) {
+        if (check.id === 'disabled-release-effects') {
+          return spawnSync(check.executable, check.args, {
+            cwd: check.cwd, encoding: 'utf8', windowsHide: true
+          });
+        }
+        return successfulNodeCommand(check);
+      }
+    });
+    assert.equal(result.codeComplete, false);
+    assert.equal(result.checks.find((check) => check.id === 'disabled-release-effects')?.status,
+      'failed');
+    assert.match(result.blockers.join('\n'), /disabled-release-effects: command failed/);
+  });
+
+test('empty scenario inventory cannot substitute for acceptance-mapped behavioral coverage',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      runCommand: (check) => check.id === 'campaign-scenarios'
+        ? { status: 0, stdout: '[]\n', stderr: '' }
+        : successfulNodeCommand(check)
+    });
+    assert.equal(result.checks.find((check) => check.id === 'campaign-scenarios')?.status, 'failed');
+    assert.match(result.blockers.join('\n'), /acceptance scenario connector-tls-auth is missing/);
+  });
+
+test('a provider or capture implementation blocker cannot become an external-only prerequisite',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      async runCommand(check) {
+        const value = await successfulNodeCommand(check);
+        if (check.id === 'campaign-scenarios') {
+          const inventory = JSON.parse(value.stdout);
+          const logging = inventory.find((scenario) => scenario.scenarioId === 'logging-pii-audit');
+          logging.implementationBlockers = ['native-hilog-contract'];
+          logging.defaultRunnerAvailable = false;
+          value.stdout = JSON.stringify(inventory);
+        }
+        return value;
+      }
+    });
+    assert.equal(result.checks.find((check) => check.id === 'campaign-scenarios').status, 'failed');
+    assert.match(result.blockers.join('\n'), /logging-pii-audit.*native-hilog-contract/);
+    assert.match(result.blockers.join('\n'), /logging-pii-audit.*default.*runner/i);
+  });
+
+test('Git assume-unchanged cannot hide a different implementation behind a clean commit',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    git(root, ['update-index', '--assume-unchanged', 'tools/audit-mysql-v1-logs.mjs']);
+    await writeFixture(root, 'tools/audit-mysql-v1-logs.mjs',
+      'export function implementation() { return true; }\n');
+    assert.equal(git(root, ['status', '--porcelain=v1']), '');
+    const result = await checkMysqlV1CodeComplete({
+      root, offlineOnly: true, runCommand: successfulNodeCommand
+    });
+    assert.equal(result.checks[0].status, 'not-run');
+    assert.match(result.blockers.join('\n'), /assume-unchanged|skip-worktree/);
+  });
+
+test('a fresh native success report cannot mask exit-zero Hvigor assertion errors', async (t) => {
+  const root = await createRunnableFixture(t);
+  const result = await checkMysqlV1CodeComplete({
+    root,
+    async runCommand(check) {
+      const value = await successfulCommand(check);
+      if (check.id === 'hypium-orcasql_core') value.stdout += '\nhvigor ERROR: fixture assertion\n';
+      return value;
+    }
+  });
+  assert.equal(result.codeComplete, false);
+  assert.equal(result.checks.find((check) => check.id === 'hypium-orcasql_core')?.status, 'failed');
+  assert.match(result.blockers.join('\n'), /hypium-orcasql_core:.*hvigor ERROR/);
+});
+
+test('stale and partial native reports cannot replace a fresh complete execution', async (t) => {
+  const root = await createRunnableFixture(t);
+  const resultPath = join(root, 'orcasql_core', '.test', 'default', 'intermediates',
+    'test', 'coverage_data', 'test_result.txt');
+  await mkdir(dirname(resultPath), { recursive: true });
+  await writeFile(resultPath, 'class=Fixture0\ntest=exercisesFixtureBehavior\nresult=Success\n' +
+    'Tests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0\n');
+  const stale = await checkMysqlV1CodeComplete({
+    root,
+    runCommand(check) {
+      if (check.id === 'hypium-orcasql_core') {
+        return { status: 0, stdout: 'PASSED orcasql_core\nAll ArkTS unit tests passed.\n', stderr: '' };
+      }
+      return successfulCommand(check);
+    }
+  });
+  assert.match(stale.blockers.join('\n'), /fresh native test result is missing or invalid/);
+  await assert.rejects(readFile(resultPath), { code: 'ENOENT' });
+
+  const partial = await checkMysqlV1CodeComplete({
+    root,
+    async runCommand(check) {
+      const value = await successfulCommand(check);
+      if (check.id === 'hypium-orcasql_core') {
+        await writeFile(check.resultPath, 'Tests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0\n');
+      }
+      return value;
+    }
+  });
+  assert.match(partial.blockers.join('\n'), /records\/counts must be non-empty, complete/);
+  assert.match(partial.blockers.join('\n'), /missing registered case/);
+  assert.notEqual(stale.runId, partial.runId);
+});
+
+test('failed native result invalidation prevents invocation and cannot reuse the old path', async (t) => {
+  const root = await createRunnableFixture(t);
+  const resultPath = join(root, 'orcasql_core', '.test', 'default', 'intermediates',
+    'test', 'coverage_data', 'test_result.txt');
+  await mkdir(resultPath, { recursive: true });
+  let invoked = false;
+  const result = await checkMysqlV1CodeComplete({
+    root,
+    runCommand(check) {
+      if (check.id === 'hypium-orcasql_core') invoked = true;
+      return successfulCommand(check);
+    }
+  });
+  assert.equal(invoked, false);
+  assert.match(result.blockers.join('\n'), /regular file before invalidation/);
+});
+
+test('skipped, todo, failed, and timed-out required Node checks never become passing evidence',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    for (const failure of ['skipped', 'todo', 'fail', 'cancelled', 'timeout']) {
+      const result = await checkMysqlV1CodeComplete({
+        root,
+        async runCommand(check) {
+          const value = await successfulCommand(check);
+          if (failure === 'timeout') return { ...value, status: null, error: new Error('fixture timeout') };
+          value.stdout = value.stdout.replace(`# ${failure} 0`, `# ${failure} 1`)
+            .replace('# pass 2', '# pass 1');
+          return value;
+        }
+      });
+      assert.equal(result.checks[0].status, 'failed');
+      assert.equal(result.checks.filter((check) => check.native)
+        .every((check) => check.status === 'not-run'), true);
+      assert.match(result.blockers.join('\n'), /must not fail|could not complete/);
+    }
+  });
+
+test('changing a tracked source while checks run invalidates their otherwise passing results',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    let changed = false;
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      async runCommand(check) {
+        if (!changed) {
+          changed = true;
+          await writeFixture(root, 'tools/audit-mysql-v1-logs.mjs',
+            'export function implementation(value) { return value - 1; }\n');
+        }
+        return successfulCommand(check);
+      }
+    });
+    assert.equal(result.codeComplete, false);
+    assert.equal(result.cleanCheckoutReproduced, false);
+    assert.match(result.blockers.join('\n'), /source identity changed during the assessment/);
+  });
+
+test('injected orchestration and FileSink-only coverage do not imply implemented release or log providers',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      offlineOnly: true,
+      async runCommand(check) {
+        if (check.id === 'release-provider-bindings') {
+          return {
+            status: 0, stderr: '', stdout: JSON.stringify({
+              schemaVersion: 1,
+              operations: ['materialize-signing', 'run-fallback-signing', 'agc-publish'].map((operation) =>
+                ({ operation, providerIds: [], implementationBlockers: ['RELEASE_PROVIDER_REQUIRED'] }))
+            })
+          };
+        }
+        if (check.id === 'logging-capture-coverage') {
+          return {
+            status: 0, stderr: '', stdout: JSON.stringify({
+              requiredSources: ['main-file', 'engine-file', 'native-hilog'],
+              supportedSources: ['main-file', 'engine-file'],
+              unsupportedSources: ['native-hilog'],
+              complete: false
+            })
+          };
+        }
+        return successfulCommand(check);
+      }
+    });
+    assert.equal(result.codeComplete, false);
+    assert.match(result.blockers.join('\n'), /materialize-signing.*RELEASE_PROVIDER_REQUIRED/);
+    assert.match(result.blockers.join('\n'), /agc-publish.*default provider/);
+    assert.match(result.blockers.join('\n'), /logging.*native-hilog/);
+    assert.equal(result.checks.find((check) => check.id === 'logging-capture-coverage')?.status, 'failed');
+  });
+
+test('all fresh code obligations can pass without granting physical or delivery certification',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const result = await checkMysqlV1CodeComplete({ root, runCommand: successfulCommand });
+    assert.equal(result.codeComplete, true, result.blockers.join('\n'));
+    assert.equal(result.cleanCheckoutReproduced, true);
+    assert.equal(result.checks.every((check) => check.status === 'passed'), true);
+    assert.equal(result.externalRequirements.every((requirement) =>
+      requirement.satisfied === false && requirement.evaluated === false), true);
+    assert.equal((await releaseConfigurationReadiness(await createScaffold(t)))
+      .capabilities.signingReady, false);
+    assert.equal(result.source.commit, git(root, ['rev-parse', 'HEAD']));
+    assert.equal(JSON.parse(await readFile(result.reportPath, 'utf8')).codeComplete, true);
+  });
+
+test('matching artifact hashes without the required package members are not native build proof',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      async runCommand(check) {
+        const value = await successfulCommand(check);
+        if (check.id === 'native-artifact-shapes') {
+          const artifacts = JSON.parse(value.stdout);
+          artifacts[0].members = [{ path: 'placeholder.txt', type: 'file', byteLength: 1 }];
+          value.stdout = JSON.stringify(artifacts);
+        }
+        return value;
+      }
+    });
+    assert.equal(result.codeComplete, false);
+    assert.match(result.blockers.join('\n'), /build-core\.har:.*required package members/);
+  });
+
+test('ignored untracked implementation files cannot repair a missing committed source', async (t) => {
+  const root = await createRunnableFixture(t);
+  git(root, ['rm', '--cached', 'tools/audit-mysql-v1-logs.mjs']);
+  await writeFixture(root, '.gitignore',
+    '**/build\n**/.test\n/tools/audit-mysql-v1-logs.mjs\n');
+  commitFixture(root);
+  assert.equal(git(root, ['status', '--porcelain=v1']), '');
+  const result = await checkMysqlV1CodeComplete({
+    root, offlineOnly: true, runCommand: successfulCommand
+  });
+  assert.match(result.blockers.join('\n'), /audit-mysql-v1-logs\.mjs:.*must be tracked/);
+  assert.equal(result.checks[0].status, 'not-run');
+});
+
+test('shared native suite capabilities count only toward the current scenario assertions', async (t) => {
+  const root = await createRunnableFixture(t);
+  const result = await checkMysqlV1CodeComplete({
+    root,
+    offlineOnly: true,
+    async runCommand(check) {
+      const value = await successfulCommand(check);
+      if (check.id === 'campaign-scenarios') {
+        const inventory = JSON.parse(value.stdout);
+        const font = inventory.find((scenario) => scenario.scenarioId === 'editor-font-scaling');
+        font.assertionIds.push('shared-native-observation');
+        font.physicalOnlyAssertions.push('shared-native-observation');
+        inventory.find((scenario) => scenario.scenarioId === 'worker-exit-recovery')
+          .deterministicSupport[0].assertionIds.push('shared-native-observation');
+        value.stdout = JSON.stringify(inventory);
+      }
+      return value;
+    }
+  });
+  const check = result.checks.find((check) => check.id === 'campaign-scenarios');
+  assert.equal(check.status, 'passed', result.blockers.join('\n'));
+  assert.deepEqual(check.scenarioCoverage.find((scenario) =>
+    scenario.scenarioId === 'worker-exit-recovery').deterministicAssertions, ['fixture-observation']);
+});
+
+async function successfulCommand(check) {
+  if (check.kind === 'native-artifacts') {
+    const artifactRoot = check.args.at(-1);
+    const artifacts = [];
+    for (const path of ['build-core.har', 'build-entry.hap', 'build-target-tests.hap']) {
+      const content = await readFile(join(artifactRoot, path));
+      artifacts.push({
+        path, format: path.endsWith('.har') ? 'tar.gz' : 'zip', byteLength: content.byteLength,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        members: (path.endsWith('.har')
+          ? ['package/Index.d.ets', 'package/oh-package.json5', 'package/ets/modules.abc',
+            'package/src/main/module.json']
+          : ['module.json', 'ets/modules.abc', 'resources.index', 'pack.info'])
+          .map((path) => ({ path, type: 'file', byteLength: 1 }))
+      });
+    }
+    return { status: 0, stderr: '', stdout: JSON.stringify(artifacts) };
+  }
+  if (check.kind === 'native-build') {
+    const path = join(check.cwd, ...check.outputPath.split('/'));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, 'fresh synthetic build artifact');
+    return { status: 0, stdout: 'BUILD SUCCESSFUL\n', stderr: '' };
+  }
+  if (check.kind === 'native-unit') {
+    const records = check.nativeRegistrations.flatMap((suite) =>
+      suite.cases.map((name) => `class=${suite.suiteNames[0]}\ntest=${name}\nresult=Success\n`));
+    await mkdir(dirname(check.resultPath), { recursive: true });
+    await writeFile(check.resultPath, records.join('') +
+      `Tests run: ${records.length}, Failure: 0, Error: 0, Pass: ${records.length}, Ignore: 0\n`);
+    return { status: 0, stdout: `PASSED ${check.module}\nAll ArkTS unit tests passed.\n`, stderr: '' };
+  }
+  return successfulNodeCommand(check);
+}
+
+async function successfulNodeCommand(check) {
+  const consistencyOutputs = new Map([
+    ['repository-consistency', 'Repository consistency checks passed.'],
+    ['mysql-evidence', 'MySQL v1 evidence passed.'],
+    ['mysql-projections', 'MySQL v1 evidence projections are current.'],
+    ['generated-editor-assets', 'Generated SQL editor assets are current.']
+  ]);
+  if (consistencyOutputs.has(check.id)) {
+    return { status: 0, stderr: '', stdout: consistencyOutputs.get(check.id) + '\n' };
+  }
+  if (check.id === 'release-provider-bindings') {
+    return {
+      status: 0, stderr: '', stdout: JSON.stringify({
+        schemaVersion: 1,
+        operations: ['setup-harmonyos', 'release-har', 'set-app-version',
+          'materialize-signing', 'run-fallback-signing', 'agc-publish'].map((operation) =>
+          ({ operation, providerIds: ['fixture-provider'], implementationBlockers: [] }))
+      })
+    };
+  }
+  if (check.id === 'logging-capture-coverage') {
+    return {
+      status: 0, stderr: '', stdout: JSON.stringify({
+        requiredSources: ['main-file', 'engine-file', 'native-hilog'],
+        supportedSources: ['main-file', 'engine-file', 'native-hilog'],
+        unsupportedSources: [],
+        complete: true
+      })
+    };
+  }
+  if (check.id === 'disabled-release-effects') {
+    return {
+      status: 0, stdout: 'Disabled release operations accessed no adapter or factory.\n', stderr: ''
+    };
+  }
+  if (check.id === 'campaign-scenarios') {
+    const acceptance = JSON.parse(await readFile(
+      join(check.cwd, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+    const nativeFiles = new Map([
+      ['worker-exit-recovery', 'CampaignRecoveryDevice.test.ets'],
+      ['editor-retained-state', 'WorkspaceDevice.test.ets'],
+      ['editor-mixed-profile', 'WorkspaceDevice.test.ets'],
+      ['editor-large-grid', 'LargeGridDevice.test.ets'],
+      ['editor-worker-web-recovery', 'CampaignRecoveryDevice.test.ets']
+    ]);
+    const inventory = Object.keys(acceptance.requiredRequirementsByScenario).map((scenarioId) => {
+      const native = check.nativeRegistrations.find((suite) =>
+        suite.path.endsWith(`/${nativeFiles.get(scenarioId)}`));
+      return {
+        scenarioId,
+        assertionIds: ['fixture-observation'],
+        observationKind: scenarioId.startsWith('connector-') ||
+          scenarioId === 'table-metadata-compatibility' ? 'connector' :
+          scenarioId === 'logging-pii-audit' ? 'logs' :
+            scenarioId === 'backup-restore-migration' ? 'migration' : 'assertions',
+        minimumRepetitions: scenarioId === 'editor-worker-web-recovery' ? 3 : 1,
+        physicalExecutionRequired: true,
+        defaultRunnerAvailable: true,
+        implementationBlockers: [],
+        deterministicSupport: native ? [{
+          file: native.path,
+          registry: native.registry,
+          registration: native.registration,
+          suite: native.suiteNames[0],
+          cases: native.cases,
+          assertionIds: ['fixture-observation']
+        }] : [],
+        physicalOnlyAssertions: native ? [] : ['fixture-observation']
+      };
+    });
+    return { status: 0, stdout: JSON.stringify(inventory), stderr: '' };
+  }
+  if (check.sources.length > 0) {
+    await writeFile(check.coveragePath, check.sources.map((path) =>
+      `SF:${path}\nFNF:2\nFNH:2\nLF:10\nLH:10\nBRF:2\nBRH:2\nend_of_record\n`).join(''));
+  }
+  return {
+    status: 0,
+    stdout: 'TAP version 13\nok 1 - valid input\nok 2 - invalid input\n1..2\n' +
+      '# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n',
+    stderr: ''
+  };
+}
+
+async function createRunnableFixture(t) {
+  const root = await createScaffold(t);
+  await writeFixture(root, 'docs/release/mysql-v1-acceptance.json',
+    await readFile(join(repositoryRoot, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+  for (const path of CODE_COMPLETENESS_CONTRACT.implementations) {
+    await writeFixture(root, path, `
+export function implementation(value) {
+  if (!value) throw new Error('fixture input is required');
+  return value + 1;
+}
+`);
+  }
+  for (const suite of CODE_COMPLETENESS_CONTRACT.nodeSuites) {
+    await writeFixture(root, suite.path, `
+import assert from 'node:assert/strict';
+import test from 'node:test';
+test('accepts a valid fixture', () => assert.equal(1 + 1, 2));
+test('rejects an invalid fixture', () => assert.throws(() => JSON.parse('{')));
+`);
+  }
+  const registries = new Map();
+  for (const [index, suite] of CODE_COMPLETENESS_CONTRACT.nativeSuites.entries()) {
+    const cases = suite.cases.length > 0 ? suite.cases : ['exercisesFixtureBehavior'];
+    await writeFixture(root, `${suite.root}/${suite.path}`, `
+import { describe, it, expect } from '@ohos/hypium';
+export default function suite${index}(): void {
+  describe('Fixture${index}', () => {
+    ${cases.map((name) => `
+    it('${name}', 0, () => {
+      expect(1).assertEqual(1);
+    });`).join('\n')}
+  });
+}
+`);
+    const area = suite.path.split('/')[0];
+    const registry = `${suite.root}/${area}/List.test.ets`;
+    const entries = registries.get(registry) ?? [];
+    entries.push([`suite${index}`, `./${suite.path.slice(area.length + 1, -4)}`]);
+    registries.set(registry, entries);
+  }
+  const roots = new Map();
+  for (const [path, entries] of registries) {
+    await writeFixture(root, path, registrySource(entries));
+    const parts = path.split('/');
+    const area = parts.at(-2);
+    const rootRegistry = [...parts.slice(0, -2), 'List.test.ets'].join('/');
+    const rootEntries = roots.get(rootRegistry) ?? [];
+    rootEntries.push([`area${rootEntries.length}`, `./${area}/List.test`]);
+    roots.set(rootRegistry, rootEntries);
+  }
+  for (const [path, entries] of roots) {
+    await writeFixture(root, path, registrySource(entries));
+  }
+  await writeFixture(root, 'package.json',
+    JSON.stringify({ scripts: CODE_COMPLETENESS_CONTRACT.packageScripts }));
+  commitFixture(root);
+  return root;
+}
+
+function registrySource(entries) {
+  return entries.map(([name, path]) => `import ${name} from '${path}';`).join('\n') +
+    '\nexport default function testsuite(): void {\n' +
+    entries.map(([name]) => `  ${name}();`).join('\n') + '\n}\n';
+}
+
+async function createScaffold(t) {
+  const root = await mkdtemp(join(tmpdir(), 'orcasql-code-complete-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const path of [
+    'AppScope/app.json5',
+    'build-profile.json5',
+    'docs/release/release-prerequisites.json',
+    'docs/release/toolchain-evidence.json'
+  ]) {
+    await writeFixture(root, path, await readFile(join(repositoryRoot, path), 'utf8'));
+  }
+  await mkdir(join(root, '.github', 'workflows'), { recursive: true });
+  await mkdir(join(root, 'tools'), { recursive: true });
+  await writeFixture(root, '.gitignore', '**/build\n**/.test\n');
+  git(root, ['init', '--quiet']);
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=Gate fixture', '-c', 'user.email=gate@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Create blocked gate fixture']);
+  return root;
+}
+
+async function writeFixture(root, path, contents) {
+  const destination = join(root, ...path.split('/'));
+  await mkdir(dirname(destination), { recursive: true });
+  await writeFile(destination, contents, 'utf8');
+}
+
+function git(root, args) {
+  return execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+}
+
+function commitFixture(root) {
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.name=Gate fixture', '-c', 'user.email=gate@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Update executable gate fixtures']);
+}

@@ -10,6 +10,8 @@
     "check:mysql-v1-frozen": "node tools/check-mysql-v1-evidence.mjs --require-frozen && node tools/project-mysql-v1-evidence.mjs --check",
     "check:mysql-v1-functional": "node tools/check-mysql-v1-evidence.mjs --require-functional-executed && node tools/project-mysql-v1-evidence.mjs --check",
     "check:mysql-v1-executed": "node tools/check-mysql-v1-evidence.mjs --require-executed && node tools/project-mysql-v1-evidence.mjs --check",
+    "test:mysql-v1-code-complete": "node --test tools/check-mysql-v1-code-complete.test.mjs",
+    "check:mysql-v1-code-complete": "node tools/check-mysql-v1-code-complete.mjs",
     "check:release-readiness": "node tools/check-release-readiness.mjs",
     "check:mysql-v1-delivery-ready": "node tools/check-release-readiness.mjs --require-delivery-ready",
     "check:ohos-tests": "node --test tools/check-ohos-test-layout.test.mjs && node tools/check-ohos-test-layout.mjs",
@@ -25,7 +27,7 @@
     "build:core:release": "node tools/run-hvigor.mjs -- --mode module -p module=orcasql_core@default -p product=default -p buildMode=release assembleHar --no-daemon",
     "build:entry:release": "node tools/run-hvigor.mjs -- --mode module -p module=entry@default -p product=default -p buildMode=release assembleHap --no-daemon",
     "build:ohos-test:release": "node tools/run-hvigor.mjs -- --mode module -p module=entry@ohosTest -p product=default -p buildMode=release assembleHap --no-daemon",
-    "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm run test:hvigor-runner && npm run test:ohos-runner && npm run test:release-tools && npm run check:release-readiness && npm run check:ohos-tests && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check",
+    "check:sql-editor": "npm run test:architecture && npm run check:architecture && npm run test:hvigor-runner && npm run test:ohos-runner && npm run test:release-tools && npm run test:mysql-v1-code-complete && npm run check:release-readiness && npm run check:ohos-tests && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check",
     "check": "npm run check:sql-editor && npm run check:editor-evidence && npm run build:core && npm run build:entry && npm run build:ohos-test && npm run test:ohos"
   },
   "engines": {

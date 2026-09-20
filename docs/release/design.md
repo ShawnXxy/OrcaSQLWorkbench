@@ -82,6 +82,48 @@ unconfigured primary or fallback signing lane stays blocked without invalidating
 sibling. Shared signing references are required by either ready lane without activating the other;
 a partially configured lane remains a consistency violation.
 
+### Code completeness and local reproducibility
+
+`npm run check:mysql-v1-code-complete` is a separate, fresh-execution gate implemented by
+`tools/check-mysql-v1-code-complete.mjs`. Neither a consistent blocked evidence scaffold nor
+approval records can satisfy it. Its fixture tests run in the fast Node gate; the full command
+also launches native builds and unit tests and is not part of hosted toolchain-free CI.
+
+The gate requires a clean Git checkout and committed implementations and tests. It binds each run
+to the commit, tree, complete tracked-input digest, and production-source fingerprint; source
+changes, hidden Git index flags, and ignored untracked replacements invalidate the assessment.
+It runs the exact registered Node suites sequentially, rejecting empty, failed, skipped, cancelled,
+or todo results, and captures executable coverage for the new tooling. Coverage supports the
+behavioral checks; it is not implementation certification.
+
+Independent checks preserve repository architecture and evidence consistency, compare campaign
+scenario/assertion coverage with the acceptance contract, follow actual unconditional native
+registry calls, and require the named recovery cases. They also test disabled release operations
+before any adapter or factory access. Concrete default-provider and capture-scope inspections can
+report implementation blockers even when injected-adapter tests pass. Missing physical campaign
+runners, native HiLog verification, or release provider bindings are engineering gaps, not approvals.
+
+Native checks use the existing strict runners for clean HAR, production HAP, and target-test HAP
+builds and both Hypium unit modules. Only the known generated artifacts and named Hypium
+`test_result.txt` files are invalidated before execution. Fresh reports must contain the registered
+class/case identities and consistent nonzero success counts with no failures, errors, or ignored
+tests. `hvigor ERROR` remains a failure even with exit zero. Bounded archive inspection checks the
+captured artifact hashes, formats, and required package members. Compiling the target-test HAP is
+not execution on physical hardware.
+
+Every invocation writes a new report and command logs under
+`.test/mysql-v1-code-complete/<run-id>/`, or beneath an explicit `--output DIRECTORY`.
+`--expected-commit SHA` pins the requested checkout. `--offline-only` performs only the available
+offline assessment and always exits nonzero with code completeness unproven. There is no
+report-ingestion, cache-acceptance, or skip-required-checks option.
+
+`codeComplete`, `cleanCheckoutReproduced`, individual check results, and external requirements are
+reported separately. Read-only implementation blockers do not stop independent safe local
+validation, but cannot yield a passing aggregate. Human lab approval, frozen/executed physical
+evidence, signed smoke, hosted execution, and publication remain separate requirements. This gate
+does not activate a workflow, install a device package, sign, publish, approve a record, or change
+the delivery certification contract below.
+
 ### Delivery closure
 
 Approval, implementation availability, and executed certification are separate states.
