@@ -1005,7 +1005,9 @@ store instances, restarts, and clock reuse; timestamp resolution and in-memory c
 do not establish uniqueness. A directory-inspection failure rejects the write before mutation.
 
 Each manifest entry is validated independently, within the existing 100-tab, per-document, and
-serialized-workspace limits. A recovery attempt also has a 64-MiB cumulative draft-read budget,
+serialized-workspace limits. The 100-tab allowance counts admitted valid tabs, not raw manifest
+records: scanning continues past malformed or unreadable entries within the 1-MiB manifest bound.
+A recovery attempt also has a 64-MiB cumulative draft-read budget,
 checked using file sizes before reading or allocating draft text. Attempted reads consume this
 budget even if I/O or validation fails; oversized candidates are skipped so a later small draft
 can still fit. The budget allows up to four UTF-8 bytes per character of a valid workspace
@@ -1029,8 +1031,13 @@ identity prefix, including the fallback after closing the last tab, so they cann
 unreadable profile-default query's identity. Initial recovery and retries use
 `WorkspaceViewModel.mergeRecovered()` to add missing tabs without replacing current documents,
 active-tab selection, or live runtimes. Confirmed closes are remembered in the live model and
-excluded from later recovery merges; these close intentions and the pending-recovery gate are
-never serialized. Added tabs start offline; recovery never executes SQL.
+excluded from later recovery merges. Close bookkeeping is restricted to IDs still referenced by
+the observed manifest/committed generation or the pending save, rather than the app's lifetime
+history of closed tabs. Manifest references include unreadable drafts; an unreadable manifest
+retains prior known references. The source updates after manifest replacement, so fulfilled close
+intentions are pruned without clearing still-needed intentions merely because recovery is Ready.
+These intentions and the pending-recovery gate are never serialized. Added tabs start offline;
+recovery never executes SQL.
 If the combined workspace exceeds its limits, the merge changes nothing and autosave remains
 paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery
 and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused;

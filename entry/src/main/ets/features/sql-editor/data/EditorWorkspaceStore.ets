@@ -50,6 +50,7 @@ export class EditorWorkspaceStore {
   private timerId: number = 0;
   private saveSequence: number = 0;
   private writable: boolean = false;
+  private sourceTabIds: string[] | null = null;
   private files: PrivateFileSystem;
   private nowMs: () => number;
 
@@ -77,6 +78,7 @@ export class EditorWorkspaceStore {
           /^draft-[0-9]+-[0-9]+-[0-9]+\.sql(\.tmp)?$/.test(name))) {
           return result;
         }
+        this.sourceTabIds = [];
         result.state = EditorWorkspaceLoadState.Absent;
         this.writable = true;
         return result;
@@ -89,6 +91,11 @@ export class EditorWorkspaceStore {
         !Array.isArray(raw.tabs)) {
         return result;
       }
+      const sourceIds = new Set<string>();
+      for (const stored of raw.tabs) {
+        if (stored !== null && typeof stored.id === 'string') sourceIds.add(stored.id);
+      }
+      this.sourceTabIds = Array.from(sourceIds);
       const snapshot = result.snapshot;
       let complete = raw.tabs.length <= MAX_EDITOR_TABS;
       let workspaceChars = encodeEditorWorkspace(snapshot).length;
@@ -96,7 +103,11 @@ export class EditorWorkspaceStore {
       const draftFiles = new Set<string>();
       const tabIds = new Set<string>();
       const draftTexts = new Map<string, string>();
-      for (const stored of raw.tabs.slice(0, MAX_EDITOR_TABS)) {
+      for (const stored of raw.tabs) {
+        if (snapshot.tabs.length >= MAX_EDITOR_TABS) {
+          complete = false;
+          break;
+        }
         try {
           if (stored === null || typeof stored.draftFile !== 'string' ||
             !/^draft-[0-9]+-[0-9]+-[0-9]+\.sql$/.test(stored.draftFile) ||
@@ -148,6 +159,15 @@ export class EditorWorkspaceStore {
     } catch (error) {
       return result;
     }
+  }
+
+  recoverySourceIds(): string[] | null {
+    if (this.sourceTabIds === null) return null;
+    const ids = new Set<string>(this.sourceTabIds);
+    if (this.pending !== null) {
+      for (const tab of this.pending.tabs) ids.add(tab.id);
+    }
+    return Array.from(ids);
   }
 
   private tabMetadata(stored: StoredEditorTab, sourceVersion: number): EditorTab {
@@ -228,6 +248,7 @@ export class EditorWorkspaceStore {
       retainedFiles.add(stored.draftFile);
     }
     this.writeAtomic(this.manifestPath, manifestJson);
+    this.sourceTabIds = snapshot.tabs.map((tab: EditorTab): string => tab.id);
     this.removeOrphanedDrafts(retainedFiles);
   }
 

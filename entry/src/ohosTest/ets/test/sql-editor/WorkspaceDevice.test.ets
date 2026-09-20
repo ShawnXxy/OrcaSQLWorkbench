@@ -132,10 +132,12 @@ export default function workspaceDeviceTest(): void {
         recovery.appear();
         recovery.closeTab('first', true, (paused: boolean): EditorTab =>
           tab('fallback', 'profile', '', '', 0, 0, 0, 0));
+        expect(model.retainedCloseCount).assertEqual(1);
         recovery.appear();
         const remounted = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore(directory, 0));
         remounted.appear();
         expect(remounted.flush()).assertTrue();
+        expect(model.retainedCloseCount).assertEqual(0);
         expect(new EditorWorkspaceStore(directory).load().snapshot.tabs.length).assertEqual(1);
         remounted.retry();
 

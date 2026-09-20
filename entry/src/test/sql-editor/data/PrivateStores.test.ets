@@ -450,6 +450,11 @@ export default function privateStoresTest() {
       expect(recovery.scheduleSave()).assertFalse();
       expect(recovery.flush()).assertFalse();
 
+      files.failReadTarget = draftPath(files, 1);
+      recovery.retry();
+      expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.RecoveryRequired);
+      expect(model.tabById('healthy')).assertEqual(null);
+      expect(model.retainedCloseCount).assertEqual(1);
       recovery.retry();
 
       expect(recovery.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
@@ -457,11 +462,74 @@ export default function privateStoresTest() {
       expect(model.tabById('healthy')).assertEqual(null);
       expect(model.tabById('tab')!.text).assertEqual('first draft');
       expect(model.tabById('local')!.text).assertEqual('new local work');
+      expect(model.retainedCloseCount).assertEqual(1);
       expect(recovery.scheduleSave()).assertTrue();
+      files.failRenameTarget = '/manifest.json';
+      expect(recovery.flush()).assertFalse();
+      expect(model.retainedCloseCount).assertEqual(1);
       expect(recovery.flush()).assertTrue();
+      expect(model.retainedCloseCount).assertEqual(0);
       const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
       expect(persisted.snapshot.tabs.length).assertEqual(2);
       expect(new WorkspaceViewModel(persisted.snapshot).tabById('healthy')).assertEqual(null);
+    });
+
+    it('boundsCloseBookkeepingAcrossOrdinaryPersistedOpenCloseCycles', 0, () => {
+      for (const persist of [false, true]) {
+        const files = new MemoryPrivateFileSystem();
+        seedWorkspace(files, workspace('anchor'));
+        const model = new WorkspaceViewModel();
+        const recovery = new WorkspaceDraftRecovery(model,
+          new EditorWorkspaceStore('/private', 60000, files));
+        recovery.appear();
+        for (let index = 0; index < 250; index++) {
+          const ephemeral = workspace('temporary').tabs[0];
+          ephemeral.id = 'temporary-' + index;
+          model.openTab(ephemeral);
+          expect(recovery.scheduleSave()).assertTrue();
+          if (persist) expect(recovery.flush()).assertTrue();
+          recovery.closeTab(ephemeral.id, true,
+            (paused: boolean): EditorTab => createRecoveryScratchTab('unused', 'profile', ''));
+          expect(recovery.scheduleSave()).assertTrue();
+          if (persist) expect(recovery.flush()).assertTrue();
+        }
+        expect(model.tabs().length).assertEqual(1);
+        expect(model.retainedCloseCount).assertEqual(0);
+        expect(recovery.flush()).assertTrue();
+      }
+    });
+
+    it('keepsCloseIntentThroughAReadFailedRemountUntilItsRemovalIsDurable', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      seedWorkspace(files, twoTabWorkspace());
+      const model = new WorkspaceViewModel();
+      const first = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore('/private', 60000, files));
+      first.appear();
+      first.closeTab('tab', true,
+        (paused: boolean): EditorTab => createRecoveryScratchTab('unused', 'profile', ''));
+      expect(first.scheduleSave()).assertTrue();
+      files.failRenameTarget = '/manifest.json';
+      expect(first.flush()).assertFalse();
+      expect(model.retainedCloseCount).assertEqual(1);
+      files.failReadTarget = '/private/manifest.json';
+      const remounted = new WorkspaceDraftRecovery(model,
+        new EditorWorkspaceStore('/private', 60000, files));
+      remounted.appear();
+      expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.RecoveryRequired);
+      expect(model.retainedCloseCount).assertEqual(1);
+
+      remounted.retry();
+
+      expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);
+      expect(model.tabById('tab')).assertEqual(null);
+      expect(model.retainedCloseCount).assertEqual(1);
+      expect(remounted.scheduleSave()).assertTrue();
+      files.failRenameTarget = '/manifest.json';
+      expect(remounted.flush()).assertFalse();
+      expect(model.retainedCloseCount).assertEqual(1);
+      expect(remounted.flush()).assertTrue();
+      expect(model.retainedCloseCount).assertEqual(0);
+      expect(new EditorWorkspaceStore('/private', 60000, files).load().snapshot.tabs.length).assertEqual(1);
     });
 
     it('recoversAFullWorkspaceAfterClosingTheOnlyScratchWithoutCreatingAnother', 0, () => {
@@ -842,6 +910,33 @@ export default function privateStoresTest() {
       expect(store.flush()).assertFalse();
       expect(files.files.size).assertEqual(102);
       expect(files.operations.length).assertEqual(0);
+    });
+
+    it('recoversValidDraftsAfterOneHundredInvalidManifestEntries', 0, () => {
+      for (const failure of ['malformed', 'missing']) {
+        const files = new MemoryPrivateFileSystem();
+        files.seed('/private/draft-1-1-0.sql', 'recoverable');
+        const tabs: string[] = [];
+        for (let index = 0; index < 100; index++) {
+          tabs.push(failure === 'malformed' ? 'null' :
+            storedTab('missing-' + index, 'draft-1-1-' + (index + 1) + '.sql'));
+        }
+        tabs.push(storedTab('valid', 'draft-1-1-0.sql'));
+        const manifest = '{"version":2,"activeTabId":"valid","tabs":[' + tabs.join(',') + ']}';
+        files.seed('/private/manifest.json', manifest);
+        const store = new EditorWorkspaceStore('/private', 60000, files);
+
+        const recovered = store.load();
+
+        expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(recovered.snapshot.tabs.length).assertEqual(1);
+        expect(recovered.snapshot.tabs[0].id).assertEqual('valid');
+        expect(recovered.snapshot.tabs[0].text).assertEqual('recoverable');
+        expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+        expect(files.operations.length).assertEqual(0);
+      }
     });
 
     it('boundsCumulativeReadsOfInvalidDraftsAndStillLoadsASmallLaterDraft', 0, () => {

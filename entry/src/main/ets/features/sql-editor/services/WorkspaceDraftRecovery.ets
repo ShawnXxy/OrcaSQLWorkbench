@@ -33,6 +33,7 @@ export class WorkspaceDraftRecovery {
     }
     const recovered = this.store.load();
     this.loaded = true;
+    this.syncRecoverySources();
     this.model.draftRecoveryPending = this.model.draftRecoveryPending ||
       recovered.state === EditorWorkspaceLoadState.RecoveryRequired;
     if (!this.model.draftRecoveryPending) this.scheduleSave();
@@ -43,8 +44,12 @@ export class WorkspaceDraftRecovery {
     this.capacityBlocked = false;
     const recovered = this.store.load();
     this.loaded = true;
+    const sourceIds = this.store.recoverySourceIds();
+    if (sourceIds !== null) this.model.setRecoverySources(sourceIds);
     try {
-      this.model.mergeRecovered(recovered.snapshot);
+      if (sourceIds !== null || !this.model.isInitialized) {
+        this.model.mergeRecovered(recovered.snapshot, sourceIds !== null ? sourceIds : []);
+      }
     } catch (error) {
       this.capacityBlocked = true;
       return;
@@ -54,6 +59,7 @@ export class WorkspaceDraftRecovery {
 
   closeTab(tabId: string, discardDirty: boolean,
     newFallback: (recoveryPaused: boolean) => EditorTab): EditorTab {
+    this.syncRecoverySources();
     this.model.closeTab(tabId, discardDirty);
     if (this.model.activeTab() === null && this.model.draftRecoveryPending) {
       this.retry();
@@ -64,7 +70,9 @@ export class WorkspaceDraftRecovery {
 
   scheduleSave(): boolean {
     if (!this.loaded || this.model.draftRecoveryPending) return false;
-    if (!this.store.scheduleSave(this.model.snapshot())) {
+    const scheduled = this.store.scheduleSave(this.model.snapshot());
+    this.syncRecoverySources();
+    if (!scheduled) {
       this.model.draftRecoveryPending = true;
       this.capacityBlocked = false;
       return false;
@@ -73,6 +81,13 @@ export class WorkspaceDraftRecovery {
   }
 
   flush(): boolean {
-    return this.loaded && !this.model.draftRecoveryPending && this.store.flush();
+    const saved = this.loaded && !this.model.draftRecoveryPending && this.store.flush();
+    this.syncRecoverySources();
+    return saved;
+  }
+
+  private syncRecoverySources(): void {
+    const ids = this.store.recoverySourceIds();
+    if (ids !== null) this.model.setRecoverySources(ids);
   }
 }
