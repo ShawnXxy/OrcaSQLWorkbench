@@ -85,7 +85,7 @@ test('actual signing entry source is guarded and all signing/publication imports
     assert.deepEqual(calls, []);
   `;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script,
-    ...['materialize-signing', 'run-fallback-signing', 'agc-publish', 'release-credentials']
+    ...['materialize-signing', 'run-fallback-signing', 'agc-publish', 'release-credentials', 'sdk-signing-provider']
       .map((name) => pathToFileURL(join(repoRoot, 'tools', `${name}.mjs`)).href)
   ], { env: {}, encoding: 'utf8', timeout: 30_000, maxBuffer: 64 * 1024, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);

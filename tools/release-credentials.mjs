@@ -9,6 +9,7 @@ const COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const FILE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const MAX_SECRET_BYTES = 1024 * 1024;
+export const SDK_SIGNING_PROVIDER_ID = 'harmonyos-sdk-hap-sign-tool-v1';
 const PRIVATE_ACL_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 $path = $env:ORCASQL_PRIVATE_DIRECTORY
@@ -65,6 +66,10 @@ export async function resolveOperationAdapter(adapter) {
     'RELEASE_PROVIDER_REQUIRED', 'A verified release provider adapter is required');
   requireRelease(value.input?.schemaVersion === 1 && typeof value.root === 'string' &&
     isAbsolute(value.root), 'RELEASE_INPUT_INVALID', 'An absolute root and version 1 input are required');
+  if (value.provider === undefined && value.input.binding?.providerId === SDK_SIGNING_PROVIDER_ID) {
+    const { createSdkSigningAdapter } = await import('./sdk-signing-provider.mjs');
+    return createSdkSigningAdapter(value);
+  }
   requireRelease(value.provider !== null && typeof value.provider === 'object',
     'RELEASE_PROVIDER_REQUIRED',
     'A verified SDK or AppGallery provider binding is required; no default binding is configured');
@@ -237,14 +242,18 @@ function validateCredentialFiles(files, approvedNames) {
   for (const file of files) {
     requireRelease(file !== null && typeof file === 'object' &&
       approvedNames.includes(file.secretName) && !names.has(file.secretName) &&
-      FILE_NAME.test(file.fileName) && !paths.has(file.fileName.toLowerCase()) &&
-      !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(file.fileName) &&
-      !file.fileName.endsWith('.') && ['base64', 'utf8'].includes(file.encoding),
+      privateFileName(file.fileName) && !paths.has(file.fileName.toLowerCase()) &&
+      ['base64', 'utf8'].includes(file.encoding),
     'RELEASE_CREDENTIAL_INVALID', 'Credential files must use distinct safe names and approved secrets');
     boundedInteger(file.maximumBytes, 1, MAX_SECRET_BYTES, 'Credential file size');
     names.add(file.secretName);
     paths.add(file.fileName.toLowerCase());
   }
+}
+
+function privateFileName(name) {
+  return typeof name === 'string' && FILE_NAME.test(name) && !name.endsWith('.') &&
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
 }
 
 function decodeCredential(value, descriptor) {
@@ -314,7 +323,7 @@ export async function withCredentialFiles(options, operation) {
       protectedIdentity.dev === identity.dev && protectedIdentity.ino === identity.ino,
     'RELEASE_PRIVATE_DIRECTORY', 'Credential workspace changed during access restriction');
     const writePrivateFile = async (name, bytes) => {
-      requireRelease(FILE_NAME.test(name) && Buffer.isBuffer(bytes) && bytes.length <= MAX_SECRET_BYTES,
+      requireRelease(privateFileName(name) && Buffer.isBuffer(bytes) && bytes.length <= MAX_SECRET_BYTES,
         'RELEASE_CREDENTIAL_INVALID', 'Private files require a bounded Buffer and a simple file name');
       const path = join(directory, name);
       let handle;
@@ -408,8 +417,16 @@ export async function protectWindowsDirectory(directory, {
 }
 
 export function runBoundedProcess(command, limits, invoke = spawnSync) {
+  return inspectBoundedProcess(command, limits, ({ exitCode }) => ({ exitCode }), invoke);
+}
+
+export function inspectBoundedProcess(command, limits, inspect, invoke = spawnSync, expectedStatuses = [0]) {
   const timeout = boundedInteger(limits?.processTimeoutMs, 1, 900_000, 'Process timeout');
   const maxBuffer = boundedInteger(limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
+  requireRelease(typeof inspect === 'function' && Array.isArray(expectedStatuses) &&
+    expectedStatuses.length > 0 && expectedStatuses.length <= 4 &&
+    expectedStatuses.every((status) => Number.isInteger(status) && status >= 0 && status <= 255),
+  'RELEASE_COMMAND_INVALID', 'Bounded process inspection requires explicit accepted exit statuses');
   requireRelease(command !== null && typeof command === 'object' &&
     typeof command.file === 'string' && isAbsolute(command.file) &&
     !/\.(?:bat|cmd|ps1|sh)$/i.test(command.file) &&
@@ -439,9 +456,10 @@ export function runBoundedProcess(command, limits, invoke = spawnSync) {
     requireRelease(result?.error?.code !== 'ENOBUFS',
       'RELEASE_PROCESS_OUTPUT_LIMIT', 'Signing process exceeded its output bound');
     requireRelease(result !== undefined && result.error === undefined &&
-      result.signal === null && result.status === 0,
+      result.signal === null && expectedStatuses.includes(result.status),
     'RELEASE_PROCESS_FAILED', 'Signing process did not complete successfully; output is suppressed');
-    return { exitCode: 0 };
+    return inspect({ exitCode: result.status, stdout: result.stdout ?? Buffer.alloc(0),
+      stderr: result.stderr ?? Buffer.alloc(0) });
   } catch (error) {
     if (error instanceof ReleaseOperationError) throw error;
     throw new ReleaseOperationError('RELEASE_PROCESS_FAILED', 'Cannot execute the bounded signing process');
@@ -499,21 +517,19 @@ export function inspectReleaseBindings() {
     schemaVersion: 1,
     operations: [
       {
-        operation: 'materialize-signing', providerIds: [],
-        implementationBlockers: [
-          'SDK commands and private Java argument files are implemented, but strict unsigned/signature result parsing and default CLI composition remain unimplemented.'
-        ]
+        operation: 'materialize-signing', providerIds: [SDK_SIGNING_PROVIDER_ID],
+        implementationBlockers: []
       },
       {
-        operation: 'run-fallback-signing', providerIds: [],
-        implementationBlockers: [
-          'A concrete fallback signing provider and machine-verifiable pre-signing trigger are not bound to the default CLI.'
-        ]
+        operation: 'run-fallback-signing', providerIds: [SDK_SIGNING_PROVIDER_ID],
+        implementationBlockers: []
       },
       {
         operation: 'agc-publish', providerIds: [],
         implementationBlockers: [
-          'HarmonyOS AppGallery authentication, upload, publication, status, and idempotency wire mappings require a verified concrete provider implementation.'
+          'Vendor-owned examples do not establish HarmonyOS signed-HAP upload or packaging support.',
+          'Remote artifact SHA-256 binding and final publication status/read-back schemas remain unverified; review submission is not publication.',
+          'Atomic same-tag idempotency and safe retry semantics remain unverified, so a complete AppGallery transport is not implemented.'
         ]
       }
     ]
@@ -523,7 +539,7 @@ export function inspectReleaseBindings() {
 export async function buildSdkSigningCommand(options) {
   const { sdk, directory, inputPath, outputPath, credentialFiles, writePrivateFile } = options;
   validateSdkCommand(sdk, directory, inputPath, outputPath);
-  requireRelease(/^[A-Za-z0-9._-]{1,128}$/.test(sdk.keyAlias),
+  requireRelease(typeof sdk.keyAlias === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(sdk.keyAlias),
     'RELEASE_COMMAND_INVALID', 'SDK key alias must be an explicit bounded identifier');
   boundedInteger(sdk.compatibleVersion, 1, 24, 'HAP compatible API version');
   const material = sdk.credentialNames;
@@ -532,8 +548,10 @@ export async function buildSdkSigningCommand(options) {
     fields.every((field) => typeof material[field] === 'string' && credentialFiles.has(material[field])) &&
     new Set(fields.map((field) => material[field])).size === fields.length,
   'RELEASE_CREDENTIAL_INVALID', 'SDK signing requires explicit distinct approved credential-file mappings');
-  await hashRegularArtifact(sdk.signToolPath,
-    { byteLength: sdk.signToolByteLength, sha256: sdk.signToolSha256 });
+  const tool = await (options.hashTool ?? hashRegularArtifact)(sdk.signToolPath,
+    { byteLength: sdk.signToolByteLength, sha256: sdk.signToolSha256 }, options.fs);
+  requireRelease(tool.byteLength === sdk.signToolByteLength && tool.sha256 === sdk.signToolSha256,
+    'RELEASE_ARTIFACT_CHANGED', 'SDK signer identity changed before command preparation');
   const fs = options.fs ?? filesystem;
   const passwords = [];
   let argumentFile;
@@ -551,6 +569,7 @@ export async function buildSdkSigningCommand(options) {
         'RELEASE_CREDENTIAL_INVALID', 'SDK argument-file passwords must use printable ASCII without line terminators');
     }
     const args = [
+      '--disable-@files', `-Djava.io.tmpdir=${directory}`,
       '-jar', sdk.signToolPath, 'sign-app', '-mode', 'localSign',
       '-keyAlias', sdk.keyAlias, '-signAlg', 'SHA256withECDSA',
       '-keystoreFile', credentialFiles.get(material.storeFile),
@@ -561,7 +580,7 @@ export async function buildSdkSigningCommand(options) {
       '-profileSigned', '1', '-compatibleVersion', String(sdk.compatibleVersion),
       '-inFile', inputPath, '-outFile', outputPath
     ];
-    argumentFile = Buffer.from(args.map(javaArgument).join('\n') + '\n', 'utf8');
+    argumentFile = encodeJavaArguments(args);
     const path = await writePrivateFile('java-sign.args', argumentFile);
     requireRelease(dirname(path) === directory,
       'RELEASE_PRIVATE_FILE', 'Java argument file must remain in the private signing directory');
@@ -600,9 +619,15 @@ function validateSdkCommand(sdk, directory, inputPath, outputPath) {
   'RELEASE_COMMAND_INVALID', 'SDK command builders require the verified API-24 toolchain and pinned tool identity');
 }
 
+export function encodeJavaArguments(values) {
+  requireRelease(Array.isArray(values) && values.length > 0 && values.length <= 128,
+    'RELEASE_COMMAND_INVALID', 'Java argument files require a bounded explicit argument list');
+  return Buffer.from(values.map(javaArgument).join('\n') + '\n', 'utf8');
+}
+
 function javaArgument(value) {
-  requireRelease(typeof value === 'string' && !/[\0\r\n]/.test(value),
-    'RELEASE_COMMAND_INVALID', 'Java argument files cannot contain NUL or line terminators');
+  requireRelease(typeof value === 'string' && !/[\x00-\x1f\x7f]/.test(value),
+    'RELEASE_COMMAND_INVALID', 'Java argument files cannot contain control characters');
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
