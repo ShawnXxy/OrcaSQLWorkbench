@@ -486,6 +486,19 @@ test('exposes the exact delivery-ready package script', async () => {
   );
 });
 
+test('runs the fast CI gate for setup-action and target-test changes on both triggers', async () => {
+  const workflow = await readFile(
+    join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
+  for (const trigger of ['pull_request', 'push']) {
+    const section = new RegExp(
+      `^  ${trigger}:\\r?\\n((?: {4,}[^\\r\\n]*(?:\\r?\\n|$))+)`, 'm').exec(workflow)?.[1];
+    assert.ok(section, `${trigger} path-filter section is required`);
+    for (const path of ['.github/actions/setup-harmonyos/**', 'entry/src/ohosTest/**']) {
+      assert.equal(workflowPathCount(section, path), 1, `${trigger}: ${path}`);
+    }
+  }
+});
+
 test('runs the fast CI gate when release evidence changes', async () => {
   const workflow = await readFile(
     join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
