@@ -1,9 +1,13 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { ConnectionConfig, ConnectionConfigField } from '@arkdb/mysql';
 import {
+  connectionSaveErrorMessage,
   connectionValidationMessageForField,
   invokeConnectionSave
 } from '../../main/ets/features/connections/dialog/ConnectionDialog';
+import { ProfileLifecycleError } from
+  '../../main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator';
+import { CredentialSaveError } from '../../main/ets/features/connections/data/CredentialPersistence';
 import {
   ConnectionFormFeedbackState,
   clearEditedConnectionFieldFeedback,
@@ -13,6 +17,22 @@ import {
 
 export default function connectionDialogTest(): void {
   describe('ConnectionDialog', () => {
+    it('showsLifecycleAndCredentialFailuresButNotRawPersistenceErrors', 0, () => {
+      expect(connectionSaveErrorMessage(new ProfileLifecycleError(
+        'Stop the running statement before saving endpoint changes.')))
+        .assertEqual('Stop the running statement before saving endpoint changes.');
+      expect(connectionSaveErrorMessage(new ProfileLifecycleError(
+        'Connection change cancelled. No settings or credentials were saved.')))
+        .assertEqual('Connection change cancelled. No settings or credentials were saved.');
+      expect(connectionSaveErrorMessage(new CredentialSaveError()))
+        .assertEqual('Connection could not be saved. Previous settings and password were preserved. Retry.');
+      expect(connectionSaveErrorMessage(new CredentialSaveError(true)))
+        .assertEqual('Connection save failed and previous settings or password could not be restored. ' +
+          'Verify saved settings and password before connecting.');
+      expect(connectionSaveErrorMessage(new Error('untrusted persistence details')))
+        .assertEqual('Connection could not be saved. Retry.');
+    });
+
     it('convertsSynchronousSaveThrowsIntoPromiseRejections', 0, async () => {
       let rejected = false;
 

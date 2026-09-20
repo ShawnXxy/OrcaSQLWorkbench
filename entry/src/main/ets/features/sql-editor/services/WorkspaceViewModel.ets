@@ -28,6 +28,8 @@ export enum WorkspaceCloseDecision {
 export class WorkspaceTabRuntime {
   tabId: string = '';
   sessionId: string = '';
+  /** Changes on session/status replacement or rebinding, even when a session id is reused. */
+  sessionRevision: number = 0;
   sessionState: WorkspaceSessionState = WorkspaceSessionState.Offline;
   executionState: WorkspaceExecutionState = WorkspaceExecutionState.Idle;
   supportsTransactions: boolean = false;
@@ -44,6 +46,7 @@ export class WorkspaceTabRuntime {
 export class WorkspaceViewModel {
   private durable: EditorWorkspaceSnapshot = new EditorWorkspaceSnapshot();
   private runtimeByTab: Map<string, WorkspaceTabRuntime> = new Map<string, WorkspaceTabRuntime>();
+  private nextSessionRevision: number = 0;
   private initialized: boolean = false;
   revision: number = 0;
 
@@ -58,7 +61,9 @@ export class WorkspaceViewModel {
   restore(snapshot: EditorWorkspaceSnapshot): void {
     this.durable = decodeEditorWorkspace(encodeEditorWorkspace(snapshot));
     this.runtimeByTab.clear();
-    for (const tab of this.durable.tabs) this.runtimeByTab.set(tab.id, runtimeFor(tab.id));
+    for (const tab of this.durable.tabs) {
+      this.runtimeByTab.set(tab.id, runtimeFor(tab.id, ++this.nextSessionRevision));
+    }
     this.initialized = true;
     this.revision++;
   }
@@ -101,7 +106,7 @@ export class WorkspaceViewModel {
     candidate.tabs.push(copyTab(tab));
     candidate.activeTabId = tab.id;
     this.durable = decodeEditorWorkspace(encodeEditorWorkspace(candidate));
-    this.runtimeByTab.set(tab.id, runtimeFor(tab.id));
+    this.runtimeByTab.set(tab.id, runtimeFor(tab.id, ++this.nextSessionRevision));
     this.initialized = true;
     this.revision++;
     return this.tabById(tab.id)!;
@@ -153,6 +158,7 @@ export class WorkspaceViewModel {
     const tab = this.requireDurable(tabId);
     tab.profileId = profileId;
     tab.schema = schema;
+    this.requireRuntime(tabId).sessionRevision = ++this.nextSessionRevision;
     this.validateDurable();
     this.revision++;
     return this.tabById(tabId)!;
@@ -180,6 +186,7 @@ export class WorkspaceViewModel {
     supportsGracefulCancel: boolean = false, tlsActive: boolean = false,
     serverProduct: string = '', serverVersion: string = ''): void {
     const runtime = this.requireRuntime(tabId);
+    runtime.sessionRevision = ++this.nextSessionRevision;
     const live = sessionState === WorkspaceSessionState.Ready;
     runtime.sessionState = sessionState;
     runtime.sessionId = sessionState === WorkspaceSessionState.Offline ||
@@ -304,6 +311,7 @@ export class WorkspaceViewModel {
   }
 
   private disconnectRuntime(runtime: WorkspaceTabRuntime): void {
+    runtime.sessionRevision = ++this.nextSessionRevision;
     runtime.sessionId = '';
     runtime.sessionState = WorkspaceSessionState.Disconnected;
     runtime.executionState = WorkspaceExecutionState.Idle;
@@ -318,9 +326,10 @@ export class WorkspaceViewModel {
   }
 }
 
-function runtimeFor(tabId: string): WorkspaceTabRuntime {
+function runtimeFor(tabId: string, sessionRevision: number): WorkspaceTabRuntime {
   const runtime = new WorkspaceTabRuntime();
   runtime.tabId = tabId;
+  runtime.sessionRevision = sessionRevision;
   return runtime;
 }
 
@@ -328,6 +337,7 @@ function copyRuntime(source: WorkspaceTabRuntime): WorkspaceTabRuntime {
   const runtime = new WorkspaceTabRuntime();
   runtime.tabId = source.tabId;
   runtime.sessionId = source.sessionId;
+  runtime.sessionRevision = source.sessionRevision;
   runtime.sessionState = source.sessionState;
   runtime.executionState = source.executionState;
   runtime.supportsTransactions = source.supportsTransactions;

@@ -12,7 +12,8 @@ import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, endpointIdentityChanged, sslModeLabel, upsertConnectionProfile } from
   '../../features/connections/model/ConnectionProfile';
 import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
-  ProfileTeardownOutcome } from '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
+  ProfileLifecycleError, ProfileTeardownOutcome } from
+  '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
 import { connectionMatchesSearch } from '../../features/connections/services/ConnectionSearch';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
   serverIdentityIsLive, ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
@@ -42,8 +43,6 @@ import { WorkspaceCloseDecision, WorkspaceViewModel } from
   '../../features/sql-editor/services/WorkspaceViewModel';
 import { WorkspaceExecutionRegistry } from
   '../../features/sql-editor/services/WorkspaceExecutionRegistry';
-import { resolveProfileTransactions } from
-  '../../features/sql-editor/services/ProfileTransactionResolver';
 import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -55,12 +54,8 @@ import { ServerMetricsPageController, ServerMetricsPagePort, ServerMetricsPaneRe
 import { InnoDbSnapshot, QueryActivitySnapshot, ReplicationSnapshot, ServerMetricsCategory,
   ServerOverviewSnapshot, ServerProcessSnapshot } from '@arkdb/mysql';
 import { RootShutdownCoordinator, RootShutdownPort } from '../services/RootShutdownCoordinator';
-
-enum ProfileContextAction {
-  None = 'none',
-  Disconnect = 'disconnect',
-  Delete = 'delete'
-}
+import { ProfileContextAction, ProfileContextCoordinator, ProfileContextPort, ProfileContextState,
+  profileContextBlockedMessage } from '../services/ProfileContextCoordinator';
 
 class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   private clientProvider: () => EngineRpcClient | null;
@@ -127,6 +122,7 @@ class IndexServerMetricsPagePort implements ServerMetricsPagePort {
 }
 
 class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePort {
+  private authorizeEndpointChangeAction: (profileId: string) => Promise<void>;
   private beginProfileTeardownAction: (profileId: string) => void;
   private closeProfileAction: (profileId: string) => Promise<void>;
   private projectProfileDisconnectedAction: (profileId: string, outcome: ProfileTeardownOutcome) => void;
@@ -135,13 +131,15 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
   private connectProfileAction: (profile: ConnectionProfile) => void;
   private restoreProfilesAction: () => Promise<void>;
 
-  constructor(beginProfileTeardownAction: (profileId: string) => void,
+  constructor(authorizeEndpointChangeAction: (profileId: string) => Promise<void>,
+    beginProfileTeardownAction: (profileId: string) => void,
     closeProfileAction: (profileId: string) => Promise<void>,
     projectProfileDisconnectedAction: (profileId: string, outcome: ProfileTeardownOutcome) => void,
     savePasswordAction: (profileId: string, password: string) => Promise<void>,
     persistProfileAction: (profile: ConnectionProfile) => Promise<void>,
     connectProfileAction: (profile: ConnectionProfile) => void,
     restoreProfilesAction: () => Promise<void>) {
+    this.authorizeEndpointChangeAction = authorizeEndpointChangeAction;
     this.beginProfileTeardownAction = beginProfileTeardownAction;
     this.closeProfileAction = closeProfileAction;
     this.projectProfileDisconnectedAction = projectProfileDisconnectedAction;
@@ -149,6 +147,10 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
     this.persistProfileAction = persistProfileAction;
     this.connectProfileAction = connectProfileAction;
     this.restoreProfilesAction = restoreProfilesAction;
+  }
+
+  authorizeEndpointChange(profileId: string): Promise<void> {
+    return this.authorizeEndpointChangeAction(profileId);
   }
 
   beginProfileTeardown(profileId: string): void {
@@ -181,6 +183,34 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
 
   connectProfile(profile: ConnectionProfile): void {
     this.connectProfileAction(profile);
+  }
+}
+
+class IndexProfileContextPort implements ProfileContextPort {
+  private isCurrentAction: (profileId: string) => boolean;
+  private forceDisconnectPendingAction: (profileId: string) => boolean;
+  private resolveTransactionAction:
+    (profileId: string, sessionId: string, commit: boolean) => Promise<DatabaseSessionStatus>;
+
+  constructor(isCurrentAction: (profileId: string) => boolean,
+    forceDisconnectPendingAction: (profileId: string) => boolean,
+    resolveTransactionAction:
+      (profileId: string, sessionId: string, commit: boolean) => Promise<DatabaseSessionStatus>) {
+    this.isCurrentAction = isCurrentAction;
+    this.forceDisconnectPendingAction = forceDisconnectPendingAction;
+    this.resolveTransactionAction = resolveTransactionAction;
+  }
+
+  isCurrent(profileId: string): boolean {
+    return this.isCurrentAction(profileId);
+  }
+
+  hasPendingForceDisconnect(profileId: string): boolean {
+    return this.forceDisconnectPendingAction(profileId);
+  }
+
+  resolveTransaction(profileId: string, sessionId: string, commit: boolean): Promise<DatabaseSessionStatus> {
+    return this.resolveTransactionAction(profileId, sessionId, commit);
   }
 }
 
@@ -238,6 +268,7 @@ struct Index {
   @State private profileContextProfileName: string = '';
   @State private profileContextPending: boolean = false;
   @State private profileContextError: string = '';
+  @State private profileContextTransactionCount: number = 0;
   private forest: TreeNode[] = [];
   @State private shellPage: ShellPage = ShellPage.Home;
   @State private connectionSearch: string = '';
@@ -257,7 +288,7 @@ struct Index {
   private logDir: string = '';
   private lastTapKey: string = '';
   private lastTapTime: number = 0;
-  private profileContextEpoch: number = 0;
+  private profileLifecycleEpoch: number = 0;
   private editDialogEpoch: number = 0;
   /** Live browser-session identity per profile id; never persisted, cleared on teardown. */
   private browserIdentity: Map<string, LiveServerVersion> = new Map<string, LiveServerVersion>();
@@ -266,6 +297,17 @@ struct Index {
   private metricsController: ServerMetricsPageController | null = null;
   private connectionLifecycle: ConnectionProfileLifecycleCoordinator =
     new ConnectionProfileLifecycleCoordinator();
+  private profileContextCoordinator: ProfileContextCoordinator = new ProfileContextCoordinator(
+    this.workspaceModel, (state: ProfileContextState): void => {
+      this.profileContextAction = state.action;
+      this.profileContextProfileId = state.profileId;
+      const profile = this.profileById(state.profileId);
+      this.profileContextProfileName = profile === null ? '' : profile.name;
+      this.profileContextPending = state.pending;
+      this.profileContextError = state.error;
+      this.profileContextTransactionCount = state.transactionCount;
+      this.workspaceRuntimeRevision++;
+    });
   private rootShutdown: RootShutdownCoordinator = new RootShutdownCoordinator();
 
   private engineClientInstance(): EngineRpcClient {
@@ -291,6 +333,7 @@ struct Index {
   }
 
   private handleEngineFailure(message: string): void {
+    this.profileLifecycleEpoch++;
     Logger.e(LogTag.App, 'engine worker disconnected: ' + message);
     this.disposeMetricsForTransition(ShellPage.Home, '', true).catch(
       (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
@@ -301,7 +344,7 @@ struct Index {
     this.browserMetricsCapability.clear();
     this.workspaceModel.markAllDisconnected();
     this.workspaceRuntimeRevision++;
-    this.clearProfileContextResolution();
+    this.profileContextCoordinator.invalidate();
     this.engineFailureVisible = true;
     for (const node of this.forest) {
       cancelConnectionLoad(node);
@@ -379,6 +422,9 @@ struct Index {
 
   private openSqlEditorSession(profile: ConnectionProfile,
     sessionId: string, tabId: string, schema: string): Promise<TestResult> {
+    if (this.profileLifecycleOperationActive(profile.id)) {
+      return Promise.reject(new ProfileLifecycleError('Finish the pending connection change first.'));
+    }
     if (this.engineFailureVisible) {
       return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
     }
@@ -390,8 +436,7 @@ struct Index {
     const client = this.engineClientInstance();
     const canPost = (): boolean => {
       return isCurrentConnectionVersion(this.forest, node, connectionVersion) &&
-        !this.connectionLifecycle.isProfileTeardownPending(profile.id) &&
-        !this.connectionLifecycle.isProfileSavePending(profile.id) &&
+        !this.profileLifecycleOperationActive(profile.id) &&
         !this.engineFailureVisible && !client.isTerminated;
     };
     const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
@@ -436,8 +481,7 @@ struct Index {
 
   private canOpenServerMetrics(): boolean {
     const profile = this.activeProfile();
-    return profile !== null && !this.connectionLifecycle.isProfileTeardownPending(profile.id) &&
-      !this.connectionLifecycle.isProfileSavePending(profile.id) && !this.engineFailureVisible &&
+    return profile !== null && !this.profileLifecycleOperationActive(profile.id) && !this.engineFailureVisible &&
       metricsMenuEnabled(profile.id, this.activeConnState === 'connected',
         this.browserMetricsCapability.get(profile.id) === true);
   }
@@ -556,6 +600,8 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.profileLifecycleEpoch++;
+    this.profileContextCoordinator.invalidate();
     const client = this.engineClient;
     this.rootShutdown.shutdown(new IndexRootShutdownPort(
       (): Promise<void> => this.disposeMetricsForTransition(ShellPage.Home, '', true),
@@ -838,9 +884,8 @@ struct Index {
 
   // Connect button / connection expand: open a session then load databases.
   private connectProfile(p: ConnectionProfile): void {
-    if (this.connectionLifecycle.isProfileSavePending(p.id) ||
-      this.connectionLifecycle.isProfileTeardownPending(p.id)) return;
     if (this.profileActionBlockedByForceDisconnect(p.id, 'connecting this profile')) return;
+    if (this.profileLifecycleOperationActive(p.id)) return;
     const node = findNode(this.forest, p.id);
     if (node === null) {
       return;
@@ -860,6 +905,10 @@ struct Index {
       node.expanded = false;
       node.error = 'Wait for the pending force disconnect before connecting.';
       this.refreshRows();
+      return;
+    }
+    if (this.profileLifecycleOperationActive(profile.id)) {
+      this.navigatorActionStatus = 'Finish the pending connection change first.';
       return;
     }
     if (node.connState === 'connected') {
@@ -899,7 +948,7 @@ struct Index {
       }
       return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
         return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
-          !this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id);
+          !this.profileLifecycleOperationActive(profile.id);
       });
     });
     client.guardLifecycle(connection)
@@ -1065,110 +1114,48 @@ struct Index {
   }
 
   private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): boolean {
-    if (this.profileContextAction !== ProfileContextAction.None) return false;
-    if (this.profileActionBlockedByForceDisconnect(p.id, action === ProfileContextAction.Delete ?
-      'deleting this connection' : 'disconnecting this profile')) return false;
-    const decision = this.workspaceModel.profileDisconnectDecision(p.id);
-    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
-      this.profileContextEpoch++;
-      this.profileContextAction = action;
-      this.profileContextProfileId = p.id;
-      this.profileContextProfileName = p.name;
-      this.profileContextPending = false;
-      this.profileContextError = '';
-      return true;
-    }
-    if (decision !== WorkspaceCloseDecision.Close) {
-      this.showWorkspaceChangeBlocked(action === ProfileContextAction.Delete ?
-        'deleting this connection' : 'disconnecting this profile', decision);
-      return false;
-    }
-    if (action === ProfileContextAction.Disconnect) {
-      this.performDisconnectProfile(p);
-    } else if (action === ProfileContextAction.Delete) {
-      this.performDeleteConn(p);
-    }
+    if (this.profileContextAction !== ProfileContextAction.None ||
+      this.connectionLifecycle.isProfileSavePending(p.id) ||
+      this.connectionLifecycle.isProfileTeardownPending(p.id)) return false;
+    const port = this.profileContextPort(p.id);
+    this.profileContextCoordinator.request(p.id, action, port).then(
+      (): void => {
+        this.profileContextCoordinator.assertReady(p.id, port);
+        if (action === ProfileContextAction.Disconnect) {
+          this.performDisconnectProfile(p);
+        } else if (action === ProfileContextAction.Delete) {
+          this.performDeleteConn(p);
+        }
+      }).catch((error: Object): void => {
+        this.navigatorActionStatus = error instanceof ProfileLifecycleError ?
+          error.message : 'The connection change could not be completed.';
+      });
     return true;
   }
 
   private resolvePendingProfileContext(commit: boolean): void {
-    if (this.profileContextAction === ProfileContextAction.None || this.profileContextPending ||
-      this.profileContextProfileId.length === 0) return;
-    const profileId = this.profileContextProfileId;
-    const tabIds = this.workspaceModel.transactionTabIdsForProfile(profileId);
-    if (tabIds.length === 0) {
-      this.continuePendingProfileContext();
-      return;
-    }
-    const epoch = this.profileContextEpoch;
-    const client = this.engineClientInstance();
-    this.profileContextPending = true;
-    this.profileContextError = '';
-    resolveProfileTransactions(tabIds,
-      (tabId: string): Promise<DatabaseSessionStatus> => {
-        const sessionId = this.editorSessionId(profileId, tabId);
-        const operation = commit ? client.commit(profileId, sessionId) :
-          client.rollback(profileId, sessionId);
-        return client.guardLifecycle(operation);
-      },
-      (tabId: string, status: DatabaseSessionStatus): void => {
-        if (epoch !== this.profileContextEpoch) return;
-        const runtime = this.workspaceModel.runtime(tabId);
-        this.workspaceModel.setSessionState(tabId, runtime.sessionState, runtime.sessionId,
-          runtime.supportsTransactions, status.autocommit, status.inTransaction,
-          runtime.supportsGracefulCancel, runtime.tlsActive,
-          runtime.serverProduct, runtime.serverVersion);
-        this.workspaceRuntimeRevision++;
-      }).then(
-      (): void => {
-        if (epoch !== this.profileContextEpoch) return;
-        this.profileContextPending = false;
-        this.continuePendingProfileContext();
-      },
-      (error: Object): void => {
-        if (epoch !== this.profileContextEpoch) return;
-        this.profileContextPending = false;
-        this.profileContextError = (error as Error).message;
-      }
-    );
-  }
-
-  private continuePendingProfileContext(): void {
-    const profile = this.profileById(this.profileContextProfileId);
-    if (profile === null) {
-      this.profileContextError = 'The selected connection no longer exists.';
-      return;
-    }
-    if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
-      this.profileContextError = 'Wait for the pending force disconnect before continuing.';
-      return;
-    }
-    const decision = this.workspaceModel.profileDisconnectDecision(profile.id);
-    if (decision !== WorkspaceCloseDecision.Close) {
-      this.profileContextError = this.workspaceChangeBlockedMessage('continuing', decision);
-      return;
-    }
-    const action = this.profileContextAction;
-    this.clearProfileContextResolution();
-    if (action === ProfileContextAction.Disconnect) {
-      this.performDisconnectProfile(profile);
-    } else if (action === ProfileContextAction.Delete) {
-      this.performDeleteConn(profile);
-    }
+    this.profileContextCoordinator.resolve(commit);
   }
 
   private cancelProfileContextResolution(): void {
-    if (this.profileContextPending) return;
-    this.clearProfileContextResolution();
+    this.profileContextCoordinator.cancel();
   }
 
-  private clearProfileContextResolution(): void {
-    this.profileContextEpoch++;
-    this.profileContextAction = ProfileContextAction.None;
-    this.profileContextProfileId = '';
-    this.profileContextProfileName = '';
-    this.profileContextPending = false;
-    this.profileContextError = '';
+  private profileContextPort(profileId: string): ProfileContextPort {
+    const profile = this.profileById(profileId);
+    const client = this.engineClient;
+    const epoch = this.profileLifecycleEpoch;
+    return new IndexProfileContextPort(
+      (id: string): boolean => profile !== null && this.profileById(id) === profile &&
+        this.profileLifecycleEpoch === epoch && this.engineClient === client &&
+        (client === null || !client.isTerminated),
+      (id: string): boolean => this.executionRegistry.hasPendingForceDisconnectForProfile(id),
+      (id: string, sessionId: string, commit: boolean): Promise<DatabaseSessionStatus> => {
+        if (client === null || client !== this.engineClient || client.isTerminated) {
+          return Promise.reject(new ProfileLifecycleError('Database engine unavailable. Reconnect to continue.'));
+        }
+        return client.guardLifecycle(commit ? client.commit(id, sessionId) : client.rollback(id, sessionId));
+      });
   }
 
   private profileActionBlockedByForceDisconnect(profileId: string, action: string): boolean {
@@ -1177,16 +1164,18 @@ struct Index {
     return true;
   }
 
-  private editorSessionId(profileId: string, tabId: string): string {
-    return 'editor:' + profileId + ':' + tabId;
-  }
-
   private performDisconnectProfile(p: ConnectionProfile): void {
     this.shellPage = ShellPage.Detail;
-    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(
+    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(p.id,
       (profile: ConnectionProfile): Promise<void> => Promise.resolve())).then(
       (): void => {},
-      (error: Object): void => { Logger.w(LogTag.App, 'Profile close failed'); });
+      (error: Object): void => this.reportProfileChangeFailure(error));
+  }
+
+  private reportProfileChangeFailure(error: Object): void {
+    this.navigatorActionStatus = error instanceof ProfileLifecycleError ? error.message :
+      'The connection could not be closed. Retry.';
+    Logger.w(LogTag.App, 'Profile change failed');
   }
 
   private prepareProfileTeardown(p: ConnectionProfile): void {
@@ -1194,11 +1183,15 @@ struct Index {
     if (node !== null) cancelConnectionLoad(node);
   }
 
-  private connectionLifecyclePort(persistProfile: (profile: ConnectionProfile) => Promise<void>):
+  private connectionLifecyclePort(profileId: string, persistProfile: (profile: ConnectionProfile) => Promise<void>):
     ConnectionProfileLifecyclePort {
+    const contextPort = this.profileContextPort(profileId);
     let previousProfiles: ConnectionProfile[] | null = null;
     return new IndexConnectionProfileLifecyclePort(
+      (id: string): Promise<void> => this.profileContextCoordinator.request(
+        id, ProfileContextAction.SaveEndpoint, contextPort),
       (profileId: string): void => {
+        this.profileContextCoordinator.assertReady(profileId, contextPort);
         const profile = this.profileById(profileId);
         if (profile !== null) this.prepareProfileTeardown(profile);
       },
@@ -1243,16 +1236,19 @@ struct Index {
   }
 
   private workspaceChangeBlockedMessage(action: string, decision: WorkspaceCloseDecision): string {
-    if (decision === WorkspaceCloseDecision.StopExecution) {
-      return 'Stop the running statement before ' + action + '.';
+    return profileContextBlockedMessage(action, decision);
+  }
+
+  private runProfileSessionCommand(profileId: string,
+    command: (client: EngineRpcClient) => Promise<DatabaseSessionStatus>): Promise<DatabaseSessionStatus> {
+    if (this.profileLifecycleOperationActive(profileId)) {
+      return Promise.reject(new ProfileLifecycleError('Finish the pending connection change first.'));
     }
-    if (decision === WorkspaceCloseDecision.WaitForCommand) {
-      return 'Wait for the pending session command before ' + action + '.';
+    const client = this.engineClient;
+    if (client === null || client.isTerminated) {
+      return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
     }
-    if (decision === WorkspaceCloseDecision.ResolveTransaction) {
-      return 'Commit or roll back the open transaction before ' + action + '.';
-    }
-    return 'Wait for the active editor operation to finish before ' + action + '.';
+    return client.guardLifecycle(command(client));
   }
 
   private refreshSelected(): void {
@@ -1361,6 +1357,10 @@ struct Index {
       this.navigatorActionStatus = 'Saved connection is no longer available';
       return;
     }
+    if (action !== ObjectBrowserAction.CopyQualifiedName && this.profileLifecycleOperationActive(profile.id)) {
+      this.navigatorActionStatus = 'Finish the pending connection change first.';
+      return;
+    }
     try {
       const dialect = requireSqlDialectProfile(profile.driverId);
       if (action === ObjectBrowserAction.CopyQualifiedName) {
@@ -1450,16 +1450,14 @@ struct Index {
         repointed = endpointIdentityChanged(c, profile);
       }
     }
-    if (repointed &&
-      this.profileActionBlockedByForceDisconnect(profile.id, 'saving endpoint changes')) {
-      return Promise.reject(new Error('Wait for the pending force disconnect before saving endpoint changes.'));
-    }
     const previousProfileId = repointed && previousProfile !== null ? previousProfile.id : '';
     const request = new ConnectionSaveRequest(previousProfileId, profile, password, connect);
-    return this.connectionLifecycle.save(request, this.connectionLifecyclePort(
+    const saving = this.connectionLifecycle.save(request, this.connectionLifecyclePort(profile.id,
       (persistedProfile: ConnectionProfile): Promise<void> => {
         return this.persistConnection(ctx, persistedProfile, connect);
       }));
+    this.workspaceRuntimeRevision++;
+    return saving.finally((): void => { this.workspaceRuntimeRevision++; });
   }
 
   private async persistConnection(ctx: common.Context, profile: ConnectionProfile,
@@ -1504,14 +1502,14 @@ struct Index {
     const deletingMetricsProfile = this.metricsRenderModel.profileId === p.id;
     const returnHome = this.selectedId === p.id || this.activeConnId === p.id;
     if (deletingMetricsProfile) this.shellPage = ShellPage.Home;
-    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(
+    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(p.id,
       (profile: ConnectionProfile): Promise<void> => Promise.resolve())).then(
       (): void => {
         this.connectionLifecycle.enqueueProfileStoreMutation(
           (): Promise<void> => this.finishDeleteConn(p, returnHome)).catch(
           (): void => { Logger.w(LogTag.Store, 'Connection delete persistence failed'); });
       },
-      (error: Object): void => { Logger.w(LogTag.App, 'Profile close failed'); });
+      (error: Object): void => this.reportProfileChangeFailure(error));
   }
 
   private async finishDeleteConn(p: ConnectionProfile, returnHome: boolean): Promise<void> {
@@ -1536,6 +1534,12 @@ struct Index {
       startAtForm: this.dialogStartAtForm,
       editTarget: this.dialogEditTarget,
       initialPassword: this.dialogInitialPassword,
+      endpointResolutionRequired: this.profileContextAction === ProfileContextAction.SaveEndpoint,
+      endpointResolutionPending: this.profileContextPending,
+      endpointResolutionError: this.profileContextError,
+      endpointTransactionCount: this.profileContextTransactionCount,
+      onResolveEndpoint: (commit: boolean): void => this.resolvePendingProfileContext(commit),
+      onCancelEndpoint: (): void => this.cancelProfileContextResolution(),
       onSaved: (cfg: ConnectionConfig, password: string | undefined,
         connect: boolean): Promise<void> => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
@@ -1707,20 +1711,23 @@ struct Index {
             Button('Disconnect')
               .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
               .border({ width: 1, color: AppColors.border })
+              .enabled(!this.profileLifecycleOperationActive(p.id))
               .onClick((): void => { this.disconnectProfile(p); })
           } else {
             Button(this.selectedConnState === 'connecting' ? 'Connecting…' : 'Connect')
               .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(Color.White)
-              .enabled(this.selectedConnState !== 'connecting')
+              .enabled(this.selectedConnState !== 'connecting' && !this.profileLifecycleOperationActive(p.id))
               .onClick((): void => { this.connectProfile(p); })
           }
           Button('Edit')
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
             .border({ width: 1, color: AppColors.border })
+            .enabled(!this.profileLifecycleOperationActive(p.id))
             .onClick((): void => { this.openEditDialog(p); })
           Button('Delete')
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.warn)
             .border({ width: 1, color: AppColors.border })
+            .enabled(!this.profileLifecycleOperationActive(p.id))
             .onClick((): void => { this.confirmDelete(p); })
         }
         .width('100%')
@@ -1805,8 +1812,7 @@ struct Index {
       Row({ space: 8 }) {
         Text((this.profileContextAction === ProfileContextAction.Delete ?
           'Delete ' : 'Disconnect ') + this.profileContextProfileName +
-          '? Resolve ' + this.workspaceModel.transactionTabIdsForProfile(
-            this.profileContextProfileId).length + ' open transaction(s) first.')
+          '? Resolve ' + this.profileContextTransactionCount + ' open transaction(s) first.')
           .fontSize(AppFonts.sm)
           .fontColor(AppColors.warn)
           .layoutWeight(1)
@@ -1964,7 +1970,7 @@ struct Index {
           .backgroundColor(AppColors.panel)
           .border({ width: 1, color: AppColors.border })
           .enabled(this.activeProfile() !== null &&
-            this.profileContextAction === ProfileContextAction.None)
+            !this.profileLifecycleOperationActive(this.activeConnId))
           .accessibilityText('Disconnect this connection')
           .bindTips('Disconnect')
           .onClick((): void => {
@@ -1986,7 +1992,7 @@ struct Index {
         workspaceModel: this.workspaceModel,
         executionRegistry: this.executionRegistry,
         workspaceRuntimeRevision: this.workspaceRuntimeRevision,
-        profileOperationActive: this.profileContextAction !== ProfileContextAction.None,
+        profileOperationActive: this.profileLifecycleOperationActive(this.activeConnId),
         objectActionRevision: this.objectActionRevision,
         objectActionKind: this.objectActionKind,
         objectActionProfileId: this.objectActionProfileId,
@@ -2006,11 +2012,14 @@ struct Index {
           statementId: string, sql: string, options: QueryOptions,
           onEvent: (event: RpcEvent) => void): StatementExecutionHandle | null => {
           const client = this.engineClient;
-          if (client === null) return null;
+          if (client === null || this.profileLifecycleOperationActive(profileId)) return null;
           return client.executeStatement(
             profileId, sessionId, runId, statementId, sql, options, onEvent);
         },
         closeEditorSession: (profileId: string, sessionId: string): Promise<void> => {
+          if (this.profileLifecycleOperationActive(profileId)) {
+            return Promise.reject(new ProfileLifecycleError('Finish the pending connection change first.'));
+          }
           const client = this.engineClient;
           if (client === null) return Promise.resolve();
           return client.guardLifecycle(client.closeEditorSession(profileId, sessionId));
@@ -2034,33 +2043,23 @@ struct Index {
         },
         setSessionAutocommit: (profileId: string, sessionId: string,
           enabled: boolean): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClient;
-          if (client === null) {
-            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
-          }
-          return client.guardLifecycle(client.setAutocommit(profileId, sessionId, enabled));
+          return this.runProfileSessionCommand(profileId,
+            (client: EngineRpcClient): Promise<DatabaseSessionStatus> =>
+              client.setAutocommit(profileId, sessionId, enabled));
         },
         commitSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClient;
-          if (client === null) {
-            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
-          }
-          return client.guardLifecycle(client.commit(profileId, sessionId));
+          return this.runProfileSessionCommand(profileId,
+            (client: EngineRpcClient): Promise<DatabaseSessionStatus> => client.commit(profileId, sessionId));
         },
         rollbackSession: (profileId: string, sessionId: string): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClient;
-          if (client === null) {
-            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
-          }
-          return client.guardLifecycle(client.rollback(profileId, sessionId));
+          return this.runProfileSessionCommand(profileId,
+            (client: EngineRpcClient): Promise<DatabaseSessionStatus> => client.rollback(profileId, sessionId));
         },
         changeSessionSchema: (profileId: string, sessionId: string,
           schema: string): Promise<DatabaseSessionStatus> => {
-          const client = this.engineClient;
-          if (client === null) {
-            return Promise.reject(new Error('Engine Worker disconnected; reconnect to continue.'));
-          }
-          return client.guardLifecycle(client.changeSchema(profileId, sessionId, schema));
+          return this.runProfileSessionCommand(profileId,
+            (client: EngineRpcClient): Promise<DatabaseSessionStatus> =>
+              client.changeSchema(profileId, sessionId, schema));
         },
         loadSchemas: (profileId: string): Promise<string[]> => {
           const client = this.engineClient;
@@ -2110,7 +2109,8 @@ struct Index {
       if (this.engineFailureVisible) {
         this.engineFailureBand()
       }
-      if (this.profileContextAction !== ProfileContextAction.None) {
+      if (this.profileContextAction !== ProfileContextAction.None &&
+        this.profileContextAction !== ProfileContextAction.SaveEndpoint) {
         this.profileContextResolutionBand()
       }
       Column() {

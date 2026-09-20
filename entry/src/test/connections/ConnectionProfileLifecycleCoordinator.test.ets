@@ -39,9 +39,17 @@ class FakeConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePo
   passwordResults: Promise<void>[] = [];
   persistenceResults: Promise<void>[] = [];
   persistProfileAction: ((profile: ConnectionProfile) => Promise<void>) | null = null;
+  authorizeEndpointChangeAction: (() => Promise<void>) | null = null;
+  beginProfileTeardownAction: (() => void) | null = null;
+
+  authorizeEndpointChange(profileId: string): Promise<void> {
+    return this.authorizeEndpointChangeAction === null ?
+      Promise.resolve() : this.authorizeEndpointChangeAction();
+  }
 
   beginProfileTeardown(profileId: string): void {
     this.operations.push('begin:' + profileId);
+    if (this.beginProfileTeardownAction !== null) this.beginProfileTeardownAction();
   }
 
   closeProfile(profileId: string): Promise<void> {
@@ -90,6 +98,42 @@ class FakeConnectionProfileLifecyclePort implements ConnectionProfileLifecyclePo
 
 export default function connectionProfileLifecycleCoordinatorTest(): void {
   describe('ConnectionProfileLifecycleCoordinator', () => {
+    it('waitsForEndpointAuthorizationBeforeClosingOrSavingAnything', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      const authorization = new Deferred<void>();
+      port.authorizeEndpointChangeAction = (): Promise<void> => authorization.promise;
+      const request = new ConnectionSaveRequest('profile', profile('profile', 'new-host'), 'password', true);
+      const saving = coordinator.save(request, port);
+      await flush();
+
+      expect(port.operations.length).assertEqual(0);
+      expect(coordinator.isEndpointSavePending('profile')).assertTrue();
+      expect(coordinator.isProfileTeardownPending('profile')).assertFalse();
+
+      authorization.resolve();
+      await saving;
+      expect(port.operations.join(',')).assertEqual(
+        'begin:profile,close:profile,project:profile:closed,password:profile,persist:profile,connect:profile');
+      expect(coordinator.isProfileSavePending('profile')).assertFalse();
+    });
+
+    it('releasesPendingStateWithoutProjectingADisconnectWhenTheFinalGuardRejects', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeConnectionProfileLifecyclePort();
+      port.beginProfileTeardownAction = (): void => { throw new Error('authorization is stale'); };
+      let rejected = false;
+      await coordinator.save(new ConnectionSaveRequest('profile', profile('profile', 'new-host'),
+        'password', false), port).then(
+        (): void => {},
+        (): void => { rejected = true; });
+
+      expect(rejected).assertTrue();
+      expect(port.operations.join(',')).assertEqual('begin:profile');
+      expect(coordinator.isProfileTeardownPending('profile')).assertFalse();
+      expect(coordinator.isProfileSavePending('profile')).assertFalse();
+    });
+
     it('restoresThePreviousCredentialWhenProfilePersistenceRejects', 0, async () => {
       const coordinator = new ConnectionProfileLifecycleCoordinator();
       const port = new FakeConnectionProfileLifecyclePort();
@@ -332,6 +376,8 @@ export default function connectionProfileLifecycleCoordinatorTest(): void {
     it('keepsNewAndDisplayOnlySavesIndependentOfProfileTeardown', 0, async () => {
       const coordinator = new ConnectionProfileLifecycleCoordinator();
       const port = new FakeConnectionProfileLifecyclePort();
+      port.authorizeEndpointChangeAction = (): Promise<void> =>
+        Promise.reject(new Error('An open transaction must not block display-only saves.'));
 
       await coordinator.save(new ConnectionSaveRequest('', profile('new-profile', 'host'), 'password', false), port);
       await coordinator.save(new ConnectionSaveRequest('', profile('profile', 'same-host'), 'password', true), port);
