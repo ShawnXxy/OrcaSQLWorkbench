@@ -51,13 +51,15 @@ export class EditorWorkspaceStore {
   private saveSequence: number = 0;
   private writable: boolean = false;
   private files: PrivateFileSystem;
+  private nowMs: () => number;
 
   constructor(privateDir: string, debounceMs: number = DEFAULT_DEBOUNCE_MS,
-    files: PrivateFileSystem = new HarmonyPrivateFileSystem()) {
+    files: PrivateFileSystem = new HarmonyPrivateFileSystem(), nowMs: () => number = (): number => Date.now()) {
     this.dir = privateDir;
     this.manifestPath = privateDir + '/' + MANIFEST_NAME;
     this.debounceMs = debounceMs;
     this.files = files;
+    this.nowMs = nowMs;
   }
 
   load(): EditorWorkspaceLoadResult {
@@ -194,8 +196,7 @@ export class EditorWorkspaceStore {
   }
 
   private save(snapshot: EditorWorkspaceSnapshot): void {
-    this.saveSequence++;
-    const generation = Date.now().toString() + '-' + this.saveSequence;
+    const generation = this.nextGeneration();
     const manifest = new StoredWorkspaceManifest();
     manifest.activeTabId = snapshot.activeTabId;
     for (let index = 0; index < snapshot.tabs.length; index++) {
@@ -228,6 +229,29 @@ export class EditorWorkspaceStore {
     }
     this.writeAtomic(this.manifestPath, manifestJson);
     this.removeOrphanedDrafts(retainedFiles);
+  }
+
+  private nextGeneration(): string {
+    const timestamp = this.nowMs();
+    if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
+      throw new Error('Invalid draft generation timestamp.');
+    }
+    const existing = new Set<string>();
+    if (this.exists(this.dir)) {
+      for (const name of this.files.list(this.dir)) {
+        const match = /^draft-([0-9]+)-([0-9]+)-[0-9]+\.sql(\.tmp)?$/.exec(name);
+        if (match !== null) existing.add(match[1] + '-' + match[2]);
+      }
+    }
+    let generation = '';
+    do {
+      this.saveSequence++;
+      if (!Number.isSafeInteger(this.saveSequence)) {
+        throw new Error('Draft generation sequence is exhausted.');
+      }
+      generation = timestamp.toString() + '-' + this.saveSequence;
+    } while (existing.has(generation));
+    return generation;
   }
 
   private writeAtomic(path: string, text: string): void {

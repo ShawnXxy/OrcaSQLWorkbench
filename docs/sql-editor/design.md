@@ -906,7 +906,9 @@ The implemented store writes `history.json` atomically under the no-backup priva
 Existence-check, read, and parse failures retain the store's cached entries and expose
 `hasLoadFailure`; the UI preserves its displayed history and shows the existing storage warning.
 Append and retention changes return failure without replacing the history file until a later
-load succeeds. Read/list/search retries remain guarded, including after a failed Clear, so
+load succeeds. Requested retention limits are kept even when that read fails, so later recovery
+uses the policy already saved and displayed by the UI. Read/list/search retries remain guarded,
+including after a failed Clear, so
 storage errors do not escape statement completion or the history actions. Explicitly confirmed
 Clear remains available: failure preserves the cache, while success empties it and resets the
 load-failure state.
@@ -997,6 +999,10 @@ being treated as missing files; only the documented file-not-found code is norma
 The writer checks the complete manifest against the same 1-MiB UTF-8 byte limit before creating
 or writing any draft generation. Oversized metadata fails the flush without replacing the prior
 manifest or removing its drafts; the byte count reuses the deterministic history UTF-8 helper.
+Generation allocation inspects existing draft and draft-temporary filenames in the private
+directory and skips their generation identifiers. Existing names remain reserved across fresh
+store instances, restarts, and clock reuse; timestamp resolution and in-memory counters alone
+do not establish uniqueness. A directory-inspection failure rejects the write before mutation.
 
 Each manifest entry is validated independently, within the existing 100-tab, per-document, and
 serialized-workspace limits. A recovery attempt also has a 64-MiB cumulative draft-read budget,

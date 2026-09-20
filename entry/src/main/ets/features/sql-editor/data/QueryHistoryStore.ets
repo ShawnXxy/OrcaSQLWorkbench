@@ -79,9 +79,9 @@ export class QueryHistoryStore {
   }
 
   updateLimits(limits: QueryHistoryLimits, nowMs: number = Date.now()): boolean {
+    this.limits = limits;
     this.ensureLoaded(nowMs);
     if (this.loadFailed) return false;
-    this.limits = limits;
     this.snapshot = compactQueryHistory(this.snapshot.entries, limits, nowMs);
     try {
       this.writeAtomic(this.snapshot);

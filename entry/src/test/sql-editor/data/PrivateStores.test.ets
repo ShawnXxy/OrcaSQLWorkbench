@@ -152,6 +152,74 @@ export default function privateStoresTest() {
         .assertEqual('not committed');
     });
 
+    it('preservesCommittedDraftsWhenFreshStoresSaveAtTheSameTimestamp', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const now = (): number => 1800000000000;
+      seedWorkspace(files, workspace('committed'), now);
+      const manifest = files.readText('/private/manifest.json');
+      const draft = draftPath(files, 0);
+      const fresh = new EditorWorkspaceStore('/private', 60000, files, now);
+      expect(fresh.load().state).assertEqual(EditorWorkspaceLoadState.Loaded);
+      expect(fresh.scheduleSave(workspace('not committed'))).assertTrue();
+      files.failRenameTarget = '/manifest.json';
+
+      expect(fresh.flush()).assertFalse();
+
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.readText(draft)).assertEqual('committed');
+      const restarted = new EditorWorkspaceStore('/private', 60000, files, now);
+      expect(restarted.load().snapshot.tabs[0].text).assertEqual('committed');
+      expect(restarted.scheduleSave(workspace('after restart'))).assertTrue();
+      expect(restarted.flush()).assertTrue();
+      expect(new EditorWorkspaceStore('/private', 60000, files, now).load().snapshot.tabs[0].text)
+        .assertEqual('after restart');
+    });
+
+    it('doesNotReuseGenerationsReservedByTemporaryDrafts', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const now = (): number => 1800000000000;
+      seedWorkspace(files, workspace('committed'), now);
+      const manifest = files.readText('/private/manifest.json');
+      const originalDraft = draftPath(files, 0);
+      const temporary = '/private/draft-1800000000000-2-0.sql.tmp';
+      files.seed(temporary, 'interrupted draft');
+      const fresh = new EditorWorkspaceStore('/private', 60000, files, now);
+      fresh.load();
+      fresh.scheduleSave(workspace('not committed'));
+      files.failRenameTarget = '/manifest.json';
+
+      expect(fresh.flush()).assertFalse();
+
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.readText(originalDraft)).assertEqual('committed');
+      expect(files.readText(temporary)).assertEqual('interrupted draft');
+      const restarted = new EditorWorkspaceStore('/private', 60000, files, now);
+      expect(restarted.load().snapshot.tabs[0].text).assertEqual('committed');
+      expect(restarted.scheduleSave(workspace('after restart'))).assertTrue();
+      expect(restarted.flush()).assertTrue();
+      expect(new EditorWorkspaceStore('/private', 60000, files, now).load().snapshot.tabs[0].text)
+        .assertEqual('after restart');
+    });
+
+    it('doesNotWriteWhenExistingGenerationsCannotBeInspected', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const now = (): number => 1800000000000;
+      seedWorkspace(files, workspace('committed'), now);
+      const manifest = files.readText('/private/manifest.json');
+      const draft = draftPath(files, 0);
+      const fresh = new EditorWorkspaceStore('/private', 60000, files, now);
+      fresh.load();
+      fresh.scheduleSave(workspace('replacement'));
+      const operations = files.operations.length;
+      files.failList = true;
+
+      expect(fresh.flush()).assertFalse();
+
+      expect(files.operations.length).assertEqual(operations);
+      expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+      expect(files.readText(draft)).assertEqual('committed');
+    });
+
     it('preservesCommittedDraftsAndRejectsAutosaveAfterAReadFailure', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const writer = new EditorWorkspaceStore('/private', 60000, files);
@@ -882,7 +950,7 @@ export default function privateStoresTest() {
         tab.documentUri = 'u'.repeat(7000);
         candidate.tabs.push(tab);
       }
-      const store = seedWorkspace(files, candidate);
+      const store = seedWorkspace(files, candidate, (): number => 1800000000000);
       let padding = 1024 * 1024 - files.readText('/private/manifest.json').length;
       for (const tab of candidate.tabs) {
         const count = Math.min(4095, padding);
@@ -981,11 +1049,11 @@ export default function privateStoresTest() {
       expect(retried[0].id).assertEqual('committed');
       expect(reader.hasLoadFailure).assertFalse();
       expect(reader.append(historyEntry('after-retry', 2), 2)).assertTrue();
-      expect(reader.all(2).length).assertEqual(2);
+      expect(reader.all(2).length).assertEqual(1);
       const recovered = new QueryHistoryStore('/private', historyLimits(10), files).load(2);
-      expect(recovered.length).assertEqual(2);
+      expect(recovered.length).assertEqual(1);
       expect(recovered.map((entry: QueryHistoryEntry): string => entry.id).sort().join(','))
-        .assertEqual('after-retry,committed');
+        .assertEqual('after-retry');
     });
 
     it('retainsCachedHistoryAndBlocksWritesWhenAReadFails', 0, () => {
@@ -1014,6 +1082,35 @@ export default function privateStoresTest() {
       expect(files.operations.length).assertEqual(operations);
       expect(store.load(2)[0].id).assertEqual('committed');
       expect(store.hasLoadFailure).assertFalse();
+    });
+
+    it('keepsRequestedRetentionLimitsAcrossFailedLoadAndRetry', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const writer = new QueryHistoryStore('/private', historyLimits(10), files);
+      expect(writer.append(historyEntry('old', 1), 2)).assertTrue();
+      expect(writer.append(historyEntry('new', 2), 2)).assertTrue();
+      const committed = files.readText('/private/history.json');
+      const operations = files.operations.length;
+      const reader = new QueryHistoryStore('/private', historyLimits(10), files);
+      files.failExistsTarget = '/private/history.json';
+      reader.load(2);
+      files.failExistsTarget = '/private/history.json';
+      expect(reader.updateLimits(historyLimits(1), 2)).assertFalse();
+      expect(reader.hasLoadFailure).assertTrue();
+      expect(files.readText('/private/history.json')).assertEqual(committed);
+      expect(files.operations.length).assertEqual(operations);
+
+      const retried = reader.all(2);
+
+      expect(retried.length).assertEqual(1);
+      expect(retried[0].id).assertEqual('new');
+      expect(reader.hasLoadFailure).assertFalse();
+      expect(reader.append(historyEntry('latest', 3), 3)).assertTrue();
+      expect(reader.all(3).length).assertEqual(1);
+      expect(reader.all(3)[0].id).assertEqual('latest');
+      const persisted = new QueryHistoryStore('/private', historyLimits(10), files).load(3);
+      expect(persisted.length).assertEqual(1);
+      expect(persisted[0].id).assertEqual('latest');
     });
 
     it('preservesCachedHistoryAfterParseFailureUntilExplicitClearSucceeds', 0, () => {
@@ -1091,8 +1188,8 @@ function twoTabWorkspace(): EditorWorkspaceSnapshot {
 }
 
 function seedWorkspace(files: MemoryPrivateFileSystem,
-  snapshot: EditorWorkspaceSnapshot): EditorWorkspaceStore {
-  const store = new EditorWorkspaceStore('/private', 60000, files);
+  snapshot: EditorWorkspaceSnapshot, nowMs: () => number = (): number => Date.now()): EditorWorkspaceStore {
+  const store = new EditorWorkspaceStore('/private', 60000, files, nowMs);
   expect(store.load().state).assertEqual(EditorWorkspaceLoadState.Absent);
   expect(store.scheduleSave(snapshot)).assertTrue();
   expect(store.flush()).assertTrue();
