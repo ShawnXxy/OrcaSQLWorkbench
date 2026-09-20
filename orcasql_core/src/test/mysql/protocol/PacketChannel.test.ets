@@ -5,6 +5,8 @@ import { OrcaSqlError, OrcaSqlErrorKind } from '../../../main/ets/core/model/Orc
 import { MAX_LOGICAL_PACKET_BYTES, PacketChannel } from
   '../../../main/ets/mysql/protocol/PacketChannel';
 import { PacketTransportFixture } from './PacketTransportFixture';
+import { TcpTransport } from '../../../main/ets/core/transport/TcpTransport';
+import { socket } from '../../../mock/NetworkKit.mock';
 
 const MAX_FRAME_PAYLOAD = 0xffffff;
 
@@ -18,6 +20,76 @@ class RecordingLogSink implements LogSink {
 
 export default function packetChannelTest(): void {
   describe('PacketChannel', () => {
+    it('readsCoalescedPacketsAcrossEverySocketDeliverySplit', 0, async () => {
+      const frames = new Uint8Array([3, 0, 0, 0, 0xaa, 0xbb, 0xcc, 2, 0, 0, 1, 0xdd, 0xee]);
+      for (let split = 1; split < frames.length; split++) {
+        const transport = new TcpTransport(null, 32);
+        await transport.connect('synthetic.invalid', 3306, 1000);
+        try {
+          const channel = new PacketChannel(transport);
+          const first = channel.readPacket(100);
+          socket.latestTcp!.emitMessage(frames.subarray(0, split));
+          socket.latestTcp!.emitMessage(frames.subarray(split));
+          assertBytes((await first).payload, [0xaa, 0xbb, 0xcc]);
+          assertBytes((await channel.readPacket(100)).payload, [0xdd, 0xee]);
+        } finally {
+          await transport.close();
+        }
+      }
+    });
+
+    it('readsAnExact64MiBLogicalPacketThroughTheBoundedTransport', 0, async () => {
+      const transport = new TcpTransport();
+      await transport.connect('synthetic.invalid', 3306, 1000);
+      const peer = socket.latestTcp!;
+      try {
+        const channel = new PacketChannel(transport);
+        const pending = channel.readPacket(5000);
+        for (let sequence = 0; sequence < 4; sequence++) {
+          const frame = fullFrameWithSequence(sequence);
+          frame[4] = sequence + 1;
+          frame[frame.length - 1] = sequence + 11;
+          peer.emitMessage(frame.subarray(0, 3));
+          peer.emitMessage(frame.subarray(3));
+          await nextTask();
+        }
+        peer.emitMessage(new Uint8Array([4, 0, 0, 4, 0xaa, 0xbb, 0xcc, 0xdd]));
+        const packet = await pending;
+        expect(packet.payload.length).assertEqual(64 * 1024 * 1024);
+        for (let sequence = 0; sequence < 4; sequence++) {
+          expect(packet.payload[sequence * MAX_FRAME_PAYLOAD]).assertEqual(sequence + 1);
+          expect(packet.payload[(sequence + 1) * MAX_FRAME_PAYLOAD - 1]).assertEqual(sequence + 11);
+        }
+        expect(packet.payload[packet.payload.length - 4]).assertEqual(0xaa);
+        expect(packet.payload[packet.payload.length - 1]).assertEqual(0xdd);
+        expect(channel.sequence).assertEqual(5);
+        expect(peer.closeCalls).assertEqual(0);
+      } finally {
+        await transport.close();
+      }
+    });
+
+    it('rejectsLogicalOverflowBeforeConsumingItsSocketBufferedPayload', 0, async () => {
+      const transport = new TcpTransport();
+      await transport.connect('synthetic.invalid', 3306, 1000);
+      const peer = socket.latestTcp!;
+      try {
+        const channel = new PacketChannel(transport, MAX_FRAME_PAYLOAD);
+        const pending = channel.readPacket(5000).then((): OrcaSqlError | null => null,
+          (caught: Object): OrcaSqlError | null => caught as OrcaSqlError);
+        peer.emitMessage(fullFrameWithSequence(0));
+        await nextTask();
+        peer.emitMessage(new Uint8Array([1, 0, 0, 1, 0xa5]));
+        const error = await pending;
+        expect(error !== null).assertTrue();
+        expect(error!.kind).assertEqual(OrcaSqlErrorKind.Protocol);
+        expect(error!.message).assertEqual('Logical packet exceeds client limit');
+        assertBytes(await transport.read(1, 100), [0xa5]);
+      } finally {
+        await transport.close();
+      }
+    });
+
     it('reassemblesEverySmallFrameSplitBoundary', 0, async () => {
       const frame = new Uint8Array([0x03, 0x00, 0x00, 0x07, 0xaa, 0xbb, 0xcc]);
       for (let split = 1; split < frame.length; split += 1) {
@@ -283,6 +355,12 @@ async function assertReadFrame(chunks: Uint8Array[]): Promise<void> {
   assertBytes(packet.payload, [0xaa, 0xbb, 0xcc]);
   expect(channel.sequence).assertEqual(8);
   assertNumbers(transport.requestedLengths, [4, 3]);
+}
+
+function nextTask(): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, 0);
+  });
 }
 
 async function assertSingleFrameWrite(payload: Uint8Array, expectedLength: number): Promise<void> {
