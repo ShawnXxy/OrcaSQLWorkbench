@@ -64,6 +64,10 @@ test('privacy auditing rejects each forbidden category without echoing sensitive
     ['sql=SELECT private_fixture_value', 'sql-text'],
     ['SeLeCt/**/private_fixture_value', 'sql-text'],
     ['SEL/**/ECT private_fixture_value', 'sql-text'],
+    ['diagnostic:SELECT(1)', 'sql-text'],
+    ['->SELECT private_fixture_value', 'sql-text'],
+    ['CREATE TEMPORARY TABLE fixture (id INT)', 'sql-text'],
+    ['USE`private_fixture`', 'sql-text'],
     ['statement=DROP TABLE private_fixture', 'sql-text'],
     ['query=WITH fixture AS (SELECT 1) SELECT * FROM fixture', 'sql-text'],
     ['CALL private_fixture()', 'sql-text'],
@@ -187,6 +191,15 @@ test('long hexadecimal, dotted, and unterminated-comment inputs remain bounded',
   const commented = makeBundle(t);
   appendMessage(commented, 'SELECT ' + '/* '.repeat(4000));
   assert.match(auditMysqlV1Logs(commented.options).violations.join(' '), /sql-text/);
+});
+
+test('invalid diagnostic percent encoding cannot be accepted as a clean normalization', (t) => {
+  const bundle = makeBundle(t);
+  appendMessage(bundle, 'synthetic-%ff-marker');
+  const result = auditMysqlV1Logs(bundle.options);
+  assert.equal(result.passed, false);
+  assert.match(result.violations.join(' '), /invalid percent-encoded/);
+  assert.equal(JSON.stringify(result).includes('%ff'), false);
 });
 
 test('authentication, packet and query diagnostic formats reject raw unlabeled payloads', (t) => {
