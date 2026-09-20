@@ -5,7 +5,14 @@ export enum ProfileTeardownOutcome {
   CloseFailed = 'close-failed'
 }
 
+export class ProfileLifecycleError extends Error {
+  constructor(message: string) {
+    super(message);
+  }
+}
+
 export interface ConnectionProfileLifecyclePort {
+  authorizeEndpointChange(profileId: string): Promise<void>;
   beginProfileTeardown(profileId: string): void;
   closeProfile(profileId: string): Promise<void>;
   projectProfileDisconnected(profileId: string, outcome: ProfileTeardownOutcome): void;
@@ -61,7 +68,12 @@ export class ConnectionProfileLifecycleCoordinator {
       throw new Error('Profile teardown is already pending.');
     }
     this.profileTeardownIds.add(profileId);
-    port.beginProfileTeardown(profileId);
+    try {
+      port.beginProfileTeardown(profileId);
+    } catch (error) {
+      this.profileTeardownIds.delete(profileId);
+      throw error as Error;
+    }
     try {
       await port.closeProfile(profileId);
     } catch (error) {
@@ -105,6 +117,7 @@ export class ConnectionProfileLifecycleCoordinator {
     let savePending = true;
     try {
       if (previousProfileId.length > 0) {
+        await port.authorizeEndpointChange(previousProfileId);
         await this.teardownProfile(previousProfileId, port);
       }
       await port.savePassword(request.profile.id, request.password);

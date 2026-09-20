@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-08-30 |
+| **Last updated** | 2026-09-20 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -98,12 +98,28 @@ persistence failures remain in the asynchronous status banner. Passwords are sto
 Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
 Save remains open while its request is pending and cannot be dismissed outside the dialog. The
-explicit Cancel and Back controls are disabled while saving. An endpoint identity edit disposes
-metrics and closes the existing profile before saving the password, persisting the profile, and
-dispatching an optional reconnect. A final close or password-save failure leaves the dialog open
-with fixed error text. A final close failure clears live identity, metrics capability, workspace
-runtime, metadata, and navigator children; it retains the saved profile and requires an explicit
-reconnect.
+form, ordinary Cancel, and Back controls are disabled while saving. Endpoint identity edits use
+the same `ProfileContextCoordinator` as disconnect and delete: the workspace decision checks
+**execution, then pending session commands, then open transactions** across every tab belonging
+to the profile. Execution or command blockers reject the save with a specific message and leave
+the form intact. An open transaction holds the original save request and presents **Cancel save**,
+**Roll back all**, and **Commit all** inside the connection dialog, not behind its modal surface.
+These controls are disabled while the selected transaction commands are in flight. Failure leaves
+the choice open; retry targets only transactions that remain open. Cancellation rejects the save
+without closing live sessions or writing credentials or configuration. No transaction choice or SQL
+replay is automatic.
+
+Authorization is rechecked immediately before teardown, including the originating profile and
+Worker identity. New editor/session work is blocked while a profile change is pending. Transaction
+responses must still match the pending request, tab binding, session id, and in-memory session
+revision; a replaced or disconnected session cannot be authorized by a late reply, even when its id
+is reused. Worker failure or root shutdown invalidates a held request and prevents further commands.
+Only after authorization does an endpoint edit dispose metrics, close the existing profile, save the
+password, persist the profile, and dispatch its original optional reconnect. New and display-only
+saves do not require teardown or transaction resolution. A final close or password-save failure leaves
+the dialog open with fixed error text. A final close failure clears live identity, metrics capability,
+workspace runtime, metadata, and navigator children; it retains the saved profile and requires an
+explicit reconnect. A rejected pre-close guard leaves the live session untouched.
 
 ### 2.1 Server identity (driver-neutral)
 
