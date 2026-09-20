@@ -93,8 +93,10 @@ claims that the implementations exist or that a release has executed.
 `npm run check:mysql-v1-delivery-ready` requires all five capabilities, available build/release
 workflows and versioning/signing/fallback/publishing entry points, and the existing strict executed,
 signed-smoke, and AppGallery-publication evidence gates. Set `MYSQL_V1_TAG` to the annotated release
-tag being certified; the evidence checker binds the signed artifact and publication to that tag,
-its peeled commit, and the campaign's production-source fingerprint. This is final delivery
+tag being certified; required entry points must also be non-empty regular blobs in that tag's
+peeled commit, not merely present in the working tree. The evidence checker binds the signed
+artifact and publication to that tag, its peeled commit, and the campaign's production-source
+fingerprint. This is final delivery
 closure, not a prerequisite for invoking a publisher: individual lane requirements remain
 configuration-only.
 

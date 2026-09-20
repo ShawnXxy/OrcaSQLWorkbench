@@ -3013,7 +3013,7 @@ function main(args) {
     try {
       const tagType = execFileSync(
         'git',
-        ['cat-file', '-t', releaseTag],
+        ['cat-file', '-t', `refs/tags/${releaseTag}`],
         { cwd: resolve(options.root), encoding: 'utf8', windowsHide: true }
       ).trim();
       if (tagType !== 'tag') {
@@ -3021,7 +3021,7 @@ function main(args) {
       }
       options.expectedSourceCommit = execFileSync(
         'git',
-        ['rev-parse', `${releaseTag}^{commit}`],
+        ['rev-parse', `refs/tags/${releaseTag}^{commit}`],
         { cwd: resolve(options.root), encoding: 'utf8', windowsHide: true }
       ).trim();
       options.expectedSourceFingerprint = computeProductionSourceFingerprintAtCommit(

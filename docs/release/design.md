@@ -94,7 +94,7 @@ Approval, implementation availability, and executed certification are separate s
 | Delivery field | Meaning |
 |---|---|
 | `configurationReady` | All five approval capabilities are true and configuration has no consistency violations |
-| `implementationAvailable` | `build.yml`, `release.yml`, versioning, primary signing, fallback signing, and AppGallery entry points exist as non-empty regular files |
+| `implementationAvailable` | `build.yml`, `release.yml`, versioning, primary signing, fallback signing, and AppGallery entry points exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
 | `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication` |
 | `deliveryReady` | All three conditions above hold |
 | `implementationBlockers`, `certificationBlockers` | Missing entry points and authoritative certification failure diagnostics, separate from configuration violations |
@@ -104,6 +104,9 @@ Availability alone is **not** a code-complete or behavioral-correctness claim: e
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
 next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's
 `MYSQL_V1_TAG`, annotated-tag, source-fingerprint, artifact-digest, and acceptance-coverage checks.
+Availability and certification use the same tag name in the explicit `refs/tags/` namespace, and
+a tag that moves during certification invalidates availability. Untracked additions or working-tree
+replacements cannot repair missing, empty, or symlink entry points in a previously tagged release.
 Checker invocation failures and timeouts are certification blockers.
 
 `check:mysql-v1-delivery-ready` requires this aggregate and reports its blockers. It is a
