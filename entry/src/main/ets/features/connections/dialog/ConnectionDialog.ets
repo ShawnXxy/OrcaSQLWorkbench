@@ -3,6 +3,7 @@ import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../data/DbDrivers';
 import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
+import { CredentialSaveError, editedPassword } from '../data/CredentialPersistence';
 import {
   ConnectionConfig,
   ConnectionConfigField,
@@ -18,6 +19,7 @@ import {
   firstInvalidConnectionTab,
   parseConnectionInteger
 } from '../services/ConnectionFormValidation';
+import { ProfileLifecycleError } from '../services/ConnectionProfileLifecycleCoordinator';
 
 @Extend(TextInput) function inputBox() {
   .height(36)
@@ -36,6 +38,11 @@ function optionalText(value: string): string | undefined {
 
 export function invokeConnectionSave(action: () => Promise<void>): Promise<void> {
   return Promise.resolve().then((): Promise<void> => action());
+}
+
+export function connectionSaveErrorMessage(error: Object): string {
+  return error instanceof ProfileLifecycleError || error instanceof CredentialSaveError ?
+    error.message : 'Connection could not be saved. Retry.';
 }
 
 export function connectionValidationMessageForField(
@@ -70,14 +77,20 @@ export function connectionValidationMessageForField(
 export struct ConnectionDialog {
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: (cfg: ConnectionConfig, password: string, connect: boolean) => Promise<void> =
-    (cfg: ConnectionConfig, password: string, connect: boolean): Promise<void> => Promise.resolve();
+  onSaved: (cfg: ConnectionConfig, password: string | undefined, connect: boolean) => Promise<void> =
+    (cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> => Promise.resolve();
   onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
     (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
   startAtForm: boolean = false;
   editTarget: ConnectionProfile | null = null;
   initialPassword: string = '';
+  @Prop endpointResolutionRequired: boolean = false;
+  @Prop endpointResolutionPending: boolean = false;
+  @Prop endpointResolutionError: string = '';
+  @Prop endpointTransactionCount: number = 0;
+  onResolveEndpoint: (commit: boolean) => void = (commit: boolean): void => {};
+  onCancelEndpoint: () => void = (): void => {};
 
   @State private step: number = 0; // 0 = choose engine · 1 = settings
   @State private driverId: string = 'mysql';
@@ -249,7 +262,8 @@ export struct ConnectionDialog {
   private startConnectionSave(config: ConnectionConfig, connect: boolean): void {
     this.savePending = true;
     invokeConnectionSave(
-      (): Promise<void> => this.onSaved(config, this.password, connect)
+      (): Promise<void> => this.onSaved(config,
+        editedPassword(this.editTarget !== null, this.initialPassword, this.password), connect)
     ).then(
       (): void => {
         this.savePending = false;
@@ -258,7 +272,7 @@ export struct ConnectionDialog {
       (error: Object): void => {
         this.savePending = false;
         this.testState = 3;
-        this.testMessage = 'Connection could not be saved. Retry.';
+        this.testMessage = connectionSaveErrorMessage(error);
       }
     );
   }
@@ -704,6 +718,40 @@ export struct ConnectionDialog {
   }
 
   @Builder
+  endpointResolutionPanel() {
+    Column({ space: 8 }) {
+      Text('Resolve ' + this.endpointTransactionCount + ' open transaction(s) before changing the endpoint.')
+        .fontSize(AppFonts.md)
+        .fontColor(AppColors.warn)
+        .width('100%')
+      Text(this.endpointResolutionPending ? 'Resolving transactions…' :
+        (this.endpointResolutionError.length > 0 ? this.endpointResolutionError :
+          'The save is waiting. No settings or credentials have been saved.'))
+        .fontSize(AppFonts.sm)
+        .fontColor(this.endpointResolutionError.length > 0 ? AppColors.err : AppColors.muted)
+        .width('100%')
+      Row({ space: 10 }) {
+        Button('Cancel save')
+          .dlgBtn().backgroundColor(AppColors.panel).fontColor(AppColors.text)
+          .enabled(!this.endpointResolutionPending)
+          .onClick((): void => this.onCancelEndpoint())
+        Button('Roll back all')
+          .dlgBtn().backgroundColor(AppColors.panel).fontColor(AppColors.text)
+          .enabled(!this.endpointResolutionPending)
+          .onClick((): void => this.onResolveEndpoint(false))
+        Button('Commit all')
+          .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
+          .enabled(!this.endpointResolutionPending)
+          .onClick((): void => this.onResolveEndpoint(true))
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 10, bottom: 10 })
+    .backgroundColor(AppColors.warnBg)
+  }
+
+  @Builder
   settingsStep() {
     Column() {
       Row({ space: 10 }) {
@@ -732,6 +780,7 @@ export struct ConnectionDialog {
       .width('100%')
       .padding({ left: 16, right: 16, top: 8 })
       .alignItems(VerticalAlign.Bottom)
+      .enabled(!this.savePending)
 
       Divider().color(AppColors.border)
 
@@ -751,8 +800,11 @@ export struct ConnectionDialog {
       .layoutWeight(1)
       .align(Alignment.Top)
       .width('100%')
+      .enabled(!this.savePending)
 
-      if (this.testState > 0 || this.savePending) {
+      if (this.savePending && this.endpointResolutionRequired) {
+        this.endpointResolutionPanel()
+      } else if (this.testState > 0 || this.savePending) {
         Column() {
           Row({ space: 8 }) {
             Text(this.savePending ? '⏳' : (this.testState === 1 ? '⏳' :

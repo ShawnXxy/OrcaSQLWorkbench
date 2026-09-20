@@ -1037,7 +1037,8 @@ history of closed tabs. Manifest references include unreadable drafts; an unread
 retains prior known references. The source updates after manifest replacement, so fulfilled close
 intentions are pruned without clearing still-needed intentions merely because recovery is Ready.
 These intentions and the pending-recovery gate are never serialized. Added tabs start offline;
-recovery never executes SQL.
+each receives a fresh session revision for endpoint-lifecycle guards, while existing live
+revisions remain unchanged. Revisions are never persisted, and recovery never executes SQL.
 If the combined workspace exceeds its limits, the merge changes nothing and autosave remains
 paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery
 and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused;

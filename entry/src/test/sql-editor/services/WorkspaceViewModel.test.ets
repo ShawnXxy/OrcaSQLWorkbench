@@ -52,6 +52,45 @@ export default function workspaceViewModelTest() {
       expect(model.runtime('missing').executionState).assertEqual(WorkspaceExecutionState.Idle);
     });
 
+    it('allocatesFreshRecoveryRevisionsWithoutChangingLiveSessionIdentity', 0, () => {
+      const model = new WorkspaceViewModel();
+      model.openTab(tab('existing', true));
+      model.setSessionState('existing', WorkspaceSessionState.Ready, 'live-session', true, false, true);
+      const liveRevision = model.runtime('existing').sessionRevision;
+      model.openTab(tab('local', true));
+      const localRevision = model.runtime('local').sessionRevision;
+      const recovered = new EditorWorkspaceSnapshot();
+      recovered.tabs = [tab('existing', false), tab('first', true), tab('second', true)];
+      recovered.activeTabId = 'second';
+
+      model.mergeRecovered(recovered);
+
+      const firstRevision = model.runtime('first').sessionRevision;
+      const secondRevision = model.runtime('second').sessionRevision;
+      expect(firstRevision > localRevision).assertTrue();
+      expect(secondRevision > firstRevision).assertTrue();
+      expect(model.runtime('existing').sessionRevision).assertEqual(liveRevision);
+      expect(model.runtime('existing').sessionId).assertEqual('live-session');
+      expect(model.runtime('existing').inTransaction).assertTrue();
+      expect(model.runtime('first').sessionState).assertEqual(WorkspaceSessionState.Offline);
+      model.mergeRecovered(recovered);
+      expect(model.runtime('first').sessionRevision).assertEqual(firstRevision);
+      expect(model.runtime('second').sessionRevision).assertEqual(secondRevision);
+      model.closeTab('first', true);
+      expect(model.retainedCloseCount).assertEqual(1);
+      model.openTab(tab('first', false));
+      expect(model.retainedCloseCount).assertEqual(0);
+      expect(model.runtime('first').sessionRevision > secondRevision).assertTrue();
+      expect(model.runtime('existing').sessionRevision).assertEqual(liveRevision);
+      expect(encodeEditorWorkspace(model.snapshot()).includes('sessionRevision')).assertFalse();
+      const reopenedRevision = model.runtime('first').sessionRevision;
+      model.restore(model.snapshot());
+      for (const restored of model.tabs()) {
+        expect(model.runtime(restored.id).sessionRevision > reopenedRevision).assertTrue();
+        expect(model.runtime(restored.id).sessionState).assertEqual(WorkspaceSessionState.Offline);
+      }
+    });
+
     it('rejectsRecoveryOverTheTabBudgetWithoutChangingCurrentDocumentsOrRuntime', 0, () => {
       const current = new EditorWorkspaceSnapshot();
       for (let index = 0; index < 100; index++) current.tabs.push(tab('tab-' + index, true));

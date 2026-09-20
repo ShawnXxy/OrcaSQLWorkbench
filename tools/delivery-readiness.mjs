@@ -1,0 +1,146 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { lstat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const EVIDENCE_CHECKER = fileURLToPath(new URL('./check-mysql-v1-evidence.mjs', import.meta.url));
+const DELIVERY_CAPABILITIES = [
+  'hostedCiReady',
+  'harReleaseReady',
+  'signingReady',
+  'fallbackReady',
+  'appGalleryReady'
+];
+const DELIVERY_SOURCES = [
+  '.github/workflows/build.yml',
+  '.github/workflows/release.yml',
+  'tools/set-app-version.mjs',
+  'tools/materialize-signing.mjs',
+  'tools/run-fallback-signing.mjs',
+  'tools/agc-publish.mjs'
+];
+export async function deliveryReadiness(
+  root,
+  capabilities,
+  configurationViolations = [],
+  validateCertification = (root, tag, tagObject) =>
+    certificationViolations(root, spawnSync, tag, tagObject),
+  releaseTag = process.env.MYSQL_V1_TAG
+) {
+  const repositoryRoot = resolve(root);
+  const implementationBlockers = [];
+  for (const path of DELIVERY_SOURCES) {
+    try {
+      const metadata = await lstat(join(repositoryRoot, ...path.split('/')));
+      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size === 0) {
+        implementationBlockers.push(`${path}: delivery source must be a non-empty regular file`);
+      }
+    } catch (error) {
+      implementationBlockers.push(error.code === 'ENOENT'
+        ? `${path}: delivery source is missing`
+        : `${path}: cannot inspect delivery source: ${error.message}`);
+    }
+  }
+  let tagObject;
+  try {
+    tagObject = annotatedTagObject(repositoryRoot, releaseTag);
+    const commit = gitOutput(repositoryRoot, ['rev-parse', '--verify', `${tagObject}^{commit}`]);
+    const entries = gitOutput(repositoryRoot, [
+      'ls-tree', '-l', '-z', commit, '--', ...DELIVERY_SOURCES
+    ]).split('\0');
+    const blobs = new Map(entries.map((entry) => {
+      const match = /^(\d+) (\w+) ([0-9a-f]+)\s+(-|\d+)\t(.+)$/.exec(entry);
+      return match ? [match[5], match] : [null, null];
+    }));
+    for (const path of DELIVERY_SOURCES) {
+      const blob = blobs.get(path);
+      if (!blob) {
+        implementationBlockers.push(`${path}: delivery source is missing from the certified tag`);
+      } else if (!['100644', '100755'].includes(blob[1]) ||
+        blob[2] !== 'blob' || !(Number(blob[4]) > 0)) {
+        implementationBlockers.push(
+          `${path}: certified delivery source must be a non-empty regular Git blob`);
+      }
+    }
+  } catch (error) {
+    implementationBlockers.push(`tagged delivery sources: ${error.message}`);
+  }
+  // Source availability is not behavioral correctness; executed evidence is a
+  // separate mandatory gate and cannot be replaced with approvals or placeholders.
+  const certificationBlockers = await validateCertification(repositoryRoot, releaseTag, tagObject);
+  if (tagObject) {
+    try {
+      if (annotatedTagObject(repositoryRoot, releaseTag) !== tagObject) {
+        implementationBlockers.push('release tag changed during delivery certification');
+      }
+    } catch (error) {
+      implementationBlockers.push(`release tag changed during delivery certification: ${error.message}`);
+    }
+  }
+  const implementationAvailable = implementationBlockers.length === 0;
+  const configurationReady = configurationViolations.length === 0 &&
+    DELIVERY_CAPABILITIES.every((capability) => capabilities[capability] === true);
+  const certificationComplete = certificationBlockers.length === 0;
+  return {
+    configurationReady,
+    implementationAvailable,
+    certificationComplete,
+    deliveryReady: configurationReady && implementationAvailable && certificationComplete,
+    implementationBlockers,
+    certificationBlockers
+  };
+}
+
+function annotatedTagObject(root, tag) {
+  if (typeof tag !== 'string' || !/^[A-Za-z0-9._-]+$/.test(tag)) {
+    throw new Error('MYSQL_V1_TAG is required and must name an annotated release tag');
+  }
+  return gitOutput(root, ['rev-parse', '--verify', `refs/tags/${tag}^{tag}`]);
+}
+
+function gitOutput(root, args) {
+  return execFileSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30_000,
+    maxBuffer: 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim();
+}
+
+export function certificationViolations(
+  root,
+  runChecker = spawnSync,
+  releaseTag = process.env.MYSQL_V1_TAG,
+  expectedReleaseTagObject
+) {
+  // Invoke the trusted checker, not code supplied by --root. Its CLI also binds
+  // evidence to the campaign commit and the peeled annotated MYSQL_V1_TAG.
+  const result = runChecker(process.execPath, [
+    EVIDENCE_CHECKER,
+    '--root', root,
+    '--require-executed',
+    '--require-signed-smoke',
+    '--require-appgallery-publication',
+    ...(expectedReleaseTagObject
+      ? ['--expected-release-tag-object', expectedReleaseTagObject]
+      : [])
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, MYSQL_V1_TAG: releaseTag ?? '' },
+    windowsHide: true,
+    timeout: 30_000,
+    maxBuffer: 1024 * 1024
+  });
+  if (result.error) {
+    return [`certification checker could not complete: ${result.error.message}`];
+  }
+  if (result.status !== 0) {
+    return [
+      `executed certification is required (checker exit ${result.status ?? result.signal}):\n` +
+      (result.stderr.trim() || 'evidence checker failed without diagnostics')
+    ];
+  }
+  return [];
+}

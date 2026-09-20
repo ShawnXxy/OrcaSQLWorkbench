@@ -16,7 +16,7 @@ src/main/
 │  ├─ app/
 │  │  ├─ ability/               EntryAbility and EntryBackupAbility
 │  │  ├─ pages/                 Index root page/composition
-│  │  ├─ services/              Root shutdown sequencing
+│  │  ├─ services/              Profile context authorization and root shutdown sequencing
 │  │  └─ shell/                 TitleBar, MenuBar, Toolbar, StatusBar
 │  ├─ features/
 │  │  ├─ connections/
@@ -70,6 +70,7 @@ intentionally excluded.
 | `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that initializes logging and window color mode before loading the root page. |
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
+| `src/main/ets/app/services/ProfileContextCoordinator.ets` | Shared execution/command/transaction authorization for endpoint saves, disconnect, and delete; retains requests through explicit transaction choices and rejects stale session replies. |
 | `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
 | `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for the working v1 actions, including refresh, lifecycle-gated Query Editor, and capability-gated Server Status navigation. |
 | `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, refresh and Query Editor eligibility, and Server Metrics layout. |
@@ -83,6 +84,7 @@ intentionally excluded.
 |---|---|
 | `src/main/ets/features/connections/components/ConnectionCard.ets` | Saved-connection summary card used by the home grid. |
 | `src/main/ets/features/connections/data/ConnectionStore.ets` | Preferences-backed persistence for connection profiles without passwords. |
+| `src/main/ets/features/connections/data/CredentialPersistence.ets` | Credential intent, secret-free save errors, and injectable password mutation/compensation boundary. |
 | `src/main/ets/features/connections/data/DbDrivers.ets` | Driver descriptor registry and available-category filters for the engine picker. |
 | `src/main/ets/features/connections/data/SecretStore.ets` | Asset Store Kit adapter that stores passwords by connection id. |
 | `src/main/ets/features/connections/dialog/ConnectionDialog.ets` | Create/edit/test dialog for engine, endpoint, TLS, and advanced settings. |
@@ -91,7 +93,7 @@ intentionally excluded.
 | `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
 | `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
 | `src/main/ets/features/connections/services/ConnectionSearch.ets` | Pure allow-listed matching for the Home connection-card search. |
-| `src/main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator.ets` | Sequences profile teardown, password storage, profile persistence, and optional reconnect with per-profile pending state. |
+| `src/main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator.ets` | Awaits endpoint-change authorization, then sequences profile teardown, password storage, profile persistence, and optional reconnect with per-profile pending state. |
 
 ### Object browser
 
@@ -157,7 +159,7 @@ intentionally excluded.
 | `src/main/ets/features/sql-editor/services/WorkspaceExecutionRegistry.ets` | Owns immutable per-tab execution contexts, coordinators, and result stores. |
 | `src/main/ets/features/sql-editor/services/WorkspaceFailurePolicy.ets` | Maps editor failure kinds to user-facing recovery messages. |
 | `src/main/ets/features/sql-editor/services/WorkspaceResultStore.ets` | Retains in-memory runs and results under a workspace byte budget. |
-| `src/main/ets/features/sql-editor/services/WorkspaceViewModel.ets` | Combines durable tabs with live per-tab runtime state. |
+| `src/main/ets/features/sql-editor/services/WorkspaceViewModel.ets` | Combines durable tabs with live per-tab runtime state and non-persisted session revisions for stale-response rejection. |
 
 ### Server metrics
 

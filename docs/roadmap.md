@@ -293,19 +293,25 @@ toolchain-free independent-capability contract in `tools/check-release-readiness
 always allows those two baseline workflows, rejects unknown YAML workflows and executable release
 tools, and derives these fail-closed lanes:
 
-| Capability | Permitted repository surface when ready |
+| Capability | Activation/configuration scope when ready |
 |---|---|
-| `hostedCiReady` | `.github/workflows/build.yml` |
-| `harReleaseReady` | `.github/workflows/release.yml`; requires hosted CI plus approved tag/version and GitHub Release contracts |
-| `signingReady` | Primary signing configuration and `tools/materialize-signing*.mjs` |
-| `fallbackReady` | `tools/run-fallback-signing*.mjs` |
-| `appGalleryReady` | `tools/agc-publish*.mjs` and the approved application vendor |
+| `hostedCiReady` | Active `.github/workflows/build.yml` and hosted CI operations |
+| `harReleaseReady` | Active `.github/workflows/release.yml`; requires hosted CI plus approved tag/version and GitHub Release contracts |
+| `signingReady` | Primary signing configuration and operations; operations also require `RELEASE_SIGNING_ENABLED === 'true'` |
+| `fallbackReady` | Fallback signing operations, also requiring `RELEASE_SIGNING_ENABLED === 'true'` |
+| `appGalleryReady` | Approved application vendor and publication operations; operations also require `RELEASE_AGC_ENABLED === 'true'` |
 
-The version mutation tool is separately gated by the tag/version approval used by
-`harReleaseReady`. `npm run check:release-readiness` passes while the repository is consistently and
-safely blocked. `npm run check:mysql-v1-delivery-ready` requires all five capabilities and remains
-red until their authoritative records are approved. Everything below remains unbuilt hosted or
-release automation.
+Version mutation operations are separately gated by the tag/version approval used by
+`harReleaseReady`. Explicitly classified offline tests, import-safe guarded source, and hard-disabled
+workflows may be added before these capabilities are ready; dormant admission does not activate an
+operation. `npm run check:release-readiness` passes while the repository is consistently and
+safely blocked. `npm run check:mysql-v1-delivery-ready` additionally requires all five capabilities,
+configuration consistency, non-empty regular delivery entry points both locally and in the commit
+peeled from the annotated `MYSQL_V1_TAG`, and executed campaign, signed-HAP smoke, and AppGallery
+publication certification. Approved records alone cannot satisfy this post-execution closure gate;
+individual capability checks remain configuration-only preflight permissions. See
+[`release/design.md`](release/design.md) for the availability and certification contract.
+Everything below remains unbuilt hosted or release automation.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
