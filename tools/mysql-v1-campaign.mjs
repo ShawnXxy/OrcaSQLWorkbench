@@ -637,12 +637,12 @@ async function invokeBounded(invoke, request, signal, timeoutMs, shutdownTimeout
         throw new CampaignExecutionError('termination-unconfirmed',
           'Runner did not settle after cancellation; the execution lock is retained.');
       }
-      if (outcome.terminationUnconfirmed) {
-        throw new CampaignExecutionError('termination-unconfirmed',
-          'Runner cannot confirm remote termination; the execution lock is retained.');
-      }
       throw new CampaignExecutionError(signal?.aborted ? 'cancelled' : 'timeout',
         'Runner settled after cancellation; no candidate was produced.');
+    }
+    if (outcome.terminationUnconfirmed) {
+      throw new CampaignExecutionError('termination-unconfirmed',
+        'Runner cannot confirm remote termination; the execution lock is retained.');
     }
     if (outcome.failed) {
       throw new CampaignExecutionError('procedure-failed', 'Runner failed; private diagnostics were not copied.');
