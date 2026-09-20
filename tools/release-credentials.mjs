@@ -141,29 +141,31 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
   try {
     requireRelease(typeof path === 'string' && isAbsolute(path),
       'RELEASE_ARTIFACT_INVALID', 'Artifact paths must be absolute');
-    const before = await fs.lstat(path);
-    requireRelease(before.isFile() && !before.isSymbolicLink() && before.size > 0,
+    const before = await fs.lstat(path, { bigint: true });
+    requireRelease(before.isFile() && !before.isSymbolicLink() &&
+      before.size > 0n && before.size <= BigInt(Number.MAX_SAFE_INTEGER),
       'RELEASE_ARTIFACT_INVALID', 'Artifact must be a nonempty regular file, not a link');
     if (expected !== undefined) {
-      requireRelease(before.size === expected.byteLength, 'RELEASE_ARTIFACT_CHANGED',
+      requireRelease(before.size === BigInt(expected.byteLength), 'RELEASE_ARTIFACT_CHANGED',
         'Artifact byte length differs from the expected identity');
     }
     handle = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const opened = await handle.stat();
+    const opened = await handle.stat({ bigint: true });
     requireRelease(sameFile(before, opened), 'RELEASE_ARTIFACT_CHANGED',
       'Artifact changed while opening it');
     const buffer = Buffer.alloc(64 * 1024);
     const hash = createHash('sha256');
     let byteLength = 0;
-    while (byteLength < before.size) {
+    const size = Number(before.size);
+    while (byteLength < size) {
       const { bytesRead } = await handle.read(buffer, 0,
-        Math.min(buffer.length, before.size - byteLength), byteLength);
+        Math.min(buffer.length, size - byteLength), byteLength);
       requireRelease(bytesRead > 0, 'RELEASE_ARTIFACT_CHANGED', 'Artifact was truncated while reading');
       hash.update(buffer.subarray(0, bytesRead));
       byteLength += bytesRead;
     }
-    const after = await handle.stat();
-    const named = await fs.lstat(path);
+    const after = await handle.stat({ bigint: true });
+    const named = await fs.lstat(path, { bigint: true });
     requireRelease(sameFile(before, after) && sameFile(before, named),
       'RELEASE_ARTIFACT_CHANGED', 'Artifact changed while hashing');
     const sha256 = hash.digest('hex');
@@ -185,9 +187,9 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
 }
 
 function sameFile(left, right) {
-  return right.isFile() && !right.isSymbolicLink() &&
+  return right.isFile() && !right.isSymbolicLink() && typeof right.ino === 'bigint' &&
     left.dev === right.dev && left.ino === right.ino && left.size === right.size &&
-    left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
+    left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
 }
 
 export async function requireAbsent(path, fs = filesystem) {
@@ -293,7 +295,7 @@ export async function withCredentialFiles(options, operation) {
     requireRelease(relative(resolve(temporaryDirectory), parent) === '',
       'RELEASE_PRIVATE_DIRECTORY', 'Temporary directory must not traverse a symbolic link or junction');
     directory = await fs.mkdtemp(join(parent, 'orcasql-signing-'));
-    identity = await fs.lstat(directory);
+    identity = await fs.lstat(directory, { bigint: true });
     requireRelease(identity.isDirectory() && !identity.isSymbolicLink(),
       'RELEASE_PRIVATE_DIRECTORY', 'Credential workspace is not a private directory');
     if (platform === 'win32') {
@@ -307,6 +309,10 @@ export async function withCredentialFiles(options, operation) {
       requireRelease((protectedDirectory.mode & 0o777) === 0o700,
         'RELEASE_PRIVATE_DIRECTORY', 'Credential workspace permissions must be owner-only');
     }
+    const protectedIdentity = await fs.lstat(directory, { bigint: true });
+    requireRelease(protectedIdentity.isDirectory() && !protectedIdentity.isSymbolicLink() &&
+      protectedIdentity.dev === identity.dev && protectedIdentity.ino === identity.ino,
+    'RELEASE_PRIVATE_DIRECTORY', 'Credential workspace changed during access restriction');
     const writePrivateFile = async (name, bytes) => {
       requireRelease(FILE_NAME.test(name) && Buffer.isBuffer(bytes) && bytes.length <= MAX_SECRET_BYTES,
         'RELEASE_CREDENTIAL_INVALID', 'Private files require a bounded Buffer and a simple file name');
@@ -347,7 +353,7 @@ export async function withCredentialFiles(options, operation) {
   } finally {
     if (directory !== undefined) {
       try {
-        const current = await fs.lstat(directory);
+        const current = await fs.lstat(directory, { bigint: true });
         requireRelease(current.isDirectory() && !current.isSymbolicLink() &&
           current.dev === identity?.dev && current.ino === identity?.ino,
         'RELEASE_CLEANUP_FAILED', 'Refusing to clean a replaced credential workspace');
@@ -372,7 +378,7 @@ export async function protectWindowsDirectory(directory, {
   'RELEASE_PRIVATE_ACL_REQUIRED', 'Private ACL setup requires a new credential workspace and Windows system root');
   let result;
   try {
-    const before = await fs.lstat(directory);
+    const before = await fs.lstat(directory, { bigint: true });
     requireRelease(before.isDirectory() && !before.isSymbolicLink() &&
       (await fs.readdir(directory)).length === 0 &&
       relative(directory, await fs.realpath(directory)) === '',
@@ -384,7 +390,7 @@ export async function protectWindowsDirectory(directory, {
       shell: false, windowsHide: true, timeout: 15_000, maxBuffer: 64 * 1024,
       killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe']
     });
-    const after = await fs.lstat(directory);
+    const after = await fs.lstat(directory, { bigint: true });
     requireRelease(result?.status === 0 && result.signal === null && result.error === undefined &&
       result.stdout?.toString('utf8').trim() === '{"restricted":true,"verified":true}' &&
       after.isDirectory() && !after.isSymbolicLink() &&
