@@ -3,11 +3,16 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
+import {
+  isDormantReleaseWorkflow,
+  RELEASE_ENABLEMENT,
+  releaseSourceViolation
+} from './release-policy.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const EXPECTED_SIGNING_VARIABLE = 'RELEASE_SIGNING_ENABLED';
-const EXPECTED_AGC_VARIABLE = 'RELEASE_AGC_ENABLED';
-const EXPECTED_ENABLED_VALUE = 'true';
+const EXPECTED_SIGNING_VARIABLE = RELEASE_ENABLEMENT.signingVariable;
+const EXPECTED_AGC_VARIABLE = RELEASE_ENABLEMENT.appGalleryVariable;
+const EXPECTED_ENABLED_VALUE = RELEASE_ENABLEMENT.enabledValue;
 const BASELINE_WORKFLOWS = new Set([
   'copilot-pr-review.yml',
   'sql-editor-checks.yml'
@@ -38,6 +43,7 @@ const BASELINE_TOOL_PATHS = new Set([
   'delivery-readiness.test.mjs',
   'project-mysql-v1-evidence.mjs',
   'project-mysql-v1-evidence.test.mjs',
+  'release-policy.mjs',
   'release-workflow.test.mjs',
   'run-hvigor.mjs',
   'run-hvigor.test.mjs',
@@ -52,37 +58,32 @@ const BASELINE_TOOL_PATHS = new Set([
 ]);
 const PLANNED_RELEASE_TOOLS = new Map([
   ['agc-publish.mjs', {
-    readiness: 'appGalleryReady',
-    message: 'agc-publish.mjs requires an approved AppGallery contract'
+    kind: 'guarded-source',
+    capability: 'appGalleryReady'
   }],
   ['agc-publish.test.mjs', {
-    readiness: 'appGalleryReady',
-    message: 'agc-publish.test.mjs requires an approved AppGallery contract'
+    kind: 'offline-test'
   }],
   ['materialize-signing.mjs', {
-    readiness: 'signingReady',
-    message: 'materialize-signing.mjs requires approved signing inputs'
+    kind: 'guarded-source',
+    capability: 'signingReady'
   }],
   ['materialize-signing.test.mjs', {
-    readiness: 'signingReady',
-    message: 'materialize-signing.test.mjs requires approved signing inputs'
+    kind: 'offline-test'
   }],
   ['run-fallback-signing.mjs', {
-    readiness: 'fallbackReady',
-    message: 'run-fallback-signing.mjs requires an approved signing contract with fallback fields'
+    kind: 'guarded-source',
+    capability: 'fallbackReady'
   }],
   ['run-fallback-signing.test.mjs', {
-    readiness: 'fallbackReady',
-    message:
-      'run-fallback-signing.test.mjs requires an approved signing contract with fallback fields'
+    kind: 'offline-test'
   }],
   ['set-app-version.mjs', {
-    readiness: 'tagVersionReady',
-    message: 'set-app-version.mjs requires an approved tag/version policy'
+    kind: 'guarded-source',
+    capability: 'tagVersionReady'
   }],
   ['set-app-version.test.mjs', {
-    readiness: 'tagVersionReady',
-    message: 'set-app-version.test.mjs requires an approved tag/version policy'
+    kind: 'offline-test'
   }]
 ]);
 const IGNORED_TOOL_DIRECTORIES = new Set(['build', 'coverage', 'dist', 'node_modules']);
@@ -102,10 +103,16 @@ const DELIVERY_CAPABILITIES = [
 ];
 
 export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
-  return (await releaseReadiness(root)).violations;
+  return (await releaseConfigurationReadiness(root)).violations;
 }
 
 export async function releaseReadiness(root = DEFAULT_ROOT) {
+  const configuration = await releaseConfigurationReadiness(root);
+  const delivery = await deliveryReadiness(root, configuration.capabilities, configuration.violations);
+  return { ...configuration, delivery };
+}
+
+export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
   const blockedCapabilities = {
@@ -138,8 +145,7 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
 
   if (prerequisites === null || toolchain === null ||
     appProfile === null || buildProfile === null) {
-    const delivery = await deliveryReadiness(repositoryRoot, blockedCapabilities, violations);
-    return { capabilities: blockedCapabilities, violations, delivery };
+    return { capabilities: blockedCapabilities, tagVersionReady: false, violations };
   }
 
   if (prerequisites.schemaVersion !== 1) {
@@ -284,7 +290,12 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
     const planned = PLANNED_WORKFLOWS.get(name);
     if (planned !== undefined) {
       if (!capabilities[planned.readiness]) {
-        violations.push(planned.message);
+        const content = await readText(
+          join(repositoryRoot, '.github', 'workflows', name), name, violations);
+        if (content !== null && !isDormantReleaseWorkflow(content)) {
+          violations.push(`${planned.message} unless explicitly dormant ` +
+            '(canonical JSON, manual trigger, no credentials/expressions, all jobs if: false)');
+        }
       }
       continue;
     }
@@ -301,10 +312,6 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
     }
   }
 
-  const readiness = {
-    ...capabilities,
-    tagVersionReady
-  };
   const toolPaths = await recursiveFilePaths(
     join(repositoryRoot, 'tools'),
     'tools directory',
@@ -315,9 +322,17 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
       continue;
     }
     const planned = PLANNED_RELEASE_TOOLS.get(path);
-    if (planned !== undefined) {
-      if (!readiness[planned.readiness]) {
-        violations.push(planned.message);
+    if (planned?.kind === 'offline-test') {
+      continue;
+    }
+    if (planned?.kind === 'guarded-source') {
+      const content = await readText(
+        join(repositoryRoot, 'tools', path), `tools/${path}`, violations);
+      if (content !== null) {
+        const violation = releaseSourceViolation(content, planned.capability);
+        if (violation !== null) {
+          violations.push(`tools/${path} ${violation}`);
+        }
       }
       continue;
     }
@@ -335,8 +350,7 @@ export async function releaseReadiness(root = DEFAULT_ROOT) {
     }
   }
 
-  const delivery = await deliveryReadiness(repositoryRoot, capabilities, violations);
-  return { capabilities, violations, delivery };
+  return { capabilities, tagVersionReady, violations };
 }
 
 function approvedSectionReady(section, requirements, label, violations) {

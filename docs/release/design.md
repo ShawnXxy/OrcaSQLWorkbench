@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-08-31 |
+| **Last updated** | 2026-09-20 |
 | **Status** | Node checks, local ArkTS build/test commands, automated Copilot review requests, and a fail-closed release readiness guard exist; hosted ArkTS jobs, signing, and release publishing are not automated |
 
 This document describes only the automation that exists in the repository. The proposed build,
@@ -73,23 +73,21 @@ The verified version set, local command results, and unresolved hosted inputs ar
 `tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
 validate [`release-prerequisites.json`](release-prerequisites.json) and derive independent
 `hostedCiReady`, `harReleaseReady`, `signingReady`, `fallbackReady`, and `appGalleryReady`
-capabilities. `build.yml` depends only on hosted CI readiness; `release.yml` depends on hosted CI
-plus the approved tag/version and GitHub Release contracts. Primary signing configuration and
-materialization depend only on `signingReady`, fallback tooling depends only on `fallbackReady`,
-and AppGallery tooling plus the application vendor depend only on `appGalleryReady`. A wholly
+capabilities. These describe approval/configuration, not whether implementation files may exist.
+An active `build.yml` depends only on hosted CI readiness; an active `release.yml` depends on hosted
+CI plus the approved tag/version and GitHub Release contracts. Primary signing configuration and
+operation activation depend on `signingReady`, fallback activation depends on `fallbackReady`,
+and AppGallery activation plus the application vendor depend on `appGalleryReady`. A wholly
 unconfigured primary or fallback signing lane stays blocked without invalidating its complete
 sibling. Shared signing references are required by either ready lane without activating the other;
 a partially configured lane remains a consistency violation.
 
-The two existing workflows remain baseline-allowed. Every other YAML workflow must be one of the
-classified `build.yml` or `release.yml` lanes, and every executable `.mjs` under `tools/` must be
-either a baseline tool or a classified planned release tool. Unknown workflows and executable tools
-are rejected even after all configuration capabilities become ready. The generic readiness command
-checks consistency while safely blocked. The fast CI workflow runs the generic contract for every
-guarded path.
+### Delivery closure
 
 Approval, implementation availability, and executed certification are separate states.
-`releaseReadiness()` preserves its `capabilities` and `violations` fields and adds `delivery`:
+`releaseReadiness()` preserves its `capabilities`, `tagVersionReady`, and `violations` fields and
+adds `delivery`. Activation uses the separate `releaseConfigurationReadiness()` check, which does
+not run delivery certification or copy the ambient process environment:
 
 | Delivery field | Meaning |
 |---|---|
@@ -120,6 +118,67 @@ generic command succeeds for consistent blocked configuration and never labels a
 as delivery-ready. This guard does not implement delivery tooling or independently certify hosted
 runner execution or GitHub Release uploads; those implementation and evidence contracts remain
 outstanding.
+
+### Dormant implementation and operation activation
+
+The explicit tool registry distinguishes baseline tooling, offline release tests, and guarded
+release source. The exact `agc-publish.test.mjs`, `materialize-signing.test.mjs`,
+`run-fallback-signing.test.mjs`, and `set-app-version.test.mjs` names may contain offline tests before
+external approval. This is not a wildcard exemption for arbitrary `*.test.mjs` files. Offline tests
+use synthetic records and injected adapters, not real credentials or live endpoints.
+
+Each corresponding source file may contain only inert comments, or this import-safe declaration
+with its assigned capability (the example is the AppGallery lane):
+
+```javascript
+import { defineReleaseOperation } from './release-policy.mjs';
+
+export const run = defineReleaseOperation('appGalleryReady', async (adapter) => {
+  return adapter.perform();
+});
+```
+
+`tools/release-policy.mjs` inspects the exact declaration shape and uses bounded Node
+`--check --input-type=module` parses of both the complete candidate and its independently wrapped
+async-function body, without evaluating either. The complete-module parse enforces the actual
+ESM async-arrow grammar; the independent declaration rejects escapes from the guarded callback.
+Both parses use an empty environment, so environment preloads cannot execute candidate code.
+Top-level effects, extra imports, a different lane, and guard tokens placed in comments or strings
+do not satisfy admission. The checker never imports the prospective implementation. CRLF is
+accepted; the declaration otherwise uses the shown format.
+The callback can contain implementation code and deferred imports; module import itself neither
+reads credentials nor runs the callback. Directly running the module only defines the operation.
+
+`defineReleaseOperation(capability, execute)` returns `run({ root, environment }, adapter)`.
+Each invocation checks its exact enablement flag, reloads non-secret repository readiness, rejects
+consistency violations or an unapproved capability, and only then calls `execute(adapter)`.
+`environment` defaults to an empty object, not the process environment; only the lane's enablement
+variable is read, never an enumeration of environment values. The signing and fallback lanes require
+`RELEASE_SIGNING_ENABLED === 'true'`; AppGallery requires `RELEASE_AGC_ENABLED === 'true'`.
+Adapters contain lazy operations: credential reads, network calls, configuration mutation, and
+external writes belong inside the guarded callback, not in adapter construction or import-time code.
+Blocked attempts throw without accessing the adapter; operation failures propagate unchanged.
+
+Version mutation uses the separately returned `tagVersionReady` predicate from `releaseReadiness`,
+not a new delivery capability or a signing flag. Hosted CI and HAR operations retain their own
+approval predicates. An unconfigured sibling lane does not prevent an otherwise approved operation.
+The policy helper is infrastructure, not a publisher, signer, version mutator, or delivery proof.
+
+The two existing workflows remain baseline-allowed. Only the classified `build.yml` and
+`release.yml` names have a dormant-workflow exception: their contents must be canonical JSON
+(`JSON.stringify(document, null, 2)`, with LF or CRLF) in the YAML file, with only `name`, `on`,
+`permissions`, and `jobs` at the top level. The trigger is only `workflow_dispatch` with a `null` or
+empty object value, workflow permissions are `{}`, and every job has literal boolean `if: false`.
+Expressions, job secret bindings, environments, and nonempty job permissions are rejected.
+This deliberately narrow representation avoids guessing about YAML aliases, duplicate keys, or
+conditional expressions. Making a job active restores the existing per-workflow readiness
+requirement; the dormant exception is not operational approval.
+
+Unknown workflows and executable `.mjs` tools are rejected even after all capabilities become ready.
+Adding classified dormant files never changes any readiness capability. The generic readiness
+command checks consistency while safely blocked; `check:mysql-v1-delivery-ready` additionally
+requires the delivery closure contract above. The fast CI workflow runs the generic contract for
+every guarded path.
 
 CI does not currently:
 

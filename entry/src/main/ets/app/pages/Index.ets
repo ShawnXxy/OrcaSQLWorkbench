@@ -22,7 +22,7 @@ import { MetadataCatalog, metadataRefreshToken } from '../../infrastructure/meta
 import { MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
   '../../infrastructure/metadata/MetadataModels';
 import { RpcEvent } from '../../infrastructure/rpc/RpcMessages';
-import { ConnectionStore } from '../../features/connections/data/ConnectionStore';
+import { CONNECTION_RECOVERY_ERROR, ConnectionStore } from '../../features/connections/data/ConnectionStore';
 import { TreeNode, TreeRow, TreeKind, beginConnectionLoad, beginNodeLoad, cancelConnectionLoad,
   cancelStaleLoads, flatten, findNode, connectionNode, buildDatabaseChildren, isCurrentConnectionVersion,
   columnNodes, foreignKeyNodes, indexNodes, isCurrentConnectionLoad, isCurrentNodeLoad, markProfileStale,
@@ -133,19 +133,22 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
   private savePasswordAction: (profileId: string, password: string) => Promise<void>;
   private persistProfileAction: (profile: ConnectionProfile) => Promise<void>;
   private connectProfileAction: (profile: ConnectionProfile) => void;
+  private restoreProfilesAction: () => Promise<void>;
 
   constructor(beginProfileTeardownAction: (profileId: string) => void,
     closeProfileAction: (profileId: string) => Promise<void>,
     projectProfileDisconnectedAction: (profileId: string, outcome: ProfileTeardownOutcome) => void,
     savePasswordAction: (profileId: string, password: string) => Promise<void>,
     persistProfileAction: (profile: ConnectionProfile) => Promise<void>,
-    connectProfileAction: (profile: ConnectionProfile) => void) {
+    connectProfileAction: (profile: ConnectionProfile) => void,
+    restoreProfilesAction: () => Promise<void>) {
     this.beginProfileTeardownAction = beginProfileTeardownAction;
     this.closeProfileAction = closeProfileAction;
     this.projectProfileDisconnectedAction = projectProfileDisconnectedAction;
     this.savePasswordAction = savePasswordAction;
     this.persistProfileAction = persistProfileAction;
     this.connectProfileAction = connectProfileAction;
+    this.restoreProfilesAction = restoreProfilesAction;
   }
 
   beginProfileTeardown(profileId: string): void {
@@ -162,6 +165,14 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
 
   savePassword(profileId: string, password: string): Promise<void> {
     return this.savePasswordAction(profileId, password);
+  }
+
+  readPassword(profileId: string): Promise<string | null> {
+    return SecretStore.readPassword(profileId);
+  }
+
+  restoreProfiles(): Promise<void> {
+    return this.restoreProfilesAction();
   }
 
   persistProfile(profile: ConnectionProfile): Promise<void> {
@@ -203,6 +214,8 @@ class IndexRootShutdownPort implements RootShutdownPort {
 @Component
 struct Index {
   @State private connections: ConnectionProfile[] = [];
+  @State private connectionProfilesReady: boolean = false;
+  @State private connectionRecoveryError: string = '';
   @State private selectedId: string = '';
   @State private selectedKey: string = '';
   @State private selectedConnState: string = 'disconnected';
@@ -517,12 +530,29 @@ struct Index {
     return this.openSqlEditorSession(profile, sessionId, tabId, schema);
   }
 
-  // Persisted storage is authoritative, including an intentionally empty list.
   aboutToAppear(): void {
     const ctx = getContext(this) as common.Context;
     this.logDir = ctx.filesDir + '/logs';
-    this.connections = ConnectionStore.load(ctx);
-    this.rebuildForest();
+    this.recoverConnections();
+  }
+
+  private recoverConnections(): void {
+    this.connectionProfilesReady = false;
+    try {
+      const recovered = ConnectionStore.load(getContext(this) as common.Context);
+      this.connections = recovered;
+      this.rebuildForest();
+      this.connectionRecoveryError = '';
+      this.connectionProfilesReady = true;
+    } catch (error) {
+      this.connectionRecoveryError = CONNECTION_RECOVERY_ERROR;
+    }
+  }
+
+  private admitConnectionMutation(): boolean {
+    if (this.connectionProfilesReady) return true;
+    this.connectionRecoveryError = CONNECTION_RECOVERY_ERROR;
+    return false;
   }
 
   aboutToDisappear(): void {
@@ -1166,6 +1196,7 @@ struct Index {
 
   private connectionLifecyclePort(persistProfile: (profile: ConnectionProfile) => Promise<void>):
     ConnectionProfileLifecyclePort {
+    let previousProfiles: ConnectionProfile[] | null = null;
     return new IndexConnectionProfileLifecyclePort(
       (profileId: string): void => {
         const profile = this.profileById(profileId);
@@ -1182,8 +1213,18 @@ struct Index {
         }
       },
       (profileId: string, password: string): Promise<void> => SecretStore.savePassword(profileId, password),
-      persistProfile,
-      (profile: ConnectionProfile): void => this.connectProfile(profile)
+      (profile: ConnectionProfile): Promise<void> => {
+        previousProfiles = this.connections.slice();
+        return persistProfile(profile);
+      },
+      (profile: ConnectionProfile): void => this.connectProfile(profile),
+      async (): Promise<void> => {
+        if (previousProfiles === null) throw new Error('Profile recovery snapshot is unavailable.');
+        const restoredProfiles = previousProfiles;
+        await ConnectionStore.saveAll(getContext(this) as common.Context, restoredProfiles);
+        this.connections = restoredProfiles;
+        this.rebuildForest();
+      }
     );
   }
 
@@ -1396,7 +1437,8 @@ struct Index {
   }
 
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string, connect: boolean): Promise<void> {
+  private saveConn(cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> {
+    if (!this.admitConnectionMutation()) return Promise.reject(new Error(CONNECTION_RECOVERY_ERROR));
     const ctx = getContext(this) as common.Context;
     const profile = this.deriveProfile(cfg);
     let repointed = false;
@@ -1422,6 +1464,7 @@ struct Index {
 
   private async persistConnection(ctx: common.Context, profile: ConnectionProfile,
     connect: boolean): Promise<void> {
+    if (!this.admitConnectionMutation()) throw new Error(CONNECTION_RECOVERY_ERROR);
     const connections = upsertConnectionProfile(this.connections, profile);
     await ConnectionStore.saveAll(ctx, connections);
     this.connections = connections;
@@ -1434,6 +1477,7 @@ struct Index {
 
   // Confirm before deleting (destructive: also removes the saved password).
   private confirmDelete(p: ConnectionProfile): void {
+    if (!this.admitConnectionMutation()) return;
     AlertDialog.show({
       title: 'Delete connection',
       message: 'Remove "' + p.name + '"? Its saved password will also be deleted.',
@@ -1456,6 +1500,7 @@ struct Index {
   }
 
   private performDeleteConn(p: ConnectionProfile): void {
+    if (!this.admitConnectionMutation()) return;
     const deletingMetricsProfile = this.metricsRenderModel.profileId === p.id;
     const returnHome = this.selectedId === p.id || this.activeConnId === p.id;
     if (deletingMetricsProfile) this.shellPage = ShellPage.Home;
@@ -1470,6 +1515,7 @@ struct Index {
   }
 
   private async finishDeleteConn(p: ConnectionProfile, returnHome: boolean): Promise<void> {
+    if (!this.admitConnectionMutation()) throw new Error(CONNECTION_RECOVERY_ERROR);
     const ctx = getContext(this) as common.Context;
     const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
     const node = findNode(this.forest, p.id);
@@ -1490,7 +1536,7 @@ struct Index {
       startAtForm: this.dialogStartAtForm,
       editTarget: this.dialogEditTarget,
       initialPassword: this.dialogInitialPassword,
-      onSaved: (cfg: ConnectionConfig, password: string,
+      onSaved: (cfg: ConnectionConfig, password: string | undefined,
         connect: boolean): Promise<void> => this.saveConn(cfg, password, connect),
       onCancel: (): void => {},
       onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
@@ -1517,6 +1563,7 @@ struct Index {
 
   // New connection -> open the engine picker (defaults to MySQL).
   private openNewDialog(): void {
+    if (!this.admitConnectionMutation()) return;
     this.editDialogEpoch++;
     this.dialogDriverId = 'mysql';
     this.dialogStartAtForm = false;
@@ -1527,6 +1574,7 @@ struct Index {
 
   // Edit -> load the saved password, then open the pre-filled settings form.
   private openEditDialog(p: ConnectionProfile): void {
+    if (!this.admitConnectionMutation()) return;
     this.editDialogEpoch++;
     const editEpoch = this.editDialogEpoch;
     if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
@@ -1544,7 +1592,12 @@ struct Index {
       .catch((e: Object): void => {
         if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
         if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
-        this.dialogController.open();
+        AlertDialog.show({
+          title: 'Saved password unavailable',
+          message: 'The saved password could not be read. Connection settings were not opened to prevent ' +
+            'accidentally replacing it. Unlock the device and retry.',
+          confirm: { value: 'OK', action: (): void => {} }
+        });
       });
   }
 
@@ -1698,6 +1751,27 @@ struct Index {
     .align(Alignment.Top)
     .width('100%')
     .backgroundColor(AppColors.bg)
+  }
+
+  @Builder
+  connectionRecoveryBand() {
+    Row({ space: 10 }) {
+      Text(this.connectionRecoveryError)
+        .fontSize(AppFonts.sm)
+        .fontColor(AppColors.err)
+        .layoutWeight(1)
+      Button('Retry recovery')
+        .height(32)
+        .fontSize(AppFonts.xs)
+        .backgroundColor(AppColors.err)
+        .fontColor(AppColors.panel)
+        .accessibilityText('Retry saved connection recovery')
+        .onClick((): void => this.recoverConnections())
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor(AppColors.errBg)
+    .border({ width: { bottom: 1 }, color: AppColors.err })
   }
 
   @Builder
@@ -2030,6 +2104,9 @@ struct Index {
   @Builder
   contentArea() {
     Column() {
+      if (this.connectionRecoveryError.length > 0) {
+        this.connectionRecoveryBand()
+      }
       if (this.engineFailureVisible) {
         this.engineFailureBand()
       }
