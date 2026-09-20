@@ -326,7 +326,6 @@ export default function privateStoresTest() {
       expect(model.tabs().length).assertEqual(1);
       expect(model.tabById('tab')).assertEqual(null);
       expect(model.activeTab()!.text).assertEqual('current live edits');
-      expect(remounted.scheduleSave()).assertTrue();
       expect(remounted.flush()).assertTrue();
       const persisted = new EditorWorkspaceStore('/private', 60000, files).load();
       expect(persisted.snapshot.tabs.length).assertEqual(1);
@@ -682,6 +681,48 @@ export default function privateStoresTest() {
       expect(files.operations.length).assertEqual(0);
     });
 
+    it('recoversAValidAliasAfterRepeatedInvalidMetadataWithoutRereadingTheDraft', 0, () => {
+      for (const invalidField of ['version', 'selection']) {
+        const files = new MemoryPrivateFileSystem();
+        files.seed('/private/draft-1-1-0.sql', 'a'.repeat(4 * 1024 * 1024));
+        const tabs: string[] = [];
+        for (let index = 0; index < 20; index++) {
+          const entry = storedTab('invalid-' + index, 'draft-1-1-0.sql');
+          tabs.push(invalidField === 'version' ?
+            entry.replace('"documentVersion":1', '"documentVersion":-1') :
+            entry.replace('"selectionHead":0', '"selectionHead":4194305'));
+        }
+        tabs.push(storedTab('valid', 'draft-1-1-0.sql'));
+        const manifest = '{"version":2,"activeTabId":"valid","tabs":[' + tabs.join(',') + ']}';
+        files.seed('/private/manifest.json', manifest);
+        const store = new EditorWorkspaceStore('/private', 60000, files);
+
+        const recovered = store.load();
+
+        expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+        expect(recovered.snapshot.tabs.length).assertEqual(1);
+        expect(recovered.snapshot.tabs[0].id).assertEqual('valid');
+        expect(files.stats.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(1);
+        expect(files.reads.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(1);
+        expect(store.scheduleSave(recovered.snapshot)).assertFalse();
+        expect(store.flush()).assertFalse();
+        expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+        expect(files.operations.length).assertEqual(0);
+      }
+    });
+
+    it('rejectsInvalidMetadataBeforeAnyDraftIo', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      files.seed('/private/draft-1-1-0.sql', 'recoverable');
+      files.seed('/private/manifest.json', '{"version":2,"activeTabId":"invalid","tabs":[' +
+        storedTab('invalid', 'draft-1-1-0.sql').replace('"documentVersion":1', '"documentVersion":-1') + ']}');
+      const recovered = new EditorWorkspaceStore('/private', 60000, files).load();
+      expect(recovered.state).assertEqual(EditorWorkspaceLoadState.RecoveryRequired);
+      expect(files.stats.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(0);
+      expect(files.reads.filter((path: string): boolean => path.endsWith('.sql')).length).assertEqual(0);
+      expect(files.operations.length).assertEqual(0);
+    });
+
     it('rejectsAcceptedDuplicateIdsBeforeTheyCanConsumeTheReadBudget', 0, () => {
       const files = new MemoryPrivateFileSystem();
       const large = 'a'.repeat(4 * 1024 * 1024);
@@ -795,6 +836,73 @@ export default function privateStoresTest() {
       expect(files.reads.length).assertEqual(0);
       expect(store.scheduleSave(workspace('replacement'))).assertFalse();
       expect(store.flush()).assertFalse();
+      expect(files.operations.length).assertEqual(operations);
+    });
+
+    it('rejectsOversizedManifestBytesBeforeWritingAnyDraftGeneration', 0, () => {
+      for (const encoding of ['ascii', 'utf8']) {
+        const files = new MemoryPrivateFileSystem();
+        const store = seedWorkspace(files, workspace('committed'));
+        const manifest = files.readText('/private/manifest.json');
+        const draft = draftPath(files, 0);
+        const operations = files.operations.length;
+        const candidate = new EditorWorkspaceSnapshot();
+        candidate.activeTabId = 'tab-0';
+        const count = encoding === 'ascii' ? 100 : 80;
+        for (let index = 0; index < count; index++) {
+          const tab = workspace('candidate').tabs[0];
+          tab.id = 'tab-' + index;
+          tab.schema = encoding === 'ascii' ? 's'.repeat(4096) : '\u754c'.repeat(2048);
+          tab.documentUri = 'u'.repeat(encoding === 'ascii' ? 8192 : 7000);
+          candidate.tabs.push(tab);
+        }
+        if (encoding === 'utf8') {
+          expect(encodeEditorWorkspace(candidate).length < 1024 * 1024).assertTrue();
+        }
+
+        expect(store.scheduleSave(candidate)).assertTrue();
+        expect(store.flush()).assertFalse();
+
+        expect(files.operations.length).assertEqual(operations);
+        expect(files.readText('/private/manifest.json')).assertEqual(manifest);
+        expect(files.readText(draft)).assertEqual('committed');
+        const recovered = new EditorWorkspaceStore('/private', 60000, files).load();
+        expect(recovered.state).assertEqual(EditorWorkspaceLoadState.Loaded);
+        expect(recovered.snapshot.tabs[0].text).assertEqual('committed');
+      }
+    });
+
+    it('acceptsTheManifestByteBoundaryAndRejectsOneAdditionalByte', 0, () => {
+      const files = new MemoryPrivateFileSystem();
+      const candidate = new EditorWorkspaceSnapshot();
+      candidate.activeTabId = 'tab-0';
+      for (let index = 0; index < 100; index++) {
+        const tab = workspace('draft').tabs[0];
+        tab.id = 'tab-' + index;
+        tab.documentUri = 'u'.repeat(7000);
+        candidate.tabs.push(tab);
+      }
+      const store = seedWorkspace(files, candidate);
+      let padding = 1024 * 1024 - files.readText('/private/manifest.json').length;
+      for (const tab of candidate.tabs) {
+        const count = Math.min(4095, padding);
+        tab.schema = 's'.repeat(count);
+        padding -= count;
+      }
+      expect(padding).assertEqual(0);
+      expect(store.scheduleSave(candidate)).assertTrue();
+      expect(store.flush()).assertTrue();
+      const boundary = files.readText('/private/manifest.json');
+      expect(boundary.length).assertEqual(1024 * 1024);
+      expect(new EditorWorkspaceStore('/private', 60000, files).load().state)
+        .assertEqual(EditorWorkspaceLoadState.Loaded);
+      const operations = files.operations.length;
+      candidate.tabs[0].schema += 's';
+
+      expect(store.scheduleSave(candidate)).assertTrue();
+      expect(store.flush()).assertFalse();
+
+      expect(files.readText('/private/manifest.json')).assertEqual(boundary);
       expect(files.operations.length).assertEqual(operations);
     });
 

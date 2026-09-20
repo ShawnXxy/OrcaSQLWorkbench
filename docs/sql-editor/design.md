@@ -994,6 +994,9 @@ invalid or missing draft entries, duplicate identities, and budget violations re
 they are not successful empty workspaces. A missing manifest with leftover draft or workspace
 temporary files also requires recovery. Filesystem existence-check errors propagate rather than
 being treated as missing files; only the documented file-not-found code is normalized to absence.
+The writer checks the complete manifest against the same 1-MiB UTF-8 byte limit before creating
+or writing any draft generation. Oversized metadata fails the flush without replacing the prior
+manifest or removing its drafts; the byte count reuses the deterministic history UTF-8 helper.
 
 Each manifest entry is validated independently, within the existing 100-tab, per-document, and
 serialized-workspace limits. A recovery attempt also has a 64-MiB cumulative draft-read budget,
@@ -1003,6 +1006,10 @@ can still fit. The budget allows up to four UTF-8 bytes per character of a valid
 without raising any document or tab limit. A filename is reserved only after its entry passes
 validation and fits the workspace, so an invalid earlier entry cannot hide a later valid one.
 Already accepted tab IDs are rejected before any draft stat/read or read-budget consumption.
+The shared tab validator checks all text-independent metadata before I/O. Within one load,
+already-read draft text is reused under the same cumulative byte budget so repeated aliases with
+invalid text-relative selections cannot hide a later valid reference. This reuse ends with the
+load attempt and does not cache across retries.
 Readable valid tabs are returned even when another entry fails, with a valid remaining active
 tab if necessary. The original manifest and every draft remain
 untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while
@@ -1027,7 +1034,9 @@ there is no automatic reset, discard, or deletion of the previous generation.
 used by `SqlWorkspace`. Ordinary reappearance does not reload or re-merge disk state, nor cancel
 the current pending save. A remounted controller checks its new store's write admission without
 replacing the already-initialized model; an existing recovery pause stays latched until explicit
-retry. After the last tab's close has been resolved, recovery is attempted before creating another
+retry. When admission is complete, the remounted controller queues the authoritative model so a
+later flush persists it even without another edit. After the last tab's close has been resolved,
+recovery is attempted before creating another
 fallback. A previously unreadable 100-tab workspace can therefore occupy all 100 slots after the
 user saves or explicitly discards and closes the scratch, without silently dropping that scratch
 or increasing the tab budget. If recovery still fails, a fresh scratch remains available and
@@ -1359,7 +1368,7 @@ the approved fixtures and fault injection listed in the evidence contract.
 
 ### 20.3 Application state/services (`entry`)
 
-`features/sql-editor/` is organised as `services/` (22 files), `model/` (7), `data/` (6),
+`features/sql-editor/` is organised as `services/` (22 files), `model/` (8), `data/` (6),
 `components/` (3), `dialog/` (1). The load-bearing pieces:
 
 | File/module | Responsibility |
@@ -1376,6 +1385,7 @@ the approved fixtures and fault injection listed in the evidence contract.
 | `services/RetentionPressurePolicy.ets` · `ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Pure decision functions, unit-testable without UI |
 | `services/SqlAccessibility.ets` | Screen-reader announcements |
 | `model/EditorTab.ets` · `QueryExecution.ets` · `QueryHistory.ets` · `SqlEditorSettings.ets` · `SqlEditorContext.ets` · `SqlDialectProfile.ets` · `EditorBridgeMessages.ets` | Data shapes and bridge envelopes |
+| `model/Utf8Length.ets` | Shared allocation-free UTF-8 byte counting for draft manifests and history budgets |
 | `data/EditorWorkspaceStore.ets` | Draft and layout recovery (workspace schema v2) |
 | `data/PrivateFileSystem.ets` | Injectable durable-write adapter shared by the private stores |
 | `data/QueryHistoryStore.ets` | Capped private history |

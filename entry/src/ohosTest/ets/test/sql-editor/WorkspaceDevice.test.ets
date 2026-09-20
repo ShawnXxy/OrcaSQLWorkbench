@@ -135,6 +135,8 @@ export default function workspaceDeviceTest(): void {
         recovery.appear();
         const remounted = new WorkspaceDraftRecovery(model, new EditorWorkspaceStore(directory, 0));
         remounted.appear();
+        expect(remounted.flush()).assertTrue();
+        expect(new EditorWorkspaceStore(directory).load().snapshot.tabs.length).assertEqual(1);
         remounted.retry();
 
         expect(remounted.status).assertEqual(WorkspaceDraftRecoveryStatus.Ready);

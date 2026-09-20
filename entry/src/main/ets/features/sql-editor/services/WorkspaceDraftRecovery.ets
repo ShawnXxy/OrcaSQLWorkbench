@@ -35,6 +35,7 @@ export class WorkspaceDraftRecovery {
     this.loaded = true;
     this.model.draftRecoveryPending = this.model.draftRecoveryPending ||
       recovered.state === EditorWorkspaceLoadState.RecoveryRequired;
+    if (!this.model.draftRecoveryPending) this.scheduleSave();
   }
 
   retry(): void {

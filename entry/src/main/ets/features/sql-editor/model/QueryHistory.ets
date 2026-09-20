@@ -1,3 +1,5 @@
+import { utf8Length } from './Utf8Length';
+
 export const QUERY_HISTORY_VERSION: number = 1;
 export const DEFAULT_HISTORY_MAX_AGE_MS: number = 30 * 24 * 60 * 60 * 1000;
 export const DEFAULT_HISTORY_MAX_ENTRIES: number = 500;
@@ -192,27 +194,4 @@ function nonNegativeInteger(value: number): boolean {
 
 function validText(value: string, maxChars: number, emptyAllowed: boolean = false): boolean {
   return typeof value === 'string' && value.length <= maxChars && (emptyAllowed || value.length > 0);
-}
-
-function utf8Length(value: string): number {
-  let bytes = 0;
-  for (let index = 0; index < value.length; index++) {
-    const codeUnit = value.charCodeAt(index);
-    if (codeUnit <= 0x7f) {
-      bytes++;
-    } else if (codeUnit <= 0x7ff) {
-      bytes += 2;
-    } else if (codeUnit >= 0xd800 && codeUnit <= 0xdbff && index + 1 < value.length) {
-      const next = value.charCodeAt(index + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        index++;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
 }

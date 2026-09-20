@@ -1,5 +1,7 @@
 import { decodeEditorWorkspace, EditorTab, EditorWorkspaceSnapshot, encodeEditorWorkspace,
-  EDITOR_WORKSPACE_VERSION, MAX_EDITOR_TABS, MAX_EDITOR_WORKSPACE_CHARS } from '../model/EditorTab';
+  EDITOR_WORKSPACE_VERSION, MAX_EDITOR_TABS, MAX_EDITOR_WORKSPACE_CHARS,
+  validateEditorTab, validateEditorTabMetadata } from '../model/EditorTab';
+import { utf8Length } from '../model/Utf8Length';
 import { HarmonyPrivateFileSystem, PrivateFileSystem } from './PrivateFileSystem';
 
 const MANIFEST_NAME: string = 'manifest.json';
@@ -91,6 +93,7 @@ export class EditorWorkspaceStore {
       let draftBytesRead = 0;
       const draftFiles = new Set<string>();
       const tabIds = new Set<string>();
+      const draftTexts = new Map<string, string>();
       for (const stored of raw.tabs.slice(0, MAX_EDITOR_TABS)) {
         try {
           if (stored === null || typeof stored.draftFile !== 'string' ||
@@ -99,14 +102,22 @@ export class EditorWorkspaceStore {
             complete = false;
             continue;
           }
-          const draftBytes = this.files.statSize(this.dir + '/' + stored.draftFile);
-          if (!Number.isSafeInteger(draftBytes) || draftBytes < 0 || draftBytes > MAX_DRAFT_BYTES ||
-            draftBytes > MAX_WORKSPACE_READ_BYTES - draftBytesRead) {
-            complete = false;
-            continue;
+          const tab = this.tabMetadata(stored, raw.version);
+          let text = draftTexts.get(stored.draftFile);
+          if (text === undefined) {
+            const draftPath = this.dir + '/' + stored.draftFile;
+            const draftBytes = this.files.statSize(draftPath);
+            if (!Number.isSafeInteger(draftBytes) || draftBytes < 0 || draftBytes > MAX_DRAFT_BYTES ||
+              draftBytes > MAX_WORKSPACE_READ_BYTES - draftBytesRead) {
+              complete = false;
+              continue;
+            }
+            draftBytesRead += draftBytes;
+            text = this.files.readText(draftPath);
+            draftTexts.set(stored.draftFile, text);
           }
-          draftBytesRead += draftBytes;
-          const tab = this.readTab(stored, raw.version);
+          tab.text = text;
+          validateEditorTab(tab);
           const activeTabId = snapshot.tabs.length === 0 || tab.id === raw.activeTabId ?
             tab.id : snapshot.activeTabId;
           // Bound serialized size without repeatedly encoding all recovered SQL.
@@ -137,12 +148,10 @@ export class EditorWorkspaceStore {
     }
   }
 
-  private readTab(stored: StoredEditorTab, sourceVersion: number): EditorTab {
-    const draftPath = this.dir + '/' + stored.draftFile;
+  private tabMetadata(stored: StoredEditorTab, sourceVersion: number): EditorTab {
     const tab = new EditorTab();
     tab.id = stored.id;
     tab.title = stored.title;
-    tab.text = this.files.readText(draftPath);
     tab.documentVersion = stored.documentVersion;
     tab.dirty = stored.dirty;
     tab.profileId = stored.profileId;
@@ -152,10 +161,8 @@ export class EditorWorkspaceStore {
     tab.selectionHead = stored.selectionHead;
     tab.scrollLeft = sourceVersion === 1 ? 0 : stored.scrollLeft;
     tab.scrollTop = sourceVersion === 1 ? 0 : stored.scrollTop;
-    const candidate = new EditorWorkspaceSnapshot();
-    candidate.activeTabId = tab.id;
-    candidate.tabs = [tab];
-    return decodeEditorWorkspace(encodeEditorWorkspace(candidate)).tabs[0];
+    validateEditorTabMetadata(tab);
+    return tab;
   }
 
   scheduleSave(snapshot: EditorWorkspaceSnapshot): boolean {
@@ -187,12 +194,10 @@ export class EditorWorkspaceStore {
   }
 
   private save(snapshot: EditorWorkspaceSnapshot): void {
-    this.ensureDir();
     this.saveSequence++;
     const generation = Date.now().toString() + '-' + this.saveSequence;
     const manifest = new StoredWorkspaceManifest();
     manifest.activeTabId = snapshot.activeTabId;
-    const retainedFiles = new Set<string>();
     for (let index = 0; index < snapshot.tabs.length; index++) {
       const tab = snapshot.tabs[index];
       const stored = new StoredEditorTab();
@@ -208,11 +213,20 @@ export class EditorWorkspaceStore {
       stored.selectionHead = tab.selectionHead;
       stored.scrollLeft = tab.scrollLeft;
       stored.scrollTop = tab.scrollTop;
-      this.writeAtomic(this.dir + '/' + stored.draftFile, tab.text);
-      retainedFiles.add(stored.draftFile);
       manifest.tabs.push(stored);
     }
-    this.writeAtomic(this.manifestPath, JSON.stringify(manifest));
+    const manifestJson = JSON.stringify(manifest);
+    if (utf8Length(manifestJson) > MAX_MANIFEST_BYTES) {
+      throw new Error('Editor workspace manifest is too large.');
+    }
+    this.ensureDir();
+    const retainedFiles = new Set<string>();
+    for (let index = 0; index < manifest.tabs.length; index++) {
+      const stored = manifest.tabs[index];
+      this.writeAtomic(this.dir + '/' + stored.draftFile, snapshot.tabs[index].text);
+      retainedFiles.add(stored.draftFile);
+    }
+    this.writeAtomic(this.manifestPath, manifestJson);
     this.removeOrphanedDrafts(retainedFiles);
   }
 
