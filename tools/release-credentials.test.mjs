@@ -90,11 +90,11 @@ test('artifact hashing is bounded and detects symlinks, truncation, replacement,
           const handle = await fs.open(...args);
           let statCalls = 0;
           return {
-            async stat() {
-              const value = await handle.stat();
+            async stat(options) {
+              const value = await handle.stat(options);
               statCalls++;
               if (failure === 'open-identity' || (failure === 'changed-after-read' && statCalls > 1)) {
-                value.ino += 1;
+                value.ino += 1n;
               }
               return value;
             },
@@ -116,6 +116,51 @@ test('artifact hashing is bounded and detects symlinks, truncation, replacement,
   await assert.rejects(requireAbsent(path, {
     lstat: () => { throw new Error('sensitive-path-diagnostic'); }
   }), { code: 'RELEASE_OUTPUT_IO' });
+});
+
+test('artifact identity rejects distinct 64-bit inodes that round to the same JavaScript number', async (t) => {
+  const originalInode = 2n ** 54n;
+  const replacementInode = originalInode + 1n;
+  assert.equal(Number(originalInode), Number(replacementInode));
+  const bytes = Buffer.from('identical bytes do not make a replacement file the same identity');
+  for (const phase of ['open', 'named-path-after-read']) {
+    await t.test(phase, async () => {
+      let pathReads = 0;
+      let statReads = 0;
+      let closed = false;
+      const metadata = (inode, options) => ({
+        isFile: () => true, isSymbolicLink: () => false,
+        dev: options?.bigint ? 1n : 1,
+        ino: options?.bigint ? inode : Number(inode),
+        size: options?.bigint ? BigInt(bytes.length) : bytes.length,
+        mtimeMs: options?.bigint ? 1000n : 1000,
+        ctimeMs: options?.bigint ? 1000n : 1000,
+        mtimeNs: options?.bigint ? 1_000_000_000n : undefined,
+        ctimeNs: options?.bigint ? 1_000_000_000n : undefined
+      });
+      const io = {
+        lstat(_path, options) {
+          pathReads++;
+          return metadata(pathReads === 1 ? originalInode : replacementInode, options);
+        },
+        open: async () => ({
+          stat(options) {
+            statReads++;
+            return metadata(phase === 'open' ? replacementInode : originalInode, options);
+          },
+          read(buffer, offset, length, position) {
+            bytes.copy(buffer, offset, position, position + length);
+            return { bytesRead: length };
+          },
+          close() { closed = true; }
+        })
+      };
+      await assert.rejects(hashRegularArtifact(join(process.cwd(), 'precise-fixture.hap'),
+        { byteLength: bytes.length, sha256: digest(bytes) }, io), { code: 'RELEASE_ARTIFACT_CHANGED' });
+      assert.ok(statReads > 0);
+      assert.equal(closed, true);
+    });
+  }
 });
 
 test('credential readers access only approved names and erase buffers on success, partial reads, and operation failure', async () => {
@@ -194,6 +239,32 @@ test('private ACL setup fails closed on existing paths, invocation failures, and
   }
 });
 
+test('private workspace cleanup refuses a distinct 64-bit inode even when Number would alias it', async (t) => {
+  const root = await temporaryRoot(t);
+  let operationFinished = false;
+  let cleanupCalls = 0;
+  const io = {
+    ...fs,
+    async lstat(path, options) {
+      const value = await fs.lstat(path, options);
+      if (basename(path).startsWith('orcasql-signing-')) {
+        const inode = 2n ** 54n + (operationFinished ? 1n : 0n);
+        value.ino = options?.bigint ? inode : Number(inode);
+      }
+      return value;
+    },
+    rm() { cleanupCalls++; assert.fail('must not delete a replaced directory'); }
+  };
+  await assert.rejects(withCredentialFiles({
+    temporaryDirectory: root, files: [], approvedNames: [], fs: io, platform: 'win32',
+    protectDirectory: () => ({ restricted: true, verified: true })
+  }, () => {
+    operationFinished = true;
+    return 'complete';
+  }), { code: 'RELEASE_CLEANUP_FAILED' });
+  assert.equal(cleanupCalls, 0);
+});
+
 test('private credential staging uses exclusive owner-only files, canonical decoding and deterministic cleanup', async (t) => {
   const root = await temporaryRoot(t);
   const values = new Map([
@@ -240,9 +311,9 @@ test('POSIX mode verification is explicit and never treated as Windows ACL verif
   const io = {
     ...fs,
     async chmod(path, mode) { modes.push(mode); await fs.chmod(path, mode); },
-    async lstat(path) {
-      const value = await fs.lstat(path);
-      value.mode = (value.mode & ~0o777) | 0o700;
+    async lstat(path, options) {
+      const value = await fs.lstat(path, options);
+      value.mode = options?.bigint ? (value.mode & ~0o777n) | 0o700n : (value.mode & ~0o777) | 0o700;
       return value;
     },
     async open(...args) {
