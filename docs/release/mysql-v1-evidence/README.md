@@ -251,6 +251,10 @@ one hour overall; maximum accepted values are 10 minutes, 30 seconds, and two ho
 Receipts are limited to 256 KiB; other input/evidence/candidate files are limited to 4 MiB.
 Contained regular-file, link, hard-link, UTF-8, digest, and privacy checks apply before acceptance.
 Inputs and production source are rechecked between operations and before candidate output.
+Filesystem identity comparisons use BigInt device/inode values and exact nanosecond metadata,
+including binary identity across an install and ownership checks before cleanup. A file-size
+conversion to Number occurs only after checking the bounded size; filesystem identities are never
+rounded into Number or added to the JSON API.
 
 Cancellation, a failed step, stale input, invalid evidence, or an incomplete repetition produces no
 accepted candidate and never advances the canonical campaign. Confirmed settlement releases the

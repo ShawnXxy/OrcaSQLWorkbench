@@ -679,12 +679,17 @@ function acquireLock(snapshot, attemptId) {
   } catch {
     throw new CampaignExecutionError('execution-lock', 'Campaign execution lock is unavailable.');
   }
+  const owned = fstatSync(fd, { bigint: true });
   try {
     writeFileSync(fd, contents);
   } finally {
     closeSync(fd);
   }
   return () => {
+    const current = lstatSync(safePath(snapshot.root, path), { bigint: true });
+    if (current.dev !== owned.dev || current.ino !== owned.ino) {
+      throw new CampaignExecutionError('execution-lock', 'Execution lock file identity changed; it was not removed.');
+    }
     if (digest(safeRead(snapshot.root, path, 1024)) !== digest(contents)) {
       throw new CampaignExecutionError('execution-lock', 'Execution lock ownership changed; it was not removed.');
     }
@@ -726,7 +731,7 @@ function persistCandidate(snapshot, attemptId, campaign, signal) {
     throw new CampaignExecutionError('limits', 'Candidate exceeds the bounded document size.');
   }
   const fd = openSync(join(snapshot.root, temporary), 'wx', 0o600);
-  const owned = fstatSync(fd);
+  const owned = fstatSync(fd, { bigint: true });
   let linked = false;
   let complete = false;
   try {
@@ -764,7 +769,7 @@ function persistCandidate(snapshot, attemptId, campaign, signal) {
 
 function removeOwnedFile(root, path, owned) {
   const absolute = safePath(root, path);
-  const current = lstatSync(absolute);
+  const current = lstatSync(absolute, { bigint: true });
   if (current.ino !== owned.ino || current.dev !== owned.dev || !current.isFile()) {
     throw new CampaignExecutionError('cleanup-ownership', 'Output ownership changed; cleanup was refused.');
   }
@@ -847,27 +852,31 @@ function artifactReferences(value) {
 
 function safeRead(root, path, maxBytes = MAX_FILE_BYTES) {
   const absolute = safePath(root, path);
-  const before = lstatSync(absolute);
-  if (!before.isFile() || before.nlink !== 1 || before.size > maxBytes) {
+  const before = lstatSync(absolute, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maxBytes)) {
     throw new CampaignExecutionError('unsafe-file', 'Input must be a bounded, unlinked regular file.');
   }
   const fd = openSync(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    const opened = fstatSync(fd);
-    if (opened.ino !== before.ino || opened.dev !== before.dev || opened.nlink !== 1 ||
-      !opened.isFile() || opened.size > maxBytes) {
+    const opened = fstatSync(fd, { bigint: true });
+    if (opened.ino !== before.ino || opened.dev !== before.dev || opened.nlink !== 1n ||
+      !opened.isFile() || opened.size !== before.size || opened.size > BigInt(maxBytes) ||
+      opened.mtimeNs !== before.mtimeNs) {
       throw new CampaignExecutionError('changed-file', 'Input changed during its safety check.');
     }
-    const buffer = Buffer.alloc(opened.size + 1);
+    const byteLength = Number(opened.size);
+    const buffer = Buffer.alloc(byteLength + 1);
     let length = 0;
     while (length < buffer.length) {
       const count = readSync(fd, buffer, length, buffer.length - length, null);
       if (count === 0) break;
       length += count;
     }
-    const after = fstatSync(fd);
-    if (length !== opened.size || after.size !== opened.size ||
-      after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs) {
+    const after = fstatSync(fd, { bigint: true });
+    const current = lstatSync(safePath(root, path), { bigint: true });
+    if (length !== byteLength || after.size !== opened.size || after.nlink !== 1n ||
+      after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs ||
+      current.ino !== opened.ino || current.dev !== opened.dev || current.nlink !== 1n) {
       throw new CampaignExecutionError('changed-file', 'Input changed while being read.');
     }
     return buffer.subarray(0, length);

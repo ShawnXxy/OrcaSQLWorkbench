@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +23,42 @@ const PURPOSE_PORTS = {
 
 export function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+export async function withDistinctInodeReads(t, target, operation) {
+  const first = 2n ** 54n;
+  const second = first + 1n;
+  const descriptors = new Set();
+  const original = { lstatSync: fs.lstatSync, openSync: fs.openSync,
+    fstatSync: fs.fstatSync, closeSync: fs.closeSync };
+  const mocks = [
+    t.mock.method(fs, 'lstatSync', (path, options) => {
+      const result = original.lstatSync(path, options);
+      if (path === target) result.ino = options?.bigint ? first : Number(first);
+      return result;
+    }),
+    t.mock.method(fs, 'openSync', (path, flags, mode) => {
+      const fd = original.openSync(path, flags, mode);
+      if (path === target) descriptors.add(fd);
+      return fd;
+    }),
+    t.mock.method(fs, 'fstatSync', (fd, options) => {
+      const result = original.fstatSync(fd, options);
+      if (descriptors.has(fd)) result.ino = options?.bigint ? second : Number(second);
+      return result;
+    }),
+    t.mock.method(fs, 'closeSync', (fd) => {
+      descriptors.delete(fd);
+      return original.closeSync(fd);
+    })
+  ];
+  syncBuiltinESMExports();
+  try {
+    return await operation();
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 }
 
 export async function writeFixtureJson(path, value) {

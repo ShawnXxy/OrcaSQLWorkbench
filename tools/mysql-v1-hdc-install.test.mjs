@@ -1,15 +1,30 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { executeMysqlV1Campaign } from './mysql-v1-campaign.mjs';
 import {
-  createCampaignFixture, fixturePorts, saveCampaignFixture, sha256, writeReceipt
+  createCampaignFixture, fixturePorts, saveCampaignFixture, sha256, withDistinctInodeReads, writeReceipt
 } from './mysql-v1-campaign-fixtures.mjs';
 import { createMysqlV1HdcInstallPorts, MYSQL_V1_HDC_INSTALL_COMMANDS } from './mysql-v1-hdc-install.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+test('HDC install rejects an executable identity swap hidden by Number rounding', async (t) => {
+  const fixture = await installFixture(t);
+  let launched = false;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async () => { launched = true; return { exitCode: 0 }; });
+  await withDistinctInodeReads(t, fixture.runtime.executable, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
+      ports: { ...fixturePorts(fixture), ...installs }
+    }));
+  });
+  assert.equal(launched, false);
+});
 
 test('the concrete install port verifies bytes and emits only fixed argv and procedure receipts', async (t) => {
   const fixture = await installFixture(t);
@@ -106,6 +121,24 @@ test('changed install bytes after client completion cannot produce a candidate',
     root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
   }, async () => {
     await writeFile(fixture.runtime.artifacts.hap, 'changed after launch');
+    return { exitCode: 0 };
+  });
+  await assert.rejects(executeMysqlV1Campaign({
+    root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
+    ports: { ...fixturePorts(fixture), ...installs }, persist: true
+  }), { code: 'procedure-failed' });
+  assert.equal(fixture.calls.length, 0);
+});
+
+test('same-byte HAP replacement cannot inherit the original install file identity', async (t) => {
+  const fixture = await installFixture(t);
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async () => {
+    const path = fixture.runtime.artifacts.hap;
+    const bytes = await readFile(path);
+    await rename(path, `${path}.original`);
+    await writeFile(path, bytes);
     return { exitCode: 0 };
   });
   await assert.rejects(executeMysqlV1Campaign({

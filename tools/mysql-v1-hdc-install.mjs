@@ -39,8 +39,8 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('install-runtime', 'An explicit single reviewed HDC target is required.');
         }
         const artifactPath = artifacts?.[name === 'installTestHap' ? 'testHap' : 'hap'];
-        verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024);
-        verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
+        const executableIdentity = verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024);
+        const artifactIdentity = verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
           512 * 1024 * 1024);
         if (signal.aborted) throw new CampaignExecutionError('cancelled', 'Install was cancelled before launch.');
         const outcome = await runProcess(Object.freeze({
@@ -59,9 +59,9 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           !Number.isSafeInteger(outcome.exitCode) || outcome.exitCode < 0 || outcome.exitCode > 255) {
           throw new CampaignExecutionError('install-result', 'HDC requires an observed process exit code.');
         }
-        verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024);
+        verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024, executableIdentity);
         verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
-          512 * 1024 * 1024);
+          512 * 1024 * 1024, artifactIdentity);
         await admitMysqlV1InstallProcedure(request, { root });
         if (signal.aborted) {
           throw new CampaignExecutionError('termination-unconfirmed',
@@ -125,33 +125,41 @@ function runHdcInstall({ executable, args, cwd, signal, timeoutMs, maxOutputByte
   });
 }
 
-function verifyBinary(path, expectedSha256, expectedLength, limit) {
+function verifyBinary(path, expectedSha256, expectedLength, limit, expectedIdentity = null) {
   if (typeof expectedSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(expectedSha256)) {
     throw new CampaignExecutionError('binary-identity', 'An independently pinned binary digest is required.');
   }
-  assertLocalRegularPath(path, false);
+  const pathname = assertLocalRegularPath(path, false);
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    const before = fstatSync(fd);
-    if (!before.isFile() || before.nlink !== 1 || before.size < 1 || before.size > limit ||
-      (expectedLength !== null && before.size !== expectedLength)) {
+    const before = fstatSync(fd, { bigint: true });
+    if (!before.isFile() || before.nlink !== 1n || before.size < 1n || before.size > BigInt(limit) ||
+      (expectedLength !== null && before.size !== BigInt(expectedLength)) ||
+      before.dev !== pathname.dev || before.ino !== pathname.ino ||
+      before.size !== pathname.size || before.mtimeNs !== pathname.mtimeNs ||
+      (expectedIdentity !== null && ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']
+        .some((key) => before[key] !== expectedIdentity[key]))) {
       throw new CampaignExecutionError('binary-identity', 'Binary shape or length differs from the approved input.');
     }
     const hash = createHash('sha256');
     const buffer = Buffer.alloc(1024 * 1024);
+    const byteLength = Number(before.size);
     let total = 0;
-    while (total <= before.size) {
-      const count = readSync(fd, buffer, 0, Math.min(buffer.length, before.size - total + 1), null);
+    while (total <= byteLength) {
+      const count = readSync(fd, buffer, 0, Math.min(buffer.length, byteLength - total + 1), null);
       if (count === 0) break;
       total += count;
       hash.update(buffer.subarray(0, count));
     }
-    const after = fstatSync(fd);
-    if (total !== before.size || after.size !== before.size || after.nlink !== 1 ||
-      after.mtimeMs !== before.mtimeMs ||
-      after.ctimeMs !== before.ctimeMs || hash.digest('hex') !== expectedSha256) {
+    const after = fstatSync(fd, { bigint: true });
+    const current = assertLocalRegularPath(path, false);
+    if (total !== byteLength || after.size !== before.size || after.nlink !== 1n ||
+      after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs ||
+      current.dev !== before.dev || current.ino !== before.ino ||
+      hash.digest('hex') !== expectedSha256) {
       throw new CampaignExecutionError('binary-identity', 'Binary bytes changed or failed digest verification.');
     }
+    return before;
   } finally {
     closeSync(fd);
   }
@@ -170,11 +178,12 @@ function assertLocalRegularPath(path, directory) {
     if (parent === current) break;
     current = parent;
   }
-  const metadata = lstatSync(path);
-  if ((directory ? !metadata.isDirectory() : !metadata.isFile() || metadata.nlink !== 1) ||
+  const metadata = lstatSync(path, { bigint: true });
+  if ((directory ? !metadata.isDirectory() : !metadata.isFile() || metadata.nlink !== 1n) ||
     relative(path, realpathSync(path)) !== '') {
     throw new CampaignExecutionError('unsafe-binary', 'Input must be a canonical regular path.');
   }
+  return metadata;
 }
 
 function writeInstallReceipt(root, request, observedExitCode) {
