@@ -39,7 +39,8 @@ test('admits exact reviewed offline tooling without exempting new executable loo
     'mysql-v1-campaign.mjs', 'mysql-v1-campaign.test.mjs', 'mysql-v1-campaign-fixtures.mjs',
     'mysql-v1-hdc-install.mjs', 'mysql-v1-hdc-install.test.mjs',
     'release-credentials.mjs', 'release-credentials.test.mjs',
-    'release-io.mjs', 'release-io.test.mjs', 'release-cli.mjs', 'release-cli.test.mjs'
+    'release-io.mjs', 'release-io.test.mjs', 'release-cli.mjs', 'release-cli.test.mjs',
+    'sdk-signing-provider.mjs', 'sdk-signing-provider.test.mjs'
   ]) {
     await writeFixture(root, `tools/${name}`,
       "throw new Error('readiness admission must not import reviewed tooling');\n");

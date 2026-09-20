@@ -75,6 +75,8 @@ const REVIEWED_TOOL_PATHS = new Set([
   'release-credentials.test.mjs',
   'release-io.mjs',
   'release-io.test.mjs',
+  'sdk-signing-provider.mjs',
+  'sdk-signing-provider.test.mjs',
   'verify-mysql-v1-migration.mjs',
   'verify-mysql-v1-migration.test.mjs'
 ]);

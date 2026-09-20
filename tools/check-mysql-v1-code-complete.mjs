@@ -28,6 +28,7 @@ const IMPLEMENTATIONS = [
   'tools/release-io.mjs',
   'tools/release-cli.mjs',
   'tools/release-credentials.mjs',
+  'tools/sdk-signing-provider.mjs',
   'tools/set-app-version.mjs',
   'tools/materialize-signing.mjs',
   'tools/run-fallback-signing.mjs',
@@ -56,6 +57,7 @@ const NODE_SUITES = [
   { path: 'tools/release-io.test.mjs', sources: ['tools/release-io.mjs'] },
   { path: 'tools/release-cli.test.mjs', sources: ['tools/release-cli.mjs'] },
   { path: 'tools/release-credentials.test.mjs', sources: ['tools/release-credentials.mjs'] },
+  { path: 'tools/sdk-signing-provider.test.mjs', sources: ['tools/sdk-signing-provider.mjs'] },
   { path: 'tools/set-app-version.test.mjs', sources: ['tools/set-app-version.mjs'] },
   { path: 'tools/materialize-signing.test.mjs', sources: ['tools/materialize-signing.mjs'] },
   { path: 'tools/run-fallback-signing.test.mjs', sources: ['tools/run-fallback-signing.mjs'] },
@@ -63,7 +65,18 @@ const NODE_SUITES = [
 ];
 const PACKAGE_SCRIPTS = {
   'test:mysql-v1-code-complete': 'node --test tools/check-mysql-v1-code-complete.test.mjs',
-  'check:mysql-v1-code-complete': 'node tools/check-mysql-v1-code-complete.mjs'
+  'check:mysql-v1-code-complete': 'node tools/check-mysql-v1-code-complete.mjs',
+  'test:mysql-v1-campaign':
+    'node --test --test-concurrency=1 tools/mysql-v1-campaign.test.mjs tools/mysql-v1-hdc-install.test.mjs',
+  'test:mysql-v1-verifiers':
+    'node --test --test-concurrency=1 tools/mysql-v1-evidence-input.test.mjs ' +
+    'tools/audit-mysql-v1-logs.test.mjs tools/verify-mysql-v1-migration.test.mjs',
+  'test:release-tools':
+    'node --test --test-concurrency=1 tools/release-workflow.test.mjs tools/delivery-readiness.test.mjs ' +
+    'tools/release-io.test.mjs tools/set-app-version.test.mjs tools/setup-harmonyos.test.mjs ' +
+    'tools/release-har.test.mjs tools/release-cli.test.mjs tools/release-credentials.test.mjs ' +
+    'tools/sdk-signing-provider.test.mjs tools/materialize-signing.test.mjs ' +
+    'tools/run-fallback-signing.test.mjs tools/agc-publish.test.mjs'
 };
 const NATIVE_SUITES = [
   {
