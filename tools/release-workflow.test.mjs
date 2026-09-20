@@ -119,6 +119,59 @@ test('keeps every unapproved operation blocked even with exact enablement', asyn
   }
 });
 
+test('activation checks configuration without delivery subprocesses or ambient environment reads',
+  async (t) => {
+    const blockedRoot = await createBlockedFixture(t);
+    const approvedRoot = await createBlockedFixture(t);
+    await approveSigning(approvedRoot, { fallback: false });
+    const policyUrl = pathToFileURL(join(repoRoot, 'tools', 'release-policy.mjs')).href;
+    const script = `
+      import assert from 'node:assert/strict';
+      import childProcess from 'node:child_process';
+      import { syncBuiltinESMExports } from 'node:module';
+      const { defineReleaseOperation } = await import(process.argv[1]);
+      const originalSpawn = childProcess.spawnSync;
+      const originalEnvironment = process.env;
+      let subprocesses = 0;
+      let environmentReads = 0;
+      childProcess.spawnSync = () => {
+        subprocesses++;
+        throw new Error('activation must not invoke delivery certification');
+      };
+      syncBuiltinESMExports();
+      process.env = new Proxy(originalEnvironment, {
+        ownKeys() {
+          environmentReads++;
+          throw new Error('activation must not copy ambient environment');
+        },
+        get(target, key) {
+          if (key === 'MYSQL_V1_TAG') environmentReads++;
+          return Reflect.get(target, key);
+        }
+      });
+      try {
+        const run = defineReleaseOperation('signingReady', (adapter) => adapter.perform());
+        const environment = { RELEASE_SIGNING_ENABLED: 'true' };
+        await assert.rejects(run({ root: process.argv[2], environment }, {
+          get perform() { throw new Error('unapproved adapter access'); }
+        }), /signingReady is required/);
+        assert.equal(await run({ root: process.argv[3], environment }, {
+          perform() { return 'approved'; }
+        }), 'approved');
+        assert.equal(subprocesses, 0);
+        assert.equal(environmentReads, 0);
+      } finally {
+        process.env = originalEnvironment;
+        childProcess.spawnSync = originalSpawn;
+        syncBuiltinESMExports();
+      }
+    `;
+    const result = spawnSync(process.execPath, [
+      '--input-type=module', '-e', script, policyUrl, blockedRoot, approvedRoot
+    ], { encoding: 'utf8', env: {}, windowsHide: true, timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+  });
+
 test('does not activate a sibling lane through shared signing approval or flags', async (t) => {
   const root = await createBlockedFixture(t);
   const environment = { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' };
@@ -711,7 +764,7 @@ test('rejects executable tools under temporary-looking directories', async (t) =
     /unlisted executable tool tools\/\.tmp-release\/upload\.mjs/);
 });
 
-test('rejects unknown workflows and executable tools even when delivery is ready', async (t) => {
+test('rejects unknown workflows and executable tools even when configuration is approved', async (t) => {
   const root = await createBlockedFixture(t);
   await approveDelivery(root);
   await writeFixture(root, '.github/workflows/publish.yml', 'name: publish\n');
@@ -723,7 +776,7 @@ test('rejects unknown workflows and executable tools even when delivery is ready
   assert.match(result.stderr, /unlisted executable tool tools\/publish-helper\.mjs/);
 });
 
-test('passes every named requirement when all five capabilities are ready', async (t) => {
+test('approved configuration permits each lane but cannot prove delivery', async (t) => {
   const root = await createBlockedFixture(t);
   await approveDelivery(root);
 
@@ -732,12 +785,25 @@ test('passes every named requirement when all five capabilities are ready', asyn
     '--require-har-release-ready',
     '--require-signing-ready',
     '--require-fallback-ready',
-    '--require-appgallery-ready',
-    '--require-delivery-ready'
+    '--require-appgallery-ready'
   ]) {
     const result = runChecker(root, root, [flag]);
     assert.equal(result.status, 0, `${flag}: ${result.stderr}`);
+    assert.match(result.stdout, /configuration is approved; delivery .* remains blocked/);
   }
+
+  const readiness = await releaseReadiness(root);
+  assert.deepEqual(readiness.violations, []);
+  assert.ok(Object.values(readiness.capabilities).every((value) => value === true));
+  assert.equal(readiness.delivery.configurationReady, true);
+  assert.equal(readiness.delivery.implementationAvailable, false);
+  assert.equal(readiness.delivery.certificationComplete, false);
+  assert.equal(readiness.delivery.deliveryReady, false);
+  const delivery = runChecker(root, root, ['--require-delivery-ready']);
+  assert.equal(delivery.status, 1);
+  assert.match(delivery.stderr, /deliveryReady is required/);
+  assert.match(delivery.stderr, /build\.yml: delivery source is missing/);
+  assert.match(delivery.stderr, /executed certification is required/);
 });
 
 test('rejects replacing the placeholder vendor before AppGallery ownership is approved',

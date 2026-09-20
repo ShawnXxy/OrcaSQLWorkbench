@@ -31,8 +31,8 @@ export function defineReleaseOperation(capability, execute) {
     }
 
     // Load only non-secret repository policy, after the enablement check.
-    const { releaseReadiness } = await import('./check-release-readiness.mjs');
-    const readiness = await releaseReadiness(root);
+    const { releaseConfigurationReadiness } = await import('./check-release-readiness.mjs');
+    const readiness = await releaseConfigurationReadiness(root);
     if (readiness.violations.length > 0) {
       throw new Error(`Release activation failed:\n${readiness.violations.join('\n')}`);
     }

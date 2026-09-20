@@ -2,6 +2,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { deliveryReadiness } from './delivery-readiness.mjs';
 import {
   isDormantReleaseWorkflow,
   RELEASE_ENABLEMENT,
@@ -102,10 +103,16 @@ const DELIVERY_CAPABILITIES = [
 ];
 
 export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
-  return (await releaseReadiness(root)).violations;
+  return (await releaseConfigurationReadiness(root)).violations;
 }
 
 export async function releaseReadiness(root = DEFAULT_ROOT) {
+  const configuration = await releaseConfigurationReadiness(root);
+  const delivery = await deliveryReadiness(root, configuration.capabilities, configuration.violations);
+  return { ...configuration, delivery };
+}
+
+export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
   const blockedCapabilities = {
@@ -816,12 +823,16 @@ function usage() {
     '[--require-appgallery-ready] [--require-delivery-ready]';
 }
 
-function requirementViolations(capabilities, requirements) {
+function requirementViolations({ capabilities, delivery }, requirements) {
   const violations = [];
   for (const requirement of requirements) {
     if (requirement === '--require-delivery-ready') {
-      if (!DELIVERY_CAPABILITIES.every((capability) => capabilities[capability])) {
+      if (!delivery.deliveryReady) {
         violations.push('deliveryReady is required');
+        if (!delivery.configurationReady) {
+          violations.push('delivery configuration approvals and consistency are required');
+        }
+        violations.push(...delivery.implementationBlockers, ...delivery.certificationBlockers);
       }
       continue;
     }
@@ -845,7 +856,7 @@ async function main(args) {
   const result = await releaseReadiness(options.root);
   const violations = [
     ...result.violations,
-    ...requirementViolations(result.capabilities, options.requirements)
+    ...requirementViolations(result, options.requirements)
   ];
   if (violations.length > 0) {
     process.stderr.write(
@@ -853,8 +864,11 @@ async function main(args) {
     return 1;
   }
 
-  if (DELIVERY_CAPABILITIES.every((capability) => result.capabilities[capability])) {
-    process.stdout.write('All release delivery capabilities are ready.\n');
+  if (result.delivery.deliveryReady) {
+    process.stdout.write('Release delivery sources are available and executed certification passed.\n');
+  } else if (DELIVERY_CAPABILITIES.every((capability) => result.capabilities[capability])) {
+    process.stdout.write(
+      'Release configuration is approved; delivery implementation or certification remains blocked.\n');
   } else {
     process.stdout.write('Release automation remains safely blocked.\n');
   }

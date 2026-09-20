@@ -305,9 +305,13 @@ Version mutation operations are separately gated by the tag/version approval use
 `harReleaseReady`. Explicitly classified offline tests, import-safe guarded source, and hard-disabled
 workflows may be added before these capabilities are ready; dormant admission does not activate an
 operation. `npm run check:release-readiness` passes while the repository is consistently and
-safely blocked. `npm run check:mysql-v1-delivery-ready` requires all five capabilities and remains
-red until their authoritative records are approved. Everything below remains unbuilt hosted or
-release automation.
+safely blocked. `npm run check:mysql-v1-delivery-ready` additionally requires all five capabilities,
+configuration consistency, non-empty regular delivery entry points both locally and in the commit
+peeled from the annotated `MYSQL_V1_TAG`, and executed campaign, signed-HAP smoke, and AppGallery
+publication certification. Approved records alone cannot satisfy this post-execution closure gate;
+individual capability checks remain configuration-only preflight permissions. See
+[`release/design.md`](release/design.md) for the availability and certification contract.
+Everything below remains unbuilt hosted or release automation.
 
 **Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
 register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC

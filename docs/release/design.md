@@ -82,6 +82,43 @@ unconfigured primary or fallback signing lane stays blocked without invalidating
 sibling. Shared signing references are required by either ready lane without activating the other;
 a partially configured lane remains a consistency violation.
 
+### Delivery closure
+
+Approval, implementation availability, and executed certification are separate states.
+`releaseReadiness()` preserves its `capabilities`, `tagVersionReady`, and `violations` fields and
+adds `delivery`. Activation uses the separate `releaseConfigurationReadiness()` check, which does
+not run delivery certification or copy the ambient process environment:
+
+| Delivery field | Meaning |
+|---|---|
+| `configurationReady` | All five approval capabilities are true and configuration has no consistency violations |
+| `implementationAvailable` | `build.yml`, `release.yml`, versioning, primary signing, fallback signing, and AppGallery entry points exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
+| `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication` |
+| `deliveryReady` | All three conditions above hold |
+| `implementationBlockers`, `certificationBlockers` | Missing entry points and authoritative certification failure diagnostics, separate from configuration violations |
+
+`tools/delivery-readiness.mjs` checks availability without importing or executing delivery tools.
+Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
+placeholders and approvals cannot replace certification. Certification uses the trusted checker
+next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's
+`MYSQL_V1_TAG`, annotated-tag, source-fingerprint, artifact-digest, and acceptance-coverage checks.
+Availability passes its resolved immutable tag object to certification through
+`--expected-release-tag-object`; the checker verifies the named annotated tag against that object
+and peels only the immutable object, never a second lookup of the mutable ref. Both use the
+explicit `refs/tags/` namespace. A final tag-name comparison additionally rejects a tag that stays
+moved after certification. Moving and restoring the ref cannot substitute a different certified
+commit. Untracked additions or working-tree replacements cannot repair missing, empty, or symlink
+entry points in a previously tagged release.
+Checker invocation failures and timeouts are certification blockers.
+
+`check:mysql-v1-delivery-ready` requires this aggregate and reports its blockers. It is a
+post-execution closure check, **not** a publishing preflight; individual capability requirements
+still permit their approved lane without requiring publication to have already succeeded. The
+generic command succeeds for consistent blocked configuration and never labels approvals alone
+as delivery-ready. This guard does not implement delivery tooling or independently certify hosted
+runner execution or GitHub Release uploads; those implementation and evidence contracts remain
+outstanding.
+
 ### Dormant implementation and operation activation
 
 The explicit tool registry distinguishes baseline tooling, offline release tests, and guarded
@@ -139,8 +176,9 @@ requirement; the dormant exception is not operational approval.
 
 Unknown workflows and executable `.mjs` tools are rejected even after all capabilities become ready.
 Adding classified dormant files never changes any readiness capability. The generic readiness
-command checks consistency while safely blocked; `check:mysql-v1-delivery-ready` requires all five
-capabilities. The fast CI workflow runs the generic contract for every guarded path.
+command checks consistency while safely blocked; `check:mysql-v1-delivery-ready` additionally
+requires the delivery closure contract above. The fast CI workflow runs the generic contract for
+every guarded path.
 
 CI does not currently:
 
@@ -167,8 +205,8 @@ There is no tag-driven release workflow and no published artifact.
 
 [`release-prerequisites.md`](release-prerequisites.md) records the unresolved non-secret Phase 0
 inputs. The readiness guard preserves each lane's safe blocked state independently; the aggregate
-delivery-ready command remains red. Neither command completes R7-R13 or proves an operational hosted
-release.
+delivery-ready command remains red because entry points and executed evidence are also absent.
+Neither command completes R7-R13 or proves an operational hosted release.
 
 The implementation order, external prerequisites, and unresolved platform questions are maintained
 only in [roadmap §4.6](../roadmap.md#46-build--release) and

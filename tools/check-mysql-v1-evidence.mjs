@@ -2950,6 +2950,10 @@ function parseArguments(args) {
     if (argument === '--root' && args[index + 1]) {
       options.root = args[index + 1];
       index += 1;
+    } else if (argument === '--expected-release-tag-object' &&
+      /^[0-9a-f]{40}$/.test(args[index + 1] ?? '')) {
+      options.expectedReleaseTagObject = args[index + 1];
+      index += 1;
     } else if (argument === '--require-signed-smoke') {
       options.requireSignedSmoke = true;
     } else if (argument === '--require-appgallery-publication') {
@@ -2964,7 +2968,7 @@ function parseArguments(args) {
         'usage: node tools/check-mysql-v1-evidence.mjs [--root PATH] ' +
         '[--require-lab-ready|--require-frozen|--require-functional-executed|' +
         '--require-executed] [--require-signed-smoke] ' +
-        '[--require-appgallery-publication]');
+        '[--require-appgallery-publication] [--expected-release-tag-object SHA]');
     }
   }
   return options;
@@ -3011,26 +3015,28 @@ function main(args) {
     }
     options.expectedReleaseTag = releaseTag;
     try {
-      const tagType = execFileSync(
+      const tagObject = execFileSync(
         'git',
-        ['cat-file', '-t', releaseTag],
+        ['rev-parse', '--verify', `refs/tags/${releaseTag}^{tag}`],
         { cwd: resolve(options.root), encoding: 'utf8', windowsHide: true }
       ).trim();
-      if (tagType !== 'tag') {
-        throw new Error('release tag is not annotated');
+      if (options.expectedReleaseTagObject !== undefined &&
+        tagObject !== options.expectedReleaseTagObject) {
+        throw new Error('release tag does not match the pinned delivery tag object');
       }
       options.expectedSourceCommit = execFileSync(
         'git',
-        ['rev-parse', `${releaseTag}^{commit}`],
+        ['rev-parse', '--verify', `${tagObject}^{commit}`],
         { cwd: resolve(options.root), encoding: 'utf8', windowsHide: true }
       ).trim();
       options.expectedSourceFingerprint = computeProductionSourceFingerprintAtCommit(
         resolve(options.root),
         options.expectedSourceCommit
       );
-    } catch {
+    } catch (error) {
       process.stderr.write(
-        `MySQL v1 evidence failed:\n- unable to resolve annotated tag ${releaseTag}\n`);
+        `MySQL v1 evidence failed:\n- unable to resolve annotated tag ${releaseTag}: ` +
+        `${error.message}\n`);
       return 1;
     }
     try {

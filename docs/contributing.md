@@ -76,6 +76,7 @@ npm run build:entry
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run test:release-tools` | Tests the fail-closed Phase 0 release contract and rejects unsupported release, signing, fallback, or AppGallery paths | No |
 | `npm run check:release-readiness` | Validates the current non-secret release prerequisite record against the repository state | No |
+| `npm run check:mysql-v1-delivery-ready` | Requires approved configuration, delivery entry-point availability, and strict executed/signed/publication evidence for `MYSQL_V1_TAG`; not a publishing preflight or a code-completeness proof | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
