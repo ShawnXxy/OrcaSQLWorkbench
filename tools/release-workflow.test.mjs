@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseJson5Document } from './check-release-readiness.mjs';
+import { parseJson5Document, releaseReadiness } from './check-release-readiness.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkerPath = join(repoRoot, 'tools', 'check-release-readiness.mjs');
@@ -334,7 +334,7 @@ test('rejects executable tools under temporary-looking directories', async (t) =
     /unlisted executable tool tools\/\.tmp-release\/upload\.mjs/);
 });
 
-test('rejects unknown workflows and executable tools even when delivery is ready', async (t) => {
+test('rejects unknown workflows and executable tools even when configuration is approved', async (t) => {
   const root = await createBlockedFixture(t);
   await approveDelivery(root);
   await writeFixture(root, '.github/workflows/publish.yml', 'name: publish\n');
@@ -346,7 +346,7 @@ test('rejects unknown workflows and executable tools even when delivery is ready
   assert.match(result.stderr, /unlisted executable tool tools\/publish-helper\.mjs/);
 });
 
-test('passes every named requirement when all five capabilities are ready', async (t) => {
+test('approved configuration permits each lane but cannot prove delivery', async (t) => {
   const root = await createBlockedFixture(t);
   await approveDelivery(root);
 
@@ -355,12 +355,25 @@ test('passes every named requirement when all five capabilities are ready', asyn
     '--require-har-release-ready',
     '--require-signing-ready',
     '--require-fallback-ready',
-    '--require-appgallery-ready',
-    '--require-delivery-ready'
+    '--require-appgallery-ready'
   ]) {
     const result = runChecker(root, root, [flag]);
     assert.equal(result.status, 0, `${flag}: ${result.stderr}`);
+    assert.match(result.stdout, /configuration is approved; delivery .* remains blocked/);
   }
+
+  const readiness = await releaseReadiness(root);
+  assert.deepEqual(readiness.violations, []);
+  assert.ok(Object.values(readiness.capabilities).every((value) => value === true));
+  assert.equal(readiness.delivery.configurationReady, true);
+  assert.equal(readiness.delivery.implementationAvailable, false);
+  assert.equal(readiness.delivery.certificationComplete, false);
+  assert.equal(readiness.delivery.deliveryReady, false);
+  const delivery = runChecker(root, root, ['--require-delivery-ready']);
+  assert.equal(delivery.status, 1);
+  assert.match(delivery.stderr, /deliveryReady is required/);
+  assert.match(delivery.stderr, /build\.yml: delivery source is missing/);
+  assert.match(delivery.stderr, /executed certification is required/);
 });
 
 test('rejects replacing the placeholder vendor before AppGallery ownership is approved',

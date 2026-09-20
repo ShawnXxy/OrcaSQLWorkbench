@@ -15,7 +15,7 @@
     "check:ohos-tests": "node --test tools/check-ohos-test-layout.test.mjs && node tools/check-ohos-test-layout.mjs",
     "test:hvigor-runner": "node --test tools/run-hvigor.test.mjs",
     "test:ohos-runner": "node --test tools/run-ohos-tests.test.mjs",
-    "test:release-tools": "node --test tools/release-workflow.test.mjs",
+    "test:release-tools": "node --test tools/release-workflow.test.mjs tools/delivery-readiness.test.mjs",
     "test:ohos": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs",
     "test:ohos:core": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs orcasql_core",
     "test:ohos:entry": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs entry",
