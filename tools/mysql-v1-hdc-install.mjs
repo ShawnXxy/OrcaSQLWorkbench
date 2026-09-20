@@ -86,6 +86,7 @@ function runHdcInstall({ executable, args, cwd, signal, timeoutMs, maxOutputByte
     let stopped = false;
     let bytes = 0;
     const stop = () => {
+      if (stopped) return;
       stopped = true;
       try {
         child.kill();
