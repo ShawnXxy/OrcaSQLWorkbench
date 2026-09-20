@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { certificationViolations, deliveryReadiness } from './delivery-readiness.mjs';
 import {
   artifactDownloadRequestViolations,
   artifactUploadKindViolations,
@@ -1235,6 +1236,79 @@ test('blocked signed smoke rows require empty procedure-result and evidence arra
   assert.match(result, /evidence: must be an array/);
 });
 
+test('signed publication CLI uses annotated tags despite colliding branches and rejects invalid refs',
+  async (t) => {
+    const fixture = await createCertifiedCliFixture(t, 'cli-tag-namespace');
+    const args = ['--require-executed', '--require-signed-smoke', '--require-appgallery-publication'];
+    const environment = { ...process.env, MYSQL_V1_TAG: 'v1.0.0' };
+    const tagObject = runGit(fixture.root, ['rev-parse', 'refs/tags/v1.0.0']).stdout.trim();
+    const passed = runChecker(fixture.root, args, environment);
+    assert.equal(passed.status, 0, passed.stderr);
+
+    runGit(fixture.root, ['-c', 'user.name=OrcaSQL Tests',
+      '-c', 'user.email=orcasql-tests@example.invalid', 'commit', '--quiet',
+      '--no-gpg-sign', '--allow-empty', '-m', 'Different branch commit']);
+    runGit(fixture.root, ['branch', 'v1.0.0']);
+    const collision = runChecker(fixture.root,
+      [...args, '--expected-release-tag-object', tagObject], environment);
+    assert.equal(collision.status, 0, collision.stderr);
+
+    runGit(fixture.root, ['tag', '-d', 'v1.0.0']);
+    const missing = runChecker(fixture.root, args, environment);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /unable to resolve annotated tag/);
+    runGit(fixture.root, ['-c', 'tag.gpgsign=false', 'tag', 'v1.0.0', fixture.gitCommit]);
+    const lightweight = runChecker(fixture.root, args, environment);
+    assert.equal(lightweight.status, 1);
+    assert.match(lightweight.stderr, /unable to resolve annotated tag/);
+
+    const invalidPin = runChecker(fixture.root,
+      [...args, '--expected-release-tag-object', 'HEAD'], environment);
+    assert.equal(invalidPin.status, 1);
+    assert.match(invalidPin.stderr, /usage:/);
+  });
+
+test('delivery certification rejects an ABA tag move with real evidence for the transient commit',
+  async (t) => {
+    const fixture = await createCertifiedCliFixture(t, 'cli-tag-aba');
+    const capabilities = {
+      hostedCiReady: true, harReleaseReady: true, signingReady: true,
+      fallbackReady: true, appGalleryReady: true
+    };
+    const originalObject = runGit(fixture.root, ['rev-parse', 'refs/tags/v1.0.0']).stdout.trim();
+    const baseline = await deliveryReadiness(fixture.root, capabilities, [], undefined, 'v1.0.0');
+    assert.equal(baseline.deliveryReady, true, JSON.stringify(baseline));
+
+    const publisherPath = join(fixture.root, 'tools', 'agc-publish.mjs');
+    const publisher = await readFile(publisherPath, 'utf8');
+    runGit(fixture.root, ['rm', '--quiet', 'tools/agc-publish.mjs']);
+    runGit(fixture.root, ['-c', 'user.name=OrcaSQL Tests',
+      '-c', 'user.email=orcasql-tests@example.invalid', 'commit', '--quiet',
+      '--no-gpg-sign', '-m', 'Remove publisher in transient release']);
+    fixture.gitCommit = runGit(fixture.root, ['rev-parse', 'HEAD']).stdout.trim();
+    bindSignedCommit(fixture);
+    await writeCliCampaign(fixture, fixture.campaign);
+    annotateReleaseTag(fixture.root);
+    const transientObject = runGit(fixture.root, ['rev-parse', 'refs/tags/v1.0.0']).stdout.trim();
+    assert.deepEqual(certificationViolations(fixture.root, spawnSync, 'v1.0.0'), []);
+    runGit(fixture.root, ['update-ref', 'refs/tags/v1.0.0', originalObject]);
+    await writeFile(publisherPath, publisher);
+
+    const result = await deliveryReadiness(fixture.root, capabilities, [],
+      (root, tag, tagObject) => {
+        runGit(root, ['update-ref', 'refs/tags/v1.0.0', transientObject]);
+        try {
+          return certificationViolations(root, spawnSync, tag, tagObject);
+        } finally {
+          runGit(root, ['update-ref', 'refs/tags/v1.0.0', originalObject]);
+        }
+      }, 'v1.0.0');
+    assert.equal(result.implementationAvailable, true);
+    assert.equal(result.certificationComplete, false);
+    assert.equal(result.deliveryReady, false);
+    assert.match(result.certificationBlockers.join('\n'), /pinned delivery tag object/);
+  });
+
 test('requires one matching R12 AppGallery publication record when requested', async (t) => {
   const fixture = await createExecutedFixture(t, 'publication');
   fixture.campaign.signedRuns = await createPassingSignedRuns(fixture);
@@ -2003,10 +2077,11 @@ async function writeCliCampaign(fixture, campaign) {
   }
 }
 
-function runChecker(root, args) {
+function runChecker(root, args, env = process.env) {
   return spawnSync(process.execPath, [checkerPath, '--root', root, ...args], {
     cwd: repoRoot,
-    encoding: 'utf8'
+    encoding: 'utf8',
+    env
   });
 }
 
@@ -2018,6 +2093,46 @@ function runGit(root, args) {
   });
   assert.equal(result.status, 0, result.stderr);
   return result;
+}
+
+async function createCertifiedCliFixture(t, name) {
+  const fixture = await createExecutedFixture(t, name);
+  for (const workflow of ['build', 'release']) {
+    const path = join(fixture.root, '.github', 'workflows', `${workflow}.yml`);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, 'name: fixture\non: workflow_dispatch\njobs:\n' +
+      '  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run build:core\n');
+  }
+  await mkdir(join(fixture.root, 'tools'), { recursive: true });
+  for (const tool of ['set-app-version', 'materialize-signing', 'run-fallback-signing', 'agc-publish']) {
+    await writeFile(join(fixture.root, 'tools', `${tool}.mjs`),
+      'export async function run(adapter) { return adapter.execute(); }\n');
+  }
+  fixture.campaign.signedRuns = await createPassingSignedRuns(fixture);
+  fixture.campaign.publicationRuns = [
+    await createPublicationRun(fixture, fixture.campaign.signedRuns[0], 'cli-publication')
+  ];
+  await writeCliCampaign(fixture, fixture.campaign);
+  bindSignedCommit(fixture);
+  await writeCliCampaign(fixture, fixture.campaign);
+  annotateReleaseTag(fixture.root);
+  return fixture;
+}
+
+function bindSignedCommit(fixture) {
+  for (const run of fixture.campaign.signedRuns) {
+    run.signedArtifact.sourceCommit = fixture.gitCommit;
+    run.signedArtifact.signatureVerification.sourceCommit = fixture.gitCommit;
+  }
+  for (const run of fixture.campaign.publicationRuns) {
+    run.sourceCommit = fixture.gitCommit;
+  }
+}
+
+function annotateReleaseTag(root) {
+  runGit(root, ['-c', 'user.name=OrcaSQL Tests',
+    '-c', 'user.email=orcasql-tests@example.invalid', '-c', 'tag.gpgsign=false',
+    'tag', '-f', '-a', 'v1.0.0', '-m', 'Release fixture']);
 }
 
 async function createSignedRun(fixture, runId, deviceFixture) {

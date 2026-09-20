@@ -104,9 +104,13 @@ Availability alone is **not** a code-complete or behavioral-correctness claim: e
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
 next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's
 `MYSQL_V1_TAG`, annotated-tag, source-fingerprint, artifact-digest, and acceptance-coverage checks.
-Availability and certification use the same tag name in the explicit `refs/tags/` namespace, and
-a tag that moves during certification invalidates availability. Untracked additions or working-tree
-replacements cannot repair missing, empty, or symlink entry points in a previously tagged release.
+Availability passes its resolved immutable tag object to certification through
+`--expected-release-tag-object`; the checker verifies the named annotated tag against that object
+and peels only the immutable object, never a second lookup of the mutable ref. Both use the
+explicit `refs/tags/` namespace. A final tag-name comparison additionally rejects a tag that stays
+moved after certification. Moving and restoring the ref cannot substitute a different certified
+commit. Untracked additions or working-tree replacements cannot repair missing, empty, or symlink
+entry points in a previously tagged release.
 Checker invocation failures and timeouts are certification blockers.
 
 `check:mysql-v1-delivery-ready` requires this aggregate and reports its blockers. It is a

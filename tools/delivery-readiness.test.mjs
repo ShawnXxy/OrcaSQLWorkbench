@@ -56,9 +56,10 @@ test('availability plus a successful certification validator permits aggregate r
     await writeSources(root);
     await tagSources(root);
     let certifiedRoot;
-    const validateCertification = (value, tag) => {
+    const validateCertification = (value, tag, tagObject) => {
       certifiedRoot = value;
       assert.equal(tag, releaseTag);
+      assert.equal(tagObject, git(root, ['rev-parse', `refs/tags/${releaseTag}`]));
       return [];
     };
     // Only the validator boundary is stubbed, not a repository "passed" record.
@@ -252,13 +253,14 @@ test('certification invokes the trusted CLI with every final evidence gate and b
         '--root', repoRoot,
         '--require-executed',
         '--require-signed-smoke',
-        '--require-appgallery-publication'
+        '--require-appgallery-publication',
+        '--expected-release-tag-object', 'a'.repeat(40)
       ]);
       assert.equal(options.timeout, 30_000);
       assert.equal(options.maxBuffer, 1024 * 1024);
       assert.equal(options.env.MYSQL_V1_TAG, releaseTag, 'use the same tag as availability');
       return { status: 0, stderr: '', signal: null };
-    }, releaseTag);
+    }, releaseTag, 'a'.repeat(40));
     assert.deepEqual(blockers, []);
   });
 

@@ -23,7 +23,8 @@ export async function deliveryReadiness(
   root,
   capabilities,
   configurationViolations = [],
-  validateCertification = (root, tag) => certificationViolations(root, spawnSync, tag),
+  validateCertification = (root, tag, tagObject) =>
+    certificationViolations(root, spawnSync, tag, tagObject),
   releaseTag = process.env.MYSQL_V1_TAG
 ) {
   const repositoryRoot = resolve(root);
@@ -66,7 +67,7 @@ export async function deliveryReadiness(
   }
   // Source availability is not behavioral correctness; executed evidence is a
   // separate mandatory gate and cannot be replaced with approvals or placeholders.
-  const certificationBlockers = await validateCertification(repositoryRoot, releaseTag);
+  const certificationBlockers = await validateCertification(repositoryRoot, releaseTag, tagObject);
   if (tagObject) {
     try {
       if (annotatedTagObject(repositoryRoot, releaseTag) !== tagObject) {
@@ -111,7 +112,8 @@ function gitOutput(root, args) {
 export function certificationViolations(
   root,
   runChecker = spawnSync,
-  releaseTag = process.env.MYSQL_V1_TAG
+  releaseTag = process.env.MYSQL_V1_TAG,
+  expectedReleaseTagObject
 ) {
   // Invoke the trusted checker, not code supplied by --root. Its CLI also binds
   // evidence to the campaign commit and the peeled annotated MYSQL_V1_TAG.
@@ -120,7 +122,10 @@ export function certificationViolations(
     '--root', root,
     '--require-executed',
     '--require-signed-smoke',
-    '--require-appgallery-publication'
+    '--require-appgallery-publication',
+    ...(expectedReleaseTagObject
+      ? ['--expected-release-tag-object', expectedReleaseTagObject]
+      : [])
   ], {
     encoding: 'utf8',
     env: { ...process.env, MYSQL_V1_TAG: releaseTag ?? '' },
