@@ -29,6 +29,61 @@ test('admits only the exact code-completeness gate and fixture test entry points
   assert.match(result.stderr, /unlisted executable tool tools\/check-mysql-v1-code-complete-helper\.mjs/);
 });
 
+test('admits exact reviewed offline tooling without exempting new executable lookalikes', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of [
+    'audit-mysql-v1-logs.mjs', 'audit-mysql-v1-logs.test.mjs',
+    'verify-mysql-v1-migration.mjs', 'verify-mysql-v1-migration.test.mjs',
+    'mysql-v1-evidence-input.mjs', 'mysql-v1-evidence-input.test.mjs',
+    'mysql-v1-verifier-test-fixtures.mjs',
+    'mysql-v1-campaign.mjs', 'mysql-v1-campaign.test.mjs', 'mysql-v1-campaign-fixtures.mjs',
+    'mysql-v1-hdc-install.mjs', 'mysql-v1-hdc-install.test.mjs',
+    'release-credentials.mjs', 'release-credentials.test.mjs',
+    'release-io.mjs', 'release-io.test.mjs', 'release-cli.mjs', 'release-cli.test.mjs'
+  ]) {
+    await writeFixture(root, `tools/${name}`,
+      "throw new Error('readiness admission must not import reviewed tooling');\n");
+  }
+  const admitted = runChecker(root);
+  assert.equal(admitted.status, 0, admitted.stderr);
+  assert.match(admitted.stdout, /Release automation remains safely blocked\./);
+  for (const name of [
+    'release-io.extra.mjs', 'unreviewed-release-provider.mjs', 'mysql-v1/execute.mjs'
+  ]) {
+    await writeFixture(root, `tools/${name}`, '// Not reviewed.\n');
+  }
+  const unknown = runChecker(root);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /unlisted executable tool tools\/release-io\.extra\.mjs/);
+  assert.match(unknown.stderr, /unlisted executable tool tools\/unreviewed-release-provider\.mjs/);
+  assert.match(unknown.stderr, /unlisted executable tool tools\/mysql-v1\/execute\.mjs/);
+});
+
+test('classified hosted and HAR operations still require their own capability before factory access',
+  async (t) => {
+    for (const [name, capability] of [
+      ['setup-harmonyos', 'hostedCiReady'], ['release-har', 'harReleaseReady']
+    ]) {
+      await t.test(name, async (lane) => {
+        const root = await createBlockedFixture(lane);
+        await writeFixture(root, `tools/${name}.mjs`, guardedSource(capability));
+        await writeFixture(root, `tools/${name}.test.mjs`, '// Offline fixture.\n');
+        const admitted = runChecker(root);
+        assert.equal(admitted.status, 0, admitted.stderr);
+        const run = await loadFixtureOperation(root, `${name}.mjs`);
+        let touched = false;
+        await assert.rejects(run({ root }, {
+          get perform() { touched = true; throw new Error('unapproved adapter lookup'); }
+        }), new RegExp(`${capability} is required`));
+        assert.equal(touched, false);
+        await writeFixture(root, `tools/${name}.mjs`, guardedSource('appGalleryReady'));
+        const wrongLane = runChecker(root);
+        assert.equal(wrongLane.status, 1);
+        assert.match(wrongLane.stderr, new RegExp(`defineReleaseOperation\\('${capability}'`));
+      });
+    }
+  });
+
 test('accepts a classified dormant AppGallery test before contract approval', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, 'tools/agc-publish.test.mjs', '// Offline test placeholder.\n');

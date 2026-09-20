@@ -58,6 +58,26 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/check-generated.mjs',
   'sql-editor-web/scripts/test.mjs'
 ]);
+const REVIEWED_TOOL_PATHS = new Set([
+  'audit-mysql-v1-logs.mjs',
+  'audit-mysql-v1-logs.test.mjs',
+  'mysql-v1-campaign.mjs',
+  'mysql-v1-campaign.test.mjs',
+  'mysql-v1-campaign-fixtures.mjs',
+  'mysql-v1-evidence-input.mjs',
+  'mysql-v1-evidence-input.test.mjs',
+  'mysql-v1-hdc-install.mjs',
+  'mysql-v1-hdc-install.test.mjs',
+  'mysql-v1-verifier-test-fixtures.mjs',
+  'release-cli.mjs',
+  'release-cli.test.mjs',
+  'release-credentials.mjs',
+  'release-credentials.test.mjs',
+  'release-io.mjs',
+  'release-io.test.mjs',
+  'verify-mysql-v1-migration.mjs',
+  'verify-mysql-v1-migration.test.mjs'
+]);
 const PLANNED_RELEASE_TOOLS = new Map([
   ['agc-publish.mjs', {
     kind: 'guarded-source',
@@ -78,6 +98,20 @@ const PLANNED_RELEASE_TOOLS = new Map([
     capability: 'fallbackReady'
   }],
   ['run-fallback-signing.test.mjs', {
+    kind: 'offline-test'
+  }],
+  ['setup-harmonyos.mjs', {
+    kind: 'guarded-source',
+    capability: 'hostedCiReady'
+  }],
+  ['setup-harmonyos.test.mjs', {
+    kind: 'offline-test'
+  }],
+  ['release-har.mjs', {
+    kind: 'guarded-source',
+    capability: 'harReleaseReady'
+  }],
+  ['release-har.test.mjs', {
     kind: 'offline-test'
   }],
   ['set-app-version.mjs', {
@@ -320,7 +354,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     violations
   );
   for (const path of toolPaths) {
-    if (!/\.mjs$/i.test(path) || BASELINE_TOOL_PATHS.has(path)) {
+    if (!/\.mjs$/i.test(path) || BASELINE_TOOL_PATHS.has(path) || REVIEWED_TOOL_PATHS.has(path)) {
       continue;
     }
     const planned = PLANNED_RELEASE_TOOLS.get(path);
