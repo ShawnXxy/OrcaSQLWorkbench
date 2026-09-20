@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   CODE_COMPLETENESS_CONTRACT,
+  assessHypiumResult,
   checkMysqlV1CodeComplete
 } from './check-mysql-v1-code-complete.mjs';
 import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
@@ -292,6 +293,49 @@ test('failed native result invalidation prevents invocation and cannot reuse the
   assert.match(result.blockers.join('\n'), /regular file before invalidation/);
 });
 
+test('grouped native results reject missing, overlapping, and post-summary case records', async (t) => {
+  const root = await createRunnableFixture(t);
+  for (const content of [
+    'test=orphan\nresult=Success\nTests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0\n',
+    'class=Fixture0\ntest=missing\nclass=Fixture1\nTests run: 0, Failure: 0, Error: 0, Pass: 0, Ignore: 0\n',
+    'class=Fixture0\ntest=first\ntest=second\nresult=Success\nTests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0\n',
+    'class=Fixture0\ntest=first\nresult=Success\nTests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0\nclass=late\n'
+  ]) {
+    const result = await checkMysqlV1CodeComplete({
+      root,
+      async runCommand(check) {
+        const value = await successfulCommand(check);
+        if (check.id === 'hypium-orcasql_core') await writeFile(check.resultPath, content);
+        return value;
+      }
+    });
+    assert.equal(result.checks.find((check) => check.id === 'hypium-orcasql_core').status, 'failed');
+    assert.match(result.blockers.join('\n'), /out-of-order|summary must be the final record/);
+  }
+});
+
+test('grouped SDK report assessment rejects duplicate identities and wrong classes without granting freshness',
+  () => {
+    const registrations = [{ path: 'core/example.test.ets', suiteNames: ['Example'], cases: ['one', 'two'] }];
+    const valid = 'class=Example\r\ntest=one\r\nresult=Success\r\ntest=two\r\nresult=Success\r\n' +
+      'Tests run: 2, Failure: 0, Error: 0, Pass: 2, Ignore: 0\r\n';
+    const assessment = assessHypiumResult(valid, registrations);
+    assert.deepEqual(assessment, {
+      counts: { tests: 2, passed: 2, failures: 0, errors: 0, ignored: 0 }, violations: []
+    });
+    assert.equal(Object.hasOwn(assessment, 'codeComplete'), false);
+    assert.match(assessHypiumResult(valid.replace('test=two', 'test=one'), registrations)
+      .violations.join('\n'), /duplicate case identities/);
+    assert.match(assessHypiumResult(valid.replace('class=Example', 'class=Wrong'), registrations)
+      .violations.join('\n'), /missing registered case/);
+    assert.throws(() => assessHypiumResult(valid.split('Tests run:')[0], registrations),
+      /summary is missing/);
+    assert.match(assessHypiumResult(valid.replace('Ignore: 0', 'Ignore: 1'), registrations)
+      .violations.join('\n'), /zero ignored tests/);
+    assert.match(assessHypiumResult(valid.replace('result=Success', 'result=Failure'), registrations)
+      .violations.join('\n'), /complete, passing/);
+  });
+
 test('skipped, todo, failed, and timed-out required Node checks never become passing evidence',
   async (t) => {
     const root = await createRunnableFixture(t);
@@ -525,11 +569,13 @@ async function successfulCommand(check) {
     return { status: 0, stdout: 'BUILD SUCCESSFUL\n', stderr: '' };
   }
   if (check.kind === 'native-unit') {
-    const records = check.nativeRegistrations.flatMap((suite) =>
-      suite.cases.map((name) => `class=${suite.suiteNames[0]}\ntest=${name}\nresult=Success\n`));
+    const groups = check.nativeRegistrations.map((suite) =>
+      `class=${suite.suiteNames[0]}\n` +
+      suite.cases.map((name) => `test=${name}\nresult=Success\n`).join(''));
+    const count = check.nativeRegistrations.reduce((total, suite) => total + suite.cases.length, 0);
     await mkdir(dirname(check.resultPath), { recursive: true });
-    await writeFile(check.resultPath, records.join('') +
-      `Tests run: ${records.length}, Failure: 0, Error: 0, Pass: ${records.length}, Ignore: 0\n`);
+    await writeFile(check.resultPath, groups.join('') +
+      `Tests run: ${count}, Failure: 0, Error: 0, Pass: ${count}, Ignore: 0\n`);
     return { status: 0, stdout: `PASSED ${check.module}\nAll ArkTS unit tests passed.\n`, stderr: '' };
   }
   return successfulNodeCommand(check);

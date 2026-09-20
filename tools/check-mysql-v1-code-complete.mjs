@@ -843,12 +843,47 @@ async function inspectNativeTestResult(check, artifactRoot, violations) {
     throw new Error('native test result must be a bounded non-empty regular file');
   }
   const bytes = await readFile(check.resultPath);
-  const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replaceAll('\r\n', '\n');
-  const records = [...content.matchAll(/^class=([^\n]+)\ntest=([^\n]+)\nresult=([^\n]+)$/gm)];
-  const summaries = [...content.matchAll(
-    /^Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+), Ignore: (\d+)\s*$/gm)];
-  if (summaries.length !== 1) throw new Error('native test summary is missing or ambiguous');
-  const [tests, failures, errors, passed, ignored] = summaries[0].slice(1).map(Number);
+  const assessment = assessHypiumResult(
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes), check.nativeRegistrations);
+  violations.push(...assessment.violations);
+  const captured = join(artifactRoot, `${check.id}.test-result.txt`);
+  await writeFile(captured, bytes, { flag: 'wx' });
+  return {
+    path: captured,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    ...assessment.counts
+  };
+}
+
+// This assesses report syntax/cases, not freshness or code completeness.
+export function assessHypiumResult(content, registrations) {
+  const violations = [];
+  const records = [];
+  let activeClass = null;
+  let pendingTest = null;
+  let summary = null;
+  for (const line of content.replaceAll('\r\n', '\n').split('\n')) {
+    if (line === '') continue;
+    if (summary !== null) throw new Error('native test summary must be the final record');
+    if (line.startsWith('class=') && line.length > 6 && pendingTest === null) {
+      activeClass = line.slice(6);
+    } else if (line.startsWith('test=') && line.length > 5 &&
+      activeClass !== null && pendingTest === null) {
+      pendingTest = line.slice(5);
+    } else if (line.startsWith('result=') && line.length > 7 &&
+      activeClass !== null && pendingTest !== null) {
+      records.push(['', activeClass, pendingTest, line.slice(7)]);
+      pendingTest = null;
+    } else {
+      const match = /^Tests run: (\d+), Failure: (\d+), Error: (\d+), Pass: (\d+), Ignore: (\d+)$/.exec(line);
+      if (match === null || pendingTest !== null) {
+        throw new Error('native test result contains incomplete or out-of-order class/test/result records');
+      }
+      summary = match.slice(1).map(Number);
+    }
+  }
+  if (summary === null) throw new Error('native test summary is missing or ambiguous');
+  const [tests, failures, errors, passed, ignored] = summary;
   if (tests < 1 || tests !== records.length || passed !== tests ||
     failures !== 0 || errors !== 0 || ignored !== 0 ||
     records.some((record) => record[3] !== 'Success')) {
@@ -856,20 +891,14 @@ async function inspectNativeTestResult(check, artifactRoot, violations) {
   }
   const identities = new Set(records.map((record) => `${record[1]}\0${record[2]}`));
   if (identities.size !== records.length) violations.push('native test result contains duplicate case identities');
-  for (const suite of check.nativeRegistrations) {
+  for (const suite of registrations) {
     for (const name of suite.cases) {
       if (!suite.suiteNames.some((label) => identities.has(`${label}\0${name}`))) {
         violations.push(`${suite.path}: fresh Hypium result is missing registered case ${name}`);
       }
     }
   }
-  const captured = join(artifactRoot, `${check.id}.test-result.txt`);
-  await writeFile(captured, bytes, { flag: 'wx' });
-  return {
-    path: captured,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-    tests, passed, failures, errors, ignored
-  };
+  return { counts: { tests, passed, failures, errors, ignored }, violations };
 }
 
 async function assertUnlinkedPath(path) {
