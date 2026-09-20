@@ -457,6 +457,21 @@ test('ordinary behavioral execution is mandatory before the separate coverage pa
   assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
 });
 
+test('missing public campaign test registration blocks execution even when its files exist',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const packagePath = join(root, 'package.json');
+    const manifest = JSON.parse(await readFile(packagePath, 'utf8'));
+    delete manifest.scripts['test:mysql-v1-campaign'];
+    await writeFile(packagePath, JSON.stringify(manifest));
+    commitFixture(root);
+    const result = await checkMysqlV1CodeComplete({
+      root, offlineOnly: true, runCommand: successfulCommand
+    });
+    assert.equal(result.checks[0].status, 'not-run');
+    assert.match(result.blockers.join('\n'), /package script test:mysql-v1-campaign must equal/);
+  });
+
 async function successfulCommand(check) {
   if (check.kind === 'native-artifacts') {
     const artifactRoot = check.args.at(-1);
@@ -630,7 +645,11 @@ export default function suite${index}(): void {
     await writeFixture(root, path, registrySource(entries));
   }
   await writeFixture(root, 'package.json',
-    JSON.stringify({ scripts: CODE_COMPLETENESS_CONTRACT.packageScripts }));
+    JSON.stringify({ scripts: {
+      ...CODE_COMPLETENESS_CONTRACT.packageScripts,
+      'test:mysql-v1-campaign':
+        'node --test --test-concurrency=1 tools/mysql-v1-campaign.test.mjs tools/mysql-v1-hdc-install.test.mjs'
+    } }));
   commitFixture(root);
   return root;
 }
