@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { promises as mutableFs } from 'node:fs';
 import * as fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { deflateRawSync, gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { crc32, extractArchive, inspectArchive, inspectArtifact, integer, object,
@@ -45,6 +47,76 @@ test('reads bounded regular inputs and rejects links, aliases, and missing paths
   assert.equal(await pathWithin(root, 'missing/child', true), join(root, 'missing', 'child'));
   await fs.writeFile(join(root, 'bad.json'), '{');
   await assert.rejects(readJsonWithin(root, 'bad.json'), SyntaxError);
+});
+
+test('preserves exact large inode/device identities and nanosecond timestamps across file reads', async (t) => {
+  const original = 2n ** 54n;
+  const replacement = original + 1n;
+  assert.notEqual(original, replacement);
+  assert.equal(Number(original), Number(replacement));
+  const root = resolve('synthetic-release-stat-root');
+  const path = join(root, 'input.json');
+  const bytes = Buffer.from('abc');
+  let scenario;
+  let namedSnapshots;
+  let handleSnapshots;
+  let closed;
+  t.mock.method(mutableFs, 'lstat', async (file, options) => {
+    if (file === root) return { isDirectory: () => true, isSymbolicLink: () => false };
+    assert.equal(file, path);
+    if (options === undefined) return { isDirectory: () => false, isSymbolicLink: () => false };
+    assert.deepEqual(options, { bigint: true });
+    return snapshot(++namedSnapshots === 1 ? 'before' : 'named');
+  });
+  t.mock.method(mutableFs, 'open', async (file) => {
+    assert.equal(file, path);
+    return {
+      async stat(options) {
+        assert.deepEqual(options, { bigint: true });
+        return snapshot(++handleSnapshots === 1 ? 'opened' : 'after');
+      },
+      async read(buffer, offset, length, position) {
+        const bytesRead = Math.min(length, bytes.length - position);
+        bytes.copy(buffer, offset, position, position + bytesRead);
+        return { bytesRead };
+      },
+      async close() { closed += 1; }
+    };
+  });
+  syncBuiltinESMExports();
+  try {
+    for (scenario of ['stable', 'open-ctime-change', 'opened-inode', 'named-inode', 'opened-device', 'named-device',
+      'after-mtime', 'named-mtime', 'after-ctime', 'named-ctime']) {
+      namedSnapshots = 0;
+      handleSnapshots = 0;
+      closed = 0;
+      if (scenario === 'stable' || scenario === 'open-ctime-change') {
+        const result = await readFileWithin(root, 'input.json');
+        assert.deepEqual(result.bytes, bytes);
+        assert.equal(result.mode, 0o600);
+      } else {
+        await assert.rejects(readFileWithin(root, 'input.json'),
+          scenario.startsWith('opened-') ? /changed while opening/ : /changed while reading/);
+      }
+      assert.equal(closed, 1, scenario);
+    }
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+
+  function snapshot(phase) {
+    return {
+      ino: scenario === `${phase}-inode` ? replacement : original,
+      dev: scenario === `${phase}-device` ? replacement : original,
+      size: BigInt(bytes.length), nlink: 1n, mode: 0o600n,
+      mtimeNs: scenario === `${phase}-mtime` ? replacement : original,
+      // An open-time ctime change is allowed; later single-nanosecond changes are not.
+      ctimeNs: scenario === `${phase}-ctime` ? replacement
+        : scenario === 'open-ctime-change' && phase === 'before' ? original - 1n : original,
+      isFile: () => true, isSymbolicLink: () => false
+    };
+  }
 });
 
 test('parses stored/deflated ZIP and TAR/gzip with explicit nonempty member inspection', async (t) => {
