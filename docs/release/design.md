@@ -92,9 +92,10 @@ also launches native builds and unit tests and is not part of hosted toolchain-f
 The gate requires a clean Git checkout and committed implementations and tests. It binds each run
 to the commit, tree, complete tracked-input digest, and production-source fingerprint; source
 changes, hidden Git index flags, and ignored untracked replacements invalidate the assessment.
-It runs the exact registered Node suites sequentially, rejecting empty, failed, skipped, cancelled,
-or todo results, and captures executable coverage for the new tooling. Coverage supports the
-behavioral checks; it is not implementation certification.
+It runs the exact registered Node suites sequentially without instrumentation, rejecting empty,
+failed, skipped, cancelled, or todo results. A separate fresh pass captures executable coverage for
+the new tooling. Both passes must succeed: instrumented success cannot substitute for ordinary
+execution. Coverage supports the behavioral checks; it is not implementation certification.
 
 Independent checks preserve repository architecture and evidence consistency, compare campaign
 scenario/assertion coverage with the acceptance contract, follow actual unconditional native
