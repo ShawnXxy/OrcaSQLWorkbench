@@ -1,0 +1,368 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import * as fs from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { gunzipSync, inflateRawSync } from 'node:zlib';
+
+export function integer(value, label, maximum, minimum = 1) {
+  if (!Number.isSafeInteger(value) || value < minimum || value > maximum) {
+    throw new Error(`${label} must be an integer in [${minimum}, ${maximum}]`);
+  }
+  return value;
+}
+
+export function object(value, label) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object`);
+  }
+  return value;
+}
+
+export function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export function relativePath(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 1024 ||
+    /[\\\u0000-\u0020\u007f<>:"|?*]/u.test(value) ||
+    value.split('/').some((part) => !part || part === '.' || part === '..' ||
+      /[. ]$/.test(part) ||
+      /^(?:con|prn|aux|nul|conin\$|conout\$|clock\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?:\.|$)/i.test(part))) {
+    throw new Error('expected a safe portable relative path');
+  }
+  return value;
+}
+
+export async function pathWithin(root, path, allowMissing = false) {
+  relativePath(path);
+  const base = resolve(root);
+  const rootInfo = await fs.lstat(base);
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
+    throw new Error('release root must be a real directory');
+  }
+  let current = base;
+  const parts = path.split('/');
+  for (let index = 0; index < parts.length; index += 1) {
+    current = join(current, parts[index]);
+    let info;
+    try {
+      info = await fs.lstat(current);
+    } catch (error) {
+      if (allowMissing && error.code === 'ENOENT') continue;
+      throw error;
+    }
+    if (info.isSymbolicLink() || (index < parts.length - 1 && !info.isDirectory())) {
+      throw new Error('release paths must not traverse links or non-directories');
+    }
+  }
+  return current;
+}
+
+export async function readFileWithin(root, path, maximumBytes = 1024 * 1024) {
+  integer(maximumBytes, 'file size limit', 512 * 1024 * 1024);
+  const absolute = await pathWithin(root, path);
+  const before = await fs.lstat(absolute, { bigint: true });
+  if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) {
+    throw new Error('release input must be a bounded regular single-link file');
+  }
+  const handle = await fs.open(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (opened.ino !== before.ino || opened.dev !== before.dev || !opened.isFile()) {
+      throw new Error('release input changed while opening');
+    }
+    const buffer = Buffer.alloc(Number(before.size) + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const after = await handle.stat({ bigint: true });
+    await pathWithin(root, path);
+    const named = await fs.lstat(absolute, { bigint: true });
+    // Windows can update change time on open; compare the two handle snapshots.
+    if (BigInt(offset) !== before.size || after.size !== before.size ||
+      after.mtimeNs !== before.mtimeNs || after.ctimeNs !== opened.ctimeNs || after.nlink !== 1n ||
+      named.ino !== after.ino || named.dev !== after.dev || named.mtimeNs !== after.mtimeNs ||
+      named.ctimeNs !== after.ctimeNs || named.isSymbolicLink()) {
+      throw new Error('release input changed while reading');
+    }
+    return { path: absolute, bytes: buffer.subarray(0, offset), mode: Number(before.mode & 0o777n) };
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function readJsonWithin(root, path) {
+  const { bytes } = await readFileWithin(root, path);
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+export async function inspectArtifact(options) {
+  const { root, path, requiredMembers, maximumBytes, ...limits } = object(options, 'artifact inspection');
+  if (!Array.isArray(requiredMembers) || requiredMembers.length === 0) {
+    throw new Error('artifact inspection requires explicit member paths');
+  }
+  requiredMembers.forEach(relativePath);
+  const { bytes } = await readFileWithin(root, path, maximumBytes);
+  const entries = inspectArchive(bytes, limits);
+  for (const member of requiredMembers) {
+    if (!entries.some((entry) => entry.path === member && entry.type === 'file' && entry.bytes.length > 0)) {
+      throw new Error(`required nonempty artifact member missing: ${member}`);
+    }
+  }
+  return { byteLength: bytes.length, sha256: sha256(bytes),
+    members: entries.map((entry) => ({ path: entry.path, type: entry.type, byteLength: entry.bytes.length })) };
+}
+
+export function inspectArchive(bytes, limits) {
+  const { format } = object(limits, 'archive limits');
+  const maximumEntries = integer(limits.maximumEntries, 'entry limit', 100_000);
+  const maximumExpandedBytes = integer(
+    limits.maximumExpandedBytes, 'expanded size limit', 512 * 1024 * 1024);
+  const maximumEntryBytes = integer(limits.maximumEntryBytes, 'entry size limit', maximumExpandedBytes);
+  if (!Buffer.isBuffer(bytes)) throw new Error('archive must be a Buffer');
+  let entries;
+  if (format === 'zip') {
+    entries = zipEntries(bytes, maximumEntries, maximumExpandedBytes, maximumEntryBytes);
+  } else if (format === 'tar' || format === 'tar.gz') {
+    const tar = format === 'tar.gz'
+      ? gunzipSync(bytes, { maxOutputLength: maximumExpandedBytes })
+      : bytes;
+    entries = tarEntries(tar, maximumEntries, maximumExpandedBytes, maximumEntryBytes);
+  } else {
+    throw new Error('unsupported archive format; approved zip, tar, or tar.gz required');
+  }
+  if (entries.length === 0) throw new Error('archive must not be empty');
+  const paths = new Map();
+  for (const entry of entries) {
+    relativePath(entry.path);
+    const key = entry.path.toLowerCase();
+    if (paths.has(key)) throw new Error('duplicate or case-colliding archive path');
+    paths.set(key, entry.type);
+  }
+  for (const [path] of paths) {
+    const parts = path.split('/');
+    parts.pop();
+    while (parts.length > 0) {
+      if (paths.get(parts.join('/')) === 'file') {
+        throw new Error('archive file is also an ancestor directory');
+      }
+      parts.pop();
+    }
+  }
+  return entries;
+}
+
+function zipEntries(bytes, maximumEntries, maximumExpandedBytes, maximumEntryBytes) {
+  let end = -1;
+  for (let index = bytes.length - 22; index >= Math.max(0, bytes.length - 65557); index -= 1) {
+    if (bytes.readUInt32LE(index) === 0x06054b50 &&
+      index + 22 + bytes.readUInt16LE(index + 20) === bytes.length) {
+      end = index;
+      break;
+    }
+  }
+  if (end < 0) throw new Error('ZIP end record missing');
+  const count = bytes.readUInt16LE(end + 10);
+  const directorySize = bytes.readUInt32LE(end + 12);
+  let offset = bytes.readUInt32LE(end + 16);
+  const directoryStart = offset;
+  if (bytes.readUInt32LE(end + 4) !== 0 || count !== bytes.readUInt16LE(end + 8) ||
+    count === 0xffff || offset + directorySize !== end) {
+    throw new Error('unsupported split, ZIP64, or malformed ZIP');
+  }
+  integer(count, 'ZIP entry count', maximumEntries);
+  const result = [];
+  const ranges = [];
+  let expanded = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > end || bytes.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error('malformed ZIP directory');
+    }
+    const flags = bytes.readUInt16LE(offset + 8);
+    const method = bytes.readUInt16LE(offset + 10);
+    const crc = bytes.readUInt32LE(offset + 16);
+    const compressed = bytes.readUInt32LE(offset + 20);
+    const size = bytes.readUInt32LE(offset + 24);
+    const nameLength = bytes.readUInt16LE(offset + 28);
+    const extraLength = bytes.readUInt16LE(offset + 30);
+    const commentLength = bytes.readUInt16LE(offset + 32);
+    const attributes = bytes.readUInt32LE(offset + 38);
+    const local = bytes.readUInt32LE(offset + 42);
+    if ((flags & ~0x808) !== 0 || ![0, 8].includes(method) ||
+      bytes.readUInt16LE(offset + 34) !== 0 || size > maximumEntryBytes ||
+      (expanded += size) > maximumExpandedBytes ||
+      offset + 46 + nameLength + extraLength + commentLength > end) {
+      throw new Error('unsupported or oversized ZIP entry');
+    }
+    const nameBytes = bytes.subarray(offset + 46, offset + 46 + nameLength);
+    const name = archiveText(nameBytes);
+    const type = name.endsWith('/') ? 'directory' : 'file';
+    const unixType = (attributes >>> 16) & 0xf000;
+    if (![0, type === 'directory' ? 0x4000 : 0x8000].includes(unixType) ||
+      (type === 'directory' && size !== 0)) {
+      throw new Error('ZIP links and special files are forbidden');
+    }
+    if (local + 30 > directoryStart || bytes.readUInt32LE(local) !== 0x04034b50 ||
+      bytes.readUInt16LE(local + 6) !== flags || bytes.readUInt16LE(local + 8) !== method) {
+      throw new Error('ZIP local header mismatch');
+    }
+    const localNameLength = bytes.readUInt16LE(local + 26);
+    const start = local + 30 + localNameLength + bytes.readUInt16LE(local + 28);
+    if (!bytes.subarray(local + 30, local + 30 + localNameLength).equals(nameBytes) ||
+      start + compressed > directoryStart || ranges.some(([a, b]) => local < b && start + compressed > a)) {
+      throw new Error('ZIP entry range or filename mismatch');
+    }
+    if ((flags & 8) === 0 && (bytes.readUInt32LE(local + 14) !== crc ||
+      bytes.readUInt32LE(local + 18) !== compressed || bytes.readUInt32LE(local + 22) !== size)) {
+      throw new Error('ZIP local size or checksum mismatch');
+    }
+    ranges.push([local, start + compressed]);
+    const data = bytes.subarray(start, start + compressed);
+    const content = method === 0 ? data : inflateRawSync(data, { maxOutputLength: Math.max(1, size) });
+    if (content.length !== size || crc32(content) !== crc) {
+      throw new Error('ZIP content size or checksum mismatch');
+    }
+    result.push({ path: type === 'directory' ? name.slice(0, -1) : name, type,
+      bytes: content, mode: ((attributes >>> 16) & 0o111) !== 0 ? 0o700 : 0o600 });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  if (offset !== end) throw new Error('ZIP directory size mismatch');
+  return result;
+}
+
+function tarEntries(bytes, maximumEntries, maximumExpandedBytes, maximumEntryBytes) {
+  const result = [];
+  let offset = 0;
+  let expanded = 0;
+  while (offset + 512 <= bytes.length && bytes.subarray(offset, offset + 512).some((byte) => byte !== 0)) {
+    if (result.length >= maximumEntries) throw new Error('TAR entry limit exceeded');
+    const header = bytes.subarray(offset, offset + 512);
+    const number = (start, length) => {
+      const value = header.subarray(start, start + length).toString('ascii').replace(/\0.*$/s, '').trim();
+      if (!/^[0-7]+$/.test(value)) throw new Error('unsupported TAR numeric field');
+      return Number.parseInt(value, 8);
+    };
+    const checksum = header.reduce((sum, byte, index) =>
+      sum + (index >= 148 && index < 156 ? 32 : byte), 0);
+    if (number(148, 8) !== checksum) throw new Error('TAR checksum mismatch');
+    const text = (start, length) =>
+      archiveText(header.subarray(start, start + length).subarray(0,
+        header.subarray(start, start + length).indexOf(0) < 0
+          ? length : header.subarray(start, start + length).indexOf(0)));
+    if (!['ustar', ''].includes(text(257, 6).trim())) throw new Error('unsupported TAR header');
+    const prefix = text(345, 155);
+    const name = (prefix ? `${prefix}/` : '') + text(0, 100);
+    const flag = header[156];
+    if (![0, 48, 53].includes(flag) || text(157, 100) !== '') {
+      throw new Error('TAR links, extended headers, and special files are forbidden');
+    }
+    const size = number(124, 12);
+    const type = flag === 53 ? 'directory' : 'file';
+    if (size > maximumEntryBytes || (expanded += size) > maximumExpandedBytes ||
+      offset + 512 + size > bytes.length || (type === 'directory' && size !== 0)) {
+      throw new Error('TAR content size exceeds limits');
+    }
+    result.push({ path: type === 'directory' && name.endsWith('/') ? name.slice(0, -1) : name,
+      type, bytes: bytes.subarray(offset + 512, offset + 512 + size),
+      mode: (number(100, 8) & 0o111) !== 0 ? 0o700 : 0o600 });
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  if (offset + 1024 > bytes.length || bytes.subarray(offset).some((byte) => byte !== 0)) {
+    throw new Error('TAR end records missing or trailing data present');
+  }
+  return result;
+}
+
+function archiveText(bytes) {
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+export function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ ((crc & 1) === 0 ? 0 : 0xedb88320);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+export async function extractArchive(root, destination, entries) {
+  const target = await pathWithin(root, destination, true);
+  // Exclusive directory creation prevents reuse of attacker-controlled extraction trees.
+  await fs.mkdir(target, { mode: 0o700 });
+  try {
+    for (const entry of entries) {
+      const path = await pathWithin(target, entry.path, true);
+      if (entry.type === 'directory') {
+        await fs.mkdir(path, { recursive: true, mode: 0o700 });
+      } else {
+        await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
+        await fs.writeFile(path, entry.bytes, { flag: 'wx', mode: entry.mode });
+      }
+    }
+    return target;
+  } catch (error) {
+    try {
+      await fs.rm(target, { recursive: true });
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], 'archive extraction and cleanup failed');
+    }
+    throw error;
+  }
+}
+
+export async function replaceFiles(root, changes, rename = fs.rename) {
+  if (changes.length === 0) return;
+  const lockPath = await pathWithin(root, '.release-version.lock', true);
+  const lock = await fs.open(lockPath, 'wx', 0o600);
+  const staged = [];
+  const committed = [];
+  let failure;
+  try {
+    const names = new Set();
+    for (const change of changes) {
+      const key = relativePath(change.path).toLowerCase();
+      if (names.has(key)) throw new Error('duplicate transaction path');
+      names.add(key);
+      const before = await readFileWithin(root, change.path);
+      if (!before.bytes.equals(change.before)) throw new Error('version input changed before staging');
+      const temporary = `${before.path}.release-${randomUUID()}.tmp`;
+      await fs.writeFile(temporary, change.after, { flag: 'wx', mode: before.mode });
+      staged.push({ ...change, absolute: before.path, temporary, mode: before.mode });
+    }
+    for (const item of staged) {
+      const before = await readFileWithin(root, item.path);
+      if (!before.bytes.equals(item.before)) throw new Error('version input changed before replacement');
+      await rename(item.temporary, item.absolute);
+      committed.push(item);
+    }
+  } catch (error) {
+    failure = error;
+    for (const item of committed.reverse()) {
+      try {
+        const current = await readFileWithin(root, item.path);
+        if (!current.bytes.equals(item.after)) throw new Error('concurrent edit prevents version rollback');
+        await fs.writeFile(item.temporary, item.before, { flag: 'wx', mode: item.mode });
+        await fs.rename(item.temporary, item.absolute);
+      } catch (rollback) {
+        failure = new AggregateError([failure, rollback], 'version transaction rollback failed');
+      }
+    }
+  } finally {
+    for (const item of staged) {
+      try {
+        await fs.rm(item.temporary, { force: true });
+      } catch (cleanup) {
+        failure = new AggregateError([failure, cleanup].filter(Boolean), 'version staging cleanup failed');
+      }
+    }
+    await lock.close();
+    await fs.rm(lockPath);
+  }
+  if (failure) throw failure;
+}

@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { run } from './set-app-version.mjs';
+import { parseJson5Document } from './check-release-readiness.mjs';
+import { releaseSourceViolation } from './release-policy.mjs';
+
+test('is canonical guarded source and rejects blocked runs before lazy factory access', async (t) => {
+  const source = await fs.readFile(new URL('./set-app-version.mjs', import.meta.url), 'utf8');
+  assert.equal(releaseSourceViolation(source, 'tagVersionReady'), null);
+  const root = await fixture(t, { approved: false });
+  let effects = 0;
+  await assert.rejects(run({ root }, () => { effects += 1; }), /tagVersionReady is required/);
+  assert.equal(effects, 0);
+});
+
+test('applies explicit captures to both manifests, preserves JSON5 text, and is idempotent', async (t) => {
+  const root = await fixture(t);
+  const app = "{\r\n // keep this exact comment\r\n app: {\r\n vendor:'example', versionName:'1.0.0',\r\n" +
+    " versionCode:1/*keep*/, untouched: [{nested: 'versionName:fake'}],\r\n },\r\n}\r\n";
+  await fs.writeFile(join(root, 'AppScope', 'app.json5'), app);
+  const result = await run({ root }, async () => ({
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' }
+  }));
+  assert.deepEqual(result, { tag: 'v2.3.4-23', versionName: '2.3.4', versionCode: 23,
+    prerelease: false, corePackageVersion: '2.3.4',
+    changed: ['AppScope/app.json5', 'orcasql_core/oh-package.json5'] });
+  const actual = await fs.readFile(join(root, 'AppScope', 'app.json5'), 'utf8');
+  assert.equal(actual, app.replace("versionName:'1.0.0'", 'versionName:"2.3.4"')
+    .replace('versionCode:1', 'versionCode:23'));
+  assert.equal(parseJson5Document(await fs.readFile(join(root, 'orcasql_core', 'oh-package.json5'), 'utf8'))
+    .version, '2.3.4');
+  assert.deepEqual((await run({ root }, { root, input: { schemaVersion: 1, tag: 'v2.3.4-23' } })).changed, []);
+  assert.equal((await fs.readdir(root)).some((name) => name.includes('release-version')), false);
+});
+
+test('resolves owner table mappings without writes or inferred arithmetic', async (t) => {
+  const root = await fixture(t, { tagPattern: '^release-qa$',
+    versionNameMapping: JSON.stringify({ values: { 'release-qa': '2.0.0-rc.1' } }),
+    versionCodeMapping: JSON.stringify({ values: { 'release-qa': 7003 } }),
+    preReleasePolicy: 'allow', updateCorePackageVersion: false });
+  const before = await fs.readFile(join(root, 'AppScope', 'app.json5'));
+  const result = await run({ root }, { root, input: { schemaVersion: 1, tag: 'release-qa', checkOnly: true } });
+  assert.equal(result.versionCode, 7003);
+  assert.equal(result.prerelease, true);
+  assert.equal(result.corePackageVersion, null);
+  assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), before);
+  const written = await run({ root }, { root, input: { schemaVersion: 1, tag: 'release-qa' } });
+  assert.deepEqual(written.changed, ['AppScope/app.json5']);
+  assert.equal(JSON.parse(await fs.readFile(join(root, 'orcasql_core', 'oh-package.json5'), 'utf8')).version, '1.0.0');
+});
+
+test('rejects unsupported mapping/grammar/policy inputs before writes', async (t) => {
+  const cases = [
+    [{ versionNameMapping: 'strip-v' }, /owner-approved JSON/],
+    [{ versionCodeMapping: '{"arithmetic":"major*1000000"}' }, /no arithmetic/],
+    [{ versionCodeMapping: '{"capture":"code","unknown":1}' }, /unsupported/],
+    [{ versionCodeMapping: '{"capture":"missing"}' }, /capture/],
+    [{ versionCodeMapping: '{"values":{}}' }, /explicit value/],
+    [{ versionCodeMapping: '{"values":[]}' }, /object/],
+    [{ versionCodeMapping: '[]' }, /object/],
+    [{ versionCodeMapping: '{"values":{"v2.3.4-23":"023"}}' }, /canonical/],
+    [{ versionCodeMapping: '{"values":{"v2.3.4-23":1.2}}' }, /integer/],
+    [{ maximumVersionCode: 20 }, /versionCode/],
+    [{ versionNameMapping: '{"values":{"v2.3.4-23":"invalid"}}' }, /semantic version/],
+    [{ versionNameMapping: '{"values":{"v2.3.4-23":"2.0.0-01"}}', preReleasePolicy: 'allow' }, /semantic version/],
+    [{ versionNameMapping: '{"values":{"v2.3.4-23":"2.0.0-rc"}}' }, /rejects prerelease/],
+    [{ tagPattern: '^not-this-tag$' }, /does not match/],
+    [{ tagPattern: '^[$' }, /invalid approved tag grammar/],
+    [{ tagPattern: 'v.*' }, /unsupported/],
+    [{ preReleasePolicy: 'guess' }, /unsupported/]
+  ];
+  for (const [policy, message] of cases) {
+    const root = await fixture(t, policy);
+    const before = await fs.readFile(join(root, 'AppScope', 'app.json5'));
+    await assert.rejects(run({ root }, { root, input: { schemaVersion: 1, tag: 'v2.3.4-23' } }), message);
+    assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), before);
+  }
+});
+
+test('bounds pathological owner regular expressions and rejects unsafe caller tags', async (t) => {
+  const root = await fixture(t, { tagPattern: '^([a-z]+)+$' });
+  await assert.rejects(run({ root }, { root, input: {
+    schemaVersion: 1, tag: `${'a'.repeat(100)}B`, checkOnly: true
+  } }), /time limit/);
+  for (const input of [{ schemaVersion: 2, tag: 'v1' }, { schemaVersion: 1, tag: '../v1' },
+    { schemaVersion: 1, tag: 'v..1' }, { schemaVersion: 1, tag: 'v1.lock' }, {}, null]) {
+    await assert.rejects(run({ root }, { root, input }), /input/);
+  }
+});
+
+test('rejects unsafe manifests and downgrades without partial mutations', async (t) => {
+  for (const [manifest, pattern] of [
+    ['{app:{vendor:"example",versionName:"1.0.0",versionName:"1.1.0",versionCode:1}}', /duplicate/],
+    ['{app:{vendor:"example",versionCode:1}}', /downgrade/],
+    ['{app:{vendor:"example",versionName:"8.0.0",versionCode:99}}', /downgrade/]
+  ]) {
+    const root = await fixture(t);
+    await fs.writeFile(join(root, 'AppScope', 'app.json5'), manifest);
+    await assert.rejects(run({ root }, { root, input: { schemaVersion: 1, tag: 'v2.3.4-23' } }), pattern);
+    assert.equal(await fs.readFile(join(root, 'AppScope', 'app.json5'), 'utf8'), manifest);
+  }
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'orcasql_core', 'oh-package.json5'), '{"name":"other","version":"1.0.0"}');
+  await assert.rejects(run({ root }, { root, input: { schemaVersion: 1, tag: 'v2.3.4-23' } }), /core package/);
+  await assert.rejects(run({ root }, { root, input: {
+    schemaVersion: 1, tag: 'v2.3.4-23', checkOnly: 'true'
+  } }), /checkOnly/);
+});
+
+test('restores both manifests when the second replacement fails', async (t) => {
+  const root = await fixture(t);
+  const app = await fs.readFile(join(root, 'AppScope', 'app.json5'));
+  const core = await fs.readFile(join(root, 'orcasql_core', 'oh-package.json5'));
+  let replacements = 0;
+  await assert.rejects(run({ root }, { root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    rename: async (from, to) => {
+      if (++replacements === 2) throw new Error('fixture rename failure');
+      await fs.rename(from, to);
+    }
+  }), /fixture rename failure/);
+  assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), app);
+  assert.deepEqual(await fs.readFile(join(root, 'orcasql_core', 'oh-package.json5')), core);
+  assert.deepEqual((await fs.readdir(join(root, 'AppScope'))), ['app.json5']);
+});
+
+async function fixture(t, overrides = {}) {
+  const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-version-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const path of ['docs/release', 'AppScope', 'orcasql_core', 'tools', '.github/workflows']) {
+    await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
+  }
+  const policy = {
+    approved: true, tagPattern: '^v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)-(?<code>[1-9][0-9]*)$',
+    versionNameMapping: JSON.stringify({ capture: 'version' }),
+    versionCodeMapping: JSON.stringify({ capture: 'code' }),
+    maximumVersionCode: 100000, preReleasePolicy: 'reject', updateCorePackageVersion: true,
+    references: ['synthetic owner contract'], ...overrides
+  };
+  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify({
+    schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
+      appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
+    tagVersionPolicy: policy, githubRelease: { approved: false }, signing: { approved: false },
+    appGallery: { approved: false }
+  }));
+  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+    JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }));
+  await fs.writeFile(join(root, 'AppScope', 'app.json5'),
+    '{"app":{"vendor":"example","versionName":"1.0.0","versionCode":1}}\n');
+  await fs.writeFile(join(root, 'build-profile.json5'), '{"app":{"signingConfigs":[]}}');
+  await fs.writeFile(join(root, 'orcasql_core', 'oh-package.json5'),
+    '{"name":"@arkdb/mysql","version":"1.0.0"}\n');
+  return root;
+}
