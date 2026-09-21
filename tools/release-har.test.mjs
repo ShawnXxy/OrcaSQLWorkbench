@@ -496,6 +496,194 @@ test('HAR sanitizes projected stream iterator and byte conversion failures', asy
   }
 });
 
+test('HAR rejects convertible non-byte response chunks before their hooks can bypass the budget', async (t) => {
+  const fixture = await releaseFixture(t);
+  fixture.policy.githubRelease.provider.maximumResponseBytes = 1;
+  await fixture.save();
+  const fetch = fixture.adapter.fetch;
+  let hooks = 0;
+  let closed = 0;
+  let signal;
+  fixture.adapter.fetch = async (url, options) => {
+    signal = options.signal;
+    const response = await fetch(url, options);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return { status: response.status, body: {
+      async *[Symbol.asyncIterator]() {
+        try { yield { valueOf() { hooks += 1; return bytes; } }; }
+        finally { closed += 1; }
+      }
+    } };
+  };
+  const failure = await fixture.run().then(() => undefined, (error) => error);
+
+  assertHarResponseFailure(failure, 'GitHub response could not be read within its bounds',
+    'SYNTHETIC_UNUSED_CANARY');
+  assert.equal(hooks, 0);
+  assert.equal(closed, 1);
+  assert.equal(signal.aborted, true);
+  assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 0);
+});
+
+test('HAR rejects oversized native bytes without consulting shadowed size or conversion hooks', async (t) => {
+  for (const kind of ['buffer', 'uint8']) {
+    const fixture = await releaseFixture(t);
+    fixture.policy.githubRelease.provider.maximumResponseBytes = 1;
+    await fixture.save();
+    const fetch = fixture.adapter.fetch;
+    let hooks = 0;
+    fixture.adapter.fetch = async (url, options) => {
+      const response = await fetch(url, options);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const chunk = kind === 'buffer' ? Buffer.from(bytes) : new Uint8Array(bytes);
+      Object.defineProperties(chunk, {
+        byteLength: { get() { hooks += 1; return 0; } },
+        length: { get() { hooks += 1; return 0; } },
+        valueOf: { value() { hooks += 1; return bytes; } }
+      });
+      return { status: response.status, body: { async *[Symbol.asyncIterator]() { yield chunk; } } };
+    };
+    const failure = await fixture.run().then(() => undefined, (error) => error);
+
+    assertHarResponseFailure(failure, 'GitHub response could not be read within its bounds',
+      'SYNTHETIC_UNUSED_CANARY');
+    assert.equal(hooks, 0, kind);
+    assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 0);
+  }
+});
+
+test('HAR byte streams accept the exact response limit and reject the next byte without foreign hooks', async (t) => {
+  for (const overflow of [false, true]) {
+    const fixture = await releaseFixture(t);
+    fixture.policy.githubRelease.provider.maximumResponseBytes = 4096;
+    await fixture.save();
+    const fetch = fixture.adapter.fetch;
+    let padded = false;
+    let hooks = 0;
+    let firstClosed = 0;
+    let firstSignal;
+    fixture.adapter.fetch = async (url, options) => {
+      const response = await fetch(url, options);
+      const raw = Buffer.from(await response.arrayBuffer());
+      const first = !padded;
+      if (first) { padded = true; firstSignal = options.signal; }
+      assert.ok(raw.length < 4096);
+      const bytes = first ? Buffer.concat([raw, Buffer.alloc(4096 - raw.length + Number(overflow), 32)]) : raw;
+      const middle = Math.floor(bytes.length / 2);
+      const chunks = [Buffer.from(bytes.subarray(0, middle)), new Uint8Array(bytes.subarray(middle))];
+      for (const chunk of chunks) {
+        for (const property of ['byteLength', 'length', 'buffer', 'byteOffset', 'valueOf', Symbol.iterator]) {
+          Object.defineProperty(chunk, property, { get() {
+            hooks += 1;
+            throw new Error('SYNTHETIC_PRIVATE_HAR_BYTE_HOOK');
+          } });
+        }
+      }
+      return { status: response.status, body: {
+        async *[Symbol.asyncIterator]() {
+          try {
+            yield new Uint8Array(0);
+            for (const chunk of chunks) {
+              yield chunk;
+              Uint8Array.prototype.fill.call(chunk, 0);
+            }
+          } finally { if (first) firstClosed += 1; }
+        }
+      } };
+    };
+    if (overflow) {
+      const failure = await fixture.run().then(() => undefined, (error) => error);
+      assertHarResponseFailure(failure, 'GitHub response could not be read within its bounds',
+        'SYNTHETIC_PRIVATE_HAR_BYTE_HOOK');
+      assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 0);
+    } else {
+      assert.equal((await fixture.run()).uploaded, true);
+      assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 2);
+    }
+    assert.equal(hooks, 0);
+    assert.equal(firstClosed, 1);
+    assert.equal(firstSignal.aborted, overflow);
+  }
+});
+
+test('HAR rejects strings, array-like objects, proxies and other views as byte chunks', async (t) => {
+  for (const kind of ['string', 'array', 'array-like', 'claimed-length', 'proxy', 'null',
+    'data-view', 'uint16', 'clamped']) {
+    const fixture = await releaseFixture(t);
+    const canary = 'SYNTHETIC_PRIVATE_HAR_CHUNK';
+    let foreignReads = 0;
+    const chunk = kind === 'string' ? '{}'
+      : kind === 'array' ? [123, 125]
+        : kind === 'array-like' ? { 0: 123, 1: 125, length: 2 }
+          : kind === 'null' ? null
+            : kind === 'data-view' ? new DataView(new ArrayBuffer(4))
+              : kind === 'uint16' ? new Uint16Array(4)
+                : kind === 'clamped' ? new Uint8ClampedArray(4)
+                  : kind === 'proxy' ? new Proxy(Buffer.from('{}'), {
+                    get(target, key) {
+                      if (key === 'then') return undefined;
+                      foreignReads += 1;
+                      throw new Error(canary);
+                    }
+                  }) : {
+                    get byteLength() { foreignReads += 1; return 0; },
+                    get length() { foreignReads += 1; throw new Error(canary); }
+                  };
+    let closed = 0;
+    let signal;
+    fixture.adapter.fetch = async (url, options) => {
+      signal = options.signal;
+      return { status: 200, body: {
+        async *[Symbol.asyncIterator]() {
+          try { yield chunk; } finally { closed += 1; }
+        }
+      } };
+    };
+    const failure = await fixture.run().then(() => undefined, (error) => error);
+
+    assertHarResponseFailure(failure, 'GitHub response could not be read within its bounds', canary);
+    assert.equal(foreignReads, 0, kind);
+    assert.equal(closed, 1, kind);
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(fixture.state.releases, []);
+  }
+});
+
+test('HAR rejects oversized or huge-claimed chunks before allocating a copy', async (t) => {
+  for (const kind of ['native', 'claimed']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await releaseFixture(subtest);
+      fixture.policy.githubRelease.provider.maximumResponseBytes = 1;
+      await fixture.save();
+      const chunk = kind === 'native' ? new Uint8Array(4096)
+        : { byteLength: 0, length: Number.MAX_SAFE_INTEGER };
+      const allocate = Buffer.alloc;
+      const from = Buffer.from;
+      let copies = 0;
+      fixture.adapter.fetch = async () => {
+        subtest.mock.method(Buffer, 'alloc', (length, ...args) => {
+          copies += 1;
+          return allocate(length, ...args);
+        });
+        subtest.mock.method(Buffer, 'from', (value, ...args) => {
+          if (value === chunk) {
+            copies += 1;
+            throw new Error('SYNTHETIC_UNBOUNDED_HAR_COPY');
+          }
+          return from(value, ...args);
+        });
+        return { status: 200, body: { async *[Symbol.asyncIterator]() { yield chunk; } } };
+      };
+      const failure = await fixture.run().then(() => undefined, (error) => error);
+      subtest.mock.restoreAll();
+
+      assertHarResponseFailure(failure, 'GitHub response could not be read within its bounds',
+        'SYNTHETIC_UNBOUNDED_HAR_COPY');
+      assert.equal(copies, 0);
+    });
+  }
+});
+
 test('detects tag and asset changes during final verification rather than claiming completion', async (t) => {
   for (const kind of ['local', 'remote', 'asset']) {
     const fixture = await releaseFixture(t);

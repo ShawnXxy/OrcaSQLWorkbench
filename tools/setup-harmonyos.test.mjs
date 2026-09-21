@@ -583,6 +583,183 @@ test('public acquisition sanitizes projected body iteration and byte conversion 
   }
 });
 
+test('public acquisition rejects non-byte chunks before conversion or claimed-length access', async (t) => {
+  for (const kind of ['valueOf', 'array-like', 'string', 'array', 'claimed-length', 'proxy',
+    'data-view', 'uint16', 'clamped']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.maximumBytes = fixture.bytes.length - 1;
+    await fixture.save();
+    const canary = 'SYNTHETIC_PRIVATE_ARCHIVE_CHUNK';
+    let foreignReads = 0;
+    const chunk = kind === 'string' ? 'oversized non-byte payload'
+      : kind === 'array' ? Array.from(fixture.bytes)
+        : kind === 'array-like' ? { ...fixture.bytes, length: fixture.bytes.length }
+          : kind === 'data-view' ? new DataView(new ArrayBuffer(4))
+            : kind === 'uint16' ? new Uint16Array(4)
+              : kind === 'clamped' ? new Uint8ClampedArray(4)
+                : kind === 'proxy' ? new Proxy(fixture.bytes, {
+                  get(target, key) {
+                    if (key === 'then') return undefined;
+                    foreignReads += 1;
+                    throw new Error(canary);
+                  }
+                })
+                  : kind === 'claimed-length' ? {
+                    get byteLength() { foreignReads += 1; return 0; },
+                    get length() { foreignReads += 1; throw new Error(canary); }
+                  } : {
+                    valueOf() { foreignReads += 1; return fixture.bytes; }
+                  };
+    let closed = 0;
+    let signal;
+    const failure = await fixture.run({ fetch: async (url, options) => {
+      signal = options.signal;
+      return { status: 200, body: {
+        async *[Symbol.asyncIterator]() {
+          try { yield chunk; } finally { closed += 1; }
+        }
+      } };
+    } }).then(() => undefined, (error) => error);
+
+    assertArchiveFailure(failure, 'approved archive could not be read within its size/time bounds', canary);
+    assert.equal(foreignReads, 0, kind);
+    assert.equal(closed, 1, kind);
+    assert.equal(signal.aborted, true);
+    await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
+test('public acquisition enforces intrinsic byte lengths rather than byte-array properties', async (t) => {
+  for (const kind of ['buffer', 'uint8']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.maximumBytes = fixture.bytes.length - 1;
+    await fixture.save();
+    const chunk = kind === 'buffer' ? Buffer.from(fixture.bytes) : new Uint8Array(fixture.bytes);
+    let hooks = 0;
+    Object.defineProperties(chunk, {
+      byteLength: { get() { hooks += 1; return 0; } },
+      length: { get() { hooks += 1; return 0; } },
+      valueOf: { value() { hooks += 1; return fixture.bytes; } }
+    });
+    const failure = await fixture.run({ fetch: async () => ({
+      status: 200, body: { async *[Symbol.asyncIterator]() { yield chunk; } }
+    }) }).then(() => undefined, (error) => error);
+
+    assertArchiveFailure(failure, 'approved archive could not be read within its size/time bounds',
+      'SYNTHETIC_UNUSED_CANARY');
+    assert.equal(hooks, 0, kind);
+    await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
+test('public acquisition copies actual byte chunks at the exact limit without foreign hooks', async (t) => {
+  const fixture = await publicFixture(t);
+  fixture.record.hostedSetup.archive.maximumBytes = fixture.bytes.length;
+  await fixture.save();
+  const middle = Math.floor(fixture.bytes.length / 2);
+  const chunks = [Buffer.from(fixture.bytes.subarray(0, middle)),
+    new Uint8Array(fixture.bytes.subarray(middle))];
+  let hooks = 0;
+  for (const chunk of chunks) {
+    for (const property of ['byteLength', 'length', 'buffer', 'byteOffset', 'valueOf', Symbol.iterator]) {
+      Object.defineProperty(chunk, property, { get() {
+        hooks += 1;
+        throw new Error('SYNTHETIC_PRIVATE_BYTE_HOOK');
+      } });
+    }
+  }
+  let closed = 0;
+  let signal;
+  const result = await fixture.run({ fetch: async (url, options) => {
+    signal = options.signal;
+    return { status: 200, body: {
+      async *[Symbol.asyncIterator]() {
+        try {
+          yield new Uint8Array(0);
+          for (const chunk of chunks) {
+            yield chunk;
+            Uint8Array.prototype.fill.call(chunk, 0);
+          }
+        } finally { closed += 1; }
+      }
+    } };
+  } });
+
+  assert.equal(result.archiveSha256, sha256(fixture.bytes));
+  assert.equal(hooks, 0);
+  assert.equal(closed, 1);
+  assert.equal(signal.aborted, false);
+});
+
+test('public acquisition rejects a one-byte overflow and closes the byte stream', async (t) => {
+  for (const kind of ['buffer', 'uint8', 'native-response']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.maximumBytes = fixture.bytes.length;
+    await fixture.save();
+    let closed = 0;
+    let signal;
+    let body;
+    const failure = await fixture.run({ fetch: async (url, options) => {
+      signal = options.signal;
+      if (kind === 'native-response') {
+        const response = new Response(Buffer.concat([fixture.bytes, Buffer.from([0])]));
+        body = response.body;
+        return response;
+      }
+      return { status: 200, body: {
+        async *[Symbol.asyncIterator]() {
+          try {
+            yield kind === 'buffer' ? Buffer.from(fixture.bytes) : new Uint8Array(fixture.bytes);
+            yield Uint8Array.of(0);
+            assert.fail('overflow must stop the stream');
+          } finally { closed += 1; }
+        }
+      } };
+    } }).then(() => undefined, (error) => error);
+
+    assertArchiveFailure(failure, 'approved archive could not be read within its size/time bounds',
+      'SYNTHETIC_UNUSED_CANARY');
+    assert.equal(signal.aborted, true);
+    if (kind === 'native-response') assert.equal(body.locked, false);
+    else assert.equal(closed, 1);
+    await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
+test('public acquisition rejects oversized or huge-claimed chunks before allocating a copy', async (t) => {
+  for (const kind of ['native', 'claimed']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await publicFixture(subtest);
+      fixture.record.hostedSetup.archive.maximumBytes = 1;
+      await fixture.save();
+      const chunk = kind === 'native' ? new Uint8Array(4096)
+        : { byteLength: 0, length: Number.MAX_SAFE_INTEGER };
+      const allocate = Buffer.alloc;
+      const from = Buffer.from;
+      let copies = 0;
+      const failure = await fixture.run({ fetch: async () => {
+        subtest.mock.method(Buffer, 'alloc', (length, ...args) => {
+          copies += 1;
+          return allocate(length, ...args);
+        });
+        subtest.mock.method(Buffer, 'from', (value, ...args) => {
+          if (value === chunk) {
+            copies += 1;
+            throw new Error('SYNTHETIC_UNBOUNDED_COPY');
+          }
+          return from(value, ...args);
+        });
+        return { status: 200, body: { async *[Symbol.asyncIterator]() { yield chunk; } } };
+      } }).then(() => undefined, (error) => error);
+      subtest.mock.restoreAll();
+
+      assertArchiveFailure(failure, 'approved archive could not be read within its size/time bounds',
+        'SYNTHETIC_UNBOUNDED_COPY');
+      assert.equal(copies, 0);
+    });
+  }
+});
+
 test('public acquisition rejects localhost aliases and trailing DNS dots before fetch', async (t) => {
   assert.equal(new URL('https://LoCaLhOsT./toolchain.tgz').hostname, 'localhost.');
   for (const host of [
