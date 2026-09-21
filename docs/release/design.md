@@ -5,23 +5,25 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-09-20 |
-| **Status** | Node checks, local ArkTS build/test commands, automated Copilot review requests, and a fail-closed release readiness guard exist; hosted ArkTS jobs, signing, and release publishing are not automated |
+| **Last updated** | 2026-09-21 |
+| **Status** | Local checks, dormant hosted templates, guarded version/HAR/SDK-signing operations, and separate code/delivery gates exist; hosted execution, physical certification, and publication are not established |
 
-This document describes only the automation that exists in the repository. The proposed build,
-signing, versioning, GitHub Release, and AppGallery work belongs in
+This document describes the implemented automation and its current guards. Remaining engineering
+bindings, external inputs, activation, and executed certification belong in
 [roadmap §4.6](../roadmap.md#46-build--release).
 
 ---
 
 ## 1. Pull-request automation
 
-Two workflows exist:
+Two workflows are active; two additional templates are explicitly dormant:
 
 | Workflow | Trigger | Behavior |
 |---|---|---|
 | `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Sets up Node 22, installs the SQL-editor web dependencies, and runs `npm run check:sql-editor` |
 | `.github/workflows/copilot-pr-review.yml` | Non-draft, same-repository pull requests when opened, marked ready, or reopened | Requests `copilot-pull-request-reviewer[bot]` through the GitHub API |
+| `.github/workflows/build.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved archive setup plus a bounded Hvigor build; its runner remains unconfigured |
+| `.github/workflows/release.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved version mapping, HAR build, and draft HAR reconciliation; no tag trigger or publication runs |
 
 `check:sql-editor` is the current repository gate:
 
@@ -29,15 +31,19 @@ Two workflows exist:
 test:architecture
   -> check:architecture
   -> Hvigor wrapper and strict Hypium runner tests
-  -> release workflow/readiness tests
+  -> release workflow, provider, and readiness tests
+  -> campaign/HDC and offline evidence-verifier tests
+  -> code-completeness gate fixture tests
+  -> check:release-readiness
   -> check:ohos-tests
   -> tools/sql-editor-web tests
   -> generated CodeMirror bundle consistency check
 ```
 
 It does not invoke Hvigor. Its path filter includes `orcasql_core/**`, `docs/release/**`, all
-workflow files, `AppScope/app.json5`, and `build-profile.json5`, so release-sensitive changes run
-the same fast Node gate.
+workflow files, the setup action, target-test sources, `AppScope/app.json5`, and
+`build-profile.json5`, so those changes run the same Node gate. Test files run sequentially where
+they share repository inspection surfaces; temporary fixtures are not exempted from the registry.
 
 The review-request workflow has `pull-requests: write` permission only. It skips drafts and fork
 pull requests, where the repository token is read-only.
@@ -67,7 +73,8 @@ check` is the full local gate: the fast Node gate, editor evidence validation, H
 builds, then both unit-test module suites.
 
 The verified version set, local command results, and unresolved hosted inputs are recorded in
-[`toolchain-evidence.md`](toolchain-evidence.md). The setup action and hosted workflow remain
+[`toolchain-evidence.md`](toolchain-evidence.md). The setup action and dormant hosted workflow are
+implemented; approved distribution, runner configuration, and actual hosted execution remain
 [R3–R6](../roadmap.md#r3).
 
 `tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
@@ -82,6 +89,54 @@ unconfigured primary or fallback signing lane stays blocked without invalidating
 sibling. Shared signing references are required by either ready lane without activating the other;
 a partially configured lane remains a consistency violation.
 
+### Code completeness and local reproducibility
+
+`npm run check:mysql-v1-code-complete` is a separate, fresh-execution gate implemented by
+`tools/check-mysql-v1-code-complete.mjs`. Neither a consistent blocked evidence scaffold nor
+approval records can satisfy it. Its fixture tests run in the fast Node gate; the full command
+also launches native builds and unit tests and is not part of hosted toolchain-free CI.
+
+The gate requires a clean Git checkout and committed implementations and tests. It binds each run
+to the commit, tree, complete tracked-input digest, and production-source fingerprint; source
+changes, hidden Git index flags, and ignored untracked replacements invalidate the assessment.
+It runs the exact registered Node suites sequentially without instrumentation, rejecting empty,
+failed, skipped, cancelled, or todo results. A separate fresh pass captures executable coverage for
+the new tooling. Both passes must succeed: instrumented success cannot substitute for ordinary
+execution. Coverage supports the behavioral checks; it is not implementation certification.
+Each required Node suite must execute at least two passing tests. The supporting per-source
+regression floors are 80% lines, 60% branches, and at least one executed function. They are a
+coarse regression tripwire, not a definition of completeness, and do not replace positive/negative
+behavior, default operation wiring, or scenario obligations. An unexercised default adapter is
+not excused by a high aggregate percentage.
+
+Independent checks preserve repository architecture and evidence consistency, compare campaign
+scenario/assertion coverage with the acceptance contract, follow actual unconditional native
+registry calls, and require the named recovery cases. They also test disabled release operations
+before any adapter or factory access. Concrete default-provider and capture-scope inspections can
+report implementation blockers even when injected-adapter tests pass. Missing physical campaign
+runners, native HiLog verification, or release provider bindings are engineering gaps, not approvals.
+
+Native checks use the existing strict runners for clean HAR, production HAP, and target-test HAP
+builds and both Hypium unit modules. Only the known generated artifacts and named Hypium
+`test_result.txt` files are invalidated before execution. Fresh reports must contain the registered
+class/case identities and consistent nonzero success counts with no failures, errors, or ignored
+tests. `hvigor ERROR` remains a failure even with exit zero. Bounded archive inspection checks the
+captured artifact hashes, formats, and required package members. Compiling the target-test HAP is
+not execution on physical hardware.
+
+Every invocation writes a new report and command logs under
+`.test/mysql-v1-code-complete/<run-id>/`, or beneath an explicit `--output DIRECTORY`.
+`--expected-commit SHA` pins the requested checkout. `--offline-only` performs only the available
+offline assessment and always exits nonzero with code completeness unproven. There is no
+report-ingestion, cache-acceptance, or skip-required-checks option.
+
+`codeComplete`, `cleanCheckoutReproduced`, individual check results, and external requirements are
+reported separately. Read-only implementation blockers do not stop independent safe local
+validation, but cannot yield a passing aggregate. Human lab approval, frozen/executed physical
+evidence, signed smoke, hosted execution, and publication remain separate requirements. This gate
+does not activate a workflow, install a device package, sign, publish, approve a record, or change
+the delivery certification contract below.
+
 ### Delivery closure
 
 Approval, implementation availability, and executed certification are separate states.
@@ -92,12 +147,14 @@ not run delivery certification or copy the ambient process environment:
 | Delivery field | Meaning |
 |---|---|
 | `configurationReady` | All five approval capabilities are true and configuration has no consistency violations |
-| `implementationAvailable` | `build.yml`, `release.yml`, versioning, primary signing, fallback signing, and AppGallery entry points exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
+| `implementationAvailable` | Both dormant workflows, the setup action, the release CLI, all six operations, and their required runtime/checker helpers exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
 | `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication` |
 | `deliveryReady` | All three conditions above hold |
-| `implementationBlockers`, `certificationBlockers` | Missing entry points and authoritative certification failure diagnostics, separate from configuration violations |
+| `implementationBlockers`, `certificationBlockers` | Missing delivery sources and authoritative certification failure diagnostics, separate from configuration violations |
 
-`tools/delivery-readiness.mjs` checks availability without importing or executing delivery tools.
+`tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
+delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK
+providers, Hvigor wrapper, release/evidence checkers, delivery checker, and source fingerprinting.
 Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
 next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's
@@ -108,24 +165,26 @@ and peels only the immutable object, never a second lookup of the mutable ref. B
 explicit `refs/tags/` namespace. A final tag-name comparison additionally rejects a tag that stays
 moved after certification. Moving and restoring the ref cannot substitute a different certified
 commit. Untracked additions or working-tree replacements cannot repair missing, empty, or symlink
-entry points in a previously tagged release.
+delivery sources in a previously tagged release. Each inventory path is checked independently in
+both locations; a complete tag cannot repair a missing local source either.
 Checker invocation failures and timeouts are certification blockers.
 
 `check:mysql-v1-delivery-ready` requires this aggregate and reports its blockers. It is a
 post-execution closure check, **not** a publishing preflight; individual capability requirements
 still permit their approved lane without requiring publication to have already succeeded. The
 generic command succeeds for consistent blocked configuration and never labels approvals alone
-as delivery-ready. This guard does not implement delivery tooling or independently certify hosted
-runner execution or GitHub Release uploads; those implementation and evidence contracts remain
-outstanding.
+as delivery-ready. It does not independently certify hosted runner execution or GitHub Release
+uploads. The available operational code below does not replace either those observations or the
+strict signed/device/publication evidence.
 
 ### Dormant implementation and operation activation
 
-The explicit tool registry distinguishes baseline tooling, offline release tests, and guarded
-release source. The exact `agc-publish.test.mjs`, `materialize-signing.test.mjs`,
-`run-fallback-signing.test.mjs`, and `set-app-version.test.mjs` names may contain offline tests before
-external approval. This is not a wildcard exemption for arbitrary `*.test.mjs` files. Offline tests
-use synthetic records and injected adapters, not real credentials or live endpoints.
+The exact tool registry distinguishes baseline checks, reviewed import-inert helpers/read-only
+entry points, offline tests, and capability-guarded operations. Campaign, HDC, verifier, archive,
+credential, SDK-provider, and release-CLI paths are individually listed. Setup, versioning, HAR
+release, signing, fallback, and AppGallery sources retain their assigned capability guards. Neither
+helpers nor `*.test.mjs` names receive a wildcard exemption. Offline tests use synthetic records
+and system-boundary adapters, not real credentials, devices, or publication endpoints.
 
 Each corresponding source file may contain only inert comments, or this import-safe declaration
 with its assigned capability (the example is the AppGallery lane):
@@ -151,7 +210,12 @@ reads credentials nor runs the callback. Directly running the module only define
 
 `defineReleaseOperation(capability, execute)` returns `run({ root, environment }, adapter)`.
 Each invocation checks its exact enablement flag, reloads non-secret repository readiness, rejects
-consistency violations or an unapproved capability, and only then calls `execute(adapter)`.
+consistency violations or an unapproved capability, and only then admits the adapter. Its absolute
+`root` must resolve to the same repository whose policy was checked, for both direct objects and
+lazy factory results; a mismatch fails with `RELEASE_ROOT_MISMATCH` before operation input is read.
+The callback receives a descriptor-preserving snapshot with an immutable normalized root, without
+eagerly evaluating other adapter getters or mutating the caller's object. Factory evaluation stays
+inside the guarded callback. This binding is shared by the CLI and direct operation entry points.
 `environment` defaults to an empty object, not the process environment; only the lane's enablement
 variable is read, never an enumeration of environment values. The signing and fallback lanes require
 `RELEASE_SIGNING_ENABLED === 'true'`; AppGallery requires `RELEASE_AGC_ENABLED === 'true'`.
@@ -164,7 +228,7 @@ not a new delivery capability or a signing flag. Hosted CI and HAR operations re
 approval predicates. An unconfigured sibling lane does not prevent an otherwise approved operation.
 The policy helper is infrastructure, not a publisher, signer, version mutator, or delivery proof.
 
-The two existing workflows remain baseline-allowed. Only the classified `build.yml` and
+The two active workflows remain baseline-allowed. Only the classified `build.yml` and
 `release.yml` names have a dormant-workflow exception: their contents must be canonical JSON
 (`JSON.stringify(document, null, 2)`, with LF or CRLF) in the YAML file, with only `name`, `on`,
 `permissions`, and `jobs` at the top level. The trigger is only `workflow_dispatch` with a `null` or
@@ -193,7 +257,55 @@ Those gaps are tracked by [roadmap R3–R6](../roadmap.md#r3) and
 
 ## 3. Versioning and distribution
 
-There is no tag-driven release workflow and no published artifact.
+`tools/release-cli.mjs` composes the guarded operations without constructing their adapters before
+admission. Its read-only `--inspect-code` reports concrete provider IDs and engineering blockers,
+separately from configuration approval. The available implementations are:
+
+| Operation | Implemented behavior and bound |
+|---|---|
+| `setup-harmonyos.mjs` | Approved local archive or exact public HTTPS acquisition, digest/layout/platform checks, bounded ZIP/TAR/gzip extraction, and optional build in the same resolved child environment; no authenticated acquisition, cache, or `GITHUB_ENV` persistence |
+| `set-app-version.mjs` | Approved explicit capture/literal mappings from an annotated tag; no guessed version arithmetic; per-file atomic replacement, lock, and error rollback |
+| `release-har.mjs` | Concrete public GitHub REST draft-HAR reconciliation with immutable tag/source and returned digest checks; conflicts, moved tags, and incompatible existing assets fail |
+| `materialize-signing.mjs` / `run-fallback-signing.mjs` | Lazy `harmonyos-sdk-hap-sign-tool-v1` composition through `sdk-signing-provider.mjs`; pinned API-24/JBR tool identities, private credential/argument files, artifact/certificate/profile verification, and an independently rechecked pre-signing missing-tool fallback |
+| `agc-publish.mjs` | Guarded publication orchestration, digest/status verification, bounded retry/polling, deduplication, and conflict handling through a provider; no complete default AppGallery wire binding |
+
+Archive processing is bounded to 512 MiB and excludes ZIP64, PAX/extended TAR, links, and unsafe
+paths. This supported-input contract does not establish compatibility with an unverified real
+distribution. The setup action calls the same CLI; the dormant workflows name explicit
+owner-provided non-secret input files. The exact input schemas, owner responsibilities, and
+operation sequence are documented in [`release-prerequisites.md`](release-prerequisites.md) and
+[`toolchain-evidence.md`](toolchain-evidence.md). Version updates are not a multi-file
+power-failure-atomic transaction.
+
+Nested extraction destinations create and revalidate missing parents one component at a time.
+Setup retains the extraction helper's identity-bound cleanup handle for later validation or build
+failures; it refuses changed root, ancestor, or leaf ownership instead of deleting a replacement
+tree. Only newly created empty parents are removed during rollback. HTTPS acquisition rejects
+trailing-dot hostnames, `localhost`, and its subdomains without rewriting the approved URL.
+These hostname checks are not DNS-resolution or public-reachability certification.
+
+Draft HAR reuse is bound to the independently verified annotated tag and its immutable commit,
+not the existing draft's `target_commitish` metadata. A matching metadata string cannot override
+a moved remote tag or disambiguate multiple drafts. Identical existing assets are reused without
+another upload.
+
+Every fallback provider must implement `confirmFallbackTrigger`. The operation awaits a matching
+positive confirmation before signing or credential staging; a caller-supplied primary outcome
+alone cannot authorize fallback.
+
+Credential and SDK provider exceptions become fresh `ReleaseOperationError` instances with an
+explicitly controlled code and canonical static message. An exported error class is not a trust
+signal: private messages, stacks, causes, and metadata are not propagated. Unknown or unreadable
+codes fail safely, while established signature, fallback, timeout, and admitted-root codes remain
+available to callers. Error-code inspection does not invoke provider accessors.
+
+The SDK binding is implemented and tested without real signing. Actual credentials, profiles,
+owner approvals, signed artifacts, and physical observations remain separate. AppGallery inspection
+reports three concrete unresolved contracts: HarmonyOS HAP/package support, remote digest and
+final-publication read-back schemas, and atomic same-tag idempotency/retry semantics. Review
+submission is not treated as publication.
+
+There is no active tag-driven release workflow or checked-in proof of completed publication.
 
 - `AppScope/app.json5` is fixed at `versionName: "1.0.0"` and
   `versionCode: 1000000`.
@@ -201,16 +313,38 @@ There is no tag-driven release workflow and no published artifact.
 - `entry/oh-package.json5` consumes `@arkdb/mysql` through
   `file:../orcasql_core`.
 - Root `build-profile.json5` has no signing configuration.
-- No workflow creates a GitHub Release, signs an application package, or uploads to AppGallery.
+- No active workflow creates a GitHub Release, signs an application package, or uploads to AppGallery.
 
 [`release-prerequisites.md`](release-prerequisites.md) records the unresolved non-secret Phase 0
-inputs. The readiness guard preserves each lane's safe blocked state independently; the aggregate
-delivery-ready command remains red because entry points and executed evidence are also absent.
-Neither command completes R7-R13 or proves an operational hosted release.
+inputs. The readiness guard preserves each lane's safe blocked state independently. Local entry
+points now exist, but the aggregate still requires approved configuration, immutable tagged
+availability, executed campaign/signed-smoke evidence, and publication certification. Offline
+success does not complete those remaining parts of R7-R13 or prove an operational hosted release.
 
 The implementation order, external prerequisites, and unresolved platform questions are maintained
 only in [roadmap §4.6](../roadmap.md#46-build--release) and
 [§5 Build and release](../roadmap.md#build-and-release).
+
+### Campaign and offline evidence tools
+
+`mysql-v1-campaign.mjs` exposes a 20-scenario inventory with concrete assertion IDs and called native
+support. CLI preflight is read-only. The execution API validates current frozen identities,
+purpose-bound procedures, nonce/digest-bound receipts, cancellation, and candidate evidence.
+`mysql-v1-hdc-install.mjs` supplies independently admitted, pinned fixed-argument HDC installation
+ports only. It does not implement launch, scenario execution, or capture; every scenario still
+reports the `reviewed-default-runner` engineering blocker.
+
+The compiled `CampaignRecoveryDevice.test.ets` exercises public RPC/workspace recovery through
+test-only Worker/timer ports. Those deterministic tests do not establish actual ThreadWorker death,
+ArkWeb render recovery, accessibility, or physical device execution.
+
+`audit-mysql-v1-logs.mjs` and `verify-mysql-v1-migration.mjs` read explicitly supplied, bounded,
+source/attempt-bound local bundles. The migration verifier compares concrete source/destination
+snapshots and explicit absence probes. The log verifier checks active and retained FileSink
+rotations and required privacy canaries, but reports `completeWithinScope` only for
+`orcasql-filesink-v1`: native HiLog remains unsupported. File-only success cannot close full
+logging acceptance. None of these tools supplies approvals or fabricates a passed campaign row;
+the campaign's default-runner and `native-hilog-contract` blockers remain explicit.
 
 ---
 

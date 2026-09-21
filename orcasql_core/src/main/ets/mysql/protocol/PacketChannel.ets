@@ -25,6 +25,7 @@ export class MysqlPacket {
 
 export interface MysqlPacketSource {
   readPacket(timeoutMs?: number): Promise<MysqlPacket>;
+  runWhileOpen?<T>(operation: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -58,6 +59,13 @@ export class PacketChannel implements MysqlPacketSource {
 
   get sequence(): number {
     return this.seq;
+  }
+
+  runWhileOpen<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.transport.runWhileOpen !== undefined) {
+      return this.transport.runWhileOpen<T>(operation);
+    }
+    return operation();
   }
 
   async readPacket(timeoutMs: number = 0): Promise<MysqlPacket> {

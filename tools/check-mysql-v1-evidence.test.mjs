@@ -2103,8 +2103,16 @@ async function createCertifiedCliFixture(t, name) {
     await writeFile(path, 'name: fixture\non: workflow_dispatch\njobs:\n' +
       '  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run build:core\n');
   }
+  const actionPath = join(fixture.root, '.github', 'actions', 'setup-harmonyos', 'action.yml');
+  await mkdir(dirname(actionPath), { recursive: true });
+  await writeFile(actionPath, 'name: fixture\nruns:\n  using: composite\n  steps: []\n');
   await mkdir(join(fixture.root, 'tools'), { recursive: true });
-  for (const tool of ['set-app-version', 'materialize-signing', 'run-fallback-signing', 'agc-publish']) {
+  for (const tool of [
+    'release-cli', 'release-policy', 'release-io', 'release-credentials',
+    'sdk-signing-provider', 'setup-harmonyos', 'run-hvigor', 'set-app-version',
+    'release-har', 'materialize-signing', 'run-fallback-signing', 'agc-publish',
+    'check-release-readiness', 'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence'
+  ]) {
     await writeFile(join(fixture.root, 'tools', `${tool}.mjs`),
       'export async function run(adapter) { return adapter.execute(); }\n');
   }

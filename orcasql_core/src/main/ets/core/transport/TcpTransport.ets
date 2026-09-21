@@ -8,6 +8,10 @@ import { SslConfig, SslMode } from '../model/ConnectionConfig';
 import { Logger } from '../diagnostics/Logger';
 import { LogTag } from '../diagnostics/LogSink';
 
+export const MAX_RECEIVE_BUFFER_BYTES: number = 32 * 1024 * 1024;
+const RECEIVE_BLOCK_BYTES: number = 64 * 1024;
+const SOCKET_CLOSE_TIMEOUT_MS: number = 1000;
+
 interface PendingRead {
   need: number;
   timeoutId: number;
@@ -22,65 +26,86 @@ export interface TcpByteSender {
 export interface PacketByteTransport {
   read(length: number, timeoutMs?: number): Promise<Uint8Array>;
   write(data: Uint8Array, timeoutMs?: number): Promise<void>;
+  runWhileOpen?<T>(operation: () => Promise<T>): Promise<T>;
 }
 
 /**
- * Thin TCP byte-stream over the HarmonyOS TCPSocket. Inbound bytes accumulate into a
- * chunk queue; the framing layer pulls exact-length reads. One sequential reader at a
- * time (the protocol is strictly request/response per connection).
+ * Bounded TCP/TLS byte-stream. The framing layer pulls exact-length reads; a stalled
+ * reader fails closed rather than retaining unlimited socket deliveries.
  */
 export class TcpTransport implements PacketByteTransport {
   private tcp: socket.TCPSocket | null = null;
   private tls: socket.TLSSocket | null = null;
   private rxChunks: Uint8Array[] = [];
   private rxLength: number = 0;
+  private rxHeadOffset: number = 0;
+  private rxTailLength: number = 0;
   private pending: PendingRead | null = null;
-  private fatal: Object | null = null;
+  private fatal: OrcaSqlError | null = null;
   private sender: TcpByteSender | null;
   private tlsPrepared: boolean = false;
+  private maximumReceiveBytes: number;
+  private closeTask: Promise<void> | null = null;
+  private closeFailure: OrcaSqlError | null = null;
+  private operationFailures: Array<(error: OrcaSqlError) => void> = [];
 
-  constructor(sender: TcpByteSender | null = null) {
+  constructor(sender: TcpByteSender | null = null,
+    maximumReceiveBytes: number = MAX_RECEIVE_BUFFER_BYTES) {
+    if (!Number.isSafeInteger(maximumReceiveBytes) ||
+      maximumReceiveBytes <= 0 || maximumReceiveBytes > MAX_RECEIVE_BUFFER_BYTES) {
+      throw OrcaSqlError.validation('Receive buffer limit must be an integer between 1 and 33554432');
+    }
     this.sender = sender;
+    this.maximumReceiveBytes = maximumReceiveBytes;
   }
 
   async connect(host: string, port: number, timeoutMs: number): Promise<void> {
+    if (this.fatal !== null) throw this.fatal;
+    if (this.tcp !== null || this.tls !== null) {
+      throw OrcaSqlError.protocol('Transport is already connected');
+    }
     const tcp: socket.TCPSocket = socket.constructTCPSocketInstance();
     this.tcp = tcp;
     tcp.on('message', (info: socket.SocketMessageInfo): void => {
-      this.onData(new Uint8Array(info.message));
+      if (this.tcp === tcp && !this.tlsPrepared) this.onData(new Uint8Array(info.message));
     });
     tcp.on('close', (): void => {
-      this.onClose();
+      if (this.tcp === tcp) this.onClose();
     });
     tcp.on('error', (err: BusinessError): void => {
-      this.onError(err);
+      if (this.tcp === tcp) this.onError(err);
     });
     const address: socket.NetAddress = { address: host, port: port };
     const options: socket.TCPConnectOptions = { address: address, timeout: timeoutMs };
     try {
-      await tcp.connect(options);
+      await this.runWhileOpen((): Promise<void> => tcp.connect(options));
+      this.throwIfFailed();
       Logger.d(LogTag.Net, 'tcp connected host=' + Logger.mask(host) + ' port=' + port);
     } catch (e) {
       Logger.w(LogTag.Net, 'tcp connect failed host=' + Logger.mask(host) +
         ' port=' + port + ' error=' + Logger.errorToken(e));
-      throw OrcaSqlError.network('TCP connect to ' + host + ':' + port + ' failed: ' + asMessage(e));
+      this.fail(OrcaSqlError.network('TCP connect to ' + host + ':' + port + ' failed: ' + asMessage(e)));
+      await this.closeTask;
+      throw this.fatal!;
     }
   }
 
   /** Stop plaintext reads before the SSL Request can make the server emit TLS bytes. */
   prepareTlsUpgrade(): void {
+    this.throwIfFailed();
     const tcp = this.tcp;
     if (tcp === null) throw OrcaSqlError.tls('Cannot start TLS: socket is not connected');
     if (this.pending !== null || this.rxLength !== 0) {
       throw OrcaSqlError.protocol('Cannot start TLS while plaintext data is pending');
     }
+    this.tlsPrepared = true;
     tcp.off('message');
     // constructTLSSocketInstance() transfers the FD and removes the remaining TCP listeners.
-    this.tlsPrepared = true;
   }
 
   /** Upgrade the connected TCP stream in place after MySQL's SSL Request packet. */
   async upgradeToTls(host: string, port: number, config: SslConfig, timeoutMs: number): Promise<void> {
+    if (this.fatal !== null) throw this.fatal;
     const tcp = this.tcp;
     if (tcp === null) throw OrcaSqlError.tls('Cannot start TLS: socket is not connected');
     if (!this.tlsPrepared) throw OrcaSqlError.protocol('TLS upgrade was not prepared');
@@ -89,28 +114,36 @@ export class TcpTransport implements PacketByteTransport {
     try {
       tls = socket.constructTLSSocketInstance(tcp);
     } catch (e) {
-      throw OrcaSqlError.tls('Could not create TLS socket: ' + asMessage(e));
+      this.fail(OrcaSqlError.tls('Could not create TLS socket: ' + asMessage(e)));
+      await this.closeTask;
+      throw this.fatal!;
     }
     this.tls = tls;
+    this.tcp = null;
     tls.on('message', (info: socket.SocketMessageInfo): void => {
-      this.onData(new Uint8Array(info.message));
+      if (this.tls === tls) this.onData(new Uint8Array(info.message));
     });
     tls.on('close', (): void => {
-      this.onClose();
+      if (this.tls === tls) this.onClose();
     });
     tls.on('error', (err: BusinessError): void => {
-      this.onTlsError(err);
+      if (this.tls === tls) this.onTlsError(err);
     });
 
     try {
-      await tls.connect(buildTlsConnectOptions(host, port, config, timeoutMs));
+      await this.runWhileOpen((): Promise<void> =>
+        tls.connect(buildTlsConnectOptions(host, port, config, timeoutMs)));
       if (config.mode === SslMode.VERIFY_IDENTITY) {
-        await verifyTlsIdentity(tls, host);
+        await this.runWhileOpen((): Promise<void> => verifyTlsIdentity(tls, host));
       }
+      this.throwIfFailed();
       Logger.i(LogTag.Net, 'tls connected host=' + Logger.mask(host) + ' port=' + port);
     } catch (e) {
-      if (e instanceof OrcaSqlError) throw e;
-      throw OrcaSqlError.tls('TLS connect to ' + host + ':' + port + ' failed: ' + asMessage(e));
+      const error = e instanceof OrcaSqlError ? e :
+        OrcaSqlError.tls('TLS connect to ' + host + ':' + port + ' failed: ' + asMessage(e));
+      this.fail(error);
+      await this.closeTask;
+      throw this.fatal!;
     }
   }
 
@@ -122,6 +155,10 @@ export class TcpTransport implements PacketByteTransport {
           reject(this.fatal);
           return;
         }
+        if (!Number.isSafeInteger(n) || n < 0 || n > this.maximumReceiveBytes) {
+          reject(OrcaSqlError.validation('Read length must fit the transport receive buffer limit'));
+          return;
+        }
         if (this.pending !== null) {
           reject(OrcaSqlError.protocol('Concurrent transport reads are not supported'));
           return;
@@ -131,8 +168,7 @@ export class TcpTransport implements PacketByteTransport {
         if (timeoutMs > 0) {
           pending.timeoutId = setTimeout((): void => {
             if (this.pending !== pending) return;
-            this.pending = null;
-            pending.reject(OrcaSqlError.protocol(
+            this.fail(OrcaSqlError.protocol(
               'Truncated result exceeded synchronization drain time budget'));
           }, timeoutMs);
         }
@@ -141,52 +177,44 @@ export class TcpTransport implements PacketByteTransport {
   }
 
   async write(data: Uint8Array, timeoutMs: number = 0): Promise<void> {
-    if (this.fatal !== null) throw this.fatal as Error;
+    if (this.fatal !== null) throw this.fatal;
     const ab = new ArrayBuffer(data.length);
     new Uint8Array(ab).set(data);
-    let operation: Promise<void>;
-    if (this.sender !== null) {
-      operation = this.sender.send(new Uint8Array(ab));
-    } else {
-      const tls = this.tls;
-      if (tls !== null) {
-        operation = tls.send(ab);
-        try {
-          await this.awaitWrite(operation, timeoutMs);
-        } catch (e) {
-          if (e instanceof OrcaSqlError) throw e;
-          throw OrcaSqlError.tls('TLS send failed: ' + asMessage(e));
-        }
-        return;
-      }
-      const tcp = this.tcp;
-      if (tcp === null) throw OrcaSqlError.network('Cannot write: socket is not connected');
-      const options: socket.TCPSendOptions = { data: ab };
-      operation = tcp.send(options);
-    }
+    const isTls = this.sender === null && this.tls !== null;
     try {
-      await this.awaitWrite(operation, timeoutMs);
+      await this.awaitWrite((): Promise<void> => {
+        if (this.sender !== null) return this.sender.send(new Uint8Array(ab));
+        const tls = this.tls;
+        if (tls !== null) return tls.send(ab);
+        const tcp = this.tcp;
+        if (tcp === null) throw OrcaSqlError.network('Cannot write: socket is not connected');
+        const options: socket.TCPSendOptions = { data: ab };
+        return tcp.send(options);
+      }, timeoutMs);
+      this.throwIfFailed();
     } catch (e) {
-      if (e instanceof OrcaSqlError) throw e;
-      throw OrcaSqlError.network('TCP send failed: ' + asMessage(e));
+      const error = e instanceof OrcaSqlError ? e : (isTls ?
+        OrcaSqlError.tls('TLS send failed: ' + asMessage(e)) :
+        OrcaSqlError.network('TCP send failed: ' + asMessage(e)));
+      this.fail(error);
+      await this.closeTask;
+      throw this.fatal!;
     }
   }
 
-  private awaitWrite(operation: Promise<void>, timeoutMs: number): Promise<void> {
-    if (timeoutMs <= 0) return operation;
+  private awaitWrite(operation: () => Promise<void>, timeoutMs: number): Promise<void> {
+    const pending = this.runWhileOpen(operation);
+    if (timeoutMs <= 0) return pending;
     return new Promise<void>((resolve: () => void,
       reject: (reason?: Object) => void): void => {
       let settled = false;
       const timeoutId = setTimeout((): void => {
         if (settled) return;
-        settled = true;
         const error = OrcaSqlError.protocol(
           'Truncated result exceeded synchronization drain time budget');
-        this.fatal = error;
-        this.failPending();
-        reject(error);
+        this.fail(error);
       }, timeoutMs);
-      operation.then(
+      pending.then(
         (): void => {
           if (settled) return;
           settled = true;
@@ -203,58 +231,150 @@ export class TcpTransport implements PacketByteTransport {
     });
   }
 
+  /** Dispose each terminal subscription when its individual operation settles. */
+  runWhileOpen<T>(operation: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve: (value: T | PromiseLike<T>) => void,
+      reject: (reason?: Object) => void): void => {
+      if (this.fatal !== null) {
+        reject(this.fatal);
+        return;
+      }
+      let settled = false;
+      const rejectOperation = (error: Object): void => {
+        if (settled) return;
+        settled = true;
+        this.removeOperationFailure(rejectOperation);
+        reject(error);
+      };
+      this.operationFailures.push(rejectOperation);
+      try {
+        operation().then((value: T): void => {
+          if (settled) return;
+          settled = true;
+          this.removeOperationFailure(rejectOperation);
+          resolve(value);
+        }, rejectOperation);
+      } catch (error) {
+        rejectOperation(error as Object);
+      }
+    });
+  }
+
+  private removeOperationFailure(listener: (error: OrcaSqlError) => void): void {
+    const index = this.operationFailures.indexOf(listener);
+    if (index >= 0) this.operationFailures.splice(index, 1);
+  }
+
+  private throwIfFailed(): void {
+    if (this.fatal !== null) throw this.fatal;
+  }
+
   async close(): Promise<void> {
+    this.fail(OrcaSqlError.network('Connection closed'));
+    await this.closeTask;
+    if (this.closeFailure !== null) throw this.closeFailure;
+  }
+
+  private fail(error: OrcaSqlError, alreadyClosed: boolean = false): void {
+    if (this.fatal !== null) return;
+    this.fatal = error;
+    this.rxChunks = [];
+    this.rxLength = 0;
+    this.rxHeadOffset = 0;
+    this.rxTailLength = 0;
+    this.failPending();
+    const operations = this.operationFailures;
+    this.operationFailures = [];
+    for (const reject of operations) reject(error);
     const tls = this.tls;
     const tcp = this.tcp;
     this.tls = null;
     this.tcp = null;
     this.tlsPrepared = false;
-    if (this.fatal === null) {
-      this.fatal = OrcaSqlError.network('Connection closed');
-    }
-    this.failPending();
-    if (tls !== null) {
-      try {
-        await tls.close();
-      } catch (e) {
-        // already closed — ignore
-      }
-    } else if (tcp !== null) {
-      try {
-        await tcp.close();
-      } catch (e) {
-        // already closed — ignore
-      }
+    const active = tls !== null ? tls : tcp;
+    if (active !== null) {
+      this.closeTask = this.releaseSocket(active, alreadyClosed);
     }
   }
 
+  private async releaseSocket(active: socket.TCPSocket | socket.TLSSocket,
+    alreadyClosed: boolean): Promise<void> {
+    try {
+      active.off('message');
+      active.off('close');
+      active.off('error');
+    } catch (error) {
+      Logger.w(LogTag.Net, 'socket listener cleanup error=' + Logger.errorToken(error));
+    }
+    if (alreadyClosed) return;
+    await new Promise<void>((resolve: () => void): void => {
+      let settled = false;
+      let timeoutId = 0;
+      const finish = (error: OrcaSqlError | null): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        this.closeFailure = error;
+        resolve();
+      };
+      const failed = (error: Object): void => {
+        if (settled) return;
+        Logger.w(LogTag.Net, 'socket close error=' + Logger.errorToken(error));
+        finish(OrcaSqlError.network('Socket close failed'));
+      };
+      timeoutId = setTimeout((): void => {
+        if (settled) return;
+        Logger.w(LogTag.Net, 'socket close timed out');
+        finish(OrcaSqlError.network('Socket close timed out'));
+      }, SOCKET_CLOSE_TIMEOUT_MS);
+      try {
+        active.close().then((): void => finish(null), failed);
+      } catch (error) {
+        failed(error as Object);
+      }
+    });
+  }
+
   private onData(chunk: Uint8Array): void {
-    if (chunk.length === 0) {
+    if (this.fatal !== null || chunk.length === 0) {
       return;
     }
-    this.rxChunks.push(chunk);
+    if (chunk.length > this.maximumReceiveBytes - this.rxLength) {
+      Logger.w(LogTag.Net, 'receive buffer limit buffered=' + this.rxLength +
+        ' incoming=' + chunk.length + ' maximum=' + this.maximumReceiveBytes);
+      this.fail(OrcaSqlError.protocol('Transport receive buffer exceeds client limit'));
+      return;
+    }
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (this.rxChunks.length === 0 ||
+        this.rxTailLength === this.rxChunks[this.rxChunks.length - 1].length) {
+        this.rxChunks.push(new Uint8Array(Math.min(RECEIVE_BLOCK_BYTES, this.maximumReceiveBytes)));
+        this.rxTailLength = 0;
+      }
+      const tail = this.rxChunks[this.rxChunks.length - 1];
+      const length = Math.min(tail.length - this.rxTailLength, chunk.length - offset);
+      tail.set(chunk.subarray(offset, offset + length), this.rxTailLength);
+      this.rxTailLength += length;
+      offset += length;
+    }
     this.rxLength += chunk.length;
     this.tryResolve();
   }
 
   private onClose(): void {
-    if (this.fatal === null) {
-      this.fatal = OrcaSqlError.network('Connection closed by server');
-    }
     Logger.d(LogTag.Net, 'socket closed');
-    this.failPending();
+    this.fail(OrcaSqlError.network('Connection closed by server'), true);
   }
 
   private onError(err: BusinessError): void {
-    this.fatal = OrcaSqlError.network('Socket error: ' + asMessage(err));
     Logger.w(LogTag.Net, 'socket error=' + Logger.errorToken(err));
-    this.failPending();
+    this.fail(OrcaSqlError.network('Socket error: ' + asMessage(err)));
   }
 
   private onTlsError(err: BusinessError): void {
-    this.fatal = OrcaSqlError.tls('TLS socket error: ' + asMessage(err));
     Logger.w(LogTag.Net, 'tls socket error=' + Logger.errorToken(err));
-    this.failPending();
+    this.fail(OrcaSqlError.tls('TLS socket error: ' + asMessage(err)));
   }
 
   private failPending(): void {
@@ -298,15 +418,15 @@ export class TcpTransport implements PacketByteTransport {
     let off = 0;
     while (off < n) {
       const head = this.rxChunks[0];
-      const want = n - off;
-      if (head.length <= want) {
-        out.set(head, off);
-        off += head.length;
+      const end = this.rxChunks.length === 1 ? this.rxTailLength : head.length;
+      const length = Math.min(end - this.rxHeadOffset, n - off);
+      out.set(head.subarray(this.rxHeadOffset, this.rxHeadOffset + length), off);
+      this.rxHeadOffset += length;
+      off += length;
+      if (this.rxHeadOffset === end) {
         this.rxChunks.shift();
-      } else {
-        out.set(head.subarray(0, want), off);
-        this.rxChunks[0] = head.subarray(want);
-        off += want;
+        this.rxHeadOffset = 0;
+        if (this.rxChunks.length === 0) this.rxTailLength = 0;
       }
     }
     this.rxLength -= n;

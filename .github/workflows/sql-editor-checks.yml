@@ -5,9 +5,11 @@ on:
     paths:
       - '.github/workflows/sql-editor-checks.yml'
       - '.github/workflows/**'
+      - '.github/actions/setup-harmonyos/**'
       - 'AppScope/app.json5'
       - 'build-profile.json5'
       - 'entry/src/main/ets/**'
+      - 'entry/src/ohosTest/**'
       - 'entry/src/main/resources/rawfile/editor/**'
       - 'orcasql_core/**'
       - 'docs/release/**'
@@ -17,9 +19,11 @@ on:
     paths:
       - '.github/workflows/sql-editor-checks.yml'
       - '.github/workflows/**'
+      - '.github/actions/setup-harmonyos/**'
       - 'AppScope/app.json5'
       - 'build-profile.json5'
       - 'entry/src/main/ets/**'
+      - 'entry/src/ohosTest/**'
       - 'entry/src/main/resources/rawfile/editor/**'
       - 'orcasql_core/**'
       - 'docs/release/**'
