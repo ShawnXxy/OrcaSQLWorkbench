@@ -139,6 +139,7 @@ test('provider failures preserve controlled codes but never provider-owned diagn
     [inspect.custom]() { return marker; }
   }
   const contracts = [
+    ['RELEASE_POLICY_CHANGED', 'Release approval policy changed after admission'],
     ['RELEASE_ROOT_MISMATCH', 'Release adapter root must match the admitted repository'],
     ['RELEASE_SDK_UNSUPPORTED', 'Configured SDK tools do not match the supported signing contract'],
     ['RELEASE_FALLBACK_REFUSED', 'The approved pre-signing fallback condition was not confirmed'],

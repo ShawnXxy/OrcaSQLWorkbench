@@ -58,12 +58,12 @@ test('duplicate approval fields introduced after preflight cannot authorize sign
     await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
       await writeFile(path, original.replace('"approved":true', duplicate));
       return fixture.adapter;
-    }), { code: 'RELEASE_CONTRACT_INVALID' });
+    }), { code: 'RELEASE_POLICY_CHANGED' });
     assert.deepEqual(fixture.effects, []);
   }
 });
 
-test('primary contract reads reject linked approval records introduced after admission before provider work', async (t) => {
+test('primary rejects linked approval records introduced after admission before provider work', async (t) => {
   for (const kind of ['leaf-link', 'ancestor-link', 'hard-link']) {
     await t.test(kind, async (subtest) => {
       const fixture = await signingFixture(subtest);
@@ -86,8 +86,8 @@ test('primary contract reads reject linked approval records introduced after adm
         }
         return fixture.adapter;
       }), (error) => {
-        assert.equal(error.code, 'RELEASE_CONTRACT_INVALID');
-        assert.equal(error.message, 'Cannot read the approved release contract');
+        assert.equal(error.code, 'RELEASE_POLICY_CHANGED');
+        assert.equal(error.message, 'Release approval policy changed after admission');
         assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(outside));
         return true;
       });

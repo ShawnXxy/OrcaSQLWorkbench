@@ -39,7 +39,17 @@ export function defineReleaseOperation(capability, execute) {
     const { releaseConfigurationReadiness } = await import('./check-release-readiness.mjs');
     const admittedRoot = resolve(root);
     const identity = await releaseRootIdentity(admittedRoot);
-    const verifyRoot = async () => { await releaseRootIdentity(admittedRoot, identity); };
+    let verifyPolicy;
+    const verifyRoot = async () => {
+      await releaseRootIdentity(admittedRoot, identity);
+      if (verifyPolicy !== undefined) {
+        try {
+          await verifyPolicy();
+        } catch {
+          throw policyChanged();
+        }
+      }
+    };
     const readiness = await releaseConfigurationReadiness(admittedRoot);
     await verifyRoot();
     if (readiness.violations.length > 0) {
@@ -51,6 +61,9 @@ export function defineReleaseOperation(capability, execute) {
     if (ready !== true) {
       throw new Error(`${capability} is required for release activation`);
     }
+    if (typeof readiness.verifyPolicy !== 'function') throw policyChanged();
+    verifyPolicy = readiness.verifyPolicy;
+    await verifyRoot();
     const result = await execute(typeof adapter === 'function'
       ? async () => {
         await verifyRoot();
@@ -77,6 +90,7 @@ export async function releaseRootIdentity(root, expected) {
 }
 
 async function bindAdapterRoot(root, adapter, verifyRoot) {
+  let bound;
   try {
     if (adapter === null || typeof adapter !== 'object' || Array.isArray(adapter)) {
       throw new Error('invalid adapter');
@@ -87,16 +101,22 @@ async function bindAdapterRoot(root, adapter, verifyRoot) {
       throw new Error('different adapter root');
     }
     // Pin the admitted root without evaluating unrelated lazy adapter properties.
-    const bound = Object.create(Object.getPrototypeOf(adapter), {
+    bound = Object.create(Object.getPrototypeOf(adapter), {
       ...Object.getOwnPropertyDescriptors(adapter),
       root: { value: root, enumerable: true },
       verifyRoot: { value: verifyRoot }
     });
-    await verifyRoot();
-    return bound;
   } catch {
     throw rootMismatch();
   }
+  await verifyRoot();
+  return bound;
+}
+
+function policyChanged() {
+  const error = new Error('Release approval policy changed after admission');
+  error.code = 'RELEASE_POLICY_CHANGED';
+  return error;
 }
 
 function rootMismatch() {

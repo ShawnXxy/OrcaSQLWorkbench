@@ -14,6 +14,7 @@ const MAX_CAMPAIGN_BYTES = 4 * 1024 * 1024;
 const BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
 const PROVIDER_FAILURES = new Map(Object.entries({
+  RELEASE_POLICY_CHANGED: 'Release approval policy changed after admission',
   RELEASE_INPUT_INVALID: 'Release operation input is invalid',
   RELEASE_PROVIDER_REQUIRED: 'A verified release provider adapter is required',
   RELEASE_PROVIDER_INVALID: 'Release provider returned an invalid result',

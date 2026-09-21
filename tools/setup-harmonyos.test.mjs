@@ -47,7 +47,7 @@ test('duplicate toolchain approval fields introduced after preflight fail before
     await assert.rejects(run({ root: fixture.root }, async () => {
       await fs.writeFile(path, original.replace('"redistributionApproved":true', duplicate));
       return { root: fixture.root, input: fixture.input };
-    }), /duplicate JSON field/);
+    }), { code: 'RELEASE_POLICY_CHANGED' });
     await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
   }
 });

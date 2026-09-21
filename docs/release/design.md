@@ -251,6 +251,11 @@ Factory evaluation stays inside the guarded callback. Version transactions and e
 that checkpoint through their filesystem ownership checks; remote operations recheck before
 effects. This binding is shared by the CLI and direct operation entry points, not an atomic
 filesystem snapshot or a sandbox for injected code.
+Readiness also retains the original parent custody and bytes of the release-prerequisites and
+toolchain approval records. A non-enumerable verifier is composed into the same effect checkpoint,
+so adapter construction cannot substitute another approved policy tree or change its contents.
+`RELEASE_POLICY_CHANGED` rejects that drift without exposing private diagnostics. Legitimate
+version-manifest mutations remain separate from these immutable authority documents.
 `environment` defaults to an empty object, not the process environment; only the lane's enablement
 variable is read, never an enumeration of environment values. The signing and fallback lanes require
 `RELEASE_SIGNING_ENABLED === 'true'`; AppGallery requires `RELEASE_AGC_ENABLED === 'true'`.

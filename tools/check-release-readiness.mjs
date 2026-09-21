@@ -3,7 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
-import { parseJsonDocument, readFileWithin } from './release-io.mjs';
+import { parseJsonDocument, readFileForReplacement, readFileWithin } from './release-io.mjs';
 import {
   isDormantReleaseWorkflow,
   RELEASE_ENABLEMENT,
@@ -148,12 +148,20 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
 export async function releaseReadiness(root = DEFAULT_ROOT) {
   const configuration = await releaseConfigurationReadiness(root);
   const delivery = await deliveryReadiness(root, configuration.capabilities, configuration.violations);
+  try {
+    await configuration.verifyPolicy?.();
+  } catch {
+    configuration.violations.push('release approval policy changed during readiness verification');
+    delivery.configurationReady = false;
+    delivery.deliveryReady = false;
+  }
   return { ...configuration, delivery };
 }
 
 export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
+  const policySnapshots = [];
   const blockedCapabilities = {
     hostedCiReady: false,
     harReleaseReady: false,
@@ -164,12 +172,12 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const prerequisites = await readJson(
     repositoryRoot, 'docs/release/release-prerequisites.json',
     'release prerequisites',
-    violations
+    violations, policySnapshots
   );
   const toolchain = await readJson(
     repositoryRoot, 'docs/release/toolchain-evidence.json',
     'toolchain evidence',
-    violations
+    violations, policySnapshots
   );
   const appProfile = await readText(
     repositoryRoot, 'AppScope/app.json5',
@@ -389,7 +397,22 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     }
   }
 
-  return { capabilities, tagVersionReady, violations };
+  const verifyPolicy = async () => {
+    for (const { path, snapshot } of policySnapshots) {
+      await snapshot.verifyParents();
+      const current = await readFileWithin(repositoryRoot, path);
+      if (!current.bytes.equals(snapshot.bytes)) throw new Error('release approval policy contents changed');
+      await snapshot.verifyParents();
+    }
+  };
+  try {
+    await verifyPolicy();
+  } catch {
+    violations.push('release approval policy changed during readiness verification');
+  }
+  return Object.defineProperty({ capabilities, tagVersionReady, violations }, 'verifyPolicy', {
+    value: verifyPolicy
+  });
 }
 
 function approvedSectionReady(section, requirements, label, violations) {
@@ -825,8 +848,8 @@ async function recursiveFilePaths(root, label, violations) {
   return files;
 }
 
-async function readJson(root, path, label, violations) {
-  const content = await readText(root, path, label, violations);
+async function readJson(root, path, label, violations, policySnapshots) {
+  const content = await readText(root, path, label, violations, policySnapshots);
   if (content === null) {
     return null;
   }
@@ -838,10 +861,12 @@ async function readJson(root, path, label, violations) {
   }
 }
 
-async function readText(root, path, label, violations) {
+async function readText(root, path, label, violations, policySnapshots) {
   try {
-    const { bytes } = await readFileWithin(root, path);
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const snapshot = policySnapshots === undefined
+      ? await readFileWithin(root, path) : await readFileForReplacement(root, path);
+    if (policySnapshots !== undefined) policySnapshots.push({ path, snapshot });
+    return new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes);
   } catch (error) {
     violations.push(`${label}: ${error.message}`);
     return null;

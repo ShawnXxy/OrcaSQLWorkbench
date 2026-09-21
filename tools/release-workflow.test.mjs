@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import nativeFs from 'node:fs';
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseJson5Document, releaseReadiness } from './check-release-readiness.mjs';
+import { parseJson5Document, releaseConfigurationReadiness, releaseReadiness } from './check-release-readiness.mjs';
 import { defineReleaseOperation } from './release-policy.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -444,6 +444,64 @@ test('root identity is checked after readiness reads and before any adapter fact
   }), { code: 'RELEASE_ROOT_MISMATCH' });
   assert.equal(replaced, true);
   assert.equal(factories, 0);
+});
+
+test('admitted approval files cannot change parent custody or contents during lazy construction', async (t) => {
+  for (const mutation of ['parent', 'prerequisites', 'toolchain']) {
+    await t.test(mutation, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveHostedCi(root);
+      let effects = 0;
+      const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
+        const operations = await adapter();
+        return operations.perform();
+      });
+      await assert.rejects(run({ root }, async () => {
+        if (mutation === 'parent') {
+          const directory = join(root, 'docs', 'release');
+          const saved = join(root, 'original-policy');
+          await rename(directory, saved);
+          await cp(saved, directory, { recursive: true });
+        } else {
+          const name = mutation === 'prerequisites' ? 'release-prerequisites.json' : 'toolchain-evidence.json';
+          const path = join(root, 'docs', 'release', name);
+          await writeFile(path, await readFile(path, 'utf8') + '\n');
+        }
+        return { root, perform() { effects++; return 'must not execute'; } };
+      }), {
+        code: 'RELEASE_POLICY_CHANGED',
+        message: 'Release approval policy changed after admission'
+      });
+      assert.equal(effects, 0);
+    });
+  }
+});
+
+test('effect checkpoints retain the admitted policy rather than accepting later approved bytes', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  let effects = 0;
+  const run = defineReleaseOperation('hostedCiReady', async (operations) => {
+    const path = join(root, 'docs', 'release', 'toolchain-evidence.json');
+    await writeFile(path, '{"schemaVersion":1,"hostedConfigurationReady":true,"replacement":true}');
+    await operations.verifyRoot();
+    effects++;
+  });
+  await assert.rejects(run({ root }, { root }), { code: 'RELEASE_POLICY_CHANGED' });
+  assert.equal(effects, 0);
+});
+
+test('configuration exposes only its existing report fields while retaining opaque policy custody', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  const readiness = await releaseConfigurationReadiness(root);
+  assert.deepEqual(Object.keys(readiness).sort(), ['capabilities', 'tagVersionReady', 'violations']);
+  assert.deepEqual(readiness.violations, []);
+  assert.equal(Object.getOwnPropertyDescriptor(readiness, 'verifyPolicy').writable, false);
+  await readiness.verifyPolicy();
+  const path = join(root, 'docs', 'release', 'toolchain-evidence.json');
+  await writeFile(path, await readFile(path, 'utf8') + '\n');
+  await assert.rejects(readiness.verifyPolicy(), /policy contents changed/);
 });
 
 test('a successful callback cannot report success after replacing the admitted repository', async (t) => {

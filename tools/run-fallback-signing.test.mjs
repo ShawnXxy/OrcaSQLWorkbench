@@ -50,8 +50,8 @@ test('fallback rejects post-admission linked approval records before confirmatio
         }
         return fixture.adapter;
       }), (error) => {
-        assert.equal(error.code, 'RELEASE_CONTRACT_INVALID');
-        assert.equal(error.message, 'Cannot read the approved release contract');
+        assert.equal(error.code, 'RELEASE_POLICY_CHANGED');
+        assert.equal(error.message, 'Release approval policy changed after admission');
         assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(outside));
         return true;
       });
