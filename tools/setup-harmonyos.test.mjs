@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import nativeFs from 'node:fs';
 import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync,
   writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { run } from './setup-harmonyos.mjs';
@@ -134,6 +137,87 @@ test('failed builds remove only the newly installed toolchain and redact build o
     await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
     assert.deepEqual(await fs.readFile(join(fixture.root, 'archive.tgz')), fixture.bytes);
   }
+});
+
+test('launch, path, and result failures expose only a controlled diagnostic before cleanup', async (t) => {
+  for (const scenario of ['launch-result', 'launch-throws', 'status-getter', 'status-coercion',
+    'output-getter', 'lookup-throws', 'path-diagnostic']) {
+    await t.test(scenario, async (subtest) => {
+      const fixture = await setupFixture(subtest);
+      Object.assign(fixture.input, {
+        hvigorArgs: ['assembleHar'], commandTimeoutMs: 1000, maximumOutputBytes: 1024
+      });
+      const privateText = 'SYNTHETIC_PRIVATE_LAUNCH_DETAIL';
+      const privatePath = join(fixture.root, 'installed', 'tool', 'hvigorw.bat');
+      const raw = new Error(`${privateText}: ${privatePath}`, { cause: new Error(privateText) });
+      const existsSync = nativeFs.existsSync;
+      subtest.after(() => {
+        subtest.mock.restoreAll();
+        syncBuiltinESMExports();
+      });
+      const failure = await fixture.run({
+        get spawnSync() {
+          if (scenario === 'lookup-throws') throw raw;
+          if (scenario === 'path-diagnostic') {
+            subtest.mock.method(nativeFs, 'existsSync', (path) => path === privatePath ? false : existsSync(path));
+            syncBuiltinESMExports();
+          }
+          return () => {
+            if (scenario === 'launch-result') return { error: raw, status: null };
+            if (scenario === 'launch-throws') throw raw;
+            if (scenario === 'status-getter') return { get status() { throw raw; }, stdout: '', stderr: '' };
+            if (scenario === 'status-coercion') {
+              return { status: { [Symbol.toPrimitive]() { throw raw; } }, stdout: '', stderr: '' };
+            }
+            if (scenario === 'output-getter') return { status: 1, get stdout() { throw raw; }, stderr: '' };
+            return { status: 0, stdout: '', stderr: '' };
+          };
+        }
+      }).then(() => undefined, (error) => error);
+
+      assertControlledBuildFailure(failure, [privateText, privatePath, fixture.root], 'unavailable');
+      await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('controlled build failures preserve observed nonzero status without retaining output or stack paths', async (t) => {
+  for (const status of [-7, 1, 73, 255, 0]) {
+    const fixture = await setupFixture(t);
+    Object.assign(fixture.input, {
+      hvigorArgs: ['assembleHar'], commandTimeoutMs: 1000, maximumOutputBytes: 1024
+    });
+    const privateText = 'SYNTHETIC_PRIVATE_BUILD_OUTPUT';
+    const failure = await fixture.run({
+      spawnSync: () => ({ status,
+        stdout: `${status === 0 ? 'hvigor ERROR:' : ''}${privateText}`, stderr: privateText })
+    }).then(() => undefined, (error) => error);
+
+    assertControlledBuildFailure(failure, [privateText, fixture.root], String(status));
+    await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
+test('sanitized launch failures still report an independently refused cleanup', async (t) => {
+  const fixture = await setupFixture(t);
+  Object.assign(fixture.input, {
+    hvigorArgs: ['assembleHar'], commandTimeoutMs: 1000, maximumOutputBytes: 1024
+  });
+  const privateText = 'SYNTHETIC_PRIVATE_LAUNCH_DETAIL';
+  const foreign = join(fixture.root, 'installed', 'foreign');
+  const failure = await fixture.run({
+    spawnSync() {
+      writeFileSync(foreign, 'foreign data');
+      throw new Error(`${privateText}: ${fixture.root}`);
+    }
+  }).then(() => undefined, (error) => error);
+
+  assert.ok(failure instanceof AggregateError);
+  assert.match(failure.message, /toolchain setup and cleanup failed/);
+  assertControlledBuildFailure(failure.errors[0], [privateText, fixture.root], 'unavailable');
+  assert.match(failure.errors[1].message, /could not be verified/);
+  assert.equal(inspect(failure, { depth: 10 }).includes(privateText), false);
+  assert.equal(await fs.readFile(foreign, 'utf8'), 'foreign data');
 });
 
 test('failed nested builds preserve preexisting parent contents', async (t) => {
@@ -387,6 +471,16 @@ async function publicFixture(t) {
   });
   await fixture.save();
   return fixture;
+}
+
+function assertControlledBuildFailure(error, forbidden, status) {
+  assert.ok(error instanceof Error);
+  const diagnostic = inspect(error, { depth: 10, customInspect: false });
+  for (const value of forbidden) assert.equal(diagnostic.includes(value), false);
+  assert.equal(error.message,
+    `Hvigor command failed (exit ${status}); inspect protected runner diagnostics`);
+  assert.equal(error.cause, undefined);
+  assert.equal(error.stack, `Error: ${error.message}`);
 }
 
 async function setupFixture(t) {
