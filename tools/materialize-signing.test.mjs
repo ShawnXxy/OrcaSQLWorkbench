@@ -194,6 +194,318 @@ test('owned no-clobber promotion finishes single-linked and refuses a late forei
   }
 });
 
+test('guarded signing refuses same-byte output-parent replacement across promotion', async (t) => {
+  for (const phase of ['before link', 'after link']) {
+    await t.test(phase, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const parent = join(fixture.root, 'artifacts', 'release');
+      const previous = join(fixture.root, 'artifacts', 'previous');
+      await mkdir(parent, { recursive: true });
+      await writeFile(join(parent, 'owner-marker'), 'unchanged owner bytes');
+      fixture.adapter.input.outputPath = join(parent, 'result.hap');
+      const rootIdentity = await fs.lstat(fixture.root, { bigint: true });
+      const parentIdentity = await fs.lstat(parent, { bigint: true });
+      let substitutions = 0;
+      fixture.adapter.fs = {
+        ...fs,
+        async link(source, destination) {
+          if (phase === 'after link') await fs.link(source, destination);
+          await rename(parent, previous);
+          await fs.cp(previous, parent, { recursive: true });
+          substitutions++;
+          assert.equal((await fs.lstat(fixture.root, { bigint: true })).ino, rootIdentity.ino);
+          assert.notEqual((await fs.lstat(parent, { bigint: true })).ino, parentIdentity.ino);
+          assert.equal(await readFile(join(parent, 'owner-marker'), 'utf8'), 'unchanged owner bytes');
+          if (phase === 'before link') await fs.link(source, destination);
+        }
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, 'RELEASE_OUTPUT_IO');
+        assert.ok(!`${error.message}\n${error.stack}`.includes(parent));
+        return true;
+      });
+      assert.equal(substitutions, 1);
+      assert.equal((await fs.lstat(fixture.root, { bigint: true })).ino, rootIdentity.ino);
+      assert.notEqual((await fs.lstat(parent, { bigint: true })).ino, parentIdentity.ino);
+      assert.equal(await readFile(join(previous, 'owner-marker'), 'utf8'), 'unchanged owner bytes');
+      assert.equal(await readFile(join(parent, 'owner-marker'), 'utf8'), 'unchanged owner bytes');
+      assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+      assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('guarded signing detects an output ancestor replacement even when the leaf directory survives', async (t) => {
+  const fixture = await signingFixture(t);
+  const fs = await import('node:fs/promises');
+  const ancestor = join(fixture.root, 'artifacts');
+  const parent = join(ancestor, 'release');
+  const previous = join(fixture.root, 'previous-artifacts');
+  await mkdir(parent, { recursive: true });
+  await writeFile(join(ancestor, 'owner-marker'), 'unchanged ancestor bytes');
+  fixture.adapter.input.outputPath = join(parent, 'result.hap');
+  const ancestorIdentity = await fs.lstat(ancestor, { bigint: true });
+  const leafIdentity = await fs.lstat(parent, { bigint: true });
+  fixture.adapter.fs = {
+    ...fs,
+    async link(source, destination) {
+      await rename(ancestor, previous);
+      await mkdir(ancestor);
+      await writeFile(join(ancestor, 'owner-marker'), 'unchanged ancestor bytes');
+      await rename(join(previous, 'release'), parent);
+      assert.notEqual((await fs.lstat(ancestor, { bigint: true })).ino, ancestorIdentity.ino);
+      assert.equal((await fs.lstat(parent, { bigint: true })).ino, leafIdentity.ino);
+      await fs.link(source, destination);
+    }
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_OUTPUT_IO' });
+  assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+  assert.equal(await readFile(join(ancestor, 'owner-marker'), 'utf8'), 'unchanged ancestor bytes');
+  assert.equal(await readFile(join(previous, 'owner-marker'), 'utf8'), 'unchanged ancestor bytes');
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('output parent custody spans preparation, cleanup and final verification outside the repository', async (t) => {
+  for (const phase of ['prepare', 'cleanup', 'final verification']) {
+    await t.test(phase, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-owned-output-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const parent = join(outside, 'artifacts', 'release');
+      const previous = join(outside, 'artifacts', 'previous');
+      await mkdir(parent, { recursive: true });
+      await writeFile(join(parent, 'owner-marker'), 'same external owner bytes');
+      fixture.adapter.input.outputPath = join(parent, 'result.hap');
+      let substitutions = 0;
+      const replaceParent = async () => {
+        await rename(parent, previous);
+        await fs.cp(previous, parent, { recursive: true });
+        substitutions++;
+      };
+      if (phase === 'prepare') {
+        const prepare = fixture.adapter.provider.signCommand;
+        fixture.adapter.provider.signCommand = async (request) => {
+          const command = await prepare(request);
+          await replaceParent();
+          return command;
+        };
+      } else if (phase === 'cleanup') {
+        fixture.adapter.fs = {
+          ...fs,
+          async rm(path, options) {
+            await replaceParent();
+            return fs.rm(path, options);
+          }
+        };
+      } else {
+        fixture.adapter.fs = {
+          ...fs,
+          async open(path, ...args) {
+            const handle = await fs.open(path, ...args);
+            if (path !== fixture.adapter.input.outputPath) return handle;
+            return {
+              stat: (...options) => handle.stat(...options),
+              read: (...options) => handle.read(...options),
+              async close() {
+                await handle.close();
+                await replaceParent();
+              }
+            };
+          }
+        };
+      }
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, 'RELEASE_OUTPUT_IO');
+        assert.ok(!`${error.message}\n${error.stack}`.includes(outside));
+        return true;
+      });
+      assert.equal(substitutions, 1);
+      assert.equal(await readFile(join(parent, 'owner-marker'), 'utf8'), 'same external owner bytes');
+      assert.equal(await readFile(join(previous, 'owner-marker'), 'utf8'), 'same external owner bytes');
+      if (phase === 'prepare') {
+        assert.ok(!fixture.effects.includes('process'));
+        await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+      } else {
+        assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+        assert.deepEqual(await readFile(join(previous, 'result.hap')), signedBytes);
+      }
+      assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('unchanged nested and external output directories retain no-clobber two-to-one-link promotion', async (t) => {
+  for (const scope of ['repository', 'external']) {
+    await t.test(scope, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const base = scope === 'repository' ? fixture.root : await mkdtemp(join(tmpdir(), 'orcasql-owned-output-'));
+      if (scope === 'external') subtest.after(() => rm(base, { recursive: true, force: true }));
+      const parent = join(base, 'artifacts', 'release');
+      await mkdir(parent, { recursive: true });
+      fixture.adapter.input.outputPath = join(parent, 'result.hap');
+      const originalIdentity = await fs.lstat(parent, { bigint: true });
+      const prepare = fixture.adapter.provider.signCommand;
+      fixture.adapter.provider.signCommand = async (request) => {
+        await mkdir(join(parent, 'unrelated-directory'));
+        await writeFile(join(parent, 'owner-marker'), 'unrelated output entry');
+        return prepare(request);
+      };
+      let promoted = 0;
+      fixture.adapter.fs = {
+        ...fs,
+        async link(source, destination) {
+          await fs.link(source, destination);
+          promoted++;
+          assert.equal((await fs.lstat(source, { bigint: true })).nlink, 2n);
+        }
+      };
+      const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      assert.equal(result.status, 'signed');
+      assert.equal(result.artifact.path, fixture.adapter.input.outputPath);
+      assert.equal((await fs.lstat(parent, { bigint: true })).ino, originalIdentity.ino);
+      assert.equal((await fs.lstat(result.artifact.path, { bigint: true })).nlink, 1n);
+      assert.equal(promoted, 1);
+      assert.equal(await readFile(join(parent, 'owner-marker'), 'utf8'), 'unrelated output entry');
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('invalid output ancestors and existing linked destinations fail without signing or deleting owner data', async (t) => {
+  for (const kind of ['missing parent', 'file parent', 'linked ancestor', 'hard-linked destination']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const parent = join(fixture.root, 'artifacts', 'release');
+      fixture.adapter.input.outputPath = join(parent, 'result.hap');
+      if (kind === 'file parent') {
+        await mkdir(dirname(parent));
+        await writeFile(parent, 'owner file, not a directory');
+      } else if (kind === 'linked ancestor') {
+        const actual = join(fixture.root, 'real-artifacts');
+        await mkdir(join(actual, 'release'), { recursive: true });
+        await symlink(actual, dirname(parent), 'junction');
+      } else if (kind === 'hard-linked destination') {
+        await mkdir(parent, { recursive: true });
+        await writeFile(join(parent, 'owner-artifact.hap'), 'previous owner artifact');
+        await link(join(parent, 'owner-artifact.hap'), fixture.adapter.input.outputPath);
+      }
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: kind === 'hard-linked destination' ? 'RELEASE_OUTPUT_EXISTS' : 'RELEASE_OUTPUT_IO' });
+      assert.ok(!fixture.effects.includes('secret'));
+      assert.ok(!fixture.effects.includes('process'));
+      if (kind === 'hard-linked destination') {
+        assert.equal(await readFile(fixture.adapter.input.outputPath, 'utf8'), 'previous owner artifact');
+        assert.equal(await readFile(join(parent, 'owner-artifact.hap'), 'utf8'), 'previous owner artifact');
+      }
+      if (kind === 'file parent') assert.equal(await readFile(parent, 'utf8'), 'owner file, not a directory');
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('output ancestor identity comparison retains every BigInt inode and device bit', async (t) => {
+  for (const field of ['ino', 'dev']) {
+    await t.test(field, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const ancestor = join(fixture.root, 'artifacts');
+      const parent = join(ancestor, 'release');
+      await mkdir(parent, { recursive: true });
+      fixture.adapter.input.outputPath = join(parent, 'result.hap');
+      let changed = false;
+      const exact = 2n ** 54n;
+      assert.equal(Number(exact), Number(exact + 1n));
+      fixture.adapter.fs = {
+        ...fs,
+        async lstat(path, options) {
+          const metadata = await fs.lstat(path, options);
+          if (path === ancestor) {
+            assert.deepEqual(options, { bigint: true });
+            metadata[field] = exact + (changed ? 1n : 0n);
+          }
+          return metadata;
+        }
+      };
+      const prepare = fixture.adapter.provider.signCommand;
+      fixture.adapter.provider.signCommand = async (request) => {
+        const command = await prepare(request);
+        changed = true;
+        return command;
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_OUTPUT_IO' });
+      assert.ok(!fixture.effects.includes('process'));
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+      await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('output namespace uncertainty never suppresses private cleanup failure or deletes replacement data', async (t) => {
+  const fixture = await signingFixture(t);
+  const fs = await import('node:fs/promises');
+  const parent = join(fixture.root, 'artifacts', 'release');
+  const previous = join(fixture.root, 'artifacts', 'previous');
+  await mkdir(parent, { recursive: true });
+  fixture.adapter.input.outputPath = join(parent, 'result.hap');
+  fixture.adapter.fs = {
+    ...fs,
+    async link(source, destination) {
+      await fs.link(source, destination);
+      await rename(parent, previous);
+      await fs.cp(previous, parent, { recursive: true });
+    },
+    rm() { throw new Error('synthetic-private-cleanup-diagnostic'); }
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.equal(error.code, 'RELEASE_CLEANUP_FAILED');
+    assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-cleanup-diagnostic/);
+    return true;
+  });
+  assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+  assert.deepEqual(await readFile(join(previous, 'result.hap')), signedBytes);
+  assert.equal((await readdir(fixture.temporaryDirectory)).length, 1);
+  assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+});
+
+test('repository root mismatch keeps precedence over a concurrent output-parent replacement', async (t) => {
+  const fixture = await signingFixture(t);
+  const fs = await import('node:fs/promises');
+  const parent = join(fixture.root, 'artifacts', 'release');
+  const previous = join(fixture.root, 'artifacts', 'previous');
+  await mkdir(parent, { recursive: true });
+  fixture.adapter.input.outputPath = join(parent, 'result.hap');
+  const contract = JSON.parse(await readFile(
+    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'), 'utf8')).signing;
+  let rootChanged = false;
+  fixture.adapter.verifyRoot = async () => {
+    if (rootChanged) {
+      throw Object.assign(new Error('Release adapter root must match the admitted repository'),
+        { code: 'RELEASE_ROOT_MISMATCH' });
+    }
+  };
+  fixture.adapter.fs = {
+    ...fs,
+    async link(source, destination) {
+      await fs.link(source, destination);
+      await rename(parent, previous);
+      await fs.cp(previous, parent, { recursive: true });
+      rootChanged = true;
+    }
+  };
+  await assert.rejects(signVerifiedArtifact(fixture.adapter, contract, contract.primaryMechanism),
+    { code: 'RELEASE_ROOT_MISMATCH' });
+  assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+  assert.deepEqual(await readFile(join(previous, 'result.hap')), signedBytes);
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
 test('a foreign link created during signature verification prevents output promotion', async (t) => {
   const fixture = await signingFixture(t);
   const inspect = fixture.adapter.provider.inspectSignature;

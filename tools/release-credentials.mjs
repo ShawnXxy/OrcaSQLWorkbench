@@ -791,27 +791,59 @@ function javaArgument(value) {
   return `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
 }
 
+async function outputParentChain(outputPath, fs, expected) {
+  const paths = [];
+  for (let path = dirname(outputPath);; path = dirname(path)) {
+    paths.unshift(path);
+    if (dirname(path) === path) break;
+  }
+  try {
+    const directories = [];
+    for (const [index, path] of paths.entries()) {
+      const metadata = await fs.lstat(path, { bigint: true });
+      requireRelease(metadata.isDirectory() && !metadata.isSymbolicLink() &&
+        typeof metadata.dev === 'bigint' && typeof metadata.ino === 'bigint',
+      'RELEASE_OUTPUT_IO', 'Output ancestors must be ordinary directories with exact identities');
+      if (expected !== undefined) {
+        requireRelease(expected.length === paths.length && expected[index].path === path &&
+          expected[index].dev === metadata.dev && expected[index].ino === metadata.ino,
+        'RELEASE_OUTPUT_IO', 'An output ancestor changed during signing');
+      }
+      directories.push({ path, dev: metadata.dev, ino: metadata.ino });
+    }
+    requireRelease(relative(dirname(outputPath), await fs.realpath(dirname(outputPath))) === '',
+      'RELEASE_OUTPUT_IO', 'Output directory must not traverse a symbolic link or junction');
+    return directories;
+  } catch (error) {
+    throw sanitizeProviderError(error, 'RELEASE_OUTPUT_IO');
+  }
+}
+
 export async function signVerifiedArtifact(adapter, contract, mechanism) {
   await adapter.verifyRoot?.();
   const { input, provider, fs = filesystem } = adapter;
   const identity = validateIdentity(input.identity);
   const artifact = validateArtifact(input.artifact);
-  requireRelease(typeof input.outputPath === 'string' && isAbsolute(input.outputPath) &&
-    input.outputPath !== artifact.path && basename(input.outputPath).endsWith('.hap') &&
+  const publishedPath = input.outputPath;
+  requireRelease(typeof publishedPath === 'string' && isAbsolute(publishedPath) &&
+    publishedPath !== artifact.path && basename(publishedPath).endsWith('.hap') &&
     DIGEST.test(input.binding.expectedSignerSha256),
   'RELEASE_INPUT_INVALID', 'A distinct HAP output and expected signer digest are required');
   boundedInteger(input.limits?.processTimeoutMs, 1, 900_000, 'Process timeout');
   boundedInteger(input.limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
   requireProviderMethods(provider, ['resolveIdentity', 'inspectSignature', 'signCommand']);
+  const outputParents = await outputParentChain(publishedPath, fs);
+  await outputParentChain(publishedPath, fs, outputParents);
   const execute = (command) => runBoundedProcess(command, input.limits, adapter.spawnSync);
   await providerCall('Release identity resolution',
     () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
   await hashRegularArtifact(artifact.path, artifact, fs);
-  await requireAbsent(input.outputPath, fs);
+  await requireAbsent(publishedPath, fs);
   await providerCall('Unsigned input inspection',
     () => provider.inspectSignature({ artifact, execute }),
     (value) => validateSignature(value, artifact, null, 'unsigned'));
   await adapter.verifyRoot?.();
+  await outputParentChain(publishedPath, fs, outputParents);
   const receipt = await withCredentialFiles({
     temporaryDirectory: input.temporaryDirectory, files: input.credentials,
     approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
@@ -826,6 +858,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
         mechanism, inputPath, outputPath, credentialFiles, writePrivateFile, directory
       }), validateProcessCommand);
     await adapter.verifyRoot?.();
+    await outputParentChain(publishedPath, fs, outputParents);
     execute(command);
     await hashRegularArtifact(inputPath, artifact, fs);
     const signed = await hashRegularArtifact(outputPath, undefined, fs);
@@ -836,20 +869,23 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
     await hashRegularArtifact(artifact.path, artifact, fs);
     await providerCall('Release identity recheck',
       () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
-    const outputParent = await fs.realpath(dirname(input.outputPath));
-    requireRelease(relative(dirname(input.outputPath), outputParent) === '',
-      'RELEASE_OUTPUT_IO', 'Output directory must not traverse a symbolic link or junction');
     await adapter.verifyRoot?.();
+    await outputParentChain(publishedPath, fs, outputParents);
     // A hard link is atomic and no-clobber; cross-volume promotion is deliberately rejected.
-    await fs.link(outputPath, input.outputPath);
+    await fs.link(outputPath, publishedPath);
+    await adapter.verifyRoot?.();
+    await outputParentChain(publishedPath, fs, outputParents);
     return {
       status: 'signed', mechanism, identity,
-      artifact: { role: 'hap', path: input.outputPath, ...signed, fileName: basename(input.outputPath) },
+      artifact: { role: 'hap', path: publishedPath, ...signed, fileName: basename(publishedPath) },
       signature: { state: 'signed', sha256: signed.sha256,
         signerSha256: signature.signerSha256, verifier: signature.verifier }
     };
   });
   await adapter.verifyRoot?.();
-  await hashRegularArtifact(input.outputPath, receipt.artifact, fs);
+  await outputParentChain(publishedPath, fs, outputParents);
+  await hashRegularArtifact(publishedPath, receipt.artifact, fs);
+  await adapter.verifyRoot?.();
+  await outputParentChain(publishedPath, fs, outputParents);
   return receipt;
 }
