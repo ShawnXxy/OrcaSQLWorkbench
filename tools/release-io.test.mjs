@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { deflateRawSync, gzipSync } from 'node:zlib';
 import test from 'node:test';
-import { crc32, extractArchive, inspectArchive, inspectArtifact, integer, object,
+import { crc32, extractArchive, extractArchiveWithCleanup, inspectArchive, inspectArtifact, integer, object,
   pathWithin, readFileWithin, readJsonWithin, relativePath, replaceFiles, sha256 } from './release-io.mjs';
 
 const limits = { format: 'zip', maximumEntries: 100, maximumEntryBytes: 4096, maximumExpandedBytes: 65536 };
@@ -240,6 +240,37 @@ test('extracts into a nested destination whose parents do not yet exist', async 
     join(root, 'nested', 'cache', 'installed'));
   assert.equal((await readFileWithin(root, 'nested/cache/installed/tool')).bytes.toString(),
     'synthetic toolchain');
+});
+
+test('extraction cleanup is bound to its captured tree and cannot delete a later replacement', async (t) => {
+  const root = await fixture(t);
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+  const extraction = await extractArchiveWithCleanup(root, 'new/installed', entries);
+  assert.equal(extraction.path, join(root, 'new', 'installed'));
+  assert.ok(Object.isFrozen(extraction));
+
+  await Promise.all([extraction.cleanup(), extraction.cleanup()]);
+  assert.deepEqual(await fs.readdir(root), []);
+  await fs.mkdir(extraction.path, { recursive: true });
+  await fs.writeFile(join(extraction.path, 'foreign'), 'later replacement');
+  await extraction.cleanup();
+  assert.equal(await fs.readFile(join(extraction.path, 'foreign'), 'utf8'), 'later replacement');
+});
+
+test('a refused extraction cleanup is not retried against a subsequently restored path', async (t) => {
+  const root = await fixture(t);
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'original installation' }]), limits);
+  const extraction = await extractArchiveWithCleanup(root, 'installed', entries);
+  await fs.rename(extraction.path, join(root, 'moved'));
+  await fs.mkdir(extraction.path);
+  await fs.writeFile(join(extraction.path, 'foreign'), 'replacement data');
+  await assert.rejects(extraction.cleanup(), /directory identity changed/);
+  assert.equal(await fs.readFile(join(extraction.path, 'foreign'), 'utf8'), 'replacement data');
+
+  await fs.rename(extraction.path, join(root, 'replacement'));
+  await fs.rename(join(root, 'moved'), extraction.path);
+  await assert.rejects(extraction.cleanup(), /directory identity changed/);
+  assert.equal(await fs.readFile(join(extraction.path, 'tool'), 'utf8'), 'original installation');
 });
 
 test('reuses safe parents without clobbering existing destinations or parent contents', async (t) => {

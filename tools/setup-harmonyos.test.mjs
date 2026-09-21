@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,7 +140,7 @@ test('failed nested builds preserve preexisting parent contents', async (t) => {
   await fs.mkdir(join(fixture.root, 'existing'));
   await fs.writeFile(join(fixture.root, 'existing', 'keep'), 'existing parent content');
   Object.assign(fixture.input, {
-    destination: 'existing/installed', hvigorArgs: ['assembleHar'],
+    destination: 'existing/new/cache/installed', hvigorArgs: ['assembleHar'],
     commandTimeoutMs: 1000, maximumOutputBytes: 1024
   });
 
@@ -147,6 +148,60 @@ test('failed nested builds preserve preexisting parent contents', async (t) => {
     /Hvigor command failed/);
   assert.deepEqual(await fs.readdir(join(fixture.root, 'existing')), ['keep']);
   assert.equal(await fs.readFile(join(fixture.root, 'existing', 'keep'), 'utf8'), 'existing parent content');
+});
+
+test('setup cleanup refuses a foreign leaf after post-extraction validation fails', async (t) => {
+  const fixture = await setupFixture(t);
+  const target = join(fixture.root, 'installed');
+  const moved = join(fixture.root, 'original-installation');
+  const failure = new Error('synthetic environment validation failure');
+  const result = await fixture.run({ environment: {
+    get PATH() {
+      renameSync(target, moved);
+      mkdirSync(target);
+      writeFileSync(join(target, 'foreign'), 'unrelated replacement');
+      throw failure;
+    }
+  } }).then(() => assert.fail('setup must fail'), (error) => error);
+
+  assert.equal(await fs.readFile(join(target, 'foreign'), 'utf8'), 'unrelated replacement');
+  assert.equal(await fs.readFile(join(moved, 'tool', 'node.exe'), 'utf8'), 'synthetic-node');
+  assert.ok(result instanceof AggregateError);
+  assert.equal(result.errors[0], failure);
+  assert.match(result.errors[1].message, /directory identity changed/);
+});
+
+test('setup cleanup refuses replaced ancestors and junctions after a failed build', async (t) => {
+  for (const replacement of ['directory', 'junction']) {
+    const fixture = await setupFixture(t);
+    const parent = join(fixture.root, 'cache');
+    const moved = join(fixture.root, 'original-parent');
+    const foreignRoot = join(fixture.root, 'foreign-root');
+    await fs.mkdir(join(foreignRoot, 'installed'), { recursive: true });
+    await fs.writeFile(join(foreignRoot, 'installed', 'foreign'), 'unrelated replacement');
+    Object.assign(fixture.input, {
+      destination: 'cache/installed', hvigorArgs: ['assembleHar'],
+      commandTimeoutMs: 1000, maximumOutputBytes: 1024
+    });
+    const result = await fixture.run({
+      spawnSync() {
+        renameSync(parent, moved);
+        if (replacement === 'junction') {
+          symlinkSync(foreignRoot, parent, 'junction');
+        } else {
+          mkdirSync(join(parent, 'installed'), { recursive: true });
+          writeFileSync(join(parent, 'installed', 'foreign'), 'unrelated replacement');
+        }
+        return { status: 1, stdout: '', stderr: '' };
+      }
+    }).then(() => assert.fail('setup must fail'), (error) => error);
+
+    assert.equal(await fs.readFile(join(parent, 'installed', 'foreign'), 'utf8'), 'unrelated replacement');
+    assert.equal(await fs.readFile(join(moved, 'installed', 'tool', 'node.exe'), 'utf8'), 'synthetic-node');
+    assert.ok(result instanceof AggregateError);
+    assert.match(result.errors[0].message, /Hvigor command failed/);
+    assert.match(result.errors[1].message, /directory identity changed|link or non-directory/);
+  }
 });
 
 test('acquires only the approved public URL with bounded GET and no credential bindings', async (t) => {
