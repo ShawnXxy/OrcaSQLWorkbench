@@ -83,22 +83,37 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     let build = null;
     if (command !== undefined) {
       if (runtime.platform === 'win32' && /[%!\r\n]/.test(hvigorw)) {
-        throw new Error('Windows batch wrapper path contains expansion characters');
+        throw buildFailure();
       }
-      const execute = operations.spawnSync ?? spawnSync;
+      let execute;
+      try {
+        execute = operations.spawnSync ?? spawnSync;
+      } catch {
+        throw buildFailure();
+      }
       // This is a user-space integrity checkpoint, not an atomic filesystem-to-exec handoff.
       await extraction.validate();
-      const result = runHvigor(input.hvigorArgs, {
-        hvigorw, env: childEnvironment, platform: runtime.platform,
-        output: { write() {} },
-        spawnSync: (file, args, options) => execute(file, args, {
-          ...options, cwd: root, timeout: command.timeout, maxBuffer: command.maxBuffer, windowsHide: true
-        })
-      });
-      if (result.status !== 0 || /hvigor ERROR:/i.test(result.output)) {
-        throw new Error(`Hvigor command failed (exit ${result.status}); inspect protected runner diagnostics`);
+      let status = null;
+      let commandFailed;
+      try {
+        const result = runHvigor(input.hvigorArgs, {
+          hvigorw, env: childEnvironment, platform: runtime.platform,
+          output: { write() {} },
+          spawnSync: (file, args, options) => execute(file, args, {
+            ...options, cwd: root, timeout: command.timeout, maxBuffer: command.maxBuffer, windowsHide: true
+          })
+        });
+        const observedStatus = result.status;
+        if (!Number.isSafeInteger(observedStatus)) throw new Error('invalid Hvigor exit status');
+        status = observedStatus;
+        const output = result.output;
+        if (typeof output !== 'string') throw new Error('invalid Hvigor output');
+        commandFailed = status !== 0 || /hvigor ERROR:/i.test(output);
+      } catch {
+        throw buildFailure(status);
       }
-      build = { exitCode: result.status };
+      if (commandFailed) throw buildFailure(status);
+      build = { exitCode: status };
     }
     await extraction.validate();
     return { archiveSha256: archive.sha256, destination, hvigorw, node, ohpm, sdk, build };
@@ -113,6 +128,13 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
 
   function nonempty(value) {
     return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
+  }
+
+  function buildFailure(status = null) {
+    const error = new Error(
+      `Hvigor command failed (exit ${status ?? 'unavailable'}); inspect protected runner diagnostics`);
+    error.stack = `Error: ${error.message}`;
+    return error;
   }
 
   async function acquirePublicArchive() {
