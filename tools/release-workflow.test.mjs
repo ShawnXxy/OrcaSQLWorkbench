@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document, releaseReadiness } from './check-release-readiness.mjs';
@@ -16,6 +16,74 @@ test('accepts the repository while unsupported release paths remain absent', () 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Release automation remains safely blocked\./);
 });
+
+test('admits only the exact code-completeness gate and fixture test entry points', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of ['check-mysql-v1-code-complete.mjs', 'check-mysql-v1-code-complete.test.mjs']) {
+    await writeFixture(root, `tools/${name}`, "throw new Error('readiness must not execute a code gate');\n");
+  }
+  assert.equal(runChecker(root).status, 0);
+  await writeFixture(root, 'tools/check-mysql-v1-code-complete-helper.mjs', '// Not classified.\n');
+  const result = runChecker(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unlisted executable tool tools\/check-mysql-v1-code-complete-helper\.mjs/);
+});
+
+test('admits exact reviewed offline tooling without exempting new executable lookalikes', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of [
+    'audit-mysql-v1-logs.mjs', 'audit-mysql-v1-logs.test.mjs',
+    'verify-mysql-v1-migration.mjs', 'verify-mysql-v1-migration.test.mjs',
+    'mysql-v1-evidence-input.mjs', 'mysql-v1-evidence-input.test.mjs',
+    'mysql-v1-verifier-test-fixtures.mjs',
+    'mysql-v1-campaign.mjs', 'mysql-v1-campaign.test.mjs', 'mysql-v1-campaign-fixtures.mjs',
+    'mysql-v1-hdc-install.mjs', 'mysql-v1-hdc-install.test.mjs',
+    'release-credentials.mjs', 'release-credentials.test.mjs',
+    'release-io.mjs', 'release-io.test.mjs', 'release-cli.mjs', 'release-cli.test.mjs',
+    'sdk-signing-provider.mjs', 'sdk-signing-provider.test.mjs'
+  ]) {
+    await writeFixture(root, `tools/${name}`,
+      "throw new Error('readiness admission must not import reviewed tooling');\n");
+  }
+  const admitted = runChecker(root);
+  assert.equal(admitted.status, 0, admitted.stderr);
+  assert.match(admitted.stdout, /Release automation remains safely blocked\./);
+  for (const name of [
+    'release-io.extra.mjs', 'unreviewed-release-provider.mjs', 'mysql-v1/execute.mjs'
+  ]) {
+    await writeFixture(root, `tools/${name}`, '// Not reviewed.\n');
+  }
+  const unknown = runChecker(root);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /unlisted executable tool tools\/release-io\.extra\.mjs/);
+  assert.match(unknown.stderr, /unlisted executable tool tools\/unreviewed-release-provider\.mjs/);
+  assert.match(unknown.stderr, /unlisted executable tool tools\/mysql-v1\/execute\.mjs/);
+});
+
+test('classified hosted and HAR operations still require their own capability before factory access',
+  async (t) => {
+    for (const [name, capability] of [
+      ['setup-harmonyos', 'hostedCiReady'], ['release-har', 'harReleaseReady']
+    ]) {
+      await t.test(name, async (lane) => {
+        const root = await createBlockedFixture(lane);
+        await writeFixture(root, `tools/${name}.mjs`, guardedSource(capability));
+        await writeFixture(root, `tools/${name}.test.mjs`, '// Offline fixture.\n');
+        const admitted = runChecker(root);
+        assert.equal(admitted.status, 0, admitted.stderr);
+        const run = await loadFixtureOperation(root, `${name}.mjs`);
+        let touched = false;
+        await assert.rejects(run({ root }, {
+          get perform() { touched = true; throw new Error('unapproved adapter lookup'); }
+        }), new RegExp(`${capability} is required`));
+        assert.equal(touched, false);
+        await writeFixture(root, `tools/${name}.mjs`, guardedSource('appGalleryReady'));
+        const wrongLane = runChecker(root);
+        assert.equal(wrongLane.status, 1);
+        assert.match(wrongLane.stderr, new RegExp(`defineReleaseOperation\\('${capability}'`));
+      });
+    }
+  });
 
 test('accepts a classified dormant AppGallery test before contract approval', async (t) => {
   const root = await createBlockedFixture(t);
@@ -35,6 +103,10 @@ test('admits guarded source but rejects unapproved activation before adapter acc
   const run = await loadFixtureOperation(root, 'agc-publish.mjs');
   const effects = [];
   const adapter = {
+    get root() {
+      effects.push('adapter root lookup');
+      throw new Error('unapproved root lookup');
+    },
     get perform() {
       effects.push('sensitive operation lookup');
       return () => effects.push('sensitive operation');
@@ -68,7 +140,7 @@ test('requires exact per-lane flags before any sensitive operation', async (t) =
       ].join('\n')));
       const run = await loadFixtureOperation(root, name);
       const effects = [];
-      const adapter = sensitiveAdapter(effects);
+      const adapter = sensitiveAdapter(root, effects);
 
       await assert.rejects(run({ root }, adapter), new RegExp(variable));
       assert.deepEqual(effects, []);
@@ -119,6 +191,103 @@ test('keeps every unapproved operation blocked even with exact enablement', asyn
   }
 });
 
+test('every approved lane binds its adapter to the admitted repository before input access', async (t) => {
+  const root = await createBlockedFixture(t);
+  const foreignRoot = await createBlockedFixture(t);
+  await approveDelivery(root);
+  for (const capability of [
+    'hostedCiReady', 'harReleaseReady', 'tagVersionReady',
+    'signingReady', 'fallbackReady', 'appGalleryReady'
+  ]) {
+    let effects = 0;
+    const run = defineReleaseOperation(capability, async (adapter) => {
+      const operations = typeof adapter === 'function' ? await adapter() : adapter;
+      return operations.input;
+    });
+    for (const adapterRoot of [foreignRoot, undefined, null, '', '.']) {
+      const adapter = {
+        root: adapterRoot,
+        get input() { effects += 1; return 'must not read'; }
+      };
+      for (const value of [adapter, async () => adapter]) {
+        await assert.rejects(run({
+          root, environment: { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' }
+        }, value), { code: 'RELEASE_ROOT_MISMATCH' });
+      }
+    }
+    assert.equal(effects, 0, capability);
+  }
+});
+
+test('root binding snapshots one normalized value without eagerly reading other adapter fields', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  let rootReads = 0;
+  let inputReads = 0;
+  const input = { fixture: true };
+  const adapter = {
+    get root() {
+      rootReads += 1;
+      return rootReads === 1 ? `${root}${sep}.` : join(root, 'different');
+    },
+    get input() { inputReads += 1; return input; }
+  };
+  const run = defineReleaseOperation('hostedCiReady', async (operations) => {
+    assert.equal(rootReads, 1);
+    assert.equal(inputReads, 0);
+    assert.equal(operations.root, root);
+    await Promise.resolve();
+    assert.equal(operations.root, root);
+    assert.throws(() => { operations.root = join(root, 'different'); }, TypeError);
+    assert.equal(Object.hasOwn(operations, 'input'), true);
+    return operations.input;
+  });
+  assert.equal(await run({ root }, adapter), input);
+  assert.equal(rootReads, 1);
+  assert.equal(inputReads, 1);
+  assert.equal(typeof Object.getOwnPropertyDescriptor(adapter, 'root').get, 'function');
+});
+
+test('adapter root lookup failures do not expose injected diagnostics or invoke the operation', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  let executed = false;
+  const run = defineReleaseOperation('hostedCiReady', async () => { executed = true; });
+  await assert.rejects(run({ root }, {
+    get root() { throw new Error('synthetic-private-root-diagnostic'); }
+  }), (error) => {
+    assert.equal(error.code, 'RELEASE_ROOT_MISMATCH');
+    assert.equal(error.message, 'Release adapter root must match the admitted repository');
+    assert.equal(error.stack.includes('synthetic-private-root-diagnostic'), false);
+    return true;
+  });
+  assert.equal(executed, false);
+});
+
+test('signing adapter resolution preserves root rejection before input or provider access', async (t) => {
+  const root = await createBlockedFixture(t);
+  const foreignRoot = await createBlockedFixture(t);
+  await approveSigning(root, { fallback: false });
+  const { run } = await import('./materialize-signing.mjs');
+  let sensitiveReads = 0;
+  let factoryCalls = 0;
+  const adapter = {
+    root: foreignRoot,
+    get input() { sensitiveReads += 1; throw new Error('private input'); },
+    get provider() { sensitiveReads += 1; throw new Error('private provider'); }
+  };
+  for (const value of [adapter, async () => { factoryCalls += 1; return adapter; }]) {
+    await assert.rejects(run({
+      root, environment: { RELEASE_SIGNING_ENABLED: 'true' }
+    }, value), {
+      code: 'RELEASE_ROOT_MISMATCH',
+      message: 'Release adapter root must match the admitted repository'
+    });
+  }
+  assert.equal(sensitiveReads, 0);
+  assert.equal(factoryCalls, 1);
+});
+
 test('activation checks configuration without delivery subprocesses or ambient environment reads',
   async (t) => {
     const blockedRoot = await createBlockedFixture(t);
@@ -156,6 +325,7 @@ test('activation checks configuration without delivery subprocesses or ambient e
           get perform() { throw new Error('unapproved adapter access'); }
         }), /signingReady is required/);
         assert.equal(await run({ root: process.argv[3], environment }, {
+          root: process.argv[3],
           perform() { return 'approved'; }
         }), 'approved');
         assert.equal(subprocesses, 0);
@@ -204,7 +374,7 @@ test('activates version mutation only from its own approved policy', async (t) =
   const run = await loadFixtureOperation(root, 'set-app-version.mjs');
   const effects = [];
 
-  await run({ root }, { perform: () => effects.push('fixture version mutation') });
+  await run({ root }, { root, perform: () => effects.push('fixture version mutation') });
   assert.deepEqual(effects, ['fixture version mutation']);
   const readiness = await releaseReadiness(root);
   assert.equal(readiness.tagVersionReady, true);
@@ -246,6 +416,7 @@ test('rechecks policy on every operation and propagates adapter failures', async
   const run = defineReleaseOperation('signingReady', (adapter) => adapter.perform());
   const failure = new Error('fixture adapter failure');
   await assert.rejects(run({ root, environment }, {
+    root,
     perform: () => { throw failure; }
   }), (error) => error === failure);
 
@@ -416,6 +587,19 @@ test('exposes the exact delivery-ready package script', async () => {
     packageJson.scripts['check:mysql-v1-delivery-ready'],
     'node tools/check-release-readiness.mjs --require-delivery-ready'
   );
+});
+
+test('runs the fast CI gate for setup-action and target-test changes on both triggers', async () => {
+  const workflow = await readFile(
+    join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
+  for (const trigger of ['pull_request', 'push']) {
+    const section = new RegExp(
+      `^  ${trigger}:\\r?\\n((?: {4,}[^\\r\\n]*(?:\\r?\\n|$))+)`, 'm').exec(workflow)?.[1];
+    assert.ok(section, `${trigger} path-filter section is required`);
+    for (const path of ['.github/actions/setup-harmonyos/**', 'entry/src/ohosTest/**']) {
+      assert.equal(workflowPathCount(section, path), 1, `${trigger}: ${path}`);
+    }
+  }
 });
 
 test('runs the fast CI gate when release evidence changes', async () => {
@@ -1124,8 +1308,9 @@ function guardedSource(capability, body = '  return adapter.perform();') {
     `${body}\n});\n`;
 }
 
-function sensitiveAdapter(effects) {
+function sensitiveAdapter(root, effects) {
   return {
+    root,
     readCredentials() {
       effects.push('credential read');
       return 'fixture-only';

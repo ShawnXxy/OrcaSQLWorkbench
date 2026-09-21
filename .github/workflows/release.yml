@@ -1,0 +1,33 @@
+{
+  "name": "Dormant draft HAR release",
+  "on": {
+    "workflow_dispatch": null
+  },
+  "permissions": {},
+  "jobs": {
+    "draft-har": {
+      "if": false,
+      "runs-on": "unconfigured-approved-runner",
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0
+          }
+        },
+        {
+          "name": "Apply the approved explicit tag mapping",
+          "run": "node tools/release-cli.mjs set-app-version --input docs/release/version-input.json"
+        },
+        {
+          "name": "Approved archive setup and bounded HAR build",
+          "run": "node tools/release-cli.mjs setup-harmonyos --input docs/release/hosted-build-input.json"
+        },
+        {
+          "name": "Reconcile an identical draft HAR release",
+          "run": "node tools/release-cli.mjs release-har --input docs/release/har-release-input.json"
+        }
+      ]
+    }
+  }
+}

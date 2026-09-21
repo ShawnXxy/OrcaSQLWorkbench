@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import * as fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inspectReleaseImplementation, main, runReleaseCli } from './release-cli.mjs';
+import { run as setAppVersion } from './set-app-version.mjs';
+
+const tools = fileURLToPath(new URL('.', import.meta.url));
+
+test('importing all hosted entry points does not read secrets, access files, spawn, or fetch', () => {
+  const script = `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import cp from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    const base = process.argv[1];
+    process.argv = [process.execPath, 'not-the-release-cli'];
+    let effects = 0;
+    const forbidden = () => { effects++; throw new Error('unexpected import effect'); };
+    for (const name of ['open', 'readFile', 'writeFile', 'mkdir', 'rm', 'rename']) fs.promises[name] = forbidden;
+    cp.spawnSync = forbidden;
+    cp.execFileSync = forbidden;
+    globalThis.fetch = forbidden;
+    process.env = new Proxy(process.env, {
+      ownKeys() { return forbidden(); },
+      get(target, key) {
+        if (['SYNTHETIC_GITHUB_TOKEN', 'RELEASE_SIGNING_ENABLED', 'RELEASE_AGC_ENABLED', 'MYSQL_V1_TAG'].includes(key))
+          return forbidden();
+        return Reflect.get(target, key);
+      }
+    });
+    syncBuiltinESMExports();
+    for (const name of ['release-io', 'setup-harmonyos', 'set-app-version', 'release-har', 'release-cli'])
+      await import(new URL(name + '.mjs', base));
+    assert.equal(effects, 0);
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script,
+    pathToFileURL(tools).href + '/'], { encoding: 'utf8', env: {}, timeout: 30_000, windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+});
+
+test('blocked CLI calls do not construct adapters or read input documents', async (t) => {
+  const root = await fixture(t, false);
+  let effects = 0;
+  for (const operation of ['setup-harmonyos', 'set-app-version', 'release-har']) {
+    await assert.rejects(runReleaseCli({ root, argv: [operation, '--input', '../secret.json'] },
+      () => { effects += 1; }), /is required for release activation/);
+  }
+  await assert.rejects(runReleaseCli({ root, argv: ['set-app-version', '--input', 'does-not-exist.json'] }),
+    /tagVersionReady/);
+  assert.equal(effects, 0);
+});
+
+test('the default CLI reads bounded nonsecret JSON only after preflight and returns mapped output', async (t) => {
+  const root = await fixture(t, true);
+  await fs.writeFile(join(root, 'request.json'), JSON.stringify({
+    schemaVersion: 1, tag: 'release-test', checkOnly: true
+  }));
+  const result = await runReleaseCli({ argv: [
+    'set-app-version', '--root', root, '--input', 'request.json'
+  ] });
+  assert.equal(result.versionName, '1.0.1');
+  assert.equal(result.versionCode, 2);
+  assert.deepEqual(result.changed, []);
+  await assert.rejects(runReleaseCli({ root, argv: ['set-app-version'] }), /version input/);
+  await assert.rejects(runReleaseCli({ root, argv: ['set-app-version', '--input', '../escape.json'] }),
+    /safe portable/);
+  await fs.writeFile(join(root, 'request.json'), '[]');
+  await assert.rejects(runReleaseCli({ root, argv: ['set-app-version', '--input', 'request.json'] }), /object/);
+});
+
+test('injected factory receives the same root/environment and is invoked after successful policy', async (t) => {
+  const root = await fixture(t, true);
+  const environment = { RELEASE_SIGNING_ENABLED: 'false' };
+  const argv = ['set-app-version', '--input', 'not-read-by-custom-factory.json'];
+  let calls = 0;
+  const result = await runReleaseCli({ root, environment, argv }, async (operation, context) => {
+    calls += 1;
+    assert.equal(operation, 'set-app-version');
+    assert.equal(context.root, root);
+    assert.equal(context.environment, environment);
+    assert.deepEqual(context.argv, argv.slice(1));
+    return { root, input: { schemaVersion: 1, tag: 'release-test', checkOnly: true } };
+  });
+  assert.equal(result.versionCode, 2);
+  assert.equal(calls, 1);
+});
+
+test('CLI and direct operations reject a different repository before version mutation', async (t) => {
+  const root = await fixture(t, true);
+  const foreignRoot = await fixture(t, true);
+  await fs.writeFile(join(foreignRoot, 'docs', 'release', 'toolchain-evidence.json'), '{invalid');
+  const manifest = join(foreignRoot, 'AppScope', 'app.json5');
+  const original = await fs.readFile(manifest);
+  for (const invoke of [
+    (adapter) => runReleaseCli({ root, argv: ['set-app-version'] }, () => adapter),
+    (adapter) => setAppVersion({ root }, adapter),
+    (adapter) => setAppVersion({ root }, async () => adapter)
+  ]) {
+    await assert.rejects(invoke({
+      root: foreignRoot, input: { schemaVersion: 1, tag: 'release-test' }
+    }), { code: 'RELEASE_ROOT_MISMATCH' });
+    assert.deepEqual(await fs.readFile(manifest), original);
+  }
+});
+
+test('rejects ambiguous CLI arguments rather than guessing flags, shells, or adapters', async (t) => {
+  const root = await fixture(t, false);
+  for (const argv of [
+    [], ['unknown'], ['set-app-version', '--bad'], ['set-app-version', '--input'],
+    ['set-app-version', '--input', 'a', '--input', 'b'],
+    ['set-app-version', '--'], ['set-app-version', '--', 'assembleHar'],
+    ['setup-harmonyos', '--'], ['set-app-version', '--root', ''],
+    ['set-app-version', '--adapter', 'arbitrary.mjs'], ['set-app-version', '--input', '--bad'],
+    [1], 'set-app-version'
+  ]) await assert.rejects(runReleaseCli({ root, argv }), /unknown|arguments|usage|root/);
+});
+
+test('setup command forwarding is lazy and cannot duplicate input-file arguments', async (t) => {
+  const root = await fixture(t, true);
+  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+    '{"schemaVersion":1,"hostedConfigurationReady":true}');
+  let calls = 0;
+  await assert.rejects(runReleaseCli({ root, argv: ['setup-harmonyos', '--', '--mode', 'module'] },
+    (operation, context) => {
+      calls += 1;
+      assert.equal(operation, 'setup-harmonyos');
+      assert.deepEqual(context.argv, ['--', '--mode', 'module']);
+      throw new Error('synthetic factory boundary');
+    }), /synthetic factory boundary/);
+  assert.equal(calls, 1);
+  await fs.writeFile(join(root, 'setup.json'), '{"schemaVersion":1,"hvigorArgs":["one"]}');
+  await assert.rejects(runReleaseCli({ root, argv: [
+    'setup-harmonyos', '--input', 'setup.json', '--', 'two'
+  ] }), /supplied twice/);
+  await fs.writeFile(join(root, 'setup.json'), '{"schemaVersion":1}');
+  await assert.rejects(runReleaseCli({ root, argv: [
+    'setup-harmonyos', '--input', 'setup.json', '--', 'assembleHar'
+  ] }), /hostedSetup/);
+});
+
+test('read-only code inspection reports missing bindings independently of owner approval', async () => {
+  const inspection = await inspectReleaseImplementation();
+  assert.equal(inspection.schemaVersion, 1);
+  assert.equal(inspection.operations.length, 6);
+  for (const operation of inspection.operations) {
+    assert.equal(typeof operation.module, 'string');
+    assert.ok(Array.isArray(operation.providerIds));
+    assert.ok(Array.isArray(operation.implementationBlockers));
+    assert.equal(Object.hasOwn(operation, 'approved'), false);
+    assert.equal(Object.hasOwn(operation, 'ready'), false);
+    if (operation.providerIds.length === 0) assert.ok(operation.implementationBlockers.length > 0);
+  }
+  assert.deepEqual(inspection.operations.find((entry) => entry.operation === 'release-har').providerIds,
+    ['github-rest-draft-har-v1']);
+  assert.deepEqual(await runReleaseCli({ argv: ['--inspect-code'] }), inspection);
+});
+
+test('main emits bounded operation results or explicit errors with accurate exit status', async (t) => {
+  const root = await fixture(t, true);
+  await fs.writeFile(join(root, 'request.json'), '{"schemaVersion":1,"tag":"release-test","checkOnly":true}');
+  let out = '';
+  let err = '';
+  const stdout = { write(value) { out += value; } };
+  const stderr = { write(value) { err += value; } };
+  assert.equal(await main(['set-app-version', '--root', root, '--input', 'request.json'],
+    {}, stdout, stderr), 0);
+  assert.equal(JSON.parse(out).versionCode, 2);
+  assert.equal(err, '');
+  out = '';
+  assert.equal(await main(['unknown'], {}, stdout, stderr), 1);
+  assert.equal(out, '');
+  assert.match(err, /unknown release operation/);
+  const result = spawnSync(process.execPath, [join(tools, 'release-cli.mjs'),
+    'set-app-version', '--root', root, '--input', 'request.json'],
+  { encoding: 'utf8', env: {}, timeout: 30_000, windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).versionName, '1.0.1');
+});
+
+async function fixture(t, approved) {
+  const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-cli-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const path of ['docs/release', 'AppScope', 'tools', '.github/workflows']) {
+    await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
+  }
+  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify({
+    schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
+      appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
+    tagVersionPolicy: { approved, tagPattern: '^release-test$',
+      versionNameMapping: '{"values":{"release-test":"1.0.1"}}',
+      versionCodeMapping: '{"values":{"release-test":2}}',
+      maximumVersionCode: 100, preReleasePolicy: 'reject',
+      updateCorePackageVersion: false, references: ['synthetic owner mapping'] },
+    githubRelease: { approved: false }, signing: { approved: false }, appGallery: { approved: false }
+  }));
+  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+    '{"schemaVersion":1,"hostedConfigurationReady":false}');
+  await fs.writeFile(join(root, 'AppScope', 'app.json5'),
+    '{"app":{"vendor":"example","versionName":"1.0.0","versionCode":1}}');
+  await fs.writeFile(join(root, 'build-profile.json5'), '{"app":{"signingConfigs":[]}}');
+  return root;
+}

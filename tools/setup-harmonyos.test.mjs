@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import test from 'node:test';
+import { run } from './setup-harmonyos.mjs';
+import { sha256 } from './release-io.mjs';
+import { isDormantReleaseWorkflow, releaseSourceViolation } from './release-policy.mjs';
+
+test('keeps workflows canonical/dormant and setup source guarded', async () => {
+  for (const name of ['build', 'release']) {
+    const content = await fs.readFile(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+    assert.equal(isDormantReleaseWorkflow(content), true);
+    assert.doesNotMatch(content, /\$\{\{|"(?:secrets|environment|env)"/);
+  }
+  assert.equal(releaseSourceViolation(await fs.readFile(new URL('./setup-harmonyos.mjs', import.meta.url),
+    'utf8'), 'hostedCiReady'), null);
+  const action = JSON.parse(await fs.readFile(new URL('../.github/actions/setup-harmonyos/action.yml',
+    import.meta.url), 'utf8'));
+  assert.equal(action.runs.using, 'composite');
+  assert.match(action.runs.steps[0].run, /release-cli\.mjs setup-harmonyos --input/);
+});
+
+test('blocked configuration cannot construct an adapter or acquire an archive', async (t) => {
+  const fixture = await setupFixture(t);
+  fixture.record.hostedConfigurationReady = false;
+  await fixture.save();
+  let effects = 0;
+  await assert.rejects(run({ root: fixture.root }, () => { effects += 1; }),
+    /hostedCiReady is required/);
+  assert.equal(effects, 0);
+});
+
+test('verifies and installs an approved preprovisioned archive without executing commands', async (t) => {
+  const fixture = await setupFixture(t);
+  const result = await fixture.run({ get spawnSync() { throw new Error('unexpected command lookup'); } });
+  assert.equal(result.archiveSha256, sha256(fixture.bytes));
+  assert.equal(result.destination, join(fixture.root, 'installed'));
+  assert.equal(result.hvigorw, join(fixture.root, 'installed', 'tool', 'hvigorw.bat'));
+  assert.equal(result.build, null);
+  assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+  await assert.rejects(fixture.run(), { code: 'EEXIST' });
+  assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+});
+
+test('installs and resolves the approved toolchain under missing nested destination parents', async (t) => {
+  const fixture = await setupFixture(t);
+  fixture.input.destination = 'nested/cache/installed';
+
+  const result = await fixture.run({
+    get spawnSync() { throw new Error('unexpected native command lookup'); }
+  });
+  assert.equal(result.destination, join(fixture.root, 'nested', 'cache', 'installed'));
+  assert.equal(result.hvigorw, join(result.destination, 'tool', 'hvigorw.bat'));
+  assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+  assert.equal(result.build, null);
+});
+
+test('forwards exact build arguments through the existing bounded Hvigor wrapper', async (t) => {
+  const fixture = await setupFixture(t);
+  fixture.input.hvigorArgs = ['--mode', 'module', '-p', 'literal=$HOME & ; value', 'assembleHar'];
+  fixture.input.commandTimeoutMs = 5000;
+  fixture.input.maximumOutputBytes = 65536;
+  const calls = [];
+  const result = await fixture.run({
+    environment: new Proxy({ PATH: 'synthetic-path', RELEASE_SECRET: 'not-forwarded' }, {
+      ownKeys() { throw new Error('must not enumerate ambient environment'); }
+    }),
+    spawnSync(file, args, options) {
+      calls.push({ file, args, options });
+      return { status: 0, stdout: '\u001b[32mBUILD SUCCESSFUL\u001b[0m\r\n', stderr: '' };
+    }
+  });
+  assert.deepEqual(result.build, { exitCode: 0 });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.cwd, fixture.root);
+  assert.equal(calls[0].options.timeout, 5000);
+  assert.equal(calls[0].options.maxBuffer, 65536);
+  assert.equal(calls[0].options.env.RELEASE_SECRET, undefined);
+  assert.equal(calls[0].options.env.HARMONYOS_HVIGORW, result.hvigorw);
+  if (process.platform === 'win32') {
+    assert.equal(calls[0].options.env.ORCASQL_HVIGOR_ARG_3, 'literal=$HOME & ; value');
+    assert.equal(calls[0].options.shell, true);
+  } else {
+    assert.deepEqual(calls[0].args, fixture.input.hvigorArgs);
+    assert.equal(calls[0].options.shell, false);
+  }
+});
+
+test('fails before extraction on invalid approvals, digest, layout, runner, or path', async (t) => {
+  const cases = [
+    (f) => { f.record.hostedSetup.access.redistributionApproved = false; },
+    (f) => { f.record.hostedSetup.access.mode = 'guess-access'; },
+    (f) => { f.record.hostedSetup.runner.platform = 'not-the-runner'; },
+    (f) => { f.record.hostedSetup.runner.arch = 'unknown'; },
+    (f) => { f.record.hostedSetup.archive.sha256 = 'bad'; },
+    (f) => { f.record.hostedSetup.archive.sha256 = '0'.repeat(64); },
+    (f) => { f.record.hostedSetup.archive.maximumBytes = 1; },
+    (f) => { f.record.hostedSetup.archive.format = '7z'; },
+    (f) => { f.record.hostedSetup.layout.hvigorw = 'missing'; },
+    (f) => { f.record.hostedSetup.layout.sdk = 'missing-sdk'; },
+    (f) => { f.input.archivePath = '../toolchain.tgz'; },
+    (f) => { f.input.destination = '/outside'; },
+    (f) => { f.input.schemaVersion = 2; },
+    (f) => { f.input.hvigorArgs = []; },
+    (f) => { f.input.hvigorArgs = ['a\nb']; },
+    (f) => { f.input.hvigorArgs = ['assembleHar']; f.input.commandTimeoutMs = 0; }
+  ];
+  for (const change of cases) {
+    const fixture = await setupFixture(t);
+    change(fixture);
+    await fixture.save();
+    await assert.rejects(fixture.run());
+    await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
+test('failed builds remove only the newly installed toolchain and redact build output', async (t) => {
+  for (const response of [
+    { status: 1, stdout: 'do-not-expose-build-output', stderr: '' },
+    { status: 0, stdout: 'hvigor ERROR: do-not-expose-build-output', stderr: '' },
+    { status: null, error: new Error('synthetic command launch failure') }
+  ]) {
+    const fixture = await setupFixture(t);
+    Object.assign(fixture.input, { hvigorArgs: ['assembleHar'],
+      commandTimeoutMs: 1000, maximumOutputBytes: 1024 });
+    await assert.rejects(fixture.run({ spawnSync: () => response }), (error) => {
+      assert.doesNotMatch(error.message, /do-not-expose-build-output/);
+      return true;
+    });
+    await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    assert.deepEqual(await fs.readFile(join(fixture.root, 'archive.tgz')), fixture.bytes);
+  }
+});
+
+test('failed nested builds preserve preexisting parent contents', async (t) => {
+  const fixture = await setupFixture(t);
+  await fs.mkdir(join(fixture.root, 'existing'));
+  await fs.writeFile(join(fixture.root, 'existing', 'keep'), 'existing parent content');
+  Object.assign(fixture.input, {
+    destination: 'existing/new/cache/installed', hvigorArgs: ['assembleHar'],
+    commandTimeoutMs: 1000, maximumOutputBytes: 1024
+  });
+
+  await assert.rejects(fixture.run({ spawnSync: () => ({ status: 1, stdout: '', stderr: '' }) }),
+    /Hvigor command failed/);
+  assert.deepEqual(await fs.readdir(join(fixture.root, 'existing')), ['keep']);
+  assert.equal(await fs.readFile(join(fixture.root, 'existing', 'keep'), 'utf8'), 'existing parent content');
+});
+
+test('setup cleanup refuses a foreign leaf after post-extraction validation fails', async (t) => {
+  const fixture = await setupFixture(t);
+  const target = join(fixture.root, 'installed');
+  const moved = join(fixture.root, 'original-installation');
+  const failure = new Error('synthetic environment validation failure');
+  const result = await fixture.run({ environment: {
+    get PATH() {
+      renameSync(target, moved);
+      mkdirSync(target);
+      writeFileSync(join(target, 'foreign'), 'unrelated replacement');
+      throw failure;
+    }
+  } }).then(() => assert.fail('setup must fail'), (error) => error);
+
+  assert.equal(await fs.readFile(join(target, 'foreign'), 'utf8'), 'unrelated replacement');
+  assert.equal(await fs.readFile(join(moved, 'tool', 'node.exe'), 'utf8'), 'synthetic-node');
+  assert.ok(result instanceof AggregateError);
+  assert.equal(result.errors[0], failure);
+  assert.match(result.errors[1].message, /directory identity changed/);
+});
+
+test('setup cleanup refuses replaced ancestors and junctions after a failed build', async (t) => {
+  for (const replacement of ['directory', 'junction']) {
+    const fixture = await setupFixture(t);
+    const parent = join(fixture.root, 'cache');
+    const moved = join(fixture.root, 'original-parent');
+    const foreignRoot = join(fixture.root, 'foreign-root');
+    await fs.mkdir(join(foreignRoot, 'installed'), { recursive: true });
+    await fs.writeFile(join(foreignRoot, 'installed', 'foreign'), 'unrelated replacement');
+    Object.assign(fixture.input, {
+      destination: 'cache/installed', hvigorArgs: ['assembleHar'],
+      commandTimeoutMs: 1000, maximumOutputBytes: 1024
+    });
+    const result = await fixture.run({
+      spawnSync() {
+        renameSync(parent, moved);
+        if (replacement === 'junction') {
+          symlinkSync(foreignRoot, parent, 'junction');
+        } else {
+          mkdirSync(join(parent, 'installed'), { recursive: true });
+          writeFileSync(join(parent, 'installed', 'foreign'), 'unrelated replacement');
+        }
+        return { status: 1, stdout: '', stderr: '' };
+      }
+    }).then(() => assert.fail('setup must fail'), (error) => error);
+
+    assert.equal(await fs.readFile(join(parent, 'installed', 'foreign'), 'utf8'), 'unrelated replacement');
+    assert.equal(await fs.readFile(join(moved, 'installed', 'tool', 'node.exe'), 'utf8'), 'synthetic-node');
+    assert.ok(result instanceof AggregateError);
+    assert.match(result.errors[0].message, /Hvigor command failed/);
+    assert.match(result.errors[1].message, /directory identity changed|link or non-directory/);
+  }
+});
+
+test('acquires only the approved public URL with bounded GET and no credential bindings', async (t) => {
+  const fixture = await publicFixture(t);
+  let requests = 0;
+  const result = await fixture.run({
+    fetch: async (url, options) => {
+      requests += 1;
+      assert.equal(url, 'https://downloads.example.test/toolchain.tgz');
+      assert.equal(options.method, 'GET');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers, undefined);
+      assert.ok(options.signal instanceof AbortSignal);
+      return new Response(fixture.bytes);
+    }
+  });
+  assert.equal(requests, 1);
+  assert.equal(result.archiveSha256, sha256(fixture.bytes));
+});
+
+test('public acquisition rejects localhost aliases and trailing DNS dots before fetch', async (t) => {
+  assert.equal(new URL('https://LoCaLhOsT./toolchain.tgz').hostname, 'localhost.');
+  for (const host of [
+    'localhost.', 'localhost..', 'foo.localhost.', 'foo.localhost', 'LOCALHOST',
+    'FoO.LoCaLhOsT..', 'a.b.localhost.', '%6cocalhost.', 'localhost\u3002',
+    'downloads.example.test.', 'downloads.example.test..'
+  ]) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.downloadUrl = `https://${host}/toolchain.tgz`;
+    await fixture.save();
+    let requests = 0;
+    await assert.rejects(fixture.run({ fetch: async () => {
+      requests += 1;
+      return new Response(fixture.bytes);
+    } }), /public HTTPS/);
+    assert.equal(requests, 0, host);
+  }
+});
+
+test('public acquisition accepts non-local dotted hostnames without changing the request contract', async (t) => {
+  for (const host of ['downloads.example.com', 'DOWNLOADS.EXAMPLE.COM', 'localhost.example.com',
+    'downloads.localhost.example.com', 'not-localhost.example.com']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.downloadUrl = `https://${host}/toolchain.tgz`;
+    await fixture.save();
+    let requests = 0;
+    await fixture.run({ fetch: async (url, options) => {
+      requests += 1;
+      assert.equal(new URL(url).hostname, host.toLowerCase());
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers, undefined);
+      return new Response(fixture.bytes);
+    } });
+    assert.equal(requests, 1);
+  }
+});
+
+test('public acquisition rejects credentials, redirects, oversized data, failures, and timeouts', async (t) => {
+  for (const url of ['http://downloads.example.test/file', 'https://user:pass@example.test/file',
+    'https://example.test/file?token=secret', 'https://example.test/file#fragment',
+    'https://localhost/file', 'https://127.0.0.1/file', 'https://[::1]/file']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.downloadUrl = url;
+    await fixture.save();
+    await assert.rejects(fixture.run({ fetch() { throw new Error('unexpected fetch'); } }), /public HTTPS/);
+  }
+  for (const kind of ['status', 'oversized', 'stream', 'network', 'timeout', 'digest']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.requestTimeoutMs = kind === 'timeout' ? 10 : 1000;
+    await fixture.save();
+    await assert.rejects(fixture.run({
+      fetch: async () => {
+        if (kind === 'status') return new Response('', { status: 302 });
+        if (kind === 'oversized') return new Response(Buffer.alloc(65537));
+        if (kind === 'stream') return new Response(new ReadableStream({
+          start(controller) { controller.error(new Error('private response contents')); }
+        }));
+        if (kind === 'network') throw new Error('private credentials');
+        if (kind === 'timeout') return new Promise(() => {});
+        return new Response(Buffer.from('wrong digest'));
+      }
+    }), (error) => {
+      assert.doesNotMatch(error.message, /private/);
+      return true;
+    });
+    await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
+async function publicFixture(t) {
+  const fixture = await setupFixture(t);
+  delete fixture.input.archivePath;
+  fixture.record.hostedSetup.access.mode = 'approved-public-url';
+  Object.assign(fixture.record.hostedSetup.archive, {
+    downloadUrl: 'https://downloads.example.test/toolchain.tgz', requestTimeoutMs: 1000
+  });
+  await fixture.save();
+  return fixture;
+}
+
+async function setupFixture(t) {
+  const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-setup-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const path of ['docs/release', 'AppScope', 'tools', '.github/workflows']) {
+    await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
+  }
+  const bytes = gzipSync(tar([
+    ['tool/hvigorw.bat', 'synthetic-hvigor'], ['tool/node.exe', 'synthetic-node'],
+    ['tool/ohpm.bat', 'synthetic-ohpm'], ['sdk/default/file', 'synthetic-sdk']
+  ]));
+  const record = { schemaVersion: 1, hostedConfigurationReady: true, hostedSetup: {
+    schemaVersion: 1,
+    access: { mode: 'preprovisioned-local', redistributionApproved: true,
+      approvalReference: 'synthetic approval', forkPolicy: 'synthetic isolated fixture only' },
+    runner: { platform: process.platform, arch: process.arch, label: 'synthetic-runner',
+      approvalReference: 'synthetic owner contract' },
+    layout: { hvigorw: 'tool/hvigorw.bat', node: 'tool/node.exe', ohpm: 'tool/ohpm.bat', sdk: 'sdk' },
+    archive: { sha256: sha256(bytes), format: 'tar.gz', maximumBytes: 65536,
+      maximumEntries: 20, maximumEntryBytes: 4096, maximumExpandedBytes: 65536 }
+  } };
+  const input = { schemaVersion: 1, archivePath: 'archive.tgz', destination: 'installed' };
+  const save = () => fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+    JSON.stringify(record));
+  await save();
+  await fs.writeFile(join(root, 'archive.tgz'), bytes);
+  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify({
+    schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
+      appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
+    tagVersionPolicy: { approved: false }, githubRelease: { approved: false },
+    signing: { approved: false }, appGallery: { approved: false }
+  }));
+  await fs.writeFile(join(root, 'AppScope', 'app.json5'), '{"app":{"vendor":"example"}}');
+  await fs.writeFile(join(root, 'build-profile.json5'), '{"app":{"signingConfigs":[]}}');
+  return { root, record, input, bytes, save,
+    run: (overrides = {}) => run({ root },
+      Object.defineProperties({ root, input }, Object.getOwnPropertyDescriptors(overrides))) };
+}
+
+function tar(members) {
+  const chunks = [];
+  for (const [name, text] of members) {
+    const bytes = Buffer.from(text);
+    const header = Buffer.alloc(512);
+    header.write(name, 0, 100);
+    header.write('0000700', 100);
+    header.write(bytes.length.toString(8).padStart(11, '0'), 124);
+    header.fill(32, 148, 156);
+    header.write('0', 156);
+    header.write('ustar', 257);
+    header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0'), 148);
+    header[154] = 0;
+    chunks.push(header, bytes, Buffer.alloc((512 - bytes.length % 512) % 512));
+  }
+  return Buffer.concat([...chunks, Buffer.alloc(1024)]);
+}

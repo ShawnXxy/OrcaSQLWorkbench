@@ -34,6 +34,7 @@ test('fallback-only approval permits one synthetic fallback without activating p
   assert.equal(result.mechanism, 'fixture-fallback');
   assert.equal(result.artifact.sha256, fixture.signedDigest);
   assert.equal(fixture.processes(), 1);
+  assert.equal(fixture.confirmations(), 1);
   assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
   const { run: primary } = await import('./materialize-signing.mjs');
   await assert.rejects(primary({ root: fixture.root, environment: enabled },
@@ -41,6 +42,64 @@ test('fallback-only approval permits one synthetic fallback without activating p
   await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
     { code: 'RELEASE_OUTPUT_EXISTS' });
   assert.equal(fixture.processes(), 1);
+});
+
+test('fallback requires a callable independent trigger confirmation before signing', async (t) => {
+  for (const [label, confirmation] of [
+    ['missing', undefined], ['null', null], ['boolean', true], ['object', {}]
+  ]) {
+    await t.test(label, async (subtest) => {
+      const fixture = await fallbackFixture(subtest);
+      fixture.adapter.provider.confirmFallbackTrigger = confirmation;
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_PROVIDER_REQUIRED' });
+      assert.equal(fixture.processes(), 0);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('fallback rejects absent, denied or mismatched confirmation before provider work or staging', async (t) => {
+  for (const [label, confirmation] of [
+    ['absent', undefined],
+    ['denied', { confirmed: false, trigger: 'fixture-pre-sign-unavailable' }],
+    ['missing trigger', { confirmed: true }],
+    ['wrong trigger', { confirmed: true, trigger: 'another-trigger' }]
+  ]) {
+    await t.test(label, async (subtest) => {
+      const fixture = await fallbackFixture(subtest);
+      let confirmations = 0;
+      fixture.adapter.provider.confirmFallbackTrigger = async ({ previous, approvedTrigger }) => {
+        confirmations++;
+        assert.equal(previous, fixture.adapter.input.primaryOutcome);
+        assert.equal(approvedTrigger, 'fixture-pre-sign-unavailable');
+        return confirmation;
+      };
+      fixture.adapter.provider.resolveIdentity = () => assert.fail('unconfirmed provider work');
+      fixture.adapter.protectDirectory = () => assert.fail('unconfirmed credential staging');
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_FALLBACK_REFUSED' });
+      assert.equal(confirmations, 1);
+      assert.equal(fixture.processes(), 0);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('fallback confirmation errors stop signing and suppress private provider diagnostics', async (t) => {
+  const fixture = await fallbackFixture(t);
+  fixture.adapter.provider.confirmFallbackTrigger = async () => {
+    throw new Error('private-fallback-diagnostic');
+  };
+  fixture.adapter.provider.resolveIdentity = () => assert.fail('unconfirmed provider work');
+  fixture.adapter.protectDirectory = () => assert.fail('unconfirmed credential staging');
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+    assert.ok(!String(error.stack).includes('private-fallback-diagnostic'));
+    return true;
+  });
+  assert.equal(fixture.processes(), 0);
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
 });
 
 test('fallback refuses completed, attempted, ambiguous, wrong-trigger and wrong-artifact primary outcomes', async (t) => {
@@ -145,6 +204,7 @@ async function fallbackFixture(t) {
   const identity = { releaseTag: 'fixture-v1', tagObject: 'a'.repeat(40),
     sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
   let processes = 0;
+  let confirmations = 0;
   const adapter = {
     root,
     input: {
@@ -162,6 +222,10 @@ async function fallbackFixture(t) {
     platform: 'win32',
     protectDirectory: () => ({ restricted: true, verified: true }),
     provider: {
+      confirmFallbackTrigger: ({ approvedTrigger }) => {
+        confirmations++;
+        return { confirmed: true, trigger: approvedTrigger };
+      },
       resolveIdentity: (value) => value,
       inspectSignature: ({ artifact }) => artifact.sha256 === unsignedDigest
         ? { state: 'unsigned', sha256: unsignedDigest }
@@ -177,5 +241,8 @@ async function fallbackFixture(t) {
       return { status: 0, signal: null };
     }
   };
-  return { root, adapter, temporaryDirectory, signedDigest, processes: () => processes };
+  return {
+    root, adapter, temporaryDirectory, signedDigest,
+    processes: () => processes, confirmations: () => confirmations
+  };
 }

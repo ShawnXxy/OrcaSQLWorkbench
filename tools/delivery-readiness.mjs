@@ -14,10 +14,23 @@ const DELIVERY_CAPABILITIES = [
 const DELIVERY_SOURCES = [
   '.github/workflows/build.yml',
   '.github/workflows/release.yml',
+  '.github/actions/setup-harmonyos/action.yml',
+  'tools/release-cli.mjs',
+  'tools/release-policy.mjs',
+  'tools/release-io.mjs',
+  'tools/release-credentials.mjs',
+  'tools/sdk-signing-provider.mjs',
+  'tools/setup-harmonyos.mjs',
+  'tools/run-hvigor.mjs',
   'tools/set-app-version.mjs',
+  'tools/release-har.mjs',
   'tools/materialize-signing.mjs',
   'tools/run-fallback-signing.mjs',
-  'tools/agc-publish.mjs'
+  'tools/agc-publish.mjs',
+  'tools/check-release-readiness.mjs',
+  'tools/delivery-readiness.mjs',
+  'tools/source-fingerprint.mjs',
+  'tools/check-mysql-v1-evidence.mjs'
 ];
 export async function deliveryReadiness(
   root,
