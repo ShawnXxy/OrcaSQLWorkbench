@@ -13,6 +13,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
   const { setTimeout: delay } = await import('node:timers/promises');
   const { root, input, environment = {} } = object(operations, 'HAR adapter');
   object(input, 'HAR input');
+  await operations.verifyRoot();
   if (input.schemaVersion !== 1 || typeof root !== 'string' ||
     !/^[0-9a-f]{40}$/.test(input.tagObject) || !/^[0-9a-f]{40}$/.test(input.commit) ||
     !/^[0-9a-f]{64}$/.test(input.sourceFingerprint) || !/^[0-9a-f]{64}$/.test(input.artifactSha256)) {
@@ -91,6 +92,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
     artifact: { name, sha256: input.artifactSha256, byteLength: bytes.length },
     packageVersion: expectedPackageVersion };
   const marker = `OrcaSQL HAR identity\n\n${JSON.stringify(identity)}`;
+  await operations.verifyRoot();
   const token = environment[provider.tokenVariable];
   if (typeof token !== 'string' || token.length === 0 || /[\r\n]/.test(token)) {
     throw new Error('the approved GitHub credential is unavailable');
@@ -147,6 +149,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
   return { releaseId: release.id, assetId: asset.id, draft: true, reusedRelease, uploaded, identity };
 
   async function assertLocalIdentity() {
+    await operations.verifyRoot();
     if (await git(['rev-parse', '--verify', `refs/tags/${input.tag}^{tag}`]) !== input.tagObject ||
       await git(['rev-parse', '--verify', `${input.tagObject}^{commit}`]) !== input.commit ||
       await git(['rev-parse', '--verify', 'HEAD']) !== input.commit ||
@@ -154,6 +157,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
       await fingerprint.commit() !== input.sourceFingerprint) {
       throw new Error('release tag, checkout, or production source identity changed');
     }
+    await operations.verifyRoot();
   }
 
   async function assertRemoteTag() {
@@ -224,6 +228,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
   }
 
   async function request(method, url, body) {
+    await operations.verifyRoot();
     for (let retry = 0; ; retry += 1) {
       if (++requests > provider.maximumRequests) throw new Error('GitHub request budget exhausted');
       const controller = new AbortController();

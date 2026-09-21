@@ -8,6 +8,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
   const { Worker } = await import('node:worker_threads');
   const { root, input } = object(operations, 'version adapter');
   object(input, 'version input');
+  await operations.verifyRoot();
   if (input.schemaVersion !== 1 || typeof root !== 'string' ||
     typeof input.tag !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.tag) ||
     input.tag.includes('..') || input.tag.endsWith('.') || input.tag.endsWith('.lock')) {
@@ -68,7 +69,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     }
     stage('orcasql_core/oh-package.json5', core.bytes, coreText, [[['version'], versionName]]);
   }
-  await replaceFiles(root, changes, operations.rename);
+  await replaceFiles(root, changes, operations.rename, operations.verifyRoot);
   return { ...result, changed: changes.map((change) => change.path) };
 
   function decode(bytes) {

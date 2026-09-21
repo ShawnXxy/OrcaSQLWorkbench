@@ -13,6 +13,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   if (input.schemaVersion !== 1 || typeof root !== 'string') {
     throw new Error('setup input requires schemaVersion 1 and root');
   }
+  await operations.verifyRoot();
   const record = await readJsonWithin(root, 'docs/release/toolchain-evidence.json');
   const contract = object(record.hostedSetup, 'approved hostedSetup contract (not yet configured)');
   const archive = object(contract.archive, 'hosted archive contract');
@@ -55,6 +56,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
       maxBuffer: integer(input.maximumOutputBytes, 'command output limit', 16 * 1024 * 1024)
     };
   }
+  await operations.verifyRoot();
   const bytes = access.mode === 'preprovisioned-local'
     ? (await readFileWithin(root, input.archivePath, archive.maximumBytes)).bytes
     : await acquirePublicArchive();
@@ -72,7 +74,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   if (!entries.some((entry) => entry.path.startsWith(`${layout.sdk}/`) && entry.type === 'file')) {
     throw new Error('approved layout is missing SDK contents');
   }
-  const extraction = await extractArchiveWithCleanup(root, input.destination, entries);
+  const extraction = await extractArchiveWithCleanup(root, input.destination, entries, operations.verifyRoot);
   const destination = extraction.path;
   try {
     const hvigorw = await pathWithin(destination, layout.hvigorw);

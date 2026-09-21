@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import nativeFs from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
@@ -298,7 +300,8 @@ test('root binding snapshots one normalized value without eagerly reading other 
       rootReads += 1;
       return rootReads === 1 ? `${root}${sep}.` : join(root, 'different');
     },
-    get input() { inputReads += 1; return input; }
+    get input() { inputReads += 1; return input; },
+    get verifyRoot() { assert.fail('caller-supplied root verification must not be used'); }
   };
   const run = defineReleaseOperation('hostedCiReady', async (operations) => {
     assert.equal(rootReads, 1);
@@ -308,12 +311,58 @@ test('root binding snapshots one normalized value without eagerly reading other 
     assert.equal(operations.root, root);
     assert.throws(() => { operations.root = join(root, 'different'); }, TypeError);
     assert.equal(Object.hasOwn(operations, 'input'), true);
+    assert.equal(Object.keys(operations).includes('verifyRoot'), false);
+    assert.throws(() => { operations.verifyRoot = () => {}; }, TypeError);
+    await operations.verifyRoot();
     return operations.input;
   });
   assert.equal(await run({ root }, adapter), input);
   assert.equal(rootReads, 1);
   assert.equal(inputReads, 1);
   assert.equal(typeof Object.getOwnPropertyDescriptor(adapter, 'root').get, 'function');
+});
+
+test('root identity is checked after readiness reads and before any adapter factory', async (t) => {
+  const root = await createBlockedFixture(t);
+  const foreign = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  const moved = `${root}-admitted`;
+  t.after(() => rm(moved, { recursive: true, force: true }));
+  const originalRead = nativeFs.promises.readFile;
+  let replaced = false;
+  t.mock.method(nativeFs.promises, 'readFile', async (...args) => {
+    const content = await originalRead(...args);
+    if (!replaced && args[0] === join(root, 'docs', 'release', 'toolchain-evidence.json')) {
+      replaced = true;
+      await rename(root, moved);
+      await rename(foreign, root);
+    }
+    return content;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let factories = 0;
+  const run = defineReleaseOperation('hostedCiReady', async (adapter) => adapter());
+  await assert.rejects(run({ root }, () => {
+    factories++;
+    return { root };
+  }), { code: 'RELEASE_ROOT_MISMATCH' });
+  assert.equal(replaced, true);
+  assert.equal(factories, 0);
+});
+
+test('a successful callback cannot report success after replacing the admitted repository', async (t) => {
+  const root = await createBlockedFixture(t);
+  const foreign = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  const moved = `${root}-admitted`;
+  t.after(() => rm(moved, { recursive: true, force: true }));
+  const run = defineReleaseOperation('hostedCiReady', async () => {
+    await rename(root, moved);
+    await rename(foreign, root);
+    return 'must not report success';
+  });
+  await assert.rejects(run({ root }, { root }), { code: 'RELEASE_ROOT_MISMATCH' });
 });
 
 test('adapter root lookup failures do not expose injected diagnostics or invoke the operation', async (t) => {

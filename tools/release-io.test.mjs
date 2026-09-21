@@ -61,6 +61,10 @@ test('preserves exact large inode/device identities and nanosecond timestamps ac
   let namedSnapshots;
   let handleSnapshots;
   let closed;
+  t.mock.method(mutableFs, 'realpath', async (directory) => {
+    assert.equal(directory, root);
+    return root;
+  });
   t.mock.method(mutableFs, 'lstat', async (file, options) => {
     if (file === root) return { isDirectory: () => true, isSymbolicLink: () => false };
     assert.equal(file, path);
@@ -671,7 +675,7 @@ test('lock cleanup reports unlink or close failures without masking caller failu
   }
 });
 
-test('version cleanup preserves a foreign lock under a replaced repository ancestor', async (t) => {
+test('version transactions refuse linked repository ancestors before creating locks or invoking callers', async (t) => {
   const container = await fixture(t);
   const original = join(container, 'original');
   const foreign = join(container, 'foreign');
@@ -683,20 +687,20 @@ test('version cleanup preserves a foreign lock under a replaced repository ances
   await fs.writeFile(join(foreign, 'repository', 'version'), 'foreign version');
   await fs.symlink(original, alias, 'junction');
   const root = join(alias, 'repository');
-  const callerFailure = new Error('synthetic namespace replacement');
-  const failure = await replaceFiles(root, [{
+  let calls = 0;
+  await assert.rejects(replaceFiles(root, [{
     path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
   }], async () => {
+    calls++;
     await fs.rename(alias, join(container, 'previous-link'));
     await fs.symlink(foreign, alias, 'junction');
-    throw callerFailure;
-  }).then(() => assert.fail('replacement must fail'), (error) => error);
+  }), /link|canonical/);
 
-  assert.ok(errorIncludes(failure, callerFailure),
-    `expected caller failure; observed ${failure?.name}/${failure?.code}/${failure?.syscall}`);
-  assert.equal(await fs.readFile(join(root, '.release-version.lock'), 'utf8'), 'foreign owner');
-  assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), 'foreign version');
+  assert.equal(calls, 0);
+  assert.equal(await fs.readFile(join(foreign, 'repository', '.release-version.lock'), 'utf8'), 'foreign owner');
+  assert.equal(await fs.readFile(join(foreign, 'repository', 'version'), 'utf8'), 'foreign version');
   assert.equal(await fs.readFile(join(original, 'repository', 'version'), 'utf8'), 'old');
+  await assert.rejects(fs.lstat(join(original, 'repository', '.release-version.lock')), { code: 'ENOENT' });
 });
 
 test('lock identity uses distinct BigInt inode values that alias as Numbers', async (t) => {

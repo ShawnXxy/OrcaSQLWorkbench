@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstat, realpath } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { lstat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseRootIdentity } from './release-policy.mjs';
 
 const EVIDENCE_CHECKER = fileURLToPath(new URL('./check-mysql-v1-evidence.mjs', import.meta.url));
 const DELIVERY_CAPABILITIES = [
@@ -45,7 +46,7 @@ export async function deliveryReadiness(
     DELIVERY_CAPABILITIES.every((capability) => capabilities[capability] === true);
   let rootIdentity;
   try {
-    rootIdentity = await canonicalRootIdentity(repositoryRoot);
+    rootIdentity = await releaseRootIdentity(repositoryRoot);
   } catch {
     return {
       configurationReady, implementationAvailable: false, certificationComplete: false,
@@ -71,7 +72,7 @@ export async function deliveryReadiness(
   }
   let tagObject;
   try {
-    await canonicalRootIdentity(repositoryRoot, rootIdentity);
+    await releaseRootIdentity(repositoryRoot, rootIdentity);
     tagObject = annotatedTagObject(repositoryRoot, releaseTag);
     const commit = gitOutput(repositoryRoot, ['rev-parse', '--verify', `${tagObject}^{commit}`]);
     const entries = gitOutput(repositoryRoot, [
@@ -98,7 +99,7 @@ export async function deliveryReadiness(
   // separate mandatory gate and cannot be replaced with approvals or placeholders.
   let certificationBlockers;
   try {
-    await canonicalRootIdentity(repositoryRoot, rootIdentity);
+    await releaseRootIdentity(repositoryRoot, rootIdentity);
   } catch {
     implementationBlockers.push('repository root changed before delivery certification');
     certificationBlockers = ['certification requires an unchanged canonical repository root'];
@@ -108,7 +109,7 @@ export async function deliveryReadiness(
   }
   let rootUnchanged = true;
   try {
-    await canonicalRootIdentity(repositoryRoot, rootIdentity);
+    await releaseRootIdentity(repositoryRoot, rootIdentity);
   } catch {
     rootUnchanged = false;
     implementationBlockers.push('repository root changed during delivery certification');
@@ -132,16 +133,6 @@ export async function deliveryReadiness(
     implementationBlockers,
     certificationBlockers
   };
-}
-
-async function canonicalRootIdentity(root, expected) {
-  const metadata = await lstat(root, { bigint: true });
-  if (!metadata.isDirectory() || metadata.isSymbolicLink() ||
-    relative(root, await realpath(root)) !== '' ||
-    (expected && (metadata.ino !== expected.ino || metadata.dev !== expected.dev))) {
-    throw new Error('canonical repository root identity changed');
-  }
-  return { ino: metadata.ino, dev: metadata.dev };
 }
 
 async function deliverySourceMetadata(root, path) {

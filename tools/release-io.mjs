@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 export function integer(value, label, maximum, minimum = 1) {
@@ -37,8 +37,9 @@ export async function pathWithin(root, path, allowMissing = false) {
   relativePath(path);
   const base = resolve(root);
   const rootInfo = await fs.lstat(base);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
-    throw new Error('release root must be a real directory');
+  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() ||
+    relative(base, await fs.realpath(base)) !== '') {
+    throw new Error('release root must be a canonical real directory');
   }
   let current = base;
   const parts = path.split('/');
@@ -305,7 +306,7 @@ export async function extractArchive(root, destination, entries) {
   return (await extractArchiveWithCleanup(root, destination, entries)).path;
 }
 
-export async function extractArchiveWithCleanup(root, destination, entries) {
+export async function extractArchiveWithCleanup(root, destination, entries, verifyRoot) {
   const directories = [];
   const manifest = new Map();
   const emptyDigest = sha256(Buffer.alloc(0));
@@ -314,7 +315,7 @@ export async function extractArchiveWithCleanup(root, destination, entries) {
   try {
     if (!Array.isArray(entries)) throw new Error('archive entries must be an array');
     integer(entries.length, 'extracted entry count', 100_000, 0);
-    target = await createPrivateDirectory(root, destination, directories);
+    target = await createPrivateDirectory(root, destination, directories, verifyRoot);
     for (const entry of entries) {
       await validateDirectoryChain(directories);
       relativePath(entry.path);
@@ -474,10 +475,11 @@ export async function extractArchiveWithCleanup(root, destination, entries) {
   }
 }
 
-async function createPrivateDirectory(root, destination, directories) {
+async function createPrivateDirectory(root, destination, directories, verifyRoot) {
+  await verifyRoot?.();
   const target = await pathWithin(root, destination, true);
   let current = resolve(root);
-  directories.push({ path: current, identity: await directoryIdentity(current), created: false });
+  directories.push({ path: current, identity: await directoryIdentity(current), created: false, verifyRoot });
   const parts = destination.split('/');
   for (let index = 0; index < parts.length; index += 1) {
     await validateDirectoryChain(directories);
@@ -499,7 +501,8 @@ async function createPrivateDirectory(root, destination, directories) {
 
 async function directoryIdentity(path) {
   const metadata = await fs.lstat(path, { bigint: true });
-  if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
+  if (!metadata.isDirectory() || metadata.isSymbolicLink() ||
+    relative(path, await fs.realpath(path)) !== '') {
     throw new Error('release directory must not be a link or non-directory');
   }
   return { ino: metadata.ino, dev: metadata.dev };
@@ -507,6 +510,7 @@ async function directoryIdentity(path) {
 
 async function validateDirectoryChain(directories) {
   for (const directory of directories) {
+    await directory.verifyRoot?.();
     if (directory.identity === null) {
       throw new Error('release directory ownership was not established; refusing cleanup');
     }
@@ -527,9 +531,10 @@ async function removeCreatedDirectories(directories) {
   }
 }
 
-export async function replaceFiles(root, changes, rename = fs.rename) {
+export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot) {
   if (changes.length === 0) return;
-  const parents = [{ path: resolve(root), identity: await directoryIdentity(resolve(root)) }];
+  await verifyRoot?.();
+  const parents = [{ path: resolve(root), identity: await directoryIdentity(resolve(root)), verifyRoot }];
   const lockPath = await pathWithin(root, '.release-version.lock', true);
   await validateDirectoryChain(parents);
   const lock = await fs.open(lockPath, 'wx', 0o600);

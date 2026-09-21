@@ -10,7 +10,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
   const { input, provider } = operations;
-  const contract = await readApprovedContract(operations.root, 'appGallery', input.binding);
+  const contract = await readApprovedContract(operations.root, 'appGallery', input.binding, operations.verifyRoot);
   const binding = input.binding;
   const identity = validateIdentity(input.identity);
   const artifact = validateArtifact(input.artifact);
@@ -79,6 +79,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   let publication;
   let reused = false;
   try {
+    await operations.verifyRoot();
     await usingSecrets(contract.secretNames, operations.readSecret, async (credentials) => {
       const authentication = await request('authenticate', {
         clientIdentity: contract.clientIdentity, credentials,
@@ -248,6 +249,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
 
   async function request(step, payload, authenticated = true) {
     for (let attempt = 0; attempt <= maximumRetries; attempt++) {
+      await operations.verifyRoot();
       requireRelease(!authenticated || (accessToken !== undefined && expiresAtMs > now()),
         'RELEASE_AUTH_EXPIRED', 'AppGallery token expired; no further request was sent');
       const remaining = deadline - now();

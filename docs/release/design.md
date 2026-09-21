@@ -224,9 +224,14 @@ Each invocation checks its exact enablement flag, reloads non-secret repository 
 consistency violations or an unapproved capability, and only then admits the adapter. Its absolute
 `root` must resolve to the same repository whose policy was checked, for both direct objects and
 lazy factory results; a mismatch fails with `RELEASE_ROOT_MISMATCH` before operation input is read.
-The callback receives a descriptor-preserving snapshot with an immutable normalized root, without
-eagerly evaluating other adapter getters or mutating the caller's object. Factory evaluation stays
-inside the guarded callback. This binding is shared by the CLI and direct operation entry points.
+The canonical directory's exact device/inode identity is captured before readiness and rechecked
+after readiness, across lazy construction, and before reporting success. The callback receives a
+descriptor-preserving snapshot with an immutable normalized root and non-enumerable `verifyRoot`
+checkpoint, without eagerly evaluating other adapter getters or mutating the caller's object.
+Factory evaluation stays inside the guarded callback. Version transactions and extraction retain
+that checkpoint through their filesystem ownership checks; remote operations recheck before
+effects. This binding is shared by the CLI and direct operation entry points, not an atomic
+filesystem snapshot or a sandbox for injected code.
 `environment` defaults to an empty object, not the process environment; only the lane's enablement
 variable is read, never an enumeration of environment values. The signing and fallback lanes require
 `RELEASE_SIGNING_ENABLED === 'true'`; AppGallery requires `RELEASE_AGC_ENABLED === 'true'`.

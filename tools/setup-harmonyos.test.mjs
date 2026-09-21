@@ -62,6 +62,28 @@ test('installs and resolves the approved toolchain under missing nested destinat
   assert.equal(result.build, null);
 });
 
+test('extraction rechecks the admitted repository after a late destination lookup replaces it', async (t) => {
+  const fixture = await setupFixture(t);
+  const foreign = await setupFixture(t);
+  const moved = `${fixture.root}-admitted`;
+  t.after(() => fs.rm(moved, { recursive: true, force: true }));
+  let reads = 0;
+  Object.defineProperty(fixture.input, 'destination', {
+    get() {
+      if (++reads === 2) {
+        renameSync(fixture.root, moved);
+        renameSync(foreign.root, fixture.root);
+      }
+      return 'installed';
+    }
+  });
+  await assert.rejects(fixture.run(), { code: 'RELEASE_ROOT_MISMATCH' });
+  assert.equal(reads, 2);
+  await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  await assert.rejects(fs.lstat(join(moved, 'installed')), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readFile(join(fixture.root, 'archive.tgz')), foreign.bytes);
+});
+
 test('forwards exact build arguments through the existing bounded Hvigor wrapper', async (t) => {
   const fixture = await setupFixture(t);
   fixture.input.hvigorArgs = ['--mode', 'module', '-p', 'literal=$HOME & ; value', 'assembleHar'];

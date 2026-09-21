@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { renameSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +107,75 @@ test('CLI and direct operations reject a different repository before version mut
     }), { code: 'RELEASE_ROOT_MISMATCH' });
     assert.deepEqual(await fs.readFile(manifest), original);
   }
+});
+
+test('release admission rejects aliases at or above the root before constructing adapters', async (t) => {
+  for (const kind of ['root', 'ancestor']) {
+    await t.test(kind, async (subtest) => {
+      const root = await fixture(subtest, true);
+      const container = await fs.mkdtemp(join(tmpdir(), 'orcasql-root-alias-'));
+      subtest.after(() => fs.rm(container, { recursive: true, force: true }));
+      let alias;
+      if (kind === 'root') {
+        alias = join(container, 'linked');
+        await fs.symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+      } else {
+        await fs.mkdir(join(container, 'real'));
+        await fs.rename(root, join(container, 'real', 'repo'));
+        await fs.symlink(join(container, 'real'), join(container, 'linked'),
+          process.platform === 'win32' ? 'junction' : 'dir');
+        alias = join(container, 'linked', 'repo');
+      }
+      let factories = 0;
+      await assert.rejects(runReleaseCli({ root: alias, argv: ['set-app-version'] }, () => {
+        factories++;
+        return { root: alias, input: { schemaVersion: 1, tag: 'release-test' } };
+      }), { code: 'RELEASE_ROOT_MISMATCH' });
+      assert.equal(factories, 0);
+    });
+  }
+});
+
+test('root identity survives lazy construction even when the same pathname is reused', async (t) => {
+  const root = await fixture(t, true);
+  const foreign = await fixture(t, true);
+  const moved = `${root}-admitted`;
+  t.after(() => fs.rm(moved, { recursive: true, force: true }));
+  const before = await fs.readFile(join(foreign, 'AppScope', 'app.json5'));
+  let inputReads = 0;
+  await assert.rejects(runReleaseCli({ root, argv: ['set-app-version'] }, async () => {
+    await fs.rename(root, moved);
+    await fs.rename(foreign, root);
+    return {
+      root,
+      get input() { inputReads++; return { schemaVersion: 1, tag: 'release-test' }; }
+    };
+  }), { code: 'RELEASE_ROOT_MISMATCH' });
+  assert.equal(inputReads, 0);
+  assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), before);
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
+test('version mutation rechecks admitted root after a late adapter lookup replaces it', async (t) => {
+  const root = await fixture(t, true);
+  const foreign = await fixture(t, true);
+  const moved = `${root}-admitted`;
+  t.after(() => fs.rm(moved, { recursive: true, force: true }));
+  const before = await fs.readFile(join(foreign, 'AppScope', 'app.json5'));
+  let lookups = 0;
+  await assert.rejects(setAppVersion({ root }, {
+    root, input: { schemaVersion: 1, tag: 'release-test' },
+    get rename() {
+      lookups++;
+      renameSync(root, moved);
+      renameSync(foreign, root);
+      return fs.rename;
+    }
+  }), { code: 'RELEASE_ROOT_MISMATCH' });
+  assert.equal(lookups, 1);
+  assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), before);
+  assert.deepEqual(await fs.readFile(join(moved, 'AppScope', 'app.json5')), before);
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
 });
 
 test('rejects ambiguous CLI arguments rather than guessing flags, shells, or adapters', async (t) => {

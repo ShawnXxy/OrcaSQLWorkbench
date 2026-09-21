@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { lstat, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,7 +38,10 @@ export function defineReleaseOperation(capability, execute) {
     // Load only non-secret repository policy, after the enablement check.
     const { releaseConfigurationReadiness } = await import('./check-release-readiness.mjs');
     const admittedRoot = resolve(root);
+    const identity = await releaseRootIdentity(admittedRoot);
+    const verifyRoot = async () => { await releaseRootIdentity(admittedRoot, identity); };
     const readiness = await releaseConfigurationReadiness(admittedRoot);
+    await verifyRoot();
     if (readiness.violations.length > 0) {
       throw new Error(`Release activation failed:\n${readiness.violations.join('\n')}`);
     }
@@ -47,13 +51,32 @@ export function defineReleaseOperation(capability, execute) {
     if (ready !== true) {
       throw new Error(`${capability} is required for release activation`);
     }
-    return execute(typeof adapter === 'function'
-      ? async () => bindAdapterRoot(admittedRoot, await adapter())
-      : bindAdapterRoot(admittedRoot, adapter));
+    const result = await execute(typeof adapter === 'function'
+      ? async () => {
+        await verifyRoot();
+        return bindAdapterRoot(admittedRoot, await adapter(), verifyRoot);
+      }
+      : await bindAdapterRoot(admittedRoot, adapter, verifyRoot));
+    await verifyRoot();
+    return result;
   };
 }
 
-function bindAdapterRoot(root, adapter) {
+export async function releaseRootIdentity(root, expected) {
+  try {
+    const metadata = await lstat(root, { bigint: true });
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() ||
+      relative(root, await realpath(root)) !== '' ||
+      (expected && (metadata.ino !== expected.ino || metadata.dev !== expected.dev))) {
+      throw new Error('release root identity changed');
+    }
+    return Object.freeze({ ino: metadata.ino, dev: metadata.dev });
+  } catch {
+    throw rootMismatch();
+  }
+}
+
+async function bindAdapterRoot(root, adapter, verifyRoot) {
   try {
     if (adapter === null || typeof adapter !== 'object' || Array.isArray(adapter)) {
       throw new Error('invalid adapter');
@@ -64,15 +87,22 @@ function bindAdapterRoot(root, adapter) {
       throw new Error('different adapter root');
     }
     // Pin the admitted root without evaluating unrelated lazy adapter properties.
-    return Object.create(Object.getPrototypeOf(adapter), {
+    const bound = Object.create(Object.getPrototypeOf(adapter), {
       ...Object.getOwnPropertyDescriptors(adapter),
-      root: { value: root, enumerable: true }
+      root: { value: root, enumerable: true },
+      verifyRoot: { value: verifyRoot }
     });
+    await verifyRoot();
+    return bound;
   } catch {
-    const error = new Error('Release adapter root must match the admitted repository');
-    error.code = 'RELEASE_ROOT_MISMATCH';
-    throw error;
+    throw rootMismatch();
   }
+}
+
+function rootMismatch() {
+  const error = new Error('Release adapter root must match the admitted repository');
+  error.code = 'RELEASE_ROOT_MISMATCH';
+  return error;
 }
 
 export function releaseSourceViolation(content, capability) {
