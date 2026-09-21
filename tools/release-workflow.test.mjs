@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import nativeFs from 'node:fs';
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
@@ -190,6 +190,49 @@ test('admits guarded source but rejects unapproved activation before adapter acc
   assert.deepEqual(effects, []);
 });
 
+test('readiness never authorizes an external or multiply linked approval document', async (t) => {
+  for (const kind of ['leaf', 'release-directory', 'docs-directory', 'hardlink']) {
+    await t.test(kind, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-approval-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      await approveSigning(root, { fallback: false });
+      const document = join(root, 'docs', 'release', 'release-prerequisites.json');
+      if (kind === 'hardlink') {
+        await link(document, join(outside, 'approval.json'));
+      } else {
+        const source = kind === 'leaf' ? document :
+          kind === 'release-directory' ? join(root, 'docs', 'release') : join(root, 'docs');
+        const target = join(outside, 'approved');
+        await rename(source, target);
+        await symlink(target, source,
+          kind === 'leaf' ? 'file' : process.platform === 'win32' ? 'junction' : 'dir');
+      }
+      let factories = 0;
+      const run = defineReleaseOperation('signingReady', async (adapter) => adapter());
+      await assert.rejects(run({ root, environment: { RELEASE_SIGNING_ENABLED: 'true' } }, () => {
+        factories++;
+        return { root };
+      }), /Release activation failed/);
+      assert.equal(factories, 0);
+    });
+  }
+});
+
+test('readiness rejects oversized approval records before constructing an adapter', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveSigning(root, { fallback: false });
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  await writeFile(path, await readFile(path, 'utf8') + ' '.repeat(1024 * 1024));
+  let factories = 0;
+  const run = defineReleaseOperation('signingReady', async (adapter) => adapter());
+  await assert.rejects(run({ root, environment: { RELEASE_SIGNING_ENABLED: 'true' } }, () => {
+    factories++;
+    return { root };
+  }), /Release activation failed/);
+  assert.equal(factories, 0);
+});
+
 test('requires exact per-lane flags before any sensitive operation', async (t) => {
   const lanes = [
     ['materialize-signing.mjs', 'signingReady', 'RELEASE_SIGNING_ENABLED',
@@ -328,16 +371,23 @@ test('root identity is checked after readiness reads and before any adapter fact
   await approveHostedCi(root);
   const moved = `${root}-admitted`;
   t.after(() => rm(moved, { recursive: true, force: true }));
-  const originalRead = nativeFs.promises.readFile;
+  const originalOpen = nativeFs.promises.open;
   let replaced = false;
-  t.mock.method(nativeFs.promises, 'readFile', async (...args) => {
-    const content = await originalRead(...args);
-    if (!replaced && args[0] === join(root, 'docs', 'release', 'toolchain-evidence.json')) {
-      replaced = true;
-      await rename(root, moved);
-      await rename(foreign, root);
-    }
-    return content;
+  t.mock.method(nativeFs.promises, 'open', async (path, ...args) => {
+    const handle = await originalOpen(path, ...args);
+    if (path !== join(root, 'docs', 'release', 'toolchain-evidence.json')) return handle;
+    return {
+      stat: (options) => handle.stat(options),
+      read: (...parameters) => handle.read(...parameters),
+      async close() {
+        await handle.close();
+        if (!replaced) {
+          replaced = true;
+          await rename(root, moved);
+          await rename(foreign, root);
+        }
+      }
+    };
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });

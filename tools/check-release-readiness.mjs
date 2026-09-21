@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { lstat, readFile, readdir } from 'node:fs/promises';
+import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
+import { readFileWithin } from './release-io.mjs';
 import {
   isDormantReleaseWorkflow,
   RELEASE_ENABLEMENT,
@@ -161,22 +162,22 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     appGalleryReady: false
   };
   const prerequisites = await readJson(
-    join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
+    repositoryRoot, 'docs/release/release-prerequisites.json',
     'release prerequisites',
     violations
   );
   const toolchain = await readJson(
-    join(repositoryRoot, 'docs', 'release', 'toolchain-evidence.json'),
+    repositoryRoot, 'docs/release/toolchain-evidence.json',
     'toolchain evidence',
     violations
   );
   const appProfile = await readText(
-    join(repositoryRoot, 'AppScope', 'app.json5'),
+    repositoryRoot, 'AppScope/app.json5',
     'application profile',
     violations
   );
   const buildProfile = await readText(
-    join(repositoryRoot, 'build-profile.json5'),
+    repositoryRoot, 'build-profile.json5',
     'build profile',
     violations
   );
@@ -329,7 +330,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     if (planned !== undefined) {
       if (!capabilities[planned.readiness]) {
         const content = await readText(
-          join(repositoryRoot, '.github', 'workflows', name), name, violations);
+          repositoryRoot, `.github/workflows/${name}`, name, violations);
         if (content !== null && !isDormantReleaseWorkflow(content)) {
           violations.push(`${planned.message} unless explicitly dormant ` +
             '(canonical JSON, manual trigger, no credentials/expressions, all jobs if: false)');
@@ -365,7 +366,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     }
     if (planned?.kind === 'guarded-source') {
       const content = await readText(
-        join(repositoryRoot, 'tools', path), `tools/${path}`, violations);
+        repositoryRoot, `tools/${path}`, `tools/${path}`, violations);
       if (content !== null) {
         const violation = releaseSourceViolation(content, planned.capability);
         if (violation !== null) {
@@ -824,8 +825,8 @@ async function recursiveFilePaths(root, label, violations) {
   return files;
 }
 
-async function readJson(path, label, violations) {
-  const content = await readText(path, label, violations);
+async function readJson(root, path, label, violations) {
+  const content = await readText(root, path, label, violations);
   if (content === null) {
     return null;
   }
@@ -837,9 +838,10 @@ async function readJson(path, label, violations) {
   }
 }
 
-async function readText(path, label, violations) {
+async function readText(root, path, label, violations) {
   try {
-    return await readFile(path, 'utf8');
+    const { bytes } = await readFileWithin(root, path);
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch (error) {
     violations.push(`${label}: ${error.message}`);
     return null;

@@ -153,6 +153,10 @@ not run delivery certification or copy the ambient process environment:
 | `deliveryReady` | All three conditions above hold |
 | `implementationBlockers`, `certificationBlockers` | Missing delivery sources and authoritative certification failure diagnostics, separate from configuration violations |
 
+Configuration preflight reads repository records and inspected source through the bounded,
+link-free, single-link reader with fatal UTF-8 decoding. A linked or oversized approval document
+cannot authorize even a generic guarded callback before its adapter is constructed.
+
 `tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
 delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK
 providers, Hvigor wrapper, release/evidence checkers, delivery checker, and source fingerprinting.
