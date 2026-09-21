@@ -295,6 +295,11 @@ The existing log auditor supports `main-file` and `engine-file`, not native HiLo
 inventory explicitly reports `requiredSources`, `supportedSources`, `unsupportedSources`, and
 `complete: false`, with the `native-hilog-contract` implementation blocker. Therefore even a passing
 file-only audit **cannot admit or pass a logging campaign row**. There is no file-only bypass.
+This applies to both complete and partial logging selections, even with all supported injected
+procedure/verifier ports: execution stops before dispatch, locks, callbacks, or row mutation. No
+logging candidate output is currently supported. The reachable partial-progress interface is a
+`frozen` functional candidate, where successful selected rows do not promote the campaign or
+change unselected required rows.
 
 Execution is serial, bounded to 256 campaign rows, 32 repetitions per row, and 4,096 selected
 procedure steps. Defaults are 120 seconds per operation, 5 seconds to settle cancellation, and
