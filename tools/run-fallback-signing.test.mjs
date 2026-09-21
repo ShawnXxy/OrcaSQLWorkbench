@@ -102,6 +102,52 @@ test('fallback confirmation errors stop signing and suppress private provider di
   assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
 });
 
+test('fallback confirmation DTO access cannot escape the provider error seam', async (t) => {
+  for (const field of ['confirmed', 'trigger']) {
+    await t.test(field, async (subtest) => {
+      const fixture = await fallbackFixture(subtest);
+      fixture.adapter.provider.confirmFallbackTrigger = async function () {
+        assert.equal(this, fixture.adapter.provider);
+        const result = { confirmed: true, trigger: 'fixture-pre-sign-unavailable' };
+        Object.defineProperty(result, field, {
+          get() { throw new Error('synthetic-private-fallback-dto'); }
+        });
+        return result;
+      };
+      fixture.adapter.provider.resolveIdentity = () => assert.fail('unconfirmed provider work');
+      fixture.adapter.protectDirectory = () => assert.fail('unconfirmed credential staging');
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-fallback-dto/);
+        assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+        return true;
+      });
+      assert.equal(fixture.processes(), 0);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('mandatory fallback confirmation is invoked once and only its validated fields are read', async (t) => {
+  const fixture = await fallbackFixture(t);
+  let calls = 0;
+  let confirmedReads = 0;
+  let triggerReads = 0;
+  fixture.adapter.provider.confirmFallbackTrigger = function ({ previous, approvedTrigger }) {
+    assert.equal(this, fixture.adapter.provider);
+    assert.equal(previous, fixture.adapter.input.primaryOutcome);
+    calls++;
+    return {
+      get confirmed() { assert.equal(++confirmedReads, 1); return true; },
+      get trigger() { assert.equal(++triggerReads, 1); return approvedTrigger; },
+      get toJSON() { assert.fail('must not serialize confirmation DTOs'); },
+      get cause() { assert.fail('must not retain provider metadata'); }
+    };
+  };
+  assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'signed');
+  assert.equal(calls, 1);
+  assert.equal(fixture.processes(), 1);
+});
+
 test('fallback refuses completed, attempted, ambiguous, wrong-trigger and wrong-artifact primary outcomes', async (t) => {
   for (const patch of [
     { status: 'signed' }, { status: 'failed' }, { status: 'timeout' },

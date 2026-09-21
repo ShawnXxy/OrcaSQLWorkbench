@@ -5,7 +5,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   const {
     boundedInteger, hashRegularArtifact, providerCall, readApprovedContract,
     ReleaseOperationError, requireProviderMethods, requireRelease, resolveOperationAdapter,
-    sameIdentity, usingSecrets, validateArtifact, validateIdentity, validateSignature,
+    sameIdentity, takeProviderBuffer, usingSecrets, validateArtifact, validateIdentity, validateSignature,
     verifyPublicationEvidence
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
@@ -66,12 +66,13 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
     sourceFingerprint: identity.sourceFingerprint, artifactSha256: artifact.sha256,
     byteLength: artifact.byteLength, idempotencyKey
   };
-  sameIdentity(identity, await providerCall('Release identity resolution',
-    () => provider.resolveIdentity(identity)));
+  await providerCall('Release identity resolution',
+    () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
   await hashRegularArtifact(artifact.path, artifact, operations.fs);
   await verifyPublicationEvidence(operations, identity, artifact);
-  validateSignature(await providerCall('Signed artifact inspection',
-    () => provider.inspectSignature({ artifact })), artifact, binding.expectedSignerSha256, 'signed');
+  await providerCall('Signed artifact inspection',
+    () => provider.inspectSignature({ artifact }),
+    (value) => validateSignature(value, artifact, binding.expectedSignerSha256, 'signed'));
 
   let accessToken;
   let expiresAtMs;
@@ -83,50 +84,26 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
         clientIdentity: contract.clientIdentity, credentials,
         authenticationProcedure: contract.authenticationProcedure
       }, false);
-      try {
-        requireRelease(Buffer.isBuffer(authentication?.accessToken) &&
-          authentication.accessToken.length > 0 && authentication.accessToken.length <= 16 * 1024 &&
-          Number.isSafeInteger(authentication.expiresAtMs) && authentication.expiresAtMs > now(),
-        'RELEASE_AUTH_INVALID', 'Authentication must return a bounded token and a future expiry');
-        accessToken = Buffer.from(authentication.accessToken);
-        expiresAtMs = authentication.expiresAtMs;
-      } finally {
-        if (Buffer.isBuffer(authentication?.accessToken)) authentication.accessToken.fill(0);
-      }
+      accessToken = authentication.accessToken;
+      expiresAtMs = authentication.expiresAtMs;
     });
     const existing = await request('lookup', target);
-    requireRelease(existing === null || (typeof existing === 'object' && !Array.isArray(existing)),
-      'RELEASE_RESPONSE_INVALID', 'Publication lookup must explicitly return absence or a publication record');
     if (existing !== null) {
-      validatePublication(existing);
       publication = existing;
       reused = true;
     } else {
       const upload = await request('createUpload', target);
-      requireRelease(typeof upload?.uploadIdentifier === 'string' &&
-        /^[A-Za-z0-9._-]{1,256}$/.test(upload.uploadIdentifier),
-      'RELEASE_RESPONSE_INVALID', 'Upload negotiation must return a bounded opaque identifier');
-      const uploadUrl = safeEndpoint(upload.url);
-      requireRelease(binding.uploadOrigins.includes(uploadUrl.origin) &&
-        endpointOrigins.has(uploadUrl.origin), 'RELEASE_UPLOAD_ORIGIN',
-      'Upload negotiation returned an origin outside the approved contract');
       await hashRegularArtifact(artifact.path, artifact, operations.fs);
       const uploaded = await request('upload', {
         ...target, uploadIdentifier: upload.uploadIdentifier,
-        uploadUrl: uploadUrl.href, artifactPath: artifact.path
+        uploadUrl: upload.url, artifactPath: artifact.path
       });
-      requireRelease(uploaded?.artifactSha256 === artifact.sha256 &&
-        uploaded?.byteLength === artifact.byteLength &&
-        typeof uploaded?.artifactIdentifier === 'string' &&
-        /^[A-Za-z0-9._-]{1,256}$/.test(uploaded.artifactIdentifier),
-      'RELEASE_UPLOAD_MISMATCH', 'Provider-confirmed uploaded size and digest must match the signed artifact');
       await hashRegularArtifact(artifact.path, artifact, operations.fs);
-      sameIdentity(identity, await providerCall('Release identity recheck',
-        () => provider.resolveIdentity(identity)));
+      await providerCall('Release identity recheck',
+        () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
       publication = await request('publish', {
         ...target, artifactIdentifier: uploaded.artifactIdentifier
       });
-      validatePublication(publication);
     }
     for (let poll = 0; publication.resultStatus !== contract.successStatus; poll++) {
       requireRelease(!binding.failureStatuses.includes(publication.resultStatus),
@@ -136,19 +113,17 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
       requireRelease(poll < maximumPolls, 'RELEASE_POLL_LIMIT', 'Publication did not reach success within the poll bound');
       await pause(delayMs);
       const observed = await request('status', { ...target, resultIdentifier: publication.resultIdentifier });
-      validatePublication(observed, publication.resultIdentifier);
       publication = observed;
     }
     const verified = await request('verifyPublication', {
       ...target, resultIdentifier: publication.resultIdentifier,
       successVerification: contract.successVerification
     });
-    validatePublication(verified, publication.resultIdentifier);
     requireRelease(verified.resultStatus === contract.successStatus,
       'RELEASE_PUBLICATION_UNVERIFIED', 'Independent publication verification did not confirm the approved success state');
     await hashRegularArtifact(artifact.path, artifact, operations.fs);
-    sameIdentity(identity, await providerCall('Final release identity recheck',
-      () => provider.resolveIdentity(identity)));
+    await providerCall('Final release identity recheck',
+      () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
     return {
       status: reused ? 'already-published' : 'published', identity,
       applicationId: contract.applicationId, destination: contract.destination,
@@ -160,6 +135,8 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   }
 
   function safeEndpoint(value) {
+    requireRelease(typeof value === 'string',
+      'RELEASE_ENDPOINT_INVALID', 'Provider endpoint must be an absolute HTTPS URL string');
     let url;
     try {
       url = new URL(value);
@@ -173,18 +150,87 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   }
 
   function validatePublication(value, expectedIdentifier) {
-    requireRelease(value !== null && typeof value === 'object' &&
-      Object.entries(target).every(([key, expected]) => value[key] === expected) &&
-      typeof value.resultIdentifier === 'string' && /^[A-Za-z0-9._-]{1,256}$/.test(value.resultIdentifier) &&
-      (expectedIdentifier === undefined || value.resultIdentifier === expectedIdentifier) &&
-      typeof value.resultStatus === 'string',
-    'RELEASE_PUBLICATION_CONFLICT', 'Publication record does not match the application, destination, tag, and signed artifact');
+    requireRelease(value !== null && typeof value === 'object' && !Array.isArray(value),
+      'RELEASE_PUBLICATION_CONFLICT', 'Publication record does not match the requested release');
+    for (const [key, expected] of Object.entries(target)) {
+      requireRelease(value[key] === expected, 'RELEASE_PUBLICATION_CONFLICT',
+        'Publication record does not match the application, destination, tag, and signed artifact');
+    }
+    const resultIdentifier = value.resultIdentifier;
+    requireRelease(typeof resultIdentifier === 'string' && /^[A-Za-z0-9._-]{1,256}$/.test(resultIdentifier) &&
+      (expectedIdentifier === undefined || resultIdentifier === expectedIdentifier),
+    'RELEASE_PUBLICATION_CONFLICT', 'Publication identifier does not match the requested release');
+    const resultStatus = value.resultStatus;
+    requireRelease(typeof resultStatus === 'string',
+      'RELEASE_PUBLICATION_CONFLICT', 'Publication status is invalid');
+    return { ...target, resultIdentifier, resultStatus };
+  }
+
+  function validateResponse(step, response, payload, attempt) {
+    const httpStatus = response?.httpStatus;
+    requireRelease(Number.isInteger(httpStatus) && httpStatus >= 200 && httpStatus <= 599,
+      'RELEASE_RESPONSE_INVALID', 'Provider transport must return a normalized HTTP status');
+    if (httpStatus < 300) {
+      const value = response.value;
+      if (step === 'authenticate') return { httpStatus, value: validateAuthentication(value) };
+      if (step === 'lookup') {
+        requireRelease(value === null || (typeof value === 'object' && !Array.isArray(value)),
+          'RELEASE_RESPONSE_INVALID', 'Publication lookup must explicitly return absence or a publication record');
+        return { httpStatus, value: value === null ? null : validatePublication(value) };
+      }
+      if (step === 'createUpload') return { httpStatus, value: validateUploadDestination(value) };
+      if (step === 'upload') return { httpStatus, value: validateUploadedArtifact(value) };
+      requireRelease(['publish', 'status', 'verifyPublication'].includes(step),
+        'RELEASE_RESPONSE_INVALID', 'Publication response step is not supported');
+      return { httpStatus, value: validatePublication(value, payload.resultIdentifier) };
+    }
+    if (attempt >= maximumRetries || !contract.retryableStatuses.includes(httpStatus) ||
+      !binding.retrySafeSteps.includes(step)) return { httpStatus };
+    const retryAfterMs = response.retryAfterMs;
+    if (retryAfterMs !== undefined) boundedInteger(retryAfterMs, 1, maximumDelayMs, 'Provider retry delay');
+    return { httpStatus, retryAfterMs };
+  }
+
+  function validateAuthentication(value) {
+    const token = takeProviderBuffer(value?.accessToken, 16 * 1024, 'RELEASE_AUTH_INVALID');
+    try {
+      const expiresAtMs = value.expiresAtMs;
+      requireRelease(Number.isSafeInteger(expiresAtMs) && expiresAtMs > now(),
+        'RELEASE_AUTH_INVALID', 'Authentication must return a future expiry');
+      return { accessToken: token, expiresAtMs };
+    } catch (error) {
+      token.fill(0);
+      throw error;
+    }
+  }
+
+  function validateUploadDestination(value) {
+    const uploadIdentifier = value?.uploadIdentifier;
+    requireRelease(typeof uploadIdentifier === 'string' && /^[A-Za-z0-9._-]{1,256}$/.test(uploadIdentifier),
+      'RELEASE_RESPONSE_INVALID', 'Upload negotiation must return a bounded opaque identifier');
+    const url = safeEndpoint(value.url);
+    requireRelease(binding.uploadOrigins.includes(url.origin) && endpointOrigins.has(url.origin),
+      'RELEASE_UPLOAD_ORIGIN', 'Upload negotiation returned an origin outside the approved contract');
+    return { uploadIdentifier, url: url.href };
+  }
+
+  function validateUploadedArtifact(value) {
+    const artifactSha256 = value?.artifactSha256;
+    requireRelease(artifactSha256 === artifact.sha256,
+      'RELEASE_UPLOAD_MISMATCH', 'Uploaded digest must match the signed artifact');
+    const byteLength = value.byteLength;
+    requireRelease(byteLength === artifact.byteLength,
+      'RELEASE_UPLOAD_MISMATCH', 'Uploaded size must match the signed artifact');
+    const artifactIdentifier = value.artifactIdentifier;
+    requireRelease(typeof artifactIdentifier === 'string' && /^[A-Za-z0-9._-]{1,256}$/.test(artifactIdentifier),
+      'RELEASE_UPLOAD_MISMATCH', 'Upload must return a bounded opaque identifier');
+    return { artifactSha256, byteLength, artifactIdentifier };
   }
 
   async function pause(milliseconds) {
     requireRelease(milliseconds <= maximumDelayMs && now() + milliseconds < deadline,
       'RELEASE_DEADLINE', 'Provider delay exceeds the bounded publication deadline');
-    await providerCall('Publication delay', () => sleep(milliseconds));
+    await providerCall('Publication delay', () => sleep(milliseconds), () => undefined);
   }
 
   async function request(step, payload, authenticated = true) {
@@ -202,7 +248,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
           providerCall('AppGallery request', () => provider[step]({
             ...payload, ...(authenticated ? { accessToken } : {}),
             signal: controller.signal
-          })).then((result) => {
+          }), (result) => validateResponse(step, result, payload, attempt)).then((result) => {
             if (abandoned && step === 'authenticate' && Buffer.isBuffer(result?.value?.accessToken)) {
               result.value.accessToken.fill(0);
             }
@@ -220,9 +266,6 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
       } finally {
         clearTimeout(timer);
       }
-      requireRelease(Number.isInteger(response?.httpStatus) &&
-        response.httpStatus >= 200 && response.httpStatus <= 599,
-      'RELEASE_RESPONSE_INVALID', 'Provider transport must return a normalized HTTP status');
       if (response.httpStatus >= 200 && response.httpStatus < 300) return response.value;
       requireRelease(attempt < maximumRetries &&
         contract.retryableStatuses.includes(response.httpStatus) &&
@@ -230,7 +273,6 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
       'RELEASE_REQUEST_FAILED', 'AppGallery request failed or exhausted its approved safe retry bound');
       const retryDelay = response.retryAfterMs === undefined
         ? Math.min(delayMs * (2 ** attempt), maximumDelayMs) : response.retryAfterMs;
-      boundedInteger(retryDelay, 1, maximumDelayMs, 'Provider retry delay');
       await pause(retryDelay);
     }
     throw new ReleaseOperationError('RELEASE_REQUEST_FAILED', 'AppGallery retry bound exhausted');

@@ -161,6 +161,24 @@ test('provider error inspection rejects hostile accessors, proxies, unknown code
   assert.equal(accessorCalls, 1, 'only the unavoidable Proxy descriptor trap may execute');
 });
 
+test('providerCall preserves opaque Buffer and primitive results but requires an explicit object-result projector', async () => {
+  for (const value of [undefined, null, true, 7, 9n, 'value', Symbol('value'), Buffer.from('opaque')]) {
+    assert.equal(await providerCall('opaque value', () => value), value);
+  }
+  const foreign = {
+    value: 'accepted',
+    get toJSON() { assert.fail('must not serialize provider results'); }
+  };
+  await assert.rejects(providerCall('unvalidated DTO', () => foreign), { code: 'RELEASE_PROVIDER_INVALID' });
+  const result = await providerCall('validated DTO', () => foreign, (value) => ({ value: value.value }));
+  assert.deepEqual(result, { value: 'accepted' });
+  assert.notEqual(result, foreign);
+  await assert.rejects(providerCall('async validator', () => foreign, async () => {
+    throw new Error('synthetic-private-validator-diagnostic');
+  }), (error) => error.code === 'RELEASE_PROVIDER_FAILED' &&
+    !`${error.message}\n${error.stack}`.includes('synthetic-private-validator-diagnostic'));
+});
+
 test('artifact hashing is bounded and detects symlinks, truncation, replacement, length and digest changes', async (t) => {
   const root = await temporaryRoot(t);
   const path = join(root, 'input.hap');

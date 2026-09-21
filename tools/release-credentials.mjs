@@ -9,6 +9,8 @@ const COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const FILE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const MAX_SECRET_BYTES = 1024 * 1024;
+const BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
 const PROVIDER_FAILURES = new Map(Object.entries({
   RELEASE_INPUT_INVALID: 'Release operation input is invalid',
   RELEASE_PROVIDER_REQUIRED: 'A verified release provider adapter is required',
@@ -152,24 +154,23 @@ export async function readApprovedContract(root, section, binding) {
 }
 
 export function validateIdentity(identity) {
-  requireRelease(identity !== null && typeof identity === 'object' &&
-    typeof identity.releaseTag === 'string' && /^[A-Za-z0-9._-]+$/.test(identity.releaseTag) &&
-    COMMIT.test(identity.tagObject) && COMMIT.test(identity.sourceCommit) &&
-    DIGEST.test(identity.sourceFingerprint),
+  requireRelease(identity !== null && typeof identity === 'object',
+    'RELEASE_IDENTITY_INVALID', 'A release identity record is required');
+  const { releaseTag, tagObject, sourceCommit, sourceFingerprint } = identity;
+  requireRelease(typeof releaseTag === 'string' && /^[A-Za-z0-9._-]+$/.test(releaseTag) &&
+    typeof tagObject === 'string' && COMMIT.test(tagObject) &&
+    typeof sourceCommit === 'string' && COMMIT.test(sourceCommit) &&
+    typeof sourceFingerprint === 'string' && DIGEST.test(sourceFingerprint),
   'RELEASE_IDENTITY_INVALID', 'An annotated tag object, source commit, and source fingerprint are required');
-  return {
-    releaseTag: identity.releaseTag,
-    tagObject: identity.tagObject,
-    sourceCommit: identity.sourceCommit,
-    sourceFingerprint: identity.sourceFingerprint
-  };
+  return { releaseTag, tagObject, sourceCommit, sourceFingerprint };
 }
 
 export function sameIdentity(expected, actual) {
-  validateIdentity(actual);
+  const identity = validateIdentity(actual);
   requireRelease(['releaseTag', 'tagObject', 'sourceCommit', 'sourceFingerprint']
-    .every((field) => actual[field] === expected[field]),
+    .every((field) => identity[field] === expected[field]),
   'RELEASE_IDENTITY_CHANGED', 'The release identity differs from the requested annotated tag');
+  return identity;
 }
 
 export function validateArtifact(artifact) {
@@ -211,11 +212,36 @@ export function sanitizeProviderError(error, fallbackCode = 'RELEASE_PROVIDER_FA
   return new ReleaseOperationError(failure.code, failure.message);
 }
 
-export async function providerCall(_label, operation) {
+export async function providerCall(_label, operation, validate) {
   try {
-    return await operation();
+    requireRelease(validate === undefined || typeof validate === 'function',
+      'RELEASE_PROVIDER_INVALID', 'Provider result validation must be a function');
+    const value = await operation();
+    if (validate !== undefined) return await validate(value);
+    requireRelease(value === null ||
+      (typeof value !== 'object' && typeof value !== 'function') ||
+      (ArrayBuffer.isView(value) && Buffer.isBuffer(value)),
+    'RELEASE_PROVIDER_INVALID', 'Provider object results require an operation-specific validator');
+    return value;
   } catch (error) {
     throw sanitizeProviderError(error);
+  }
+}
+
+export function takeProviderBuffer(value, maximumBytes, code = 'RELEASE_CREDENTIAL_INVALID') {
+  const owned = ArrayBuffer.isView(value) && Buffer.isBuffer(value);
+  try {
+    boundedInteger(maximumBytes, 1, MAX_SECRET_BYTES, 'Provider Buffer size');
+    requireRelease(owned, code, 'Provider must transfer a bounded nonempty Buffer');
+    const byteLength = BUFFER_BYTE_LENGTH.call(value);
+    requireRelease(byteLength > 0 && byteLength <= maximumBytes,
+      code, 'Provider Buffer exceeds its supported size');
+    const bytes = Buffer.alloc(byteLength);
+    // Native typed-array methods do not dispatch provider-owned Buffer properties.
+    Uint8Array.prototype.set.call(bytes, value);
+    return bytes;
+  } finally {
+    if (owned) Uint8Array.prototype.fill.call(value, 0);
   }
 }
 
@@ -298,10 +324,9 @@ export async function usingSecrets(names, readSecret, operation) {
   const values = new Map();
   try {
     for (const name of names) {
-      const value = await providerCall('Credential read', () => readSecret(name));
-      if (Buffer.isBuffer(value)) values.set(name, value);
-      requireRelease(Buffer.isBuffer(value) && value.length > 0 && value.length <= MAX_SECRET_BYTES,
-        'RELEASE_CREDENTIAL_INVALID', 'Credential readers must transfer ownership of bounded nonempty Buffers');
+      const value = await providerCall('Credential read', () => readSecret(name),
+        (result) => takeProviderBuffer(result, MAX_SECRET_BYTES));
+      values.set(name, value);
     }
     return await operation(values);
   } finally {
@@ -385,10 +410,15 @@ export async function withCredentialFiles(options, operation) {
     requireRelease(identity.isDirectory() && !identity.isSymbolicLink(),
       'RELEASE_PRIVATE_DIRECTORY', 'Credential workspace is not a private directory');
     if (platform === 'win32') {
-      const protection = await providerCall('Private ACL setup',
-        () => protectDirectory(directory));
-      requireRelease(protection?.restricted === true && protection?.verified === true,
-        'RELEASE_PRIVATE_ACL_REQUIRED', 'Private Windows ACL restriction must be verified before secret access');
+      await providerCall('Private ACL setup', () => protectDirectory(directory), (value) => {
+        const restricted = value?.restricted;
+        requireRelease(restricted === true, 'RELEASE_PRIVATE_ACL_REQUIRED',
+          'Private Windows ACL restriction must be verified before secret access');
+        const verified = value.verified;
+        requireRelease(verified === true, 'RELEASE_PRIVATE_ACL_REQUIRED',
+          'Private Windows ACL restriction must be verified before secret access');
+        return { restricted, verified };
+      });
     } else {
       await fs.chmod(directory, 0o700);
       const protectedDirectory = await fs.lstat(directory);
@@ -495,6 +525,52 @@ export function runBoundedProcess(command, limits, invoke = spawnSync) {
   return inspectBoundedProcess(command, limits, ({ exitCode }) => ({ exitCode }), invoke);
 }
 
+function validateProcessCommand(command) {
+  requireRelease(command !== null && typeof command === 'object',
+    'RELEASE_COMMAND_INVALID', 'Signing commands require an explicit command record');
+  const file = command.file;
+  requireRelease(typeof file === 'string' && isAbsolute(file) &&
+    !/\.(?:bat|cmd|ps1|sh)$/i.test(file) &&
+    !/^(?:cmd|powershell|pwsh|sh|bash|dash|zsh|fish)(?:\.exe)?$/i.test(basename(file)),
+  'RELEASE_COMMAND_INVALID', 'Signing commands require an absolute executable and argument array, never a shell');
+  const suppliedArgs = command.args;
+  requireRelease(Array.isArray(suppliedArgs), 'RELEASE_COMMAND_INVALID', 'Process arguments must be an array');
+  const argumentCount = suppliedArgs.length;
+  requireRelease(Number.isInteger(argumentCount) && argumentCount >= 0 && argumentCount <= 128,
+    'RELEASE_COMMAND_INVALID', 'Process argument count exceeds its bound');
+  const args = [];
+  for (let index = 0; index < argumentCount; index++) {
+    const value = suppliedArgs[index];
+    requireRelease(typeof value === 'string' && value.length <= 32_768 && !value.includes('\0'),
+      'RELEASE_COMMAND_INVALID', 'Process arguments must be bounded strings without NUL');
+    args.push(value);
+  }
+  const cwd = command.cwd;
+  requireRelease(typeof cwd === 'string' && isAbsolute(cwd),
+    'RELEASE_COMMAND_INVALID', 'Process working directory must be absolute');
+  const suppliedEnvironment = command.environment;
+  requireRelease(Array.isArray(suppliedEnvironment),
+    'RELEASE_COMMAND_INVALID', 'Process environment must be an explicit array');
+  const environmentCount = suppliedEnvironment.length;
+  requireRelease(Number.isInteger(environmentCount) && environmentCount >= 0 && environmentCount <= 32,
+    'RELEASE_COMMAND_INVALID', 'Process environment count exceeds its bound');
+  const environment = [];
+  const names = new Set();
+  for (let index = 0; index < environmentCount; index++) {
+    const entry = suppliedEnvironment[index];
+    const key = entry?.name;
+    requireRelease(typeof key === 'string' && SECRET_NAME.test(key) && !names.has(key) &&
+      !/^(?:NODE_OPTIONS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH)$/i.test(key),
+    'RELEASE_COMMAND_INVALID', 'Command environment must be explicit and cannot preload executable code');
+    const value = entry.value;
+    requireRelease(typeof value === 'string' && value.length <= 8192 && !value.includes('\0'),
+      'RELEASE_COMMAND_INVALID', 'Process environment values must be bounded strings without NUL');
+    names.add(key);
+    environment.push({ name: key, value });
+  }
+  return { file, args, cwd, environment };
+}
+
 export function inspectBoundedProcess(command, limits, inspect, invoke = spawnSync, expectedStatuses = [0]) {
   const timeout = boundedInteger(limits?.processTimeoutMs, 1, 900_000, 'Process timeout');
   const maxBuffer = boundedInteger(limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
@@ -502,28 +578,13 @@ export function inspectBoundedProcess(command, limits, inspect, invoke = spawnSy
     expectedStatuses.length > 0 && expectedStatuses.length <= 4 &&
     expectedStatuses.every((status) => Number.isInteger(status) && status >= 0 && status <= 255),
   'RELEASE_COMMAND_INVALID', 'Bounded process inspection requires explicit accepted exit statuses');
-  requireRelease(command !== null && typeof command === 'object' &&
-    typeof command.file === 'string' && isAbsolute(command.file) &&
-    !/\.(?:bat|cmd|ps1|sh)$/i.test(command.file) &&
-    !/^(?:cmd|powershell|pwsh|sh|bash|dash|zsh|fish)(?:\.exe)?$/i.test(basename(command.file)) &&
-    Array.isArray(command.args) && command.args.length <= 128 &&
-    command.args.every((value) => typeof value === 'string' && value.length <= 32_768 && !value.includes('\0')) &&
-    typeof command.cwd === 'string' && isAbsolute(command.cwd) &&
-    Array.isArray(command.environment) && command.environment.length <= 32,
-  'RELEASE_COMMAND_INVALID', 'Signing commands require an absolute executable and argument array, never a shell');
-  const env = Object.create(null);
-  for (const entry of command.environment) {
-    const key = entry?.name;
-    requireRelease(typeof key === 'string' && SECRET_NAME.test(key) && !Object.hasOwn(env, key) &&
-      typeof entry.value === 'string' && entry.value.length <= 8192 && !entry.value.includes('\0') &&
-      !/^(?:NODE_OPTIONS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS|LD_PRELOAD|LD_LIBRARY_PATH)$/i.test(key),
-    'RELEASE_COMMAND_INVALID', 'Command environment must be explicit and cannot preload executable code');
-    env[key] = entry.value;
-  }
   let result;
   try {
-    result = invoke(command.file, command.args, {
-      cwd: command.cwd, env, shell: false, windowsHide: true,
+    const validated = validateProcessCommand(command);
+    const env = Object.create(null);
+    for (const { name, value } of validated.environment) env[name] = value;
+    result = invoke(validated.file, validated.args, {
+      cwd: validated.cwd, env, shell: false, windowsHide: true,
       timeout, maxBuffer, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe']
     });
     requireRelease(result?.error?.code !== 'ETIMEDOUT',
@@ -545,11 +606,22 @@ export function inspectBoundedProcess(command, limits, inspect, invoke = spawnSy
 }
 
 export function validateSignature(signature, artifact, expectedSigner, state) {
-  requireRelease(signature?.state === state && signature.sha256 === artifact.sha256 &&
-    (state === 'unsigned' || (DIGEST.test(expectedSigner) &&
-      signature.signerSha256 === expectedSigner && typeof signature.verifier === 'string' &&
-      /^[A-Za-z0-9._-]{1,128}$/.test(signature.verifier))),
-  'RELEASE_SIGNATURE_INVALID', 'Signature verification did not match the artifact and approved signer');
+  const observedState = signature?.state;
+  requireRelease(observedState === state, 'RELEASE_SIGNATURE_INVALID',
+    'Signature verification did not match the expected state');
+  const sha256 = signature.sha256;
+  requireRelease(sha256 === artifact.sha256, 'RELEASE_SIGNATURE_INVALID',
+    'Signature verification did not match the artifact');
+  if (state === 'unsigned') return { state: observedState, sha256 };
+  requireRelease(typeof expectedSigner === 'string' && DIGEST.test(expectedSigner),
+    'RELEASE_SIGNATURE_INVALID', 'An approved signer identity is required');
+  const signerSha256 = signature.signerSha256;
+  requireRelease(signerSha256 === expectedSigner, 'RELEASE_SIGNATURE_INVALID',
+    'Signature verification did not match the approved signer');
+  const verifier = signature.verifier;
+  requireRelease(typeof verifier === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(verifier),
+    'RELEASE_SIGNATURE_INVALID', 'Signature verification did not identify a valid verifier');
+  return { state: observedState, sha256, signerSha256, verifier };
 }
 
 export async function verifyPublicationEvidence(adapter, identity, artifact) {
@@ -715,12 +787,13 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   boundedInteger(input.limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
   requireProviderMethods(provider, ['resolveIdentity', 'inspectSignature', 'signCommand']);
   const execute = (command) => runBoundedProcess(command, input.limits, adapter.spawnSync);
-  sameIdentity(identity, await providerCall('Release identity resolution',
-    () => provider.resolveIdentity(identity)));
+  await providerCall('Release identity resolution',
+    () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
   await hashRegularArtifact(artifact.path, artifact, fs);
   await requireAbsent(input.outputPath, fs);
-  validateSignature(await providerCall('Unsigned input inspection',
-    () => provider.inspectSignature({ artifact, execute })), artifact, null, 'unsigned');
+  await providerCall('Unsigned input inspection',
+    () => provider.inspectSignature({ artifact, execute }),
+    (value) => validateSignature(value, artifact, null, 'unsigned'));
   return withCredentialFiles({
     temporaryDirectory: input.temporaryDirectory, files: input.credentials,
     approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
@@ -733,17 +806,17 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
     const command = await providerCall('Signing command preparation',
       () => provider.signCommand({
         mechanism, inputPath, outputPath, credentialFiles, writePrivateFile, directory
-      }));
+      }), validateProcessCommand);
     execute(command);
     await hashRegularArtifact(inputPath, artifact, fs);
     const signed = await hashRegularArtifact(outputPath, undefined, fs);
     const signature = await providerCall('Signed artifact verification',
-      () => provider.inspectSignature({ artifact: { ...signed, path: outputPath, role: 'hap' }, execute }));
-    validateSignature(signature, signed, input.binding.expectedSignerSha256, 'signed');
+      () => provider.inspectSignature({ artifact: { ...signed, path: outputPath, role: 'hap' }, execute }),
+      (value) => validateSignature(value, signed, input.binding.expectedSignerSha256, 'signed'));
     await hashRegularArtifact(outputPath, signed, fs);
     await hashRegularArtifact(artifact.path, artifact, fs);
-    sameIdentity(identity, await providerCall('Release identity recheck',
-      () => provider.resolveIdentity(identity)));
+    await providerCall('Release identity recheck',
+      () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
     const outputParent = await fs.realpath(dirname(input.outputPath));
     requireRelease(relative(dirname(input.outputPath), outputParent) === '',
       'RELEASE_OUTPUT_IO', 'Output directory must not traverse a symbolic link or junction');

@@ -46,6 +46,131 @@ test('approved synthetic publication validates signed evidence, uploads exact by
   for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
 });
 
+test('publication transport and nested DTO getters are validated inside the provider error seam', async (t) => {
+  for (const [step, scope, field] of [
+    ['authenticate', 'transport', 'httpStatus'],
+    ['authenticate', 'transport', 'value'],
+    ['authenticate', 'value', 'expiresAtMs'],
+    ['lookup', 'value', 'resultStatus'],
+    ['createUpload', 'value', 'url'],
+    ['upload', 'value', 'artifactSha256'],
+    ['publish', 'value', 'resultIdentifier'],
+    ['status', 'value', 'resultStatus'],
+    ['verifyPublication', 'value', 'resultIdentifier']
+  ]) {
+    await t.test(`${step}.${scope}.${field}`, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const original = fixture.adapter.provider[step];
+      let calls = 0;
+      fixture.adapter.provider[step] = async function (request) {
+        assert.equal(this, fixture.adapter.provider);
+        calls++;
+        const returned = step === 'lookup' ? response(fixture.publication('published'))
+          : await original.call(this, request);
+        Object.defineProperty(scope === 'transport' ? returned : returned.value, field, {
+          get() { throw new Error('synthetic-private-publication-dto'); }
+        });
+        return returned;
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-publication-dto/);
+        assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+        return true;
+      });
+      assert.equal(calls, 1, 'an ambiguous result must not cause a mutation retry');
+      assert.deepEqual(fixture.ownedBuffers[0], Buffer.alloc(fixture.ownedBuffers[0].length));
+    });
+  }
+});
+
+test('publication retry metadata access cannot leak or schedule another request', async (t) => {
+  const fixture = await publicationFixture(t);
+  let calls = 0;
+  fixture.adapter.provider.lookup = () => {
+    calls++;
+    return {
+      httpStatus: 503,
+      get retryAfterMs() { throw new Error('synthetic-private-retry-dto'); }
+    };
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-retry-dto/);
+    assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+    return true;
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(fixture.delays, []);
+  for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
+test('publication identity and signature observations are protected at every actual consumer stage', async (t) => {
+  for (const stage of [1, 2, 3, 'signature']) {
+    await t.test(String(stage), async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const foreign = () => new Proxy({}, {
+        get(_target, key) {
+          if (key === 'then') return undefined;
+          throw new Error('synthetic-private-publication-observation');
+        }
+      });
+      let calls = 0;
+      if (stage === 'signature') {
+        fixture.adapter.provider.inspectSignature = function () {
+          assert.equal(this, fixture.adapter.provider);
+          return foreign();
+        };
+      } else {
+        fixture.adapter.provider.resolveIdentity = function (identity) {
+          assert.equal(this, fixture.adapter.provider);
+          return ++calls === stage ? foreign() : identity;
+        };
+      }
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-publication-observation/);
+        return true;
+      });
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('every publication DTO is consumed once and copied without serialization or foreign metadata', async (t) => {
+  const fixture = await publicationFixture(t);
+  const oneRead = (fields) => {
+    const value = {};
+    for (const [name, field] of Object.entries(fields)) {
+      let read = false;
+      Object.defineProperty(value, name, {
+        get() {
+          assert.equal(read, false, `foreign ${name} must not be reread by a consumer`);
+          read = true;
+          return field;
+        }
+      });
+    }
+    Object.defineProperty(value, 'toJSON', { get() { assert.fail('must not serialize provider DTOs'); } });
+    Object.defineProperty(value, 'cause', { get() { assert.fail('must not retain provider metadata'); } });
+    return value;
+  };
+  for (const step of ['authenticate', 'lookup', 'createUpload', 'upload', 'publish', 'status', 'verifyPublication']) {
+    const original = fixture.adapter.provider[step];
+    fixture.adapter.provider[step] = async function (request) {
+      assert.equal(this, fixture.adapter.provider);
+      const returned = await original.call(this, request);
+      return oneRead({
+        httpStatus: returned.httpStatus,
+        value: returned.value === null ? null : oneRead(returned.value)
+      });
+    };
+  }
+  const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(result.status, 'published');
+  assert.equal(result.resultIdentifier, 'publication-1');
+  assert.equal(Object.hasOwn(result, 'cause'), false);
+  for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
 test('idempotent rerun verifies the same completed publication without upload or resubmission', async (t) => {
   const fixture = await publicationFixture(t);
   fixture.adapter.provider.lookup = () => {
@@ -254,6 +379,28 @@ test('timed-out authentication erases a late token without retrying an ambiguous
     { code: 'RELEASE_REQUEST_TIMEOUT' });
   const token = Buffer.from('synthetic-late-token');
   complete(response({ accessToken: token, expiresAtMs: 999999 }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(token, Buffer.alloc(token.length));
+  assert.equal(calls, 1);
+  assert.ok(!fixture.steps.includes('lookup'));
+});
+
+test('late authentication DTO validation failures retain timeout semantics and erase acquired token bytes', async (t) => {
+  const fixture = await publicationFixture(t);
+  let complete;
+  let calls = 0;
+  fixture.adapter.input.limits.requestTimeoutMs = 5;
+  fixture.adapter.provider.authenticate = () => {
+    calls++;
+    return new Promise((resolve) => { complete = resolve; });
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_REQUEST_TIMEOUT' });
+  const token = Buffer.from('synthetic-late-authentication-bytes');
+  complete(response({
+    accessToken: token,
+    get expiresAtMs() { throw new Error('synthetic-private-late-authentication-dto'); }
+  }));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(token, Buffer.alloc(token.length));
   assert.equal(calls, 1);

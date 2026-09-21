@@ -21,9 +21,16 @@ export const run = defineReleaseOperation('fallbackReady', async (adapter) => {
   'Fallback requires the approved explicit pre-signing trigger, never a failed or uncertain signing attempt');
   sameIdentity(identity, previous.identity);
   requireProviderMethods(operations.provider, ['confirmFallbackTrigger']);
-  const confirmation = await providerCall('Fallback trigger confirmation',
-    () => operations.provider.confirmFallbackTrigger({ previous, approvedTrigger: contract.fallbackTrigger }));
-  requireRelease(confirmation?.confirmed === true && confirmation.trigger === contract.fallbackTrigger,
-    'RELEASE_FALLBACK_REFUSED', 'The concrete fallback provider did not confirm its approved trigger');
+  await providerCall('Fallback trigger confirmation',
+    () => operations.provider.confirmFallbackTrigger({ previous, approvedTrigger: contract.fallbackTrigger }),
+    (value) => {
+      const confirmed = value?.confirmed;
+      requireRelease(confirmed === true, 'RELEASE_FALLBACK_REFUSED',
+        'The concrete fallback provider did not confirm its approved trigger');
+      const trigger = value.trigger;
+      requireRelease(trigger === contract.fallbackTrigger, 'RELEASE_FALLBACK_REFUSED',
+        'The concrete fallback provider did not confirm its approved trigger');
+      return { confirmed, trigger };
+    });
   return signVerifiedArtifact(operations, contract, contract.fallbackMechanism);
 });
