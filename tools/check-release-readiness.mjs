@@ -804,7 +804,7 @@ async function recursiveFilePaths(root, label, violations) {
       const absolutePath = join(path, entry.name);
       let metadata;
       try {
-        metadata = await lstat(absolutePath);
+        metadata = await lstat(absolutePath, { bigint: true });
       } catch (error) {
         violations.push(`${label}: ${relativePath}: ${error.message}`);
         continue;
@@ -813,10 +813,10 @@ async function recursiveFilePaths(root, label, violations) {
         violations.push(`${label}: ${relativePath} must not be a symbolic link`);
       } else if (metadata.isDirectory() && !/\.mjs$/i.test(relativePath)) {
         await visit(absolutePath, relativePath);
-      } else if (metadata.isFile()) {
+      } else if (metadata.isFile() && metadata.nlink === 1n) {
         files.push(relativePath);
       } else {
-        violations.push(`${label}: ${relativePath} must be a regular file`);
+        violations.push(`${label}: ${relativePath} must be a single-link regular file`);
       }
     }
   }

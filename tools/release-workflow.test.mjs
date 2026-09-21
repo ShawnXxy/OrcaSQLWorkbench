@@ -79,6 +79,32 @@ test('tool classifications never admit symbolic links as reviewed executable fil
   }
 });
 
+test('tool classifications reject hard-linked sources and external alias mutations', async (t) => {
+  for (const name of [
+    'check-mysql-v1-code-complete.mjs', 'release-cli.mjs',
+    'materialize-signing.test.mjs', 'sql-editor-web/scripts/check-generated.mjs'
+  ]) {
+    await t.test(name, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-tool-alias-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      await writeFixture(root, `tools/${name}`, '// Reviewed source fixture.\n');
+      const path = join(root, 'tools', ...name.split('/'));
+      const alias = join(outside, 'alias.mjs');
+      await link(path, alias);
+      const replacement = '// Modified through an external alias.\n';
+      await writeFile(alias, replacement);
+      assert.equal(await readFile(path, 'utf8'), replacement);
+      const blocked = runChecker(root);
+      assert.equal(blocked.status, 1, blocked.stdout);
+      assert.match(blocked.stderr, /single-link/);
+      await rm(alias);
+      const regular = runChecker(root);
+      assert.equal(regular.status, 0, regular.stderr);
+    });
+  }
+});
+
 test('tool discovery refuses linked root and nested source directories', async (t) => {
   for (const path of ['tools', 'tools/sql-editor-web']) {
     await t.test(path, async (subtest) => {
