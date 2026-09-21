@@ -1,4 +1,5 @@
 import { describe, it, expect } from '@ohos/hypium';
+import { socket as platformSocket } from '@kit.NetworkKit';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../../../main/ets/core/model/OrcaSqlError';
 import { dnsNameFromSan, dnsNameMatchesHost, ipAddressBytes, TcpByteSender,
   MAX_RECEIVE_BUFFER_BYTES, TcpTransport } from '../../../main/ets/core/transport/TcpTransport';
@@ -25,6 +26,15 @@ class DeferredSender implements TcpByteSender {
   complete(): void {
     if (this.finish !== null) this.finish();
     this.finish = null;
+  }
+}
+
+class TlsOptionsSocket extends MockSocket {
+  connectOptions: platformSocket.TLSConnectOptions | null = null;
+
+  connect(options: Object): Promise<void> {
+    this.connectOptions = options as platformSocket.TLSConnectOptions;
+    return super.connect(options);
   }
 }
 
@@ -239,6 +249,27 @@ export default function tcpTransportTest() {
         await transport.close();
         expect(peer.closeCalls).assertEqual(terminal === 1 ? 0 : 1);
         expect(peer.listenerCount).assertEqual(0);
+      }
+    });
+
+    it('passesConfiguredTlsVersionsUsingSdkProtocolValues', 0, async () => {
+      const transport = new TcpTransport();
+      await transport.connect('synthetic.invalid', 3306, 1000);
+      const peer = new TlsOptionsSocket();
+      socket.nextTls = peer;
+      try {
+        transport.prepareTlsUpgrade();
+        const config = requiredTls();
+        config.tlsVersions = ['TLSv1.2', ' TLSv1.3 ', ''];
+        await transport.upgradeToTls('synthetic.invalid', 3306, config, 1000);
+        expect(peer.connectOptions !== null).assertTrue();
+        const protocols = peer.connectOptions!.secureOptions.protocols;
+        expect(protocols !== undefined).assertTrue();
+        expect(protocols!.length).assertEqual(2);
+        expect(protocols![0]).assertEqual('TLSv1.2');
+        expect(protocols![1]).assertEqual('TLSv1.3');
+      } finally {
+        await transport.close();
       }
     });
 

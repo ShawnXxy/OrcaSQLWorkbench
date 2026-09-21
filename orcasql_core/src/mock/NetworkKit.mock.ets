@@ -87,6 +87,11 @@ export class MockSocket {
 }
 
 export namespace socket {
+  export enum Protocol {
+    TLSv12 = 'TLSv1.2',
+    TLSv13 = 'TLSv1.3'
+  }
+
   export let latestTcp: MockSocket | null = null;
   export let latestTls: MockSocket | null = null;
   export let nextTcp: MockSocket | null = null;
