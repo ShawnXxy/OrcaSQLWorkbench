@@ -388,6 +388,11 @@ purpose-bound procedures, nonce/digest-bound receipts, cancellation, and candida
 `mysql-v1-hdc-install.mjs` supplies independently admitted, pinned fixed-argument HDC installation
 ports only. It does not implement launch, scenario execution, or capture; every scenario still
 reports the `reviewed-default-runner` engineering blocker.
+Campaign snapshots retain exact directory-chain identities as well as file digests. Original
+custody is carried through the local runner context into default HDC admission and rechecked at
+lock, receipt and candidate effects and cleanup. Same-byte replacement directories do not regain
+custody through a fresh admission; uncertain or displaced files are preserved rather than blindly
+removed. This is a local identity checkpoint, not an atomic filesystem snapshot.
 The private HDC selector and actual executable bytes must match the independently reviewed
 [install-approval v2 attestation](mysql-v1-evidence/README.md) before installation. Requests and
 receipts bind the approved fixture and attestation/selector/tool digests without recording the raw
