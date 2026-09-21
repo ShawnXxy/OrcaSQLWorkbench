@@ -42,6 +42,12 @@ test('approved devices require fixture-bound reviewed selector evidence, not gen
     original.replace('apiLevel=24', 'apiLevel=23'),
     original.replace(/hdcTargetSha256=[^\n]+/, `hdcTargetSha256=${'0'.repeat(64)}`),
     original.replace(/hdcTargetSha256=[^\n]+/, 'hdcTargetSha256=invalid'),
+    original.replace(/hdcToolSha256=[^\n]+\n/, ''),
+    original.replace(/hdcToolSha256=[^\n]+/, `hdcToolSha256=${'0'.repeat(64)}`),
+    original.replace(/hdcToolSha256=[^\n]+/, 'hdcToolSha256=invalid'),
+    original.replace(/hdcToolSha256=[^\n]+/, `hdcToolSha256=${'F'.repeat(64)}`),
+    original.replace('format=mysql-v1-hdc-install-approval-v2', 'format=mysql-v1-hdc-selector-approval-v1')
+      .replace(/hdcToolSha256=[^\n]+\n/, ''),
     original.replace('approvalSource=offline-device-review', 'approvalSource='),
     original.replace('approvalDate=2026-08-30', 'approvalDate=2026-02-30'),
     original + 'unreviewedField=extra\n'
