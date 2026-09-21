@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -200,10 +200,69 @@ test('a linked repository root cannot supply on-disk delivery availability', asy
   const alias = join(parent, 'checkout');
   await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
   const result = await deliveryReadiness(alias, approvedCapabilities, [], () => [], releaseTag);
-  assert.equal(result.certificationComplete, true);
+  assert.equal(result.certificationComplete, false);
   assert.equal(result.implementationAvailable, false);
   assert.equal(result.deliveryReady, false);
   assert.match(result.implementationBlockers.join('\n'), /ancestor.*real directory/);
+});
+
+test('delivery rejects a linked ancestor above its selected root before certification', async (t) => {
+  const parent = await fixture(t);
+  const container = await fixture(t);
+  const root = join(parent, 'repo');
+  await mkdir(root);
+  await writeSources(root);
+  await tagSources(root);
+  const alias = join(container, 'parent-link');
+  await symlink(parent, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  let certifications = 0;
+  const result = await deliveryReadiness(join(alias, 'repo'), approvedCapabilities, [], () => {
+    certifications++;
+    return [];
+  }, releaseTag);
+  assert.equal(certifications, 0);
+  assert.equal(result.configurationReady, true);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.certificationComplete, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /canonical repository root/);
+  assert.match(result.certificationBlockers.join('\n'), /repository root/);
+});
+
+test('delivery fails closed if the repository root becomes an alias during certification', async (t) => {
+  const parent = await fixture(t);
+  const root = join(parent, 'repo');
+  const moved = join(parent, 'moved');
+  await mkdir(root);
+  await writeSources(root);
+  await tagSources(root);
+  const result = await deliveryReadiness(root, approvedCapabilities, [], async () => {
+    await rename(root, moved);
+    await symlink(moved, root, process.platform === 'win32' ? 'junction' : 'dir');
+    return [];
+  }, releaseTag);
+  assert.equal(result.certificationComplete, true);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
+});
+
+test('a different directory with identical tagged files cannot replace the admitted root', async (t) => {
+  const parent = await fixture(t);
+  const root = join(parent, 'repo');
+  const moved = join(parent, 'moved');
+  await mkdir(root);
+  await writeSources(root);
+  await tagSources(root);
+  const result = await deliveryReadiness(root, approvedCapabilities, [], async () => {
+    await rename(root, moved);
+    await cp(moved, root, { recursive: true });
+    return [];
+  }, releaseTag);
+  assert.equal(result.certificationComplete, true);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
 });
 
 test('availability requires an annotated tag, not a lightweight tag or branch', async (t) => {

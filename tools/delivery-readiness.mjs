@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, realpath } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const EVIDENCE_CHECKER = fileURLToPath(new URL('./check-mysql-v1-evidence.mjs', import.meta.url));
@@ -41,6 +41,21 @@ export async function deliveryReadiness(
   releaseTag = process.env.MYSQL_V1_TAG
 ) {
   const repositoryRoot = resolve(root);
+  const configurationReady = configurationViolations.length === 0 &&
+    DELIVERY_CAPABILITIES.every((capability) => capabilities[capability] === true);
+  let rootIdentity;
+  try {
+    rootIdentity = await canonicalRootIdentity(repositoryRoot);
+  } catch {
+    return {
+      configurationReady, implementationAvailable: false, certificationComplete: false,
+      deliveryReady: false,
+      implementationBlockers: [
+        'canonical repository root: every ancestor must be a real directory without symbolic links'
+      ],
+      certificationBlockers: ['certification requires a verified canonical repository root']
+    };
+  }
   const implementationBlockers = [];
   for (const path of DELIVERY_SOURCES) {
     try {
@@ -56,6 +71,7 @@ export async function deliveryReadiness(
   }
   let tagObject;
   try {
+    await canonicalRootIdentity(repositoryRoot, rootIdentity);
     tagObject = annotatedTagObject(repositoryRoot, releaseTag);
     const commit = gitOutput(repositoryRoot, ['rev-parse', '--verify', `${tagObject}^{commit}`]);
     const entries = gitOutput(repositoryRoot, [
@@ -80,8 +96,24 @@ export async function deliveryReadiness(
   }
   // Source availability is not behavioral correctness; executed evidence is a
   // separate mandatory gate and cannot be replaced with approvals or placeholders.
-  const certificationBlockers = await validateCertification(repositoryRoot, releaseTag, tagObject);
-  if (tagObject) {
+  let certificationBlockers;
+  try {
+    await canonicalRootIdentity(repositoryRoot, rootIdentity);
+  } catch {
+    implementationBlockers.push('repository root changed before delivery certification');
+    certificationBlockers = ['certification requires an unchanged canonical repository root'];
+  }
+  if (certificationBlockers === undefined) {
+    certificationBlockers = await validateCertification(repositoryRoot, releaseTag, tagObject);
+  }
+  let rootUnchanged = true;
+  try {
+    await canonicalRootIdentity(repositoryRoot, rootIdentity);
+  } catch {
+    rootUnchanged = false;
+    implementationBlockers.push('repository root changed during delivery certification');
+  }
+  if (tagObject && rootUnchanged) {
     try {
       if (annotatedTagObject(repositoryRoot, releaseTag) !== tagObject) {
         implementationBlockers.push('release tag changed during delivery certification');
@@ -91,8 +123,6 @@ export async function deliveryReadiness(
     }
   }
   const implementationAvailable = implementationBlockers.length === 0;
-  const configurationReady = configurationViolations.length === 0 &&
-    DELIVERY_CAPABILITIES.every((capability) => capabilities[capability] === true);
   const certificationComplete = certificationBlockers.length === 0;
   return {
     configurationReady,
@@ -102,6 +132,16 @@ export async function deliveryReadiness(
     implementationBlockers,
     certificationBlockers
   };
+}
+
+async function canonicalRootIdentity(root, expected) {
+  const metadata = await lstat(root, { bigint: true });
+  if (!metadata.isDirectory() || metadata.isSymbolicLink() ||
+    relative(root, await realpath(root)) !== '' ||
+    (expected && (metadata.ino !== expected.ino || metadata.dev !== expected.dev))) {
+    throw new Error('canonical repository root identity changed');
+  }
+  return { ino: metadata.ino, dev: metadata.dev };
 }
 
 async function deliverySourceMetadata(root, path) {

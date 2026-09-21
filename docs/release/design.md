@@ -158,6 +158,10 @@ providers, Hvigor wrapper, release/evidence checkers, delivery checker, and sour
 On-disk availability also requires real directories from the repository root through every source
 ancestor. A regular leaf reached through a symbolic link or junction cannot count as available,
 even when the certified Git tree contains the expected blob at that path.
+The selected repository root must also be canonical, including ancestors above it. Its exact
+device/inode identity is rechecked before tagged-source and certification work and after
+certification; an initially invalid root returns explicit blockers without running certification.
+These checks detect observed replacement and aliasing, not an atomic filesystem snapshot.
 Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
 next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's
