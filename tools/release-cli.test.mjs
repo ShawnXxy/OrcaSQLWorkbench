@@ -10,8 +10,12 @@ import { inspectReleaseImplementation, main, runReleaseCli } from './release-cli
 import { run as setAppVersion } from './set-app-version.mjs';
 
 const tools = fileURLToPath(new URL('.', import.meta.url));
+const releaseOperations = [
+  'setup-harmonyos', 'set-app-version', 'release-har',
+  'materialize-signing', 'run-fallback-signing', 'agc-publish'
+];
 
-test('importing all hosted entry points does not read secrets, access files, spawn, or fetch', () => {
+test('importing the CLI, IO helper and all six operations does not read secrets, access files, spawn, or fetch', () => {
   const script = `
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
@@ -34,7 +38,7 @@ test('importing all hosted entry points does not read secrets, access files, spa
       }
     });
     syncBuiltinESMExports();
-    for (const name of ['release-io', 'setup-harmonyos', 'set-app-version', 'release-har', 'release-cli'])
+    for (const name of ['release-io', 'release-cli', ...${JSON.stringify(releaseOperations)}])
       await import(new URL(name + '.mjs', base));
     assert.equal(effects, 0);
   `;
@@ -217,6 +221,7 @@ test('read-only code inspection reports missing bindings independently of owner 
   const inspection = await inspectReleaseImplementation();
   assert.equal(inspection.schemaVersion, 1);
   assert.equal(inspection.operations.length, 6);
+  assert.deepEqual(inspection.operations.map((operation) => operation.operation), releaseOperations);
   for (const operation of inspection.operations) {
     assert.equal(typeof operation.module, 'string');
     assert.ok(Array.isArray(operation.providerIds));
