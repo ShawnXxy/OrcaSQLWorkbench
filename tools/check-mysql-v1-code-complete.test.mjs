@@ -501,6 +501,41 @@ test('ordinary behavioral execution is mandatory before the separate coverage pa
   assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
 });
 
+test('release policy is required implementation with its own behavioral coverage mapping', () => {
+  assert.ok(CODE_COMPLETENESS_CONTRACT.implementations.includes('tools/release-policy.mjs'));
+  assert.deepEqual(CODE_COMPLETENESS_CONTRACT.nodeSuites.find(
+    (suite) => suite.path === 'tools/release-workflow.test.mjs').sources, ['tools/release-policy.mjs']);
+});
+
+test('missing or insufficient policy coverage cannot be replaced by passing ordinary tests', async (t) => {
+  for (const kind of ['missing', 'below-floor']) {
+    await t.test(kind, async (subtest) => {
+      const root = await createRunnableFixture(subtest);
+      let coverageRuns = 0;
+      const result = await checkMysqlV1CodeComplete({
+        root, offlineOnly: true,
+        async runCommand(check) {
+          const output = await successfulCommand(check);
+          if (check.id === 'coverage-release-workflow') {
+            coverageRuns++;
+            await writeFile(check.coveragePath, kind === 'missing'
+              ? 'SF:tools/not-the-policy.mjs\nFNF:2\nFNH:2\nLF:10\nLH:10\nBRF:2\nBRH:2\nend_of_record\n'
+              : 'SF:tools/release-policy.mjs\nFNF:2\nFNH:1\nLF:10\nLH:7\nBRF:2\nBRH:1\nend_of_record\n');
+          }
+          return output;
+        }
+      });
+      assert.equal(coverageRuns, 1);
+      assert.equal(result.checks.find((check) => check.id === 'release-workflow').status, 'passed');
+      assert.equal(result.checks.find((check) => check.id === 'coverage-release-workflow').status, 'failed');
+      assert.equal(result.codeComplete, false);
+      assert.match(result.blockers.join('\n'), kind === 'missing'
+        ? /release-policy\.mjs: required implementation was not covered/
+        : /release-policy\.mjs: required executable coverage is below 80% lines \/ 60% branches/);
+    });
+  }
+});
+
 test('missing public campaign test registration blocks execution even when its files exist',
   async (t) => {
     const root = await createRunnableFixture(t);
