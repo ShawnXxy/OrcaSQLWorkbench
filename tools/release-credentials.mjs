@@ -9,6 +9,8 @@ const COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const FILE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const MAX_SECRET_BYTES = 1024 * 1024;
+// Matches the campaign executor's document read and candidate-write bound.
+const MAX_CAMPAIGN_BYTES = 4 * 1024 * 1024;
 const BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
 const PROVIDER_FAILURES = new Map(Object.entries({
@@ -642,9 +644,14 @@ export async function verifyPublicationEvidence(adapter, identity, artifact) {
     expectedCampaignSourceFingerprint: identity.sourceFingerprint
   };
   try {
-    campaign = adapter.readCampaign === undefined
-      ? JSON.parse(await filesystem.readFile(join(evidenceRoot, 'campaign.json'), 'utf8'))
-      : await adapter.readCampaign();
+    if (adapter.readCampaign === undefined) {
+      const { readFileWithin } = await import('./release-io.mjs');
+      const { bytes } = await readFileWithin(
+        adapter.root, 'docs/release/mysql-v1-evidence/campaign.json', MAX_CAMPAIGN_BYTES);
+      campaign = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } else {
+      campaign = await adapter.readCampaign();
+    }
     const validator = adapter.validateCampaign ??
       (await import('./check-mysql-v1-evidence.mjs')).mysqlV1EvidenceViolations;
     const violations = await validator(campaign, evidenceRoot, requirements);
