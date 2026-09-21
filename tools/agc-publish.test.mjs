@@ -81,6 +81,117 @@ test('approved synthetic publication validates signed evidence, uploads exact by
   for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
 });
 
+test('approved upload origins use the same canonical host and default-port representation throughout publication', async (t) => {
+  for (const origin of ['https://PUBLISHER.INVALID', 'https://publisher.invalid:443', 'HTTPS://PUBLISHER.INVALID:443/']) {
+    await t.test(origin, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.input.binding.uploadOrigins = [origin];
+      fixture.adapter.provider.createUpload = () => response({
+        uploadIdentifier: 'upload-1', url: 'https://PUBLISHER.INVALID:443/upload'
+      });
+      const upload = fixture.adapter.provider.upload;
+      fixture.adapter.provider.upload = function (request) {
+        assert.equal(request.uploadUrl, 'https://publisher.invalid/upload');
+        return upload.call(this, request);
+      };
+      const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      assert.equal(result.status, 'published');
+      assert.equal(result.signedArtifactSha256, fixture.adapter.input.artifact.sha256);
+      assert.ok(fixture.steps.includes('upload'));
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('upload origin configuration rejects unapproved authorities and non-origin URL components before provider effects', async (t) => {
+  for (const [origin, code] of [
+    ['https://foreign.invalid', 'RELEASE_CONTRACT_INVALID'],
+    ['https://publisher.invalid:8443', 'RELEASE_CONTRACT_INVALID'],
+    ['http://publisher.invalid', 'RELEASE_ENDPOINT_INVALID'],
+    ['https://fixture:credential@publisher.invalid', 'RELEASE_ENDPOINT_INVALID'],
+    ['https://publisher.invalid/upload', 'RELEASE_CONTRACT_INVALID'],
+    ['https://publisher.invalid/.', 'RELEASE_CONTRACT_INVALID'],
+    ['https://publisher.invalid?part=1', 'RELEASE_CONTRACT_INVALID'],
+    ['https://publisher.invalid?', 'RELEASE_CONTRACT_INVALID'],
+    ['https://publisher.invalid#fragment', 'RELEASE_ENDPOINT_INVALID']
+  ]) {
+    await t.test(origin, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.input.binding.uploadOrigins = [origin];
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), { code });
+      assert.equal(fixture.credentialReads(), 0);
+      assert.deepEqual(fixture.steps, []);
+    });
+  }
+});
+
+test('negotiated upload destinations cannot bypass the captured HTTPS authority allowlist or follow redirects', async (t) => {
+  for (const [url, code] of [
+    ['http://publisher.invalid/upload', 'RELEASE_ENDPOINT_INVALID'],
+    ['https://fixture:credential@publisher.invalid/upload', 'RELEASE_ENDPOINT_INVALID'],
+    ['https://publisher.invalid/upload#fragment', 'RELEASE_ENDPOINT_INVALID'],
+    ['https://foreign.invalid/upload', 'RELEASE_UPLOAD_ORIGIN'],
+    ['https://publisher.invalid:8443/upload', 'RELEASE_UPLOAD_ORIGIN'],
+    ['https://publisher.invalid.foreign.invalid/upload', 'RELEASE_UPLOAD_ORIGIN'],
+    ['redirect', 'RELEASE_REQUEST_FAILED']
+  ]) {
+    await t.test(url, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.input.binding.uploadOrigins = ['HTTPS://PUBLISHER.INVALID:443/'];
+      fixture.adapter.provider.createUpload = () => url === 'redirect'
+        ? { httpStatus: 302, value: { uploadIdentifier: 'upload-1', url: 'https://foreign.invalid/upload' } }
+        : response({ uploadIdentifier: 'upload-1', url });
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), { code });
+      assert.ok(!fixture.steps.includes('upload'));
+      assert.ok(!fixture.steps.includes('publish'));
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('negotiated upload paths and queries stay intact inside an approved canonical origin', async (t) => {
+  const fixture = await publicationFixture(t);
+  fixture.adapter.input.binding.uploadOrigins = ['https://PUBLISHER.INVALID:443'];
+  fixture.adapter.provider.createUpload = () => response({
+    uploadIdentifier: 'upload-1', url: 'https://PUBLISHER.INVALID:443/upload/file?part=1'
+  });
+  const upload = fixture.adapter.provider.upload;
+  fixture.adapter.provider.upload = function (request) {
+    assert.equal(request.uploadUrl, 'https://publisher.invalid/upload/file?part=1');
+    return upload.call(this, request);
+  };
+  assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'published');
+});
+
+test('publication captures upload origins once and does not expand them after provider mutation', async (t) => {
+  for (const outcome of ['retain approved origin', 'deny added origin']) {
+    await t.test(outcome, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      await patchContract(fixture, { endpoints: ['https://publisher.invalid/api', 'https://secondary.invalid/api'] });
+      const origins = ['HTTPS://PUBLISHER.INVALID:443/'];
+      let reads = 0;
+      Object.defineProperty(fixture.adapter.input.binding, 'uploadOrigins', {
+        get() { assert.equal(++reads, 1, 'origin configuration must be read only during admission'); return origins; }
+      });
+      fixture.adapter.provider.createUpload = () => {
+        origins.splice(0, origins.length, 'https://secondary.invalid');
+        return response({
+          uploadIdentifier: 'upload-1',
+          url: outcome === 'retain approved origin' ? 'https://publisher.invalid/upload' : 'https://secondary.invalid/upload'
+        });
+      };
+      const operation = run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      if (outcome === 'retain approved origin') assert.equal((await operation).status, 'published');
+      else {
+        await assert.rejects(operation, { code: 'RELEASE_UPLOAD_ORIGIN' });
+        assert.ok(!fixture.steps.includes('upload'));
+      }
+      assert.equal(reads, 1);
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
 test('publication rejects a real hard-linked signed artifact before credentials or network work', async (t) => {
   const fixture = await publicationFixture(t);
   await link(fixture.adapter.input.artifact.path, join(fixture.root, 'foreign-signed-alias.hap'));
