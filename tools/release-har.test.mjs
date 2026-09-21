@@ -40,6 +40,54 @@ test('creates only a draft bound to immutable source/artifact identities and res
   }
 });
 
+test('reuses pinned-tag drafts with alternate branch or SHA target metadata without another upload', async (t) => {
+  // REST release creation documents target_commitish as unused when the tag already exists.
+  for (const target of ['main', 'another-release-branch', 'd'.repeat(40)]) {
+    const fixture = await releaseFixture(t);
+    const first = await fixture.run();
+    fixture.state.releases[0].target_commitish = target;
+    const previousCalls = fixture.state.calls.length;
+
+    const result = await fixture.run();
+    assert.equal(result.reusedRelease, true);
+    assert.equal(result.uploaded, false);
+    assert.equal(result.releaseId, first.releaseId);
+    assert.equal(result.assetId, first.assetId);
+    assert.equal(result.identity.commit, fixture.input.commit);
+    const calls = fixture.state.calls.slice(previousCalls);
+    assert.equal(calls.some((call) => call.method === 'POST'), false);
+    assert.ok(calls.some((call) => call.url.includes(`/git/ref/tags/${fixture.input.tag}`)));
+    assert.ok(calls.some((call) => call.url.includes(`/git/tags/${fixture.input.tagObject}`)));
+  }
+});
+
+test('matching draft target metadata cannot authorize upload after the pinned remote tag changes', async (t) => {
+  const fixture = await releaseFixture(t);
+  await fixture.run();
+  fixture.state.releases[0].target_commitish = fixture.input.commit;
+  fixture.state.assets.length = 0;
+  fixture.state.remoteMoved = true;
+  const previousCalls = fixture.state.calls.length;
+
+  await assert.rejects(fixture.run(), /remote annotated tag must already match/);
+  assert.equal(fixture.state.calls.slice(previousCalls).some((call) => call.method === 'POST'), false);
+  assert.deepEqual(fixture.state.assets, []);
+});
+
+test('target metadata does not disambiguate multiple same-tag drafts or permit another upload', async (t) => {
+  const fixture = await releaseFixture(t);
+  await fixture.run();
+  fixture.state.releases.push({
+    ...fixture.state.releases[0], id: 2, target_commitish: 'another-release-branch'
+  });
+  fixture.state.assets.length = 0;
+  const previousCalls = fixture.state.calls.length;
+
+  await assert.rejects(fixture.run(), /multiple same-tag releases/);
+  assert.equal(fixture.state.calls.slice(previousCalls).some((call) => call.method === 'POST'), false);
+  assert.deepEqual(fixture.state.assets, []);
+});
+
 test('reconciles an ambiguous create/upload exactly once instead of repeating POSTs', async (t) => {
   const fixture = await releaseFixture(t);
   const fetch = fixture.adapter.fetch;
