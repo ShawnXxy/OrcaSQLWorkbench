@@ -13,6 +13,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseJsonDocument } from './release-io.mjs';
 import {
   mysqlV1EvidenceViolations,
   projectedEditorScenarioViolations
@@ -837,10 +838,10 @@ async function main(args) {
   try {
     options = parseArguments(args);
     const root = resolve(options.root);
-    const campaign = JSON.parse(await readFile(
+    const campaign = parseJsonDocument(await readFile(
       join(root, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json'),
       'utf8'
-    ));
+    ), 'campaign');
     const evidenceRoot = join(root, 'docs', 'release', 'mysql-v1-evidence');
     const violations = mysqlV1EvidenceViolations(campaign, evidenceRoot);
     if (violations.length > 0) {

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { mysqlV1DeviceSelectorApproval, mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 import { evidenceTimestamp } from './mysql-v1-evidence-input.mjs';
+import { parseJsonDocument } from './release-io.mjs';
 import { checkMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs';
 import {
   computeProductionSourceFingerprint, computeProductionSourceFingerprintAtCommit
@@ -601,7 +602,7 @@ function validateReceipt(snapshot, request, procedure, result) {
   }
   let receipt;
   try {
-    receipt = JSON.parse(DECODER.decode(bytes));
+    receipt = parseJsonDocument(DECODER.decode(bytes), 'receipt');
   } catch {
     throw new CampaignExecutionError('receipt', 'Receipt must be bounded UTF-8 JSON.');
   }
@@ -923,7 +924,7 @@ function loadSnapshot(root) {
   const documents = INPUTS.map((path) => {
     const bytes = safeRead(canonicalRoot, path, MAX_FILE_BYTES, directories);
     files.set(path, digest(bytes));
-    return JSON.parse(DECODER.decode(bytes));
+    return parseJsonDocument(DECODER.decode(bytes), 'campaign input');
   });
   const [campaign, acceptance, requiredCases, storage] = documents;
   for (const ref of artifactReferences(campaign)) {

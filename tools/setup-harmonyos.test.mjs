@@ -37,6 +37,21 @@ test('blocked configuration cannot construct an adapter or acquire an archive', 
   assert.equal(effects, 0);
 });
 
+test('duplicate toolchain approval fields introduced after preflight fail before extraction', async (t) => {
+  for (const duplicate of ['"redistributionApproved":false,"redistributionApproved":true',
+    '"redistributionApproved":false,"\\u0072edistributionApproved":true']) {
+    const fixture = await setupFixture(t);
+    const path = join(fixture.root, 'docs', 'release', 'toolchain-evidence.json');
+    const original = await fs.readFile(path, 'utf8');
+    assert.ok(original.includes('"redistributionApproved":true'));
+    await assert.rejects(run({ root: fixture.root }, async () => {
+      await fs.writeFile(path, original.replace('"redistributionApproved":true', duplicate));
+      return { root: fixture.root, input: fixture.input };
+    }), /duplicate JSON field/);
+    await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
 test('verifies and installs an approved preprovisioned archive without executing commands', async (t) => {
   const fixture = await setupFixture(t);
   const result = await fixture.run({ get spawnSync() { throw new Error('unexpected command lookup'); } });

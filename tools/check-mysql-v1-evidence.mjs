@@ -13,6 +13,7 @@ import { TextDecoder } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { computeProductionSourceFingerprintAtCommit } from './source-fingerprint.mjs';
 import { readMysqlV1ArtifactBytes } from './mysql-v1-evidence-input.mjs';
+import { parseJsonDocument } from './release-io.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ZERO_COMMIT = '0'.repeat(40);
@@ -2912,9 +2913,10 @@ function validateRequirements(value, path, violations) {
 
 function readJsonContract(path, label, violations) {
   try {
-    return JSON.parse(readFileSync(path, 'utf8'));
+    return parseJsonDocument(readFileSync(path, 'utf8'), label);
   } catch (error) {
-    violations.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    violations.push(error instanceof SyntaxError ? error.message :
+      `${label}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
@@ -3047,9 +3049,10 @@ function main(args) {
   const evidenceRoot = join(resolve(options.root), 'docs', 'release', 'mysql-v1-evidence');
   let document;
   try {
-    document = JSON.parse(readFileSync(join(evidenceRoot, 'campaign.json'), 'utf8'));
+    document = parseJsonDocument(readFileSync(join(evidenceRoot, 'campaign.json'), 'utf8'), 'campaign');
   } catch (error) {
-    process.stderr.write(`MySQL v1 evidence failed:\n- campaign: ${error.message}\n`);
+    const message = error instanceof SyntaxError ? error.message : `campaign: ${error.message}`;
+    process.stderr.write(`MySQL v1 evidence failed:\n- ${message}\n`);
     return 1;
   }
   if (document.status !== 'blocked') {
@@ -3102,10 +3105,10 @@ function main(args) {
       return 1;
     }
     try {
-      const prerequisites = JSON.parse(readFileSync(
+      const prerequisites = parseJsonDocument(readFileSync(
         join(resolve(options.root), 'docs', 'release', 'release-prerequisites.json'),
         'utf8'
-      ));
+      ), 'release prerequisites');
       if (prerequisites.tagVersionPolicy?.approved === true &&
         typeof prerequisites.tagVersionPolicy.tagPattern === 'string') {
         options.approvedTagPattern = new RegExp(prerequisites.tagVersionPolicy.tagPattern);

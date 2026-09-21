@@ -693,6 +693,27 @@ test('a command exit zero without a structured receipt never passes', async (t) 
   assert.equal(fixture.calls.length, 0);
 });
 
+test('duplicate decoded receipt fields cannot override an unsuccessful observation', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  for (const replacement of ['"observedExitCode": 1, "observedExitCode": 0',
+    '"observedExitCode": 1, "\\u006fbservedExitCode": 0']) {
+    const ports = fixturePorts(fixture);
+    const invoke = ports.installProductionHap.invoke;
+    ports.installProductionHap.invoke = async (request, context) => {
+      const result = await invoke(request, context);
+      const text = await readFile(join(fixture.evidenceRoot, result.receipt.path), 'utf8');
+      assert.ok(text.includes('"observedExitCode": 0'));
+      return { ...result, receipt: await writeReceipt(fixture, 'ambiguous-receipt.json',
+        text.replace('"observedExitCode": 0', replacement)) };
+    };
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports, persist: true
+    }), { code: 'receipt' });
+    await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+    await assert.rejects(access(join(fixture.evidenceRoot, '.campaign-execution.lock')), { code: 'ENOENT' });
+  }
+});
+
 test('preflight rejects changed command binding, duplicate selection and an unapproved experimental fixture', async (t) => {
   const fixture = await createCampaignFixture(t);
   const ports = fixturePorts(fixture);

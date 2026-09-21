@@ -49,6 +49,41 @@ test('reads bounded regular inputs and rejects links, aliases, and missing paths
   await assert.rejects(readJsonWithin(root, 'bad.json'), SyntaxError);
 });
 
+test('repository JSON rejects duplicate decoded keys at every object depth without echoing them', async (t) => {
+  const root = await fixture(t);
+  for (const text of [
+    '{"approved":false,"approved":true}',
+    '{"approved":false,"\\u0061pproved":true}',
+    '{"signing":{"approved":false,"approved":true}}',
+    '{"entries":[{"PRIVATE_DUPLICATE_KEY":1,"PRIVATE_DUPLICATE_KEY":2}]}',
+    '{"\\ud83d\\ude00":1,"\u{1f600}":2}'
+  ]) {
+    await fs.writeFile(join(root, 'contract.json'), text);
+    await assert.rejects(readJsonWithin(root, 'contract.json'), (error) => {
+      assert.ok(error instanceof SyntaxError);
+      assert.match(error.message, /duplicate JSON field/);
+      assert.equal(error.message.includes('PRIVATE_DUPLICATE_KEY'), false);
+      return true;
+    });
+  }
+  const valid = { entries: [{ approved: false }, { approved: true }], text: '"approved":false,"approved":true' };
+  await fs.writeFile(join(root, 'contract.json'), JSON.stringify(valid));
+  assert.deepEqual(await readJsonWithin(root, 'contract.json'), valid);
+});
+
+test('strict repository JSON keeps its grammar and bounded structural validation', async (t) => {
+  const root = await fixture(t);
+  for (const text of ['{"value":1,}', "{'value':1}", '{/*comment*/"value":1}',
+    '['.repeat(26) + '0' + ']'.repeat(26), JSON.stringify(Array(20001).fill(0))]) {
+    await fs.writeFile(join(root, 'contract.json'), text);
+    await assert.rejects(readJsonWithin(root, 'contract.json'), SyntaxError);
+  }
+  await fs.writeFile(join(root, 'contract.json'), JSON.stringify(Array(19999).fill(0)));
+  assert.equal((await readJsonWithin(root, 'contract.json')).length, 19999);
+  await fs.writeFile(join(root, 'contract.json'), '['.repeat(24) + '0' + ']'.repeat(24));
+  assert.ok(Array.isArray(await readJsonWithin(root, 'contract.json')));
+});
+
 test('preserves exact large inode/device identities and nanosecond timestamps across file reads', async (t) => {
   const original = 2n ** 54n;
   const replacement = original + 1n;

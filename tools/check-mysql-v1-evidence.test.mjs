@@ -111,6 +111,28 @@ test('selector digests are exact, domain-separated and fixture-scoped without re
   }
 });
 
+test('canonical evidence and projection CLIs reject duplicate decoded campaign fields', async (t) => {
+  const fixture = await createFrozenFixture(t, 'duplicate-campaign-json');
+  await writeCliCampaign(fixture, fixture.campaign);
+  const path = join(fixture.evidenceRoot, 'campaign.json');
+  const original = await readFile(path, 'utf8');
+  assert.ok(original.includes('"schemaVersion": 1'));
+  const valid = runChecker(fixture.root, []);
+  assert.equal(valid.status, 0, valid.stderr);
+  const projectionTool = join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs');
+  for (const replacement of ['"schemaVersion": 0, "schemaVersion": 1',
+    '"schemaVersion": 0, "\\u0073chemaVersion": 1']) {
+    await writeFile(path, original.replace('"schemaVersion": 1', replacement));
+    const result = runChecker(fixture.root, []);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /duplicate JSON field/);
+    const projection = spawnSync(process.execPath, [projectionTool, '--root', fixture.root, '--dry-run'],
+      { encoding: 'utf8', windowsHide: true });
+    assert.equal(projection.status, 1);
+    assert.match(projection.stderr, /duplicate JSON field/);
+  }
+});
+
 const expectedScenarioOutcomes = {
   'connector-tls-auth':
     'The canonical TLS and authentication case completes with its declared expected outcome.',

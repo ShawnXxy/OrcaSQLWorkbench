@@ -5,6 +5,7 @@ import {
 import { isAbsolute, join, parse, relative, resolve, win32 } from 'node:path';
 import { TextDecoder, isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { parseJsonDocument } from './release-io.mjs';
 
 export const MYSQL_V1_INPUT_LIMITS = Object.freeze({
   fileBytes: 8 * 1024 * 1024,
@@ -157,63 +158,12 @@ function requireSafeDirectory(absolutePath) {
 }
 
 function parseEvidenceJson(text, label) {
-  let value;
   try {
-    value = JSON.parse(text);
-  } catch {
-    throw new MysqlV1EvidenceError(`${label}: malformed JSON`);
+    return parseJsonDocument(text, label);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new MysqlV1EvidenceError(error.message);
+    throw error;
   }
-  // JSON.parse otherwise silently accepts repeated keys, including escaped aliases.
-  let offset = 0;
-  let nodes = 0;
-  const whitespace = () => { while (/\s/.test(text[offset] ?? '') && offset < text.length) offset++; };
-  const stringToken = () => {
-    const start = offset++;
-    while (text[offset] !== '"') {
-      if (text[offset] === '\\') offset++;
-      offset++;
-    }
-    offset++;
-    return JSON.parse(text.slice(start, offset));
-  };
-  const visit = (depth) => {
-    evidenceCheck(depth <= 24 && ++nodes <= 20000, `${label}: JSON structure exceeds limits`);
-    whitespace();
-    if (text[offset] === '{') {
-      offset++;
-      whitespace();
-      const keys = new Set();
-      while (text[offset] !== '}') {
-        const key = stringToken();
-        evidenceCheck(!keys.has(key), `${label}: duplicate JSON field`);
-        keys.add(key);
-        whitespace();
-        offset++;
-        visit(depth + 1);
-        whitespace();
-        if (text[offset] !== ',') break;
-        offset++;
-        whitespace();
-      }
-      offset++;
-    } else if (text[offset] === '[') {
-      offset++;
-      whitespace();
-      while (text[offset] !== ']') {
-        visit(depth + 1);
-        whitespace();
-        if (text[offset] !== ',') break;
-        offset++;
-      }
-      offset++;
-    } else if (text[offset] === '"') {
-      stringToken();
-    } else {
-      while (offset < text.length && !/[\s,\]}]/.test(text[offset])) offset++;
-    }
-  };
-  visit(0);
-  return value;
 }
 
 function readRegularEvidenceBytes(absolutePath, original, maximumBytes) {

@@ -159,6 +159,11 @@ not run delivery certification or copy the ambient process environment:
 Configuration preflight reads repository records and inspected source through the bounded,
 link-free, single-link reader with fatal UTF-8 decoding. A linked or oversized approval document
 cannot authorize even a generic guarded callback before its adapter is constructed.
+Strict JSON readers share decoded-key validation with the evidence readers: duplicate keys,
+including escaped aliases, are rejected at every object depth. The existing 24-level/20,000-node
+structural limits apply, with static parse diagnostics; JSON5 manifest parsing remains separate.
+The same rule covers operation-time contracts, nested JSON version mappings, campaign inputs,
+receipts and projection input so a later reader cannot restore ambiguous authorization.
 
 `tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
 delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK

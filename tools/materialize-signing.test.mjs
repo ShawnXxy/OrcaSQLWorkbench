@@ -49,6 +49,20 @@ test('signing rejects unapproved and malformed policy before lazy adapter constr
   }
 });
 
+test('duplicate approval fields introduced after preflight cannot authorize signing', async (t) => {
+  for (const duplicate of ['"approved":false,"approved":true', '"approved":false,"\\u0061pproved":true']) {
+    const fixture = await signingFixture(t);
+    const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+    const original = await readFile(path, 'utf8');
+    assert.ok(original.includes('"approved":true'));
+    await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
+      await writeFile(path, original.replace('"approved":true', duplicate));
+      return fixture.adapter;
+    }), { code: 'RELEASE_CONTRACT_INVALID' });
+    assert.deepEqual(fixture.effects, []);
+  }
+});
+
 test('primary contract reads reject linked approval records introduced after admission before provider work', async (t) => {
   for (const kind of ['leaf-link', 'ancestor-link', 'hard-link']) {
     await t.test(kind, async (subtest) => {

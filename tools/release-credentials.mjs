@@ -645,10 +645,10 @@ export async function verifyPublicationEvidence(adapter, identity, artifact) {
   };
   try {
     if (adapter.readCampaign === undefined) {
-      const { readFileWithin } = await import('./release-io.mjs');
+      const { parseJsonDocument, readFileWithin } = await import('./release-io.mjs');
       const { bytes } = await readFileWithin(
         adapter.root, 'docs/release/mysql-v1-evidence/campaign.json', MAX_CAMPAIGN_BYTES);
-      campaign = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      campaign = parseJsonDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'campaign');
     } else {
       campaign = await adapter.readCampaign();
     }

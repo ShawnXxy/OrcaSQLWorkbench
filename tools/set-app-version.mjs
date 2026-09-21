@@ -2,7 +2,7 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('tagVersionReady', async (adapter) => {
   const operations = typeof adapter === 'function' ? await adapter() : adapter;
-  const { integer, object, readJsonWithin, readFileWithin, replaceFiles } =
+  const { integer, object, parseJsonDocument, readJsonWithin, readFileWithin, replaceFiles } =
     await import('./release-io.mjs');
   const { parseJson5Document } = await import('./check-release-readiness.mjs');
   const { Worker } = await import('node:worker_threads');
@@ -79,7 +79,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
   function mapped(descriptor, label) {
     let mapping;
     try {
-      mapping = JSON.parse(descriptor);
+      mapping = parseJsonDocument(descriptor, `${label}Mapping`);
     } catch {
       throw new Error(`${label}Mapping requires an owner-approved JSON capture or values descriptor`);
     }

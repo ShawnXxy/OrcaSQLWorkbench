@@ -3,7 +3,7 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
-import { readFileWithin } from './release-io.mjs';
+import { parseJsonDocument, readFileWithin } from './release-io.mjs';
 import {
   isDormantReleaseWorkflow,
   RELEASE_ENABLEMENT,
@@ -831,9 +831,9 @@ async function readJson(root, path, label, violations) {
     return null;
   }
   try {
-    return JSON.parse(content);
-  } catch {
-    violations.push(`${label}: expected valid JSON`);
+    return parseJsonDocument(content, label);
+  } catch (error) {
+    violations.push(error instanceof SyntaxError ? error.message : `${label}: expected valid JSON`);
     return null;
   }
 }

@@ -107,7 +107,68 @@ async function readFileSnapshotWithin(root, path, maximumBytes, expectedIdentity
 
 export async function readJsonWithin(root, path) {
   const { bytes } = await readFileWithin(root, path);
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  return parseJsonDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}
+
+export function parseJsonDocument(text, label = 'JSON') {
+  let value;
+  try {
+    if (typeof text !== 'string') throw new SyntaxError();
+    value = JSON.parse(text);
+  } catch {
+    throw new SyntaxError(`${label}: malformed JSON`);
+  }
+  // JSON.parse silently accepts repeated keys, including escaped aliases.
+  let offset = 0;
+  let nodes = 0;
+  const whitespace = () => { while (/\s/.test(text[offset] ?? '') && offset < text.length) offset++; };
+  const stringToken = () => {
+    const start = offset++;
+    while (text[offset] !== '"') {
+      if (text[offset] === '\\') offset++;
+      offset++;
+    }
+    offset++;
+    return JSON.parse(text.slice(start, offset));
+  };
+  const visit = (depth) => {
+    if (depth > 24 || ++nodes > 20000) throw new SyntaxError(`${label}: JSON structure exceeds limits`);
+    whitespace();
+    if (text[offset] === '{') {
+      offset++;
+      whitespace();
+      const keys = new Set();
+      while (text[offset] !== '}') {
+        const key = stringToken();
+        if (keys.has(key)) throw new SyntaxError(`${label}: duplicate JSON field`);
+        keys.add(key);
+        whitespace();
+        offset++;
+        visit(depth + 1);
+        whitespace();
+        if (text[offset] !== ',') break;
+        offset++;
+        whitespace();
+      }
+      offset++;
+    } else if (text[offset] === '[') {
+      offset++;
+      whitespace();
+      while (text[offset] !== ']') {
+        visit(depth + 1);
+        whitespace();
+        if (text[offset] !== ',') break;
+        offset++;
+      }
+      offset++;
+    } else if (text[offset] === '"') {
+      stringToken();
+    } else {
+      while (offset < text.length && !/[\s,\]}]/.test(text[offset])) offset++;
+    }
+  };
+  visit(0);
+  return value;
 }
 
 export async function inspectArtifact(options) {

@@ -80,6 +80,18 @@ test('rejects unsupported mapping/grammar/policy inputs before writes', async (t
   }
 });
 
+test('approved JSON mapping strings cannot contain duplicate decoded fields', async (t) => {
+  for (const mapping of ['{"capture":"ignored","capture":"version"}',
+    '{"capture":"ignored","\\u0063apture":"version"}']) {
+    const root = await fixture(t, { versionNameMapping: mapping });
+    const before = await fs.readFile(join(root, 'AppScope', 'app.json5'));
+    await assert.rejects(run({ root }, {
+      root, input: { schemaVersion: 1, tag: 'v2.3.4-23' }
+    }), /owner-approved JSON/);
+    assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), before);
+  }
+});
+
 test('bounds pathological owner regular expressions and rejects unsafe caller tags', async (t) => {
   const root = await fixture(t, { tagPattern: '^([a-z]+)+$' });
   await assert.rejects(run({ root }, { root, input: {

@@ -81,6 +81,27 @@ test('approved synthetic publication validates signed evidence, uploads exact by
   for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
 });
 
+test('duplicate default campaign status cannot authorize publication or reach its validator', async (t) => {
+  const fixture = await publicationFixture(t);
+  const campaign = fixture.adapter.readCampaign();
+  delete fixture.adapter.readCampaign;
+  let validations = 0;
+  fixture.adapter.validateCampaign = () => { validations++; return []; };
+  const path = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json');
+  await mkdir(dirname(path), { recursive: true });
+  const original = JSON.stringify(campaign);
+  assert.ok(original.includes('"status":"executed"'));
+  for (const replacement of ['"status":"frozen","status":"executed"',
+    '"status":"frozen","\\u0073tatus":"executed"']) {
+    await writeFile(path, original.replace('"status":"executed"', replacement));
+    await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+      { code: 'RELEASE_EVIDENCE_REQUIRED' });
+  }
+  assert.equal(validations, 0);
+  assert.equal(fixture.credentialReads(), 0);
+  assert.ok(!fixture.steps.includes('authenticate'));
+});
+
 test('publication rejects a real hard-linked signed artifact before credentials or network work', async (t) => {
   const fixture = await publicationFixture(t);
   await link(fixture.adapter.input.artifact.path, join(fixture.root, 'foreign-signed-alias.hap'));

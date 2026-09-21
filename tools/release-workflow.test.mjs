@@ -259,6 +259,25 @@ test('readiness rejects oversized approval records before constructing an adapte
   assert.equal(factories, 0);
 });
 
+test('ambiguous decoded approval keys never authorize a guarded adapter', async (t) => {
+  for (const duplicate of ['"approved": false, "approved": true',
+    '"approved": false, "\\u0061pproved": true']) {
+    const root = await createBlockedFixture(t);
+    await approveSigning(root, { fallback: false });
+    const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+    const original = await readFile(path, 'utf8');
+    assert.ok(original.includes('"approved": true'));
+    await writeFile(path, original.replace('"approved": true', duplicate));
+    let effects = 0;
+    const run = defineReleaseOperation('signingReady', async (adapter) => adapter());
+    await assert.rejects(run({ root, environment: { RELEASE_SIGNING_ENABLED: 'true' } }, () => {
+      effects++;
+      return { root };
+    }), /Release activation failed/);
+    assert.equal(effects, 0);
+  }
+});
+
 test('requires exact per-lane flags before any sensitive operation', async (t) => {
   const lanes = [
     ['materialize-signing.mjs', 'signingReady', 'RELEASE_SIGNING_ENABLED',
