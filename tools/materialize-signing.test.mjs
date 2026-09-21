@@ -130,6 +130,218 @@ test('primary unavailable returns only an approved pre-signing outcome without r
   assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
 });
 
+test('primary availability DTO getters cannot leak diagnostics after the provider promise resolves', async (t) => {
+  const fixture = await signingFixture(t);
+  fixture.adapter.provider.checkAvailability = async function () {
+    assert.equal(this, fixture.adapter.provider);
+    return {
+      get available() { throw new Error('synthetic-private-availability-dto'); }
+    };
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-availability-dto/);
+    assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+    return true;
+  });
+  assert.ok(!fixture.effects.includes('secret'));
+  assert.ok(!fixture.effects.includes('process'));
+});
+
+test('identity and nested availability observations are read once without retaining foreign metadata', async (t) => {
+  const oneRead = (fields) => {
+    const value = {};
+    for (const [name, field] of Object.entries(fields)) {
+      let read = false;
+      Object.defineProperty(value, name, {
+        get() {
+          assert.equal(read, false, `foreign ${name} must only be read during projection`);
+          read = true;
+          return field;
+        }
+      });
+    }
+    Object.defineProperty(value, 'toJSON', { get() { assert.fail('must not serialize provider DTOs'); } });
+    Object.defineProperty(value, 'cause', { get() { assert.fail('must not inspect foreign metadata'); } });
+    return value;
+  };
+  for (const available of [true, false]) {
+    await t.test(String(available), async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      let identities = 0;
+      fixture.adapter.provider.resolveIdentity = function (identity) {
+        assert.equal(this, fixture.adapter.provider);
+        identities++;
+        return oneRead(identity);
+      };
+      fixture.adapter.provider.checkAvailability = function () {
+        assert.equal(this, fixture.adapter.provider);
+        return oneRead(available ? { available } : {
+          available, trigger: 'fixture-pre-sign-unavailable',
+          observation: oneRead({ kind: 'missing-file', path: fixture.adapter.input.artifact.path })
+        });
+      };
+      const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      assert.equal(result.status, available ? 'signed' : 'not-started');
+      assert.equal(identities, available ? 3 : 1);
+      if (!available) assert.deepEqual(result.observation,
+        { kind: 'missing-file', path: fixture.adapter.input.artifact.path });
+      assert.equal(Object.hasOwn(result, 'cause'), false);
+    });
+  }
+});
+
+test('signing identity and unsigned-signature DTO access stays inside the provider error seam', async (t) => {
+  for (const method of ['resolveIdentity', 'inspectSignature']) {
+    await t.test(method, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      fixture.adapter.provider[method] = async function () {
+        assert.equal(this, fixture.adapter.provider);
+        return new Proxy({}, {
+          get(_target, key) {
+            if (key === 'then') return undefined;
+            throw new Error('synthetic-private-signing-dto');
+          }
+        });
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-signing-dto/);
+        assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+        return true;
+      });
+      assert.ok(!fixture.effects.includes('secret'));
+      assert.ok(!fixture.effects.includes('process'));
+    });
+  }
+});
+
+test('every later signing identity recheck sanitizes its DTO before use and completes cleanup', async (t) => {
+  for (const failAt of [2, 3]) {
+    await t.test(String(failAt), async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      let calls = 0;
+      fixture.adapter.provider.resolveIdentity = function (identity) {
+        assert.equal(this, fixture.adapter.provider);
+        if (++calls !== failAt) return identity;
+        return {
+          get releaseTag() { throw new Error('synthetic-private-identity-recheck'); }
+        };
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-identity-recheck/);
+        return true;
+      });
+      assert.equal(calls, failAt);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+      await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('successful signature DTO fields are captured once and only validated data reaches the signed receipt', async (t) => {
+  const fixture = await signingFixture(t);
+  const inspect = fixture.adapter.provider.inspectSignature;
+  fixture.adapter.provider.inspectSignature = function (request) {
+    assert.equal(this, fixture.adapter.provider);
+    const result = inspect(request);
+    const foreign = {};
+    for (const [field, value] of Object.entries(result)) {
+      let read = false;
+      Object.defineProperty(foreign, field, {
+        get() {
+          assert.equal(read, false, `foreign ${field} must not be reread after validation`);
+          read = true;
+          return value;
+        }
+      });
+    }
+    Object.defineProperty(foreign, 'toJSON', { get() { assert.fail('must not serialize provider DTOs'); } });
+    return foreign;
+  };
+  const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(result.status, 'signed');
+  assert.deepEqual(result.signature, {
+    state: 'signed', sha256: digest(signedBytes), signerSha256: signer, verifier: 'fixture-verifier'
+  });
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('signing command DTOs and nested environment fields are copied before any process consumes them', async (t) => {
+  const fixture = await signingFixture(t);
+  const prepare = fixture.adapter.provider.signCommand;
+  const once = (value) => {
+    let read = false;
+    return () => {
+      assert.equal(read, false, 'provider command fields must not be reread after validation');
+      read = true;
+      return value;
+    };
+  };
+  fixture.adapter.provider.signCommand = async function (request) {
+    assert.equal(this, fixture.adapter.provider);
+    const command = await prepare(request);
+    const environment = {};
+    Object.defineProperty(environment, 'name', { get: once('LANG') });
+    Object.defineProperty(environment, 'value', { get: once('C') });
+    const foreign = {};
+    for (const [key, value] of Object.entries({ ...command, environment: [environment] })) {
+      Object.defineProperty(foreign, key, { get: once(value) });
+    }
+    Object.defineProperty(foreign, 'toJSON', { get() { assert.fail('must not serialize command DTOs'); } });
+    return foreign;
+  };
+  const invoke = fixture.adapter.spawnSync;
+  fixture.adapter.spawnSync = (file, args, options) => {
+    assert.deepEqual({ ...options.env }, { LANG: 'C' });
+    return invoke(file, args, { ...options, env: {} });
+  };
+  const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(result.status, 'signed');
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('private ACL and nested command DTO getter failures stay in the provider seam and clean staging', async (t) => {
+  for (const target of ['acl', 'command-environment']) {
+    await t.test(target, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      if (target === 'acl') {
+        fixture.adapter.protectDirectory = () => ({
+          get restricted() { throw new Error('synthetic-private-staging-dto'); }
+        });
+      } else {
+        const prepare = fixture.adapter.provider.signCommand;
+        fixture.adapter.provider.signCommand = async function (request) {
+          const command = await prepare(request);
+          return {
+            ...command, environment: [{
+              name: 'LANG',
+              get value() { throw new Error('synthetic-private-staging-dto'); }
+            }]
+          };
+        };
+      }
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-staging-dto/);
+        assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+        return true;
+      });
+      assert.ok(!fixture.effects.includes('process'));
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('credential Buffer transfer preserves bytes without retaining provider-owned cleanup methods', async (t) => {
+  const fixture = await signingFixture(t);
+  Object.defineProperty(fixture.secret, 'fill', {
+    get() { throw new Error('synthetic-private-buffer-cleanup'); }
+  });
+  const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(result.status, 'signed');
+  assert.ok(fixture.secret.every((byte) => byte === 0));
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
 test('unrelated primary failure, missing provider, unknown trigger and invalid availability never permit fallback', async (t) => {
   for (const [name, setup, code] of [
     ['missing provider', (f) => { delete f.adapter.provider; }, 'RELEASE_PROVIDER_REQUIRED'],
