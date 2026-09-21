@@ -262,6 +262,11 @@ exclusive execution lock. If a port does not settle, or HDC only confirms local 
 without a remote device acknowledgement, the lock stays in place and the error is
 `termination-unconfirmed`. An operator must verify that the prior operation has really stopped
 before resolving that exact lock; this tool never clears another attempt's lock automatically.
+An initial lock-write failure, before any runner starts, closes the descriptor and removes only a
+regular file whose exact BigInt identity still matches the inode this attempt created. A missing
+file preserves the original initialization error; replacement or cleanup refusal is reported
+without deleting another owner's lock. This startup cleanup does not change uncertainty retention
+once execution has started.
 Producer-owned unreferenced receipts may remain after a failed attempt; they are not an accepted run.
 
 A successful API call returns `{ status: "candidate", attemptId, campaign, candidatePath }`.

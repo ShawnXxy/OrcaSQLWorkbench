@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import { access, link, lstat, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { dirname, join } from 'node:path';
@@ -15,6 +17,193 @@ import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CAMPAIGN = new URL('../docs/release/mysql-v1-evidence/campaign.json', import.meta.url);
+
+test('failed lock initialization removes its partial file before a later attempt retries', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  const ports = fixturePorts(fixture);
+  const state = await withLockInitializationFailure(t, lock, {}, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports
+    }), { code: 'ENOSPC' });
+  });
+  assert.equal(state.writeFailed, true);
+  assert.equal(state.closed, true);
+  assert.equal(fixture.calls.length, 0);
+  await assert.rejects(access(lock), { code: 'ENOENT' });
+  const retried = await executeMysqlV1Campaign({
+    root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports
+  });
+  assert.equal(retried.status, 'candidate');
+  assert.equal(fixture.calls.length, 3);
+  await assert.rejects(access(lock), { code: 'ENOENT' });
+});
+
+test('failed lock initialization removes an empty lock and reports the original disk failure', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  await withLockInitializationFailure(t, lock, { partialBytes: 0 }, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+    }), { code: 'ENOSPC' });
+  });
+  await assert.rejects(access(lock), { code: 'ENOENT' });
+  assert.equal(fixture.calls.length, 0);
+});
+
+test('failed lock initialization preserves replacements made during close or cleanup', async (t) => {
+  for (const timing of ['afterClose', 'beforeCleanup']) {
+    await t.test(timing, async (inner) => {
+      const fixture = await createCampaignFixture(inner);
+      const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+      const held = `${lock}.held`;
+      let replacement;
+      const replace = () => {
+        fs.renameSync(lock, held);
+        fs.writeFileSync(lock, 'foreign attempt\n');
+        replacement = fs.lstatSync(lock, { bigint: true });
+      };
+      await withLockInitializationFailure(inner, lock, { [timing]: replace }, async () => {
+        await assert.rejects(executeMysqlV1Campaign({
+          root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+        }), { code: 'cleanup-ownership' });
+      });
+      assert.equal(await readFile(lock, 'utf8'), 'foreign attempt\n');
+      assert.equal((await lstat(lock, { bigint: true })).ino, replacement.ino);
+      assert.equal((await readFile(held)).length, 11);
+      assert.equal(fixture.calls.length, 0);
+      await assert.rejects(executeMysqlV1Campaign({
+        root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+      }), { code: 'execution-lock' });
+    });
+  }
+});
+
+test('failed lock initialization does not confuse large distinct inode identities', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  const first = 2n ** 54n;
+  assert.equal(Number(first), Number(first + 1n));
+  await withLockInitializationFailure(t, lock, {
+    inodePair: [first, first + 1n],
+    afterClose: () => {
+      fs.renameSync(lock, `${lock}.held`);
+      fs.writeFileSync(lock, 'large-identity foreign attempt\n');
+    }
+  }, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+    }), { code: 'cleanup-ownership' });
+  });
+  assert.equal(await readFile(lock, 'utf8'), 'large-identity foreign attempt\n');
+  assert.equal(fixture.calls.length, 0);
+});
+
+test('failed lock initialization tolerates prior removal without hiding its write error', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  await withLockInitializationFailure(t, lock, { afterClose: () => fs.unlinkSync(lock) }, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+    }), { code: 'ENOSPC' });
+  });
+  await assert.rejects(access(lock), { code: 'ENOENT' });
+  assert.equal(fixture.calls.length, 0);
+});
+
+test('failed lock initialization reports cleanup refusal and retains the inaccessible inode', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  await withLockInitializationFailure(t, lock, { denyCleanup: true }, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+    }), { code: 'EACCES' });
+  });
+  assert.equal((await readFile(lock)).length, 11);
+  assert.equal(fixture.calls.length, 0);
+});
+
+test('an existing execution lock is never treated as failed initialization owned by this attempt', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  await writeFile(lock, 'existing uncertain attempt\n');
+  const previous = await lstat(lock, { bigint: true });
+  const state = await withLockInitializationFailure(t, lock, {}, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+    }), { code: 'execution-lock' });
+  });
+  assert.equal(state.writeFailed, false);
+  assert.equal(state.closed, false);
+  assert.equal(await readFile(lock, 'utf8'), 'existing uncertain attempt\n');
+  assert.equal((await lstat(lock, { bigint: true })).ino, previous.ino);
+  assert.equal(fixture.calls.length, 0);
+});
+
+async function withLockInitializationFailure(t, lock, {
+  afterClose, beforeCleanup, inodePair, partialBytes = 11, denyCleanup = false
+} = {}, operation) {
+  const original = {
+    openSync: fs.openSync, writeFileSync: fs.writeFileSync, writeSync: fs.writeSync,
+    closeSync: fs.closeSync, lstatSync: fs.lstatSync, fstatSync: fs.fstatSync, unlinkSync: fs.unlinkSync
+  };
+  const state = { fd: null, writeFailed: false, closed: false, cleanupObserved: false };
+  const mocks = [
+    t.mock.method(fs, 'openSync', (path, flags, mode) => {
+      const fd = original.openSync(path, flags, mode);
+      if (path === lock && flags === 'wx') state.fd = fd;
+      return fd;
+    }),
+    t.mock.method(fs, 'writeFileSync', (file, contents, options) => {
+      if (file === state.fd && !state.writeFailed) {
+        original.writeSync(file, Buffer.from(contents).subarray(0, partialBytes));
+        state.writeFailed = true;
+        throw Object.assign(new Error('Offline lock initialization failure.'), { code: 'ENOSPC' });
+      }
+      return original.writeFileSync(file, contents, options);
+    }),
+    t.mock.method(fs, 'closeSync', (fd) => {
+      original.closeSync(fd);
+      if (fd === state.fd) {
+        state.fd = null;
+        state.closed = true;
+        afterClose?.();
+      }
+    }),
+    t.mock.method(fs, 'lstatSync', (path, options) => {
+      if (path === lock && options?.bigint && state.closed && !state.cleanupObserved) {
+        state.cleanupObserved = true;
+        beforeCleanup?.();
+      }
+      const metadata = original.lstatSync(path, options);
+      if (path === lock && state.closed && inodePair) {
+        metadata.ino = options?.bigint ? inodePair[1] : Number(inodePair[1]);
+      }
+      return metadata;
+    }),
+    t.mock.method(fs, 'fstatSync', (fd, options) => {
+      const metadata = original.fstatSync(fd, options);
+      if (fd === state.fd && inodePair) {
+        metadata.ino = options?.bigint ? inodePair[0] : Number(inodePair[0]);
+      }
+      return metadata;
+    }),
+    t.mock.method(fs, 'unlinkSync', (path) => {
+      if (path === lock && denyCleanup) {
+        throw Object.assign(new Error('Offline lock cleanup failure.'), { code: 'EACCES' });
+      }
+      return original.unlinkSync(path);
+    })
+  ];
+  syncBuiltinESMExports();
+  try {
+    await operation();
+    return state;
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
 
 test('campaign preflight rejects distinct Windows file identities that alias as Number', async (t) => {
   const first = 2n ** 54n;
