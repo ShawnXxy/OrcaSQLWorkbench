@@ -257,6 +257,13 @@ starts HDC with a fixed argument array and `shell: false`.
 Private, operator-maintained `runtime` fields are `executable`, `executableSha256`,
 `deviceFixture`, `connectKey`, and `artifacts: { hap, testHap }`. Do not commit their values.
 The factory does not read those fields until independent canonical admission succeeds.
+The port reads each required runtime scalar and only the selected HAP path once, without
+enumerating or serializing caller objects. Throwing getters or Proxy traps are reported as a
+static `install-runtime` error. Unexpected private HAP filesystem failures before or after the
+process are reported as `binary-identity`, without the original diagnostic, path, or cause.
+Existing explicit input/identity rejection codes are retained. This also protects direct port
+callers; the outer executor separately sanitizes ordinary procedure failures and preserves
+`termination-unconfirmed` handling.
 Admission constructs an independent immutable request from the canonical row and validated
 primitive invocation fields. The default port uses that snapshot for execution, readmission,
 receipt contents, and output naming. A direct caller may still mutate its own request, but those

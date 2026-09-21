@@ -45,7 +45,17 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('cancelled', 'Install requires a live bounded runner signal.');
         }
         // Private target and local binary paths are read only after independent admission.
-        const { executable, executableSha256, deviceFixture, connectKey, artifacts } = runtime ?? {};
+        let privateInput;
+        try {
+          const { executable, executableSha256, deviceFixture, connectKey, artifacts } = runtime ?? {};
+          privateInput = {
+            executable, executableSha256, deviceFixture, connectKey,
+            artifactPath: artifacts?.[name === 'installTestHap' ? 'testHap' : 'hap']
+          };
+        } catch {
+          throw new CampaignExecutionError('install-runtime', 'Private install runtime fields could not be read.');
+        }
+        const { executable, executableSha256, deviceFixture, connectKey, artifactPath } = privateInput;
         if (deviceFixture !== admission.deviceApproval.fixtureId ||
           typeof connectKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(connectKey) ||
           ['any', 'all'].includes(connectKey.toLowerCase()) ||
@@ -61,10 +71,8 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('hdc-tool-binding',
             'The runtime HDC digest does not match the independently reviewed tool approval.');
         }
-        const artifactPath = artifacts?.[name === 'installTestHap' ? 'testHap' : 'hap'];
         const executableIdentity = verifyApprovedHdcTool(executable, admission.deviceApproval.toolSha256);
-        const artifactIdentity = verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
-          512 * 1024 * 1024);
+        const artifactIdentity = verifyInstallArtifact(artifactPath, admission.artifact);
         assertCustody();
         if (signal.aborted) throw new CampaignExecutionError('cancelled', 'Install was cancelled before launch.');
         const outcome = await runProcess(Object.freeze({
@@ -85,8 +93,7 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('install-result', 'HDC requires an observed process exit code.');
         }
         verifyApprovedHdcTool(executable, admission.deviceApproval.toolSha256, executableIdentity);
-        verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
-          512 * 1024 * 1024, artifactIdentity);
+        verifyInstallArtifact(artifactPath, admission.artifact, artifactIdentity);
         const readmitted = await admitMysqlV1InstallProcedure(request, { root });
         assertCustody();
         if (!isDeepStrictEqual(readmitted.deviceApproval, admission.deviceApproval)) {
@@ -109,6 +116,15 @@ function verifyApprovedHdcTool(path, expectedSha256, expectedIdentity = null) {
   } catch {
     throw new CampaignExecutionError('hdc-tool-binding',
       'The HDC executable does not match the independently reviewed tool approval.');
+  }
+}
+
+function verifyInstallArtifact(path, artifact, expectedIdentity = null) {
+  try {
+    return verifyBinary(path, artifact.sha256, artifact.byteLength, 512 * 1024 * 1024, expectedIdentity);
+  } catch (error) {
+    if (error instanceof CampaignExecutionError) throw error;
+    throw new CampaignExecutionError('binary-identity', 'Private install artifact could not be verified.');
   }
 }
 
