@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import * as fs from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { gunzipSync, inflateRawSync } from 'node:zlib';
 
 export function integer(value, label, maximum, minimum = 1) {
@@ -59,11 +59,20 @@ export async function pathWithin(root, path, allowMissing = false) {
 }
 
 export async function readFileWithin(root, path, maximumBytes = 1024 * 1024) {
+  const { path: absolute, bytes, mode } = await readFileSnapshotWithin(root, path, maximumBytes);
+  return { path: absolute, bytes, mode };
+}
+
+async function readFileSnapshotWithin(root, path, maximumBytes, expectedIdentity) {
   integer(maximumBytes, 'file size limit', 512 * 1024 * 1024);
   const absolute = await pathWithin(root, path);
   const before = await fs.lstat(absolute, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) {
     throw new Error('release input must be a bounded regular single-link file');
+  }
+  if (expectedIdentity !== undefined &&
+    (before.ino !== expectedIdentity.ino || before.dev !== expectedIdentity.dev)) {
+    throw new Error('release input identity changed');
   }
   const handle = await fs.open(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
@@ -88,7 +97,8 @@ export async function readFileWithin(root, path, maximumBytes = 1024 * 1024) {
       named.ctimeNs !== after.ctimeNs || named.isSymbolicLink()) {
       throw new Error('release input changed while reading');
     }
-    return { path: absolute, bytes: buffer.subarray(0, offset), mode: Number(before.mode & 0o777n) };
+    return { path: absolute, bytes: buffer.subarray(0, offset), mode: Number(before.mode & 0o777n),
+      identity: { ino: after.ino, dev: after.dev } };
   } finally {
     await handle.close();
   }
@@ -297,31 +307,170 @@ export async function extractArchive(root, destination, entries) {
 
 export async function extractArchiveWithCleanup(root, destination, entries) {
   const directories = [];
+  const manifest = new Map();
+  const emptyDigest = sha256(Buffer.alloc(0));
+  let target;
+  let expandedBytes = 0;
   try {
-    const target = await createPrivateDirectory(root, destination, directories);
+    if (!Array.isArray(entries)) throw new Error('archive entries must be an array');
+    integer(entries.length, 'extracted entry count', 100_000, 0);
+    target = await createPrivateDirectory(root, destination, directories);
     for (const entry of entries) {
       await validateDirectoryChain(directories);
-      const path = await pathWithin(target, entry.path, true);
+      relativePath(entry.path);
+      if (!['directory', 'file'].includes(entry.type) || !Buffer.isBuffer(entry.bytes) ||
+        (entry.type === 'directory' && entry.bytes.length !== 0)) {
+        throw new Error('archive entries must describe regular files or empty directories');
+      }
+      expandedBytes += entry.bytes.length;
+      integer(expandedBytes, 'extracted byte count', 512 * 1024 * 1024, 0);
+      const parts = entry.path.split('/');
       if (entry.type === 'directory') {
-        await fs.mkdir(path, { recursive: true, mode: 0o700 });
+        await ensureDirectories(parts);
       } else {
-        await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 });
-        await fs.writeFile(path, entry.bytes, { flag: 'wx', mode: entry.mode });
+        await ensureDirectories(parts.slice(0, -1));
+        if (manifest.size >= 100_000) throw new Error('extracted manifest entry limit exceeded');
+        const path = await pathWithin(target, entry.path, true);
+        const digest = sha256(entry.bytes);
+        const handle = await fs.open(path, 'wx', entry.mode);
+        const file = { path: entry.path, type: 'file', identity: null,
+          size: 0, digest: emptyDigest, mode: entry.mode };
+        manifest.set(entry.path, file);
+        let writeFailure;
+        let writeFailed = false;
+        try {
+          const opened = await handle.stat({ bigint: true });
+          if (!opened.isFile() || opened.nlink !== 1n) {
+            throw new Error('new extracted file must be a regular single-link file');
+          }
+          file.identity = { ino: opened.ino, dev: opened.dev };
+          file.mode = Number(opened.mode & 0o777n);
+          if (opened.size !== 0n) throw new Error('new extracted file changed before write');
+          await handle.writeFile(entry.bytes);
+          file.size = entry.bytes.length;
+          file.digest = digest;
+        } catch (error) {
+          writeFailure = error;
+          writeFailed = true;
+        }
+        try {
+          await handle.close();
+        } catch (error) {
+          throw new AggregateError(writeFailed ? [writeFailure, error] : [error],
+            'extracted file close failed');
+        }
+        if (writeFailed) throw writeFailure;
       }
     }
-    await validateDirectoryChain(directories);
+    await validateTree();
     let cleanupResult;
     return Object.freeze({
       path: target,
-      cleanup: () => (cleanupResult ??= removeCreatedDirectories(directories))
+      validate: validateTree,
+      cleanup: () => (cleanupResult ??= cleanup())
     });
   } catch (error) {
     try {
-      await removeCreatedDirectories(directories);
-    } catch (cleanup) {
-      throw new AggregateError([error, cleanup], 'archive extraction and cleanup failed');
+      await cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'archive extraction and cleanup failed');
     }
     throw error;
+  }
+
+  async function ensureDirectories(parts) {
+    for (let length = 1; length <= parts.length; length += 1) {
+      await validateDirectoryChain(directories);
+      const path = parts.slice(0, length).join('/');
+      const existing = manifest.get(path);
+      if (existing !== undefined) {
+        if (existing.type !== 'directory') throw new Error('extracted parent is not a directory');
+        await validateEntry(existing);
+        continue;
+      }
+      if (manifest.size >= 100_000) throw new Error('extracted manifest entry limit exceeded');
+      if (length > 1) await validateEntry(manifest.get(parts.slice(0, length - 1).join('/')));
+      const absolute = await pathWithin(target, path, true);
+      await fs.mkdir(absolute, { mode: 0o700 });
+      const entry = { path, type: 'directory', identity: null };
+      manifest.set(path, entry);
+      entry.identity = await directoryIdentity(absolute);
+    }
+  }
+
+  async function validateEntry(entry) {
+    await validateDirectoryChain(directories);
+    const parts = entry.path.split('/');
+    for (let length = 1; length < parts.length; length += 1) {
+      const parent = manifest.get(parts.slice(0, length).join('/'));
+      if (parent?.type !== 'directory' || parent.identity === null) {
+        throw new Error('extracted parent ownership is unknown');
+      }
+      const identity = await directoryIdentity(join(target, ...parts.slice(0, length)));
+      if (identity.ino !== parent.identity.ino || identity.dev !== parent.identity.dev) {
+        throw new Error('extracted parent identity changed');
+      }
+    }
+    if (entry.identity === null) throw new Error('extracted entry ownership is unknown');
+    if (entry.type === 'directory') {
+      const identity = await directoryIdentity(await pathWithin(target, entry.path));
+      if (identity.ino !== entry.identity.ino || identity.dev !== entry.identity.dev) {
+        throw new Error('extracted directory identity changed');
+      }
+    } else {
+      const snapshot = await readFileSnapshotWithin(target, entry.path, Math.max(1, entry.size), entry.identity);
+      if (snapshot.identity.ino !== entry.identity.ino || snapshot.identity.dev !== entry.identity.dev ||
+        snapshot.bytes.length !== entry.size || sha256(snapshot.bytes) !== entry.digest ||
+        snapshot.mode !== entry.mode) {
+        throw new Error('extracted file identity or contents changed');
+      }
+    }
+  }
+
+  async function validateTree() {
+    try {
+      await validateDirectoryChain(directories);
+      const pending = [''];
+      const seen = new Set();
+      while (pending.length > 0) {
+        const parent = pending.pop();
+        if (parent !== '') await validateEntry(manifest.get(parent));
+        const directory = await fs.opendir(parent === '' ? target : await pathWithin(target, parent));
+        for await (const child of directory) {
+          const path = parent === '' ? child.name : `${parent}/${child.name}`;
+          const expected = manifest.get(path);
+          if (!expected || seen.has(path) || seen.size >= 100_000) {
+            throw new Error('unexpected extracted entry');
+          }
+          await validateEntry(expected);
+          seen.add(path);
+          if (expected.type === 'directory') pending.push(path);
+        }
+      }
+      if (seen.size !== manifest.size) throw new Error('missing extracted entry');
+      await validateDirectoryChain(directories);
+    } catch {
+      throw new Error('extracted tree identity or contents could not be verified; refusing use or cleanup');
+    }
+  }
+
+  async function cleanup() {
+    await validateDirectoryChain(directories);
+    if (target !== undefined) {
+      await validateTree();
+      for (const entry of manifest.values()) {
+        if (entry.type !== 'file') continue;
+        await validateEntry(entry);
+        await fs.unlink(join(target, ...entry.path.split('/')));
+      }
+      const nested = [...manifest.values()].filter((entry) => entry.type === 'directory')
+        .sort((left, right) => right.path.split('/').length - left.path.split('/').length);
+      for (const entry of nested) {
+        await validateEntry(entry);
+        await fs.rmdir(join(target, ...entry.path.split('/')));
+      }
+    }
+    await removeCreatedDirectories(directories);
   }
 }
 
@@ -373,12 +522,8 @@ async function removeCreatedDirectories(directories) {
     const directory = directories[index];
     if (!directory.created) continue;
     await validateDirectoryChain(directories.slice(0, index + 1));
-    if (directory.leaf) {
-      await fs.rm(directory.path, { recursive: true });
-    } else {
-      // Never recurse through parents: another writer may have added unrelated files.
-      await fs.rmdir(directory.path);
-    }
+    // Never recurse: an unmatched child must survive even if it appears during cleanup.
+    await fs.rmdir(directory.path);
   }
 }
 

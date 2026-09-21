@@ -273,6 +273,118 @@ test('a refused extraction cleanup is not retried against a subsequently restore
   assert.equal(await fs.readFile(join(extraction.path, 'tool'), 'utf8'), 'original installation');
 });
 
+test('an extraction manifest validates explicit and implicit directories, empty files, and clean cleanup', async (t) => {
+  const root = await fixture(t);
+  const entries = inspectArchive(zip([
+    { path: 'sdk/', directory: true }, { path: 'sdk/bin/tool', text: 'toolchain' },
+    { path: 'sdk/empty', text: '' }
+  ]), limits);
+  const extraction = await extractArchiveWithCleanup(root, 'new/installed', entries);
+
+  await extraction.validate();
+  const file = await readFileWithin(root, 'new/installed/sdk/bin/tool');
+  assert.deepEqual(Object.keys(file).sort(), ['bytes', 'mode', 'path']);
+  assert.doesNotThrow(() => JSON.stringify(file));
+  await extraction.cleanup();
+  await extraction.cleanup();
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('extraction retains the entry-count ceiling before creating a destination', async (t) => {
+  const root = await fixture(t);
+  await assert.rejects(extractArchiveWithCleanup(root, 'installed', Array(100_001).fill(null)),
+    /extracted entry count/);
+  assert.deepEqual(await fs.readdir(root), []);
+  await assert.rejects(extractArchiveWithCleanup(root, 'installed', Array(100_000).fill({ path: '../outside' })),
+    /safe portable/);
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('cleanup never recursively removes a foreign child inserted after manifest validation', async (t) => {
+  const root = await fixture(t);
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+  const extraction = await extractArchiveWithCleanup(root, 'installed', entries);
+  interceptFilesystem(t, 'unlink', async (unlink, path) => {
+    await unlink(path);
+    if (path === join(extraction.path, 'tool')) {
+      await fs.writeFile(join(extraction.path, 'foreign'), 'late foreign data');
+    }
+  });
+
+  await assert.rejects(extraction.cleanup());
+  assert.equal(await fs.readFile(join(extraction.path, 'foreign'), 'utf8'), 'late foreign data');
+  await assert.rejects(extraction.cleanup());
+  assert.equal(await fs.readFile(join(extraction.path, 'foreign'), 'utf8'), 'late foreign data');
+});
+
+test('extracted files keep creation-time BigInt identities instead of adopting equal-content replacements', async (t) => {
+  const root = await fixture(t);
+  const path = join(root, 'installed', 'tool');
+  const inode = 2n ** 54n;
+  let replaced = false;
+  assert.equal(Number(inode), Number(inode + 1n));
+  interceptFilesystem(t, 'open', async (open, file, ...args) => {
+    const handle = await open(file, ...args);
+    if (file === path) {
+      const stat = handle.stat.bind(handle);
+      t.mock.method(handle, 'stat', async (options) => {
+        assert.deepEqual(options, { bigint: true });
+        const metadata = await stat(options);
+        metadata.ino = replaced ? inode + 1n : inode;
+        return metadata;
+      });
+    }
+    return handle;
+  });
+  interceptFilesystem(t, 'lstat', async (lstat, file, options) => {
+    const metadata = await lstat(file, options);
+    if (file === path && options?.bigint === true) metadata.ino = replaced ? inode + 1n : inode;
+    return metadata;
+  });
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'same content' }]), limits);
+  const extraction = await extractArchiveWithCleanup(root, 'installed', entries);
+  replaced = true;
+
+  await assert.rejects(extraction.validate(), /could not be verified/);
+  await assert.rejects(extraction.cleanup(), /could not be verified/);
+  assert.equal(await fs.readFile(path, 'utf8'), 'same content');
+});
+
+test('file-handle initialization and close failures retain diagnostics and close owned handles', async (t) => {
+  for (const operation of ['stat', 'close']) {
+    await t.test(operation, async (subtest) => {
+      const root = await fixture(subtest);
+      const path = join(root, 'installed', 'tool');
+      const failure = new Error(`synthetic file ${operation} failure`);
+      let closes = 0;
+      interceptFilesystem(subtest, 'open', async (open, file, ...args) => {
+        const handle = await open(file, ...args);
+        if (file !== path || args[0] !== 'wx') return handle;
+        return {
+          async stat(options) {
+            if (operation === 'stat') throw failure;
+            return handle.stat(options);
+          },
+          writeFile: (...values) => handle.writeFile(...values),
+          async close() {
+            await handle.close();
+            closes += 1;
+            if (operation === 'close') throw failure;
+          }
+        };
+      });
+      const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+      const result = await extractArchiveWithCleanup(root, 'installed', entries)
+        .then(() => assert.fail('file failure must propagate'), (error) => error);
+
+      assert.ok(errorIncludes(result, failure));
+      assert.equal(closes, 1);
+      if (operation === 'stat') assert.equal((await fs.lstat(path)).isFile(), true);
+      else assert.deepEqual(await fs.readdir(root), []);
+    });
+  }
+});
+
 test('reuses safe parents without clobbering existing destinations or parent contents', async (t) => {
   const root = await fixture(t);
   await fs.mkdir(join(root, 'cache'));
@@ -646,6 +758,17 @@ function errorIncludes(error, expected) {
 function interceptFilesystem(t, name, implementation) {
   const original = mutableFs[name];
   t.mock.method(mutableFs, name, (...args) => implementation(original, ...args));
+  if (name === 'writeFile') {
+    const open = mutableFs.open;
+    t.mock.method(mutableFs, 'open', async (path, ...args) => {
+      const handle = await open(path, ...args);
+      const writeFile = handle.writeFile.bind(handle);
+      t.mock.method(handle, 'writeFile', (...values) => implementation(
+        (target, ...data) => target === path ? writeFile(...data) : original(target, ...data),
+        path, ...values));
+      return handle;
+    });
+  }
   syncBuiltinESMExports();
   t.after(() => {
     t.mock.restoreAll();
