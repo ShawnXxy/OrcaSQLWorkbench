@@ -31,7 +31,8 @@ const DELIVERY_SOURCES = [
   'tools/check-release-readiness.mjs',
   'tools/delivery-readiness.mjs',
   'tools/source-fingerprint.mjs',
-  'tools/check-mysql-v1-evidence.mjs'
+  'tools/check-mysql-v1-evidence.mjs',
+  'tools/mysql-v1-evidence-input.mjs'
 ];
 export async function deliveryReadiness(
   root,
@@ -113,6 +114,7 @@ export async function deliveryReadiness(
   } catch {
     rootUnchanged = false;
     implementationBlockers.push('repository root changed during delivery certification');
+    certificationBlockers = [...certificationBlockers, 'repository root changed during delivery certification'];
   }
   if (tagObject && rootUnchanged) {
     try {

@@ -43,7 +43,7 @@ const sources = new Map([
   ...[
     'release-cli', 'release-policy', 'release-io', 'release-credentials',
     'sdk-signing-provider', 'run-hvigor', 'check-release-readiness',
-    'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence'
+    'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence', 'mysql-v1-evidence-input'
   ].map((name) => [`tools/${name}.mjs`, '// Availability fixture, not behavioral proof.\n'])
 ]);
 
@@ -263,10 +263,11 @@ test('delivery fails closed if the repository root becomes an alias during certi
     await symlink(moved, root, process.platform === 'win32' ? 'junction' : 'dir');
     return [];
   }, releaseTag);
-  assert.equal(result.certificationComplete, true);
+  assert.equal(result.certificationComplete, false);
   assert.equal(result.implementationAvailable, false);
   assert.equal(result.deliveryReady, false);
   assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
+  assert.match(result.certificationBlockers.join('\n'), /repository root.*changed/);
 });
 
 test('a different directory with identical tagged files cannot replace the admitted root', async (t) => {
@@ -281,10 +282,11 @@ test('a different directory with identical tagged files cannot replace the admit
     await cp(moved, root, { recursive: true });
     return [];
   }, releaseTag);
-  assert.equal(result.certificationComplete, true);
+  assert.equal(result.certificationComplete, false);
   assert.equal(result.implementationAvailable, false);
   assert.equal(result.deliveryReady, false);
   assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
+  assert.match(result.certificationBlockers.join('\n'), /repository root.*changed/);
 });
 
 test('availability requires an annotated tag, not a lightweight tag or branch', async (t) => {

@@ -2316,7 +2316,8 @@ async function createCertifiedCliFixture(t, name) {
     'release-cli', 'release-policy', 'release-io', 'release-credentials',
     'sdk-signing-provider', 'setup-harmonyos', 'run-hvigor', 'set-app-version',
     'release-har', 'materialize-signing', 'run-fallback-signing', 'agc-publish',
-    'check-release-readiness', 'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence'
+    'check-release-readiness', 'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence',
+    'mysql-v1-evidence-input'
   ]) {
     await writeFile(join(fixture.root, 'tools', `${tool}.mjs`),
       'export async function run(adapter) { return adapter.execute(); }\n');

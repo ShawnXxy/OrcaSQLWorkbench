@@ -155,7 +155,7 @@ not run delivery certification or copy the ambient process environment:
 |---|---|
 | `configurationReady` | All five approval capabilities are true and configuration has no consistency violations |
 | `implementationAvailable` | Both dormant workflows, the setup action, the release CLI, all six operations, and their required runtime/checker helpers exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
-| `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication` |
+| `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication`, with repository identity unchanged throughout verification |
 | `deliveryReady` | All three conditions above hold |
 | `implementationBlockers`, `certificationBlockers` | Missing delivery sources and authoritative certification failure diagnostics, separate from configuration violations |
 
@@ -174,6 +174,8 @@ release approval inputs keep 1 MiB. Unsafe campaign input is rejected before pro
 `tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
 delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK
 providers, Hvigor wrapper, release/evidence checkers, delivery checker, and source fingerprinting.
+It also includes `mysql-v1-evidence-input.mjs`, a runtime dependency of the canonical certification
+checker; the dependency must be present both locally and in the pinned tagged inventory.
 On-disk availability also requires real directories from the repository root through every source
 ancestor. A regular leaf reached through a symbolic link or junction cannot count as available,
 even when the certified Git tree contains the expected blob at that path.
@@ -182,6 +184,8 @@ on-disk custody requirement.
 The selected repository root must also be canonical, including ancestors above it. Its exact
 device/inode identity is rechecked before tagged-source and certification work and after
 certification; an initially invalid root returns explicit blockers without running certification.
+Root replacement during certification adds a certification blocker as well as an availability
+blocker, so `certificationComplete` cannot stay true for a mixed-identity check.
 These checks detect observed replacement and aliasing, not an atomic filesystem snapshot.
 Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
