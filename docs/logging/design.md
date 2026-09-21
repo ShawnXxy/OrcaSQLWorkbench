@@ -424,6 +424,9 @@ strictly bounds the existing authentication, packet, and query diagnostic format
 `Logger.mask()`/`errorToken()` values remain permitted pseudonyms, not anonymization. Supplied
 markers are checked across records/rotation boundaries, with Unicode compatibility/whitespace
 normalization and common JSON, Unicode/hex escape, percent, hexadecimal, and base64 encodings.
+Diagnostic decoding has two bounded rounds. Brace-form `\u{...}` escapes accept one to six
+hexadecimal digits representing a Unicode scalar; malformed, surrogate, and above-`10FFFF`
+values fail with a static diagnostic rather than being treated as clean text.
 This is **not universal secret detection**: unregistered values, arbitrary encodings or
 transformations, undocumented native HiLog layouts, and observations outside the capture are not
 proved safe. The tool does not parse a native HiLog export or certify it through a reformatted
