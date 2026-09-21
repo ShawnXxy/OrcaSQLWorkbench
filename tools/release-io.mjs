@@ -292,11 +292,11 @@ export function crc32(bytes) {
 }
 
 export async function extractArchive(root, destination, entries) {
-  const target = await pathWithin(root, destination, true);
-  // Exclusive directory creation prevents reuse of attacker-controlled extraction trees.
-  await fs.mkdir(target, { mode: 0o700 });
+  const directories = [];
   try {
+    const target = await createPrivateDirectory(root, destination, directories);
     for (const entry of entries) {
+      await validateDirectoryChain(directories);
       const path = await pathWithin(target, entry.path, true);
       if (entry.type === 'directory') {
         await fs.mkdir(path, { recursive: true, mode: 0o700 });
@@ -305,14 +305,72 @@ export async function extractArchive(root, destination, entries) {
         await fs.writeFile(path, entry.bytes, { flag: 'wx', mode: entry.mode });
       }
     }
+    await validateDirectoryChain(directories);
     return target;
   } catch (error) {
     try {
-      await fs.rm(target, { recursive: true });
+      await removeCreatedDirectories(directories);
     } catch (cleanup) {
       throw new AggregateError([error, cleanup], 'archive extraction and cleanup failed');
     }
     throw error;
+  }
+}
+
+async function createPrivateDirectory(root, destination, directories) {
+  const target = await pathWithin(root, destination, true);
+  let current = resolve(root);
+  directories.push({ path: current, identity: await directoryIdentity(current), created: false });
+  const parts = destination.split('/');
+  for (let index = 0; index < parts.length; index += 1) {
+    await validateDirectoryChain(directories);
+    current = join(current, parts[index]);
+    const directory = { path: current, identity: null, created: false, leaf: index === parts.length - 1 };
+    try {
+      await fs.mkdir(current, { mode: 0o700 });
+      directory.created = true;
+    } catch (error) {
+      // Existing parents are reusable; the extraction directory must stay exclusive.
+      if (error.code !== 'EEXIST' || directory.leaf) throw error;
+    }
+    directories.push(directory);
+    directory.identity = await directoryIdentity(current);
+    await validateDirectoryChain(directories);
+  }
+  return target;
+}
+
+async function directoryIdentity(path) {
+  const metadata = await fs.lstat(path, { bigint: true });
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
+    throw new Error('release directory must not be a link or non-directory');
+  }
+  return { ino: metadata.ino, dev: metadata.dev };
+}
+
+async function validateDirectoryChain(directories) {
+  for (const directory of directories) {
+    if (directory.identity === null) {
+      throw new Error('release directory ownership was not established; refusing cleanup');
+    }
+    const current = await directoryIdentity(directory.path);
+    if (current.ino !== directory.identity.ino || current.dev !== directory.identity.dev) {
+      throw new Error('release directory identity changed');
+    }
+  }
+}
+
+async function removeCreatedDirectories(directories) {
+  for (let index = directories.length - 1; index > 0; index -= 1) {
+    const directory = directories[index];
+    if (!directory.created) continue;
+    await validateDirectoryChain(directories.slice(0, index + 1));
+    if (directory.leaf) {
+      await fs.rm(directory.path, { recursive: true });
+    } else {
+      // Never recurse through parents: another writer may have added unrelated files.
+      await fs.rmdir(directory.path);
+    }
   }
 }
 
