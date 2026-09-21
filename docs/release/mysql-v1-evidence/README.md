@@ -205,6 +205,10 @@ starts HDC with a fixed argument array and `shell: false`.
 Private, operator-maintained `runtime` fields are `executable`, `executableSha256`,
 `deviceFixture`, `connectKey`, and `artifacts: { hap, testHap }`. Do not commit their values.
 The factory does not read those fields until independent canonical admission succeeds.
+Install readmission derives its functional or logging phase from the canonical row identified by
+the bound run ID, not from a caller-provided phase. The bound scenario and all other request fields
+must still match that row. This admits only the individual install contract; it does not remove
+the whole-campaign default-runner or native HiLog blockers.
 The single connect key must correspond to the approved fixture; wildcard/all-device targets
 are rejected. Local regular executable/HAP files are hash-checked before and after the process;
 HAP length and digest must match the campaign's stored binary metadata. Inputs cannot use linked
