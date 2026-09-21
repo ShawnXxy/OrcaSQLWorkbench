@@ -90,6 +90,100 @@ test('publication rejects a real hard-linked signed artifact before credentials 
   assert.deepEqual(fixture.steps, []);
 });
 
+test('default campaign reads reject linked, oversized or malformed records before credentials or network work', async (t) => {
+  for (const kind of ['leaf-link', 'ancestor-link', 'hard-link', 'oversized', 'malformed', 'invalid-utf8']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const document = JSON.stringify(fixture.adapter.readCampaign());
+      delete fixture.adapter.readCampaign;
+      const directory = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence');
+      const record = join(directory, 'campaign.json');
+      await mkdir(directory, { recursive: true });
+      await writeFile(record, document);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-campaign-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      if (kind === 'ancestor-link') {
+        const external = join(outside, 'evidence');
+        await rename(directory, external);
+        await symlink(external, directory, 'junction');
+      } else if (kind === 'leaf-link' || kind === 'hard-link') {
+        const external = join(outside, 'campaign.json');
+        await rename(record, external);
+        if (kind === 'leaf-link') await symlink(external, record, 'file');
+        else await link(external, record);
+      } else if (kind === 'oversized') {
+        await writeFile(record, document.padEnd(4 * 1024 * 1024 + 1, ' '));
+      } else if (kind === 'malformed') {
+        await writeFile(record, '{"synthetic-private-campaign-value":');
+      } else {
+        await writeFile(record, Buffer.concat([
+          Buffer.from(document.slice(0, -1) + ',"note":"'), Buffer.from([0xff]), Buffer.from('"}')
+        ]));
+      }
+      let validations = 0;
+      const validate = fixture.adapter.validateCampaign;
+      fixture.adapter.validateCampaign = (...args) => {
+        validations++;
+        return validate(...args);
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, 'RELEASE_EVIDENCE_REQUIRED');
+        assert.equal(error.message, 'Executed campaign and matching signed-smoke evidence are required before publication');
+        assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(outside));
+        assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(fixture.root));
+        assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-campaign-value/);
+        return true;
+      });
+      assert.equal(validations, 0);
+      assert.equal(fixture.credentialReads(), 0);
+      assert.deepEqual(fixture.steps, []);
+    });
+  }
+});
+
+test('default campaign reads retain the established 4 MiB campaign limit and the validation hook', async (t) => {
+  for (const byteLength of [1024 * 1024 + 1, 4 * 1024 * 1024]) {
+    await t.test(String(byteLength), async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const campaign = fixture.adapter.readCampaign();
+      delete fixture.adapter.readCampaign;
+      const directory = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence');
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, 'campaign.json'), JSON.stringify(campaign).padEnd(byteLength, ' '));
+      const validate = fixture.adapter.validateCampaign;
+      let validations = 0;
+      fixture.adapter.validateCampaign = (document, root, requirements) => {
+        validations++;
+        assert.deepEqual(document, campaign);
+        assert.equal(root, directory);
+        return validate(document, root, requirements);
+      };
+      const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      assert.equal(result.status, 'published');
+      assert.equal(validations, 1);
+      assert.equal(fixture.steps[0], 'evidence');
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('an explicitly injected campaign reader remains independent from the default campaign file', async (t) => {
+  const fixture = await publicationFixture(t);
+  const directory = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence');
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'campaign.json'), 'not the explicitly injected campaign');
+  const readCampaign = fixture.adapter.readCampaign;
+  let reads = 0;
+  fixture.adapter.readCampaign = function () {
+    assert.equal(this.root, fixture.root);
+    reads++;
+    return readCampaign();
+  };
+  assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'published');
+  assert.equal(reads, 1);
+  assert.equal(fixture.steps[0], 'evidence');
+});
+
 test('publication transport and nested DTO getters are validated inside the provider error seam', async (t) => {
   for (const [step, scope, field] of [
     ['authenticate', 'transport', 'httpStatus'],

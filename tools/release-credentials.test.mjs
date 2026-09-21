@@ -798,6 +798,27 @@ test('publication evidence root checkpoints surround evidence access without mas
   assert.equal(checks, 2);
 });
 
+test('default campaign link rejection retains both root checkpoints and does not mask root replacement', async (t) => {
+  const root = await temporaryRoot(t);
+  const directory = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  await fs.mkdir(directory, { recursive: true });
+  const record = join(directory, 'campaign.json');
+  await fs.writeFile(record, '{}');
+  await fs.link(record, join(root, 'foreign-campaign-alias.json'));
+  const identity = { releaseTag: 'fixture-v1', sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
+  const failure = Object.assign(new Error('Release adapter root must match the admitted repository'),
+    { code: 'RELEASE_ROOT_MISMATCH' });
+  for (const rootChanged of [false, true]) {
+    let checks = 0;
+    await assert.rejects(verifyPublicationEvidence({
+      root,
+      async verifyRoot() { if (++checks === 2 && rootChanged) throw failure; },
+      validateCampaign() { assert.fail('untrusted file must not reach evidence validation'); }
+    }, identity, {}), (error) => rootChanged ? error === failure : error.code === 'RELEASE_EVIDENCE_REQUIRED');
+    assert.equal(checks, 2);
+  }
+});
+
 async function temporaryRoot(t) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-credentials-test-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
