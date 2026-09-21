@@ -458,9 +458,9 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
       f.adapter.provider.lookup = () => ({ httpStatus: 503, retryAfterMs: 999999 });
     }, 'RELEASE_INPUT_INVALID'],
     ['deadline', (f) => {
-      const deadline = f.now() + f.adapter.input.limits.maximumElapsedMs;
-      let clock = f.now();
-      f.adapter.now = () => clock;
+      const deadline = f.monotonicNow() + f.adapter.input.limits.maximumElapsedMs;
+      let clock = f.monotonicNow();
+      f.adapter.monotonicNow = () => clock;
       f.adapter.provider.publish = () => {
         f.steps.push('publish');
         // Reach the exact poll-delay boundary without racing file IO against a 5 ms timer.
@@ -492,10 +492,157 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
         assert.ok(fixture.steps.includes('publish'));
         assert.ok(!fixture.steps.includes('status'));
         assert.deepEqual(fixture.delays, []);
-        assert.equal(fixture.adapter.now() + fixture.adapter.input.limits.delayMs,
-          fixture.now() + fixture.adapter.input.limits.maximumElapsedMs);
+        assert.equal(fixture.adapter.monotonicNow() + fixture.adapter.input.limits.delayMs,
+          fixture.monotonicNow() + fixture.adapter.input.limits.maximumElapsedMs);
       }
       if (name === 'ambiguous timeout') assert.ok(fixture.steps.includes('aborted'));
+    });
+  }
+});
+
+test('publication elapsed budget is independent of backward and forward wall-clock jumps', async (t) => {
+  for (const jump of ['backward', 'forward']) {
+    await t.test(jump, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      let wallTime = 1000;
+      let monotonicTime = 250;
+      fixture.adapter.now = () => wallTime;
+      fixture.adapter.monotonicNow = () => monotonicTime;
+      const duration = fixture.adapter.input.limits.maximumElapsedMs;
+      const lookup = fixture.adapter.provider.lookup;
+      fixture.adapter.provider.lookup = function (request) {
+        lookup.call(this, request);
+        wallTime += jump === 'backward' ? -2 * duration : 2 * duration;
+        monotonicTime += jump === 'backward' ? duration : 1;
+        return response(fixture.publication('processing'));
+      };
+      const operation = run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      if (jump === 'backward') {
+        await assert.rejects(operation, { code: 'RELEASE_DEADLINE' });
+        assert.deepEqual(fixture.delays, []);
+        assert.ok(!fixture.steps.includes('status'));
+        assert.ok(!fixture.steps.includes('verifyPublication'));
+      } else {
+        assert.equal((await operation).status, 'already-published');
+        assert.ok(fixture.steps.includes('status'));
+        assert.ok(fixture.steps.includes('verifyPublication'));
+      }
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('request timeout uses monotonic remaining time after a wall-clock rollback', async (t) => {
+  const fixture = await publicationFixture(t);
+  let wallTime = 1000;
+  let monotonicTime = 250;
+  fixture.adapter.now = () => wallTime;
+  fixture.adapter.monotonicNow = () => monotonicTime;
+  const lookup = fixture.adapter.provider.lookup;
+  fixture.adapter.provider.lookup = function (request) {
+    const result = lookup.call(this, request);
+    wallTime -= 60_000;
+    monotonicTime += fixture.adapter.input.limits.maximumElapsedMs - 7;
+    return result;
+  };
+  let entered;
+  const requested = new Promise((resolve) => { entered = resolve; });
+  fixture.adapter.provider.createUpload = ({ signal }) => {
+    fixture.steps.push('createUpload');
+    signal.addEventListener('abort', () => fixture.steps.push('aborted'), { once: true });
+    entered();
+    return new Promise(() => {});
+  };
+  let outcome;
+  const complete = run({ root: fixture.root, environment: enabled }, fixture.adapter).then(
+    (value) => { outcome = { value }; },
+    (error) => { outcome = { error }; }
+  );
+  await requested;
+  monotonicTime += 6;
+  t.mock.timers.tick(6);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(outcome, undefined);
+  monotonicTime++;
+  t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(outcome?.error?.code, 'RELEASE_REQUEST_TIMEOUT');
+  await complete;
+  assert.ok(fixture.steps.includes('aborted'));
+  assert.ok(!fixture.steps.includes('upload'));
+  assert.deepEqual(fixture.delays, []);
+  for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
+test('the default monotonic clock tolerates wall-clock jumps without changing token expiry semantics', async (t) => {
+  const fixture = await publicationFixture(t);
+  delete fixture.adapter.monotonicNow;
+  let wallTime = 1000;
+  fixture.adapter.now = () => wallTime;
+  const lookup = fixture.adapter.provider.lookup;
+  fixture.adapter.provider.lookup = function (request) {
+    lookup.call(this, request);
+    wallTime += 2 * fixture.adapter.input.limits.maximumElapsedMs;
+    return response(fixture.publication('published'));
+  };
+  assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'already-published');
+  assert.ok(fixture.steps.includes('verifyPublication'));
+  for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
+test('token expiration still uses wall time when the independent monotonic budget has time remaining', async (t) => {
+  const fixture = await publicationFixture(t);
+  let wallTime = 1000;
+  fixture.adapter.now = () => wallTime;
+  fixture.adapter.monotonicNow = () => 500_000;
+  fixture.adapter.provider.authenticate = () => {
+    fixture.steps.push('authenticate');
+    const accessToken = Buffer.from('synthetic-access-token');
+    fixture.ownedBuffers.push(accessToken);
+    return response({ accessToken, expiresAtMs: wallTime + 1 });
+  };
+  const lookup = fixture.adapter.provider.lookup;
+  fixture.adapter.provider.lookup = function (request) {
+    lookup.call(this, request);
+    wallTime++;
+    return response(fixture.publication('processing'));
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_AUTH_EXPIRED' });
+  assert.deepEqual(fixture.delays, [fixture.adapter.input.limits.delayMs]);
+  assert.ok(!fixture.steps.includes('status'));
+  assert.ok(!fixture.steps.includes('verifyPublication'));
+  for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+});
+
+test('invalid or backward injected monotonic clocks fail closed without extending publication', async (t) => {
+  for (const value of [undefined, NaN, Infinity, -Infinity, -1, Number.MAX_VALUE, '250']) {
+    await t.test(`initial ${String(value)}`, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.monotonicNow = () => value;
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_INPUT_INVALID' });
+      assert.equal(fixture.credentialReads(), 0);
+      assert.deepEqual(fixture.steps, []);
+    });
+  }
+  for (const value of [249, NaN, Infinity]) {
+    await t.test(`after lookup ${String(value)}`, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      let monotonicTime = 250;
+      fixture.adapter.monotonicNow = () => monotonicTime;
+      const lookup = fixture.adapter.provider.lookup;
+      fixture.adapter.provider.lookup = function (request) {
+        lookup.call(this, request);
+        monotonicTime = value;
+        return response(fixture.publication('processing'));
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_INPUT_INVALID' });
+      assert.deepEqual(fixture.delays, []);
+      assert.ok(!fixture.steps.includes('status'));
+      assert.ok(!fixture.steps.includes('verifyPublication'));
+      for (const bytes of fixture.ownedBuffers) assert.deepEqual(bytes, Buffer.alloc(bytes.length));
     });
   }
 });
@@ -504,9 +651,9 @@ test('a never-settling publication delay expires at the remaining operation dead
   for (const phase of ['poll', 'retry', 'authentication retry']) {
     await t.test(phase, async (subtest) => {
       const fixture = await publicationFixture(subtest);
-      const start = fixture.now();
+      const start = fixture.monotonicNow();
       let clock = start;
-      fixture.adapter.now = () => clock;
+      fixture.adapter.monotonicNow = () => clock;
       const deadline = start + fixture.adapter.input.limits.maximumElapsedMs;
       const method = phase === 'poll' ? 'publish' : phase === 'retry' ? 'lookup' : 'authenticate';
       const original = fixture.adapter.provider[method];
@@ -605,8 +752,8 @@ test('late sleep resolution or rejection cannot restart a deadline-expired publi
       const fixture = await publicationFixture(subtest);
       const scheduled = subtest.mock.method(globalThis, 'setTimeout');
       const cleared = subtest.mock.method(globalThis, 'clearTimeout');
-      let clock = fixture.now();
-      fixture.adapter.now = () => clock;
+      let clock = fixture.monotonicNow();
+      fixture.adapter.monotonicNow = () => clock;
       const deadline = clock + fixture.adapter.input.limits.maximumElapsedMs;
       let enteredDelay;
       const delaying = new Promise((resolve) => { enteredDelay = resolve; });
@@ -735,6 +882,7 @@ test('late authentication DTO validation failures retain timeout semantics and e
 test('default clock and bounded sleep work without injected timers', async (t) => {
   const fixture = await publicationFixture(t, { realTimers: true });
   delete fixture.adapter.now;
+  delete fixture.adapter.monotonicNow;
   delete fixture.adapter.sleep;
   fixture.adapter.input.limits.delayMs = 1;
   fixture.adapter.provider.authenticate = () => response({
@@ -790,6 +938,7 @@ async function publicationFixture(t, { realTimers = false } = {}) {
   const delays = [];
   const ownedBuffers = [];
   let clock = 1000;
+  let monotonicClock = 250;
   let credentialReads = 0;
   const publication = (status) => ({
     applicationId: contract.applicationId, destination: contract.destination,
@@ -815,7 +964,12 @@ async function publicationFixture(t, { realTimers = false } = {}) {
         delayMs: 10, maximumDelayMs: 100 }
     },
     now: () => clock,
-    sleep(milliseconds) { delays.push(milliseconds); clock += milliseconds; },
+    monotonicNow: () => monotonicClock,
+    sleep(milliseconds) {
+      delays.push(milliseconds);
+      clock += milliseconds;
+      monotonicClock += milliseconds;
+    },
     readSecret(name) {
       assert.equal(name, 'FIXTURE_AGC_CREDENTIAL');
       credentialReads++;
@@ -868,7 +1022,7 @@ async function publicationFixture(t, { realTimers = false } = {}) {
     }
   };
   return { root, adapter, key, publication, steps, delays, ownedBuffers,
-    credentialReads: () => credentialReads, now: () => clock };
+    credentialReads: () => credentialReads, now: () => clock, monotonicNow: () => monotonicClock };
 }
 
 async function patchContract(fixture, patch) {

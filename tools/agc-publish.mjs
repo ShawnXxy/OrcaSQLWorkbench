@@ -2,6 +2,7 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('appGalleryReady', async (adapter) => {
   const { createHash } = await import('node:crypto');
+  const { performance } = await import('node:perf_hooks');
   const {
     boundedInteger, hashRegularArtifact, providerCall, readApprovedContract,
     ReleaseOperationError, requireProviderMethods, requireRelease, resolveOperationAdapter,
@@ -55,8 +56,15 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   'RELEASE_CONTRACT_INVALID', 'Upload origins must be explicitly present in the approved endpoint contract');
 
   const now = operations.now ?? Date.now;
+  const monotonicNow = operations.monotonicNow ?? (() => performance.now());
+  requireRelease(typeof monotonicNow === 'function',
+    'RELEASE_INPUT_INVALID', 'Publication monotonic clock must be a function');
+  let lastMonotonicTime;
   const sleep = operations.sleep ?? ((milliseconds) => new Promise((done) => setTimeout(done, milliseconds)));
-  const deadline = now() + maximumElapsedMs;
+  const startedAt = elapsedTime();
+  const deadline = startedAt + maximumElapsedMs;
+  requireRelease(Number.isFinite(deadline) && deadline > startedAt,
+    'RELEASE_INPUT_INVALID', 'Publication monotonic clock cannot represent the duration bound');
   const idempotencyKey = createHash('sha256').update(JSON.stringify([
     contract.applicationId, contract.destination, identity.releaseTag
   ])).digest('hex');
@@ -132,6 +140,15 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
     };
   } finally {
     if (accessToken !== undefined) accessToken.fill(0);
+  }
+
+  function elapsedTime() {
+    const value = monotonicNow();
+    requireRelease(Number.isFinite(value) && value >= 0 &&
+      (lastMonotonicTime === undefined || value >= lastMonotonicTime),
+    'RELEASE_INPUT_INVALID', 'Publication monotonic clock must be finite and nondecreasing');
+    lastMonotonicTime = value;
+    return value;
   }
 
   function safeEndpoint(value) {
@@ -228,7 +245,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   }
 
   async function pause(milliseconds) {
-    const remaining = deadline - now();
+    const remaining = deadline - elapsedTime();
     requireRelease(milliseconds <= maximumDelayMs && milliseconds < remaining,
       'RELEASE_DEADLINE', 'Provider delay exceeds the bounded publication deadline');
     let timer;
@@ -250,7 +267,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
     for (let attempt = 0; attempt <= maximumRetries; attempt++) {
       requireRelease(!authenticated || (accessToken !== undefined && expiresAtMs > now()),
         'RELEASE_AUTH_EXPIRED', 'AppGallery token expired; no further request was sent');
-      const remaining = deadline - now();
+      const remaining = deadline - elapsedTime();
       requireRelease(remaining > 0, 'RELEASE_DEADLINE', 'Publication exceeded its duration bound');
       const controller = new AbortController();
       let timer;
