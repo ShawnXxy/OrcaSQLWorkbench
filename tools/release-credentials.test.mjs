@@ -308,6 +308,7 @@ test('artifact identity rejects distinct 64-bit inodes that round to the same Ja
         isFile: () => true, isSymbolicLink: () => false,
         dev: options?.bigint ? 1n : 1,
         ino: options?.bigint ? inode : Number(inode),
+        nlink: options?.bigint ? 1n : 1,
         size: options?.bigint ? BigInt(bytes.length) : bytes.length,
         mtimeMs: options?.bigint ? 1000n : 1000,
         ctimeMs: options?.bigint ? 1000n : 1000,
@@ -336,6 +337,45 @@ test('artifact identity rejects distinct 64-bit inodes that round to the same Ja
       assert.ok(statReads > 0);
       assert.equal(closed, true);
     });
+  }
+});
+
+test('artifact hashing requires an exact single BigInt link at every identity snapshot', async (t) => {
+  const bytes = Buffer.from('same bytes and identity with changing link custody');
+  for (const phase of ['before', 'opened', 'after', 'named']) {
+    for (const links of [0n, 2n, 1]) {
+      await t.test(`${phase} ${typeof links}:${links}`, async () => {
+        let pathReads = 0;
+        let statReads = 0;
+        let closes = 0;
+        const snapshot = (current) => ({
+          isFile: () => true, isSymbolicLink: () => false,
+          dev: 5n, ino: 2n ** 54n, nlink: current === phase ? links : 1n,
+          size: BigInt(bytes.length), mtimeNs: 9n, ctimeNs: 9n
+        });
+        const io = {
+          lstat(_path, options) {
+            assert.deepEqual(options, { bigint: true });
+            return snapshot(++pathReads === 1 ? 'before' : 'named');
+          },
+          open: async () => ({
+            stat(options) {
+              assert.deepEqual(options, { bigint: true });
+              return snapshot(++statReads === 1 ? 'opened' : 'after');
+            },
+            read(buffer, offset, length, position) {
+              bytes.copy(buffer, offset, position, position + length);
+              return { bytesRead: length };
+            },
+            close() { closes++; }
+          })
+        };
+        await assert.rejects(hashRegularArtifact(join(process.cwd(), 'custody-fixture.hap'),
+          { byteLength: bytes.length, sha256: digest(bytes) }, io),
+        { code: phase === 'before' ? 'RELEASE_ARTIFACT_INVALID' : 'RELEASE_ARTIFACT_CHANGED' });
+        assert.equal(closes, phase === 'before' ? 0 : 1);
+      });
+    }
   }
 });
 

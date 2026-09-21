@@ -151,6 +151,95 @@ test('approved synthetic signing stages secrets, verifies identity/signature, an
   assert.ok(fixture.effects.indexOf('acl') < fixture.effects.indexOf('secret'));
 });
 
+test('primary signing rejects a real hard-linked input before credential staging or signing', async (t) => {
+  const fixture = await signingFixture(t);
+  await link(fixture.adapter.input.artifact.path, join(fixture.root, 'foreign-input-alias.hap'));
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_ARTIFACT_INVALID' });
+  assert.ok(!fixture.effects.includes('secret'));
+  assert.ok(!fixture.effects.includes('process'));
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+  await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+});
+
+test('owned no-clobber promotion finishes single-linked and refuses a late foreign alias without deleting it', async (t) => {
+  for (const aliased of [false, true]) {
+    await t.test(aliased ? 'late alias' : 'owned promotion', async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const foreign = join(fixture.root, 'foreign-output-alias.hap');
+      let ownedLinks;
+      fixture.adapter.fs = {
+        ...fs,
+        async link(source, destination) {
+          await fs.link(source, destination);
+          ownedLinks = (await fs.lstat(source, { bigint: true })).nlink;
+          if (aliased) await fs.link(destination, foreign);
+        }
+      };
+      const operation = run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      if (aliased) {
+        await assert.rejects(operation, { code: 'RELEASE_ARTIFACT_INVALID' });
+        assert.deepEqual(await readFile(foreign), signedBytes);
+        assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+        assert.equal((await fs.lstat(fixture.adapter.input.outputPath, { bigint: true })).nlink, 2n);
+      } else {
+        const result = await operation;
+        assert.equal(result.status, 'signed');
+        assert.equal((await fs.lstat(result.artifact.path, { bigint: true })).nlink, 1n);
+      }
+      assert.equal(ownedLinks, 2n, 'the two verified owned names must remain legal during no-clobber promotion');
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('a foreign link created during signature verification prevents output promotion', async (t) => {
+  const fixture = await signingFixture(t);
+  const inspect = fixture.adapter.provider.inspectSignature;
+  const foreign = join(fixture.root, 'foreign-stage-alias.hap');
+  fixture.adapter.provider.inspectSignature = async function (request) {
+    const result = inspect(request);
+    if (result.state === 'signed') await link(request.artifact.path, foreign);
+    return result;
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_ARTIFACT_INVALID' });
+  await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+  assert.deepEqual(await readFile(foreign), signedBytes);
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('promotion and cleanup failures never report a single-link signed receipt or remove uncertain output', async (t) => {
+  for (const phase of ['cross-device', 'cleanup']) {
+    await t.test(phase, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      fixture.adapter.fs = phase === 'cross-device' ? {
+        ...fs,
+        link() { throw Object.assign(new Error('synthetic-private-cross-device'), { code: 'EXDEV' }); }
+      } : {
+        ...fs,
+        rm() { throw new Error('synthetic-private-cleanup'); }
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, phase === 'cross-device' ? 'RELEASE_SIGNING_FAILED' : 'RELEASE_CLEANUP_FAILED');
+        assert.doesNotMatch(`${error.message}\n${error.stack}`, /synthetic-private-/);
+        return true;
+      });
+      assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+      if (phase === 'cross-device') {
+        await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+        assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+      } else {
+        assert.deepEqual(await readFile(fixture.adapter.input.outputPath), signedBytes);
+        assert.equal((await fs.lstat(fixture.adapter.input.outputPath, { bigint: true })).nlink, 2n);
+        assert.equal((await readdir(fixture.temporaryDirectory)).length, 1);
+      }
+    });
+  }
+});
+
 test('signing root checkpoints stop staging, execution or output promotion while retaining cleanup', async (t) => {
   for (const phase of ['staging', 'process', 'output']) {
     await t.test(phase, async (subtest) => {
