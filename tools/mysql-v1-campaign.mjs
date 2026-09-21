@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { mysqlV1DeviceSelectorApproval, mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
+import { evidenceTimestamp } from './mysql-v1-evidence-input.mjs';
 import { checkMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs';
 import {
   computeProductionSourceFingerprint, computeProductionSourceFingerprintAtCommit
@@ -383,6 +384,14 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
     typeof input.startedAtUtc !== 'string' || typeof input.operationStartedAtUtc !== 'string') {
     throw new CampaignExecutionError('install-binding', 'Only the bound approved install purpose is allowed.');
   }
+  let started;
+  let repetitionStarted;
+  try {
+    repetitionStarted = evidenceTimestamp(input.startedAtUtc, 'install.repetitionStart');
+    started = evidenceTimestamp(input.operationStartedAtUtc, 'install.operationStart');
+  } catch {
+    throw new CampaignExecutionError('install-binding', 'Install request differs from the approved invocation.');
+  }
   const expected = createRequest(snapshot,
     { row, definition: INVENTORY.find((entry) => entry.scenarioId === row.scenarioId) },
     { procedure }, input.attemptId, input.repetition, input.startedAtUtc);
@@ -394,10 +403,8 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
   } catch {
     throw new CampaignExecutionError('install-binding', 'Install request fields could not be verified.');
   }
-  const started = Date.parse(observedStart);
   if (!matches ||
-    !Number.isFinite(started) || new Date(started).toISOString() !== observedStart ||
-    started > Date.now() || started < Date.parse(input.startedAtUtc) ||
+    started > Date.now() || started < repetitionStarted ||
     assessment.inputSha256 !== snapshotDigest(snapshot)) {
     throw new CampaignExecutionError('install-binding', 'Install request differs from the approved invocation.');
   }

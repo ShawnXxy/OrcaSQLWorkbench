@@ -21,6 +21,60 @@ import { mysqlV1DeviceSelectorApproval, mysqlV1HdcSelectorSha256 } from './check
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
+test('install admission rejects invalid or non-canonical start times before private runtime access', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const original = await installAdmissionRequest(fixture, row, 'functional');
+  let privateReads = 0;
+  let launches = 0;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds,
+    runtime: { ...fixture.runtime, get executable() { privateReads++; return fixture.runtime.executable; } }
+  });
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    launches++;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const value of [
+      'not-a-time', '', '2026-02-30T00:00:00.000Z', '2026-01-01',
+      '2026-01-01T00:00:00Z', '2026-01-01T00:00:00.0000Z',
+      '2026-01-01T00:00:00.000+00:00', '-000001-01-01T00:00:00.000Z'
+    ]) {
+      const request = structuredClone(original);
+      request.binding.attemptId = randomUUID();
+      request.binding.startedAtUtc = value;
+      await assert.rejects(installs.installProductionHap.invoke(
+        request, { signal: new AbortController().signal }), { code: 'install-binding' });
+      await assert.rejects(access(join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId)),
+        { code: 'ENOENT' });
+    }
+    assert.equal(privateReads, 0);
+    assert.equal(launches, 0);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('install start-time ordering accepts equality and an earlier canonical repetition start', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const original = await installAdmissionRequest(fixture, row, 'functional');
+  for (const earlierMs of [0, 1]) {
+    const request = structuredClone(original);
+    request.binding.startedAtUtc = new Date(Date.parse(request.operationStartedAtUtc) - earlierMs).toISOString();
+    const admitted = await admitMysqlV1InstallProcedure(request, { root: fixture.root });
+    assert.equal(admitted.request.binding.startedAtUtc, request.binding.startedAtUtc);
+  }
+  const reversed = structuredClone(original);
+  reversed.binding.startedAtUtc = new Date(Date.parse(reversed.operationStartedAtUtc) + 1).toISOString();
+  await assert.rejects(admitMysqlV1InstallProcedure(reversed, { root: fixture.root }), { code: 'install-binding' });
+});
+
 test('default install preserves the admitted attempt when its caller rewrites the mutable request', async (t) => {
   const fixture = await installFixture(t);
   const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');

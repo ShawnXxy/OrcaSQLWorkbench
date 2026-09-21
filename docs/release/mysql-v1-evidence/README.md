@@ -234,6 +234,9 @@ Migration measurement bindings additionally contain `destinationDeviceFixture` a
 `startedAtUtc` bounds the whole repetition, including source/destination baseline observations
 and backup creation. `procedureWindow` records each actual step separately. Timestamps use canonical
 UTC milliseconds. A connector's `observedAtUtc` must be inside its current procedure window.
+Direct install admission applies the same finite, four-digit-year canonical UTC format to both
+the repetition and operation starts before comparing them. The repetition start may equal or
+precede the operation start; an invalid date cannot bypass that ordering through `NaN`.
 `deviceApproval.kind` is `hdc-selector-tool-sha256-v2`. The executor constructs this separate request/
 receipt field from the reviewed attestation, not runtime-supplied expected values. Its fixture ID,
 attestation digest, target digest, tool digest, and non-physical-verification marker must match exactly.
