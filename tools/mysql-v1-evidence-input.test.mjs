@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   MYSQL_V1_INPUT_LIMITS, MysqlV1EvidenceInput, evidenceRelativePath,
-  readMysqlV1VerificationContract, validateMysqlV1EvidenceBinding, verifyMysqlV1OfflineInput
+  readMysqlV1ArtifactBytes, readMysqlV1VerificationContract, validateMysqlV1EvidenceBinding, verifyMysqlV1OfflineInput
 } from './mysql-v1-evidence-input.mjs';
 import {
   syntheticBinding, syntheticEvidenceRoot, writeSyntheticEvidence, writeSyntheticJson
@@ -20,6 +20,25 @@ test('bounded input verifies byte-exact UTF-8 references and a closed bundle inv
   input.complete();
 });
 
+test('shared artifact bytes enforce custody and bounds without imposing text framing', (t) => {
+  const root = syntheticEvidenceRoot(t);
+  const path = join(root, 'artifact');
+  const bytes = Buffer.from([0xc3, 0x28, 0x00]);
+  writeFileSync(path, bytes);
+  assert.deepEqual(readMysqlV1ArtifactBytes(path, bytes.length), bytes);
+  assert.throws(() => readMysqlV1ArtifactBytes(path, bytes.length - 1), /format limit/);
+  linkSync(path, join(root, 'alias'));
+  assert.throws(() => readMysqlV1ArtifactBytes(path, bytes.length), /single-link/);
+  unlinkSync(join(root, 'alias'));
+  writeFileSync(path, Buffer.alloc(0));
+  assert.deepEqual(readMysqlV1ArtifactBytes(path, 1), Buffer.alloc(0));
+  unlinkSync(path);
+  assert.throws(() => readMysqlV1ArtifactBytes(path, 1), (error) => {
+    assert.equal(error.message, 'input: evidence file is unreadable');
+    assert.equal(error.message.includes(path), false);
+    return true;
+  });
+});
 test('input rejects unsafe portable path aliases before touching their targets', () => {
   for (const path of ['..\\outside', 'a\\..\\b', '.\\file', '\\root', 'C:\\private',
     'C:file', 'file:stream', 'a//b', 'a\\b.', 'a\\b ', 'CON', 'NUL.txt', 'x\nsecret']) {

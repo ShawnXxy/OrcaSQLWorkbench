@@ -360,6 +360,10 @@ Signed/published artifacts must remain single-link files at every hash identity 
 no-clobber hard-link promotion briefly has two owned names; the public receipt is returned only
 after verified private cleanup and a fresh single-link hash of the published artifact. Uncertain
 outputs or foreign aliases are not deleted to manufacture success.
+Signing also pins the full absolute output-parent chain, including permitted destinations outside
+the repository, and revalidates it around preparation, link promotion, cleanup and final hashing.
+An observed namespace change rejects the receipt without deleting uncertain output; this does not
+make path-based promotion atomic.
 Structured provider results are also read and validated inside the guarded exception seam.
 Signing, fallback confirmation, and publication consume plain validated copies, not provider-owned
 getters or proxies that could throw private diagnostics during later field access.
