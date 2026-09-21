@@ -61,8 +61,8 @@ export async function deliveryReadiness(
   for (const path of DELIVERY_SOURCES) {
     try {
       const metadata = await deliverySourceMetadata(repositoryRoot, path);
-      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size === 0) {
-        implementationBlockers.push(`${path}: delivery source must be a non-empty regular file`);
+      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n || metadata.size === 0n) {
+        implementationBlockers.push(`${path}: delivery source must be a non-empty single-link regular file`);
       }
     } catch (error) {
       implementationBlockers.push(error.code === 'ENOENT'
@@ -144,7 +144,7 @@ async function deliverySourceMetadata(root, path) {
       throw new Error(`ancestor ${ancestor.join('/') || '.'} must be a real directory`);
     }
   }
-  return lstat(join(root, ...parts));
+  return lstat(join(root, ...parts), { bigint: true });
 }
 
 function annotatedTagObject(root, tag) {

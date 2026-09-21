@@ -166,6 +166,8 @@ providers, Hvigor wrapper, release/evidence checkers, delivery checker, and sour
 On-disk availability also requires real directories from the repository root through every source
 ancestor. A regular leaf reached through a symbolic link or junction cannot count as available,
 even when the certified Git tree contains the expected blob at that path.
+Each local source must also be nonempty and single-link; the certified blob cannot replace that
+on-disk custody requirement.
 The selected repository root must also be canonical, including ancestors above it. Its exact
 device/inode identity is rechecked before tagged-source and certification work and after
 certification; an initially invalid root returns explicit blockers without running certification.

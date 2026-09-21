@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -133,6 +133,28 @@ test('a complete certified tag cannot supply a missing local delivery source', a
     assert.deepEqual(result.implementationBlockers, [`${path}: delivery source is missing`]);
     await write(root, path, content);
   }
+});
+
+test('a complete certified tag cannot admit a hard-linked local delivery source', async (t) => {
+  const root = await fixture(t);
+  const outside = await fixture(t);
+  const alias = join(outside, 'source-alias');
+  await writeSources(root);
+  await tagSources(root);
+  for (const path of sources.keys()) {
+    await link(join(root, ...path.split('/')), alias);
+    const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+    assert.equal(result.certificationComplete, true);
+    assert.equal(result.implementationAvailable, false, path);
+    assert.equal(result.deliveryReady, false, path);
+    assert.equal(result.implementationBlockers.length, 1);
+    assert.match(result.implementationBlockers[0], /single-link/);
+    assert.ok(result.implementationBlockers[0].startsWith(`${path}:`));
+    await rm(alias);
+  }
+  const regular = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+  assert.equal(regular.implementationAvailable, true);
+  assert.equal(regular.deliveryReady, true);
 });
 
 test('checkout additions cannot supply delivery sources absent from the certified tag', async (t) => {
