@@ -1173,6 +1173,381 @@ test('install factory and blocked invocation never read private runtime configur
   assert.equal(accessed, false);
 });
 
+test('direct default port contains private runtime getter errors before spawn', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const diagnostic = `Private runtime details at ${fixture.runtime.executable}`;
+  const runtime = { ...fixture.runtime, get executable() { throw new Error(diagnostic); } };
+  let spawns = 0;
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    spawns++;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    const installs = createMysqlV1HdcInstallPorts({
+      root: fixture.root, procedureIds: fixture.procedureIds, runtime
+    });
+    await assert.rejects(installs.installProductionHap.invoke(
+      request, { signal: new AbortController().signal }), (error) => {
+      assert.equal(error.name, 'CampaignExecutionError');
+      assert.equal(error.code, 'install-runtime');
+      assert.equal(error.message.includes(diagnostic), false);
+      assert.equal(error.stack.includes(fixture.runtime.executable), false);
+      assert.equal(Object.hasOwn(error, 'cause'), false);
+      return true;
+    });
+    assert.equal(spawns, 0);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('direct default port contains a missing private HAP path before spawn', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  await rename(fixture.runtime.artifacts.hap, `${fixture.runtime.artifacts.hap}.held`);
+  let spawns = 0;
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    spawns++;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    const installs = createMysqlV1HdcInstallPorts({
+      root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+    });
+    await assert.rejects(installs.installProductionHap.invoke(
+      request, { signal: new AbortController().signal }), (error) => {
+      assert.equal(error.name, 'CampaignExecutionError');
+      assert.equal(error.code, 'binary-identity');
+      assert.equal(error.message.includes(fixture.runtime.artifacts.hap), false);
+      assert.equal(error.stack.includes(fixture.runtime.artifacts.hap), false);
+      assert.equal(Object.hasOwn(error, 'cause'), false);
+      assert.equal(Object.hasOwn(error, 'path'), false);
+      return true;
+    });
+    assert.equal(spawns, 0);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('outer executor already sanitizes unexpected private runtime and HAP read errors', async (t) => {
+  for (const fault of ['runtime', 'hap']) {
+    await t.test(fault, async (inner) => {
+      const fixture = await installFixture(inner);
+      const diagnostic = `Private install input at ${fixture.runtime.artifacts.hap}`;
+      const runtime = { ...fixture.runtime };
+      if (fault === 'runtime') {
+        Object.defineProperty(runtime, 'artifacts', { get: () => { throw new Error(diagnostic); } });
+      } else {
+        await rename(runtime.artifacts.hap, `${runtime.artifacts.hap}.held`);
+      }
+      let spawns = 0;
+      const mocked = inner.mock.method(childProcess, 'spawn', () => {
+        spawns++;
+        const child = new FakeHdcChild();
+        queueMicrotask(() => child.emit('close', 0, null));
+        return child;
+      });
+      syncBuiltinESMExports();
+      try {
+        const installs = createMysqlV1HdcInstallPorts({
+          root: fixture.root, procedureIds: fixture.procedureIds, runtime
+        });
+        await assert.rejects(executeMysqlV1Campaign({
+          root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
+          ports: { ...fixturePorts(fixture), ...installs }, persist: true
+        }), (error) => {
+          assert.equal(error.code, 'procedure-failed');
+          assert.equal(error.message.includes(fixture.runtime.artifacts.hap), false);
+          assert.equal(error.stack.includes(fixture.runtime.artifacts.hap), false);
+          assert.equal(Object.hasOwn(error, 'cause'), false);
+          return true;
+        });
+        assert.equal(spawns, 0);
+        assert.equal(fixture.calls.length, 0);
+        await assert.rejects(access(join(fixture.evidenceRoot, '.campaign-execution.lock')), { code: 'ENOENT' });
+        await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  }
+});
+
+test('direct default port contains every required runtime getter and proxy trap without reading diagnostics', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  let launches = 0;
+  let thrownMetadataReads = 0;
+  const privateFailure = new Proxy({}, {
+    get: () => { thrownMetadataReads++; throw new Error(`Private failure at ${fixture.runtime.executable}`); },
+    getPrototypeOf: () => { thrownMetadataReads++; throw new Error('Private failure prototype'); }
+  });
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    launches++;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const field of ['executable', 'executableSha256', 'deviceFixture', 'connectKey', 'artifacts',
+      'runtime-proxy', 'artifact-proxy']) {
+      await t.test(field, async () => {
+        let runtime = { ...fixture.runtime };
+        if (field === 'runtime-proxy') {
+          runtime = new Proxy(runtime, { get: () => { throw privateFailure; } });
+        } else if (field === 'artifact-proxy') {
+          runtime.artifacts = new Proxy(runtime.artifacts, { get: () => { throw privateFailure; } });
+        } else {
+          Object.defineProperty(runtime, field, { get: () => { throw privateFailure; } });
+        }
+        const installs = createMysqlV1HdcInstallPorts({
+          root: fixture.root, procedureIds: fixture.procedureIds, runtime
+        });
+        await assert.rejects(installs.installProductionHap.invoke(
+          request, { signal: new AbortController().signal }), (error) => {
+          assert.equal(error.code, 'install-runtime');
+          assert.equal(error.message, 'Private install runtime fields could not be read.');
+          assert.equal(error.stack.includes(fixture.runtime.executable), false);
+          assert.equal(Object.hasOwn(error, 'cause'), false);
+          return true;
+        });
+      });
+    }
+    assert.equal(launches, 0);
+    assert.equal(thrownMetadataReads, 0);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('default port reads only the selected private scalars once without enumerating or serializing runtime', async (t) => {
+  const fixture = await installFixture(t);
+  for (const [portName, purpose, scenarioId, artifactKey] of [
+    ['installProductionHap', 'install-production-hap', 'connector-tls-auth', 'hap'],
+    ['installTestHap', 'install-test-hap', 'worker-exit-recovery', 'testHap']
+  ]) {
+    await t.test(portName, async (inner) => {
+      const row = fixture.campaign.runs.find((value) => value.scenarioId === scenarioId &&
+        value.deviceFixture === fixture.runtime.deviceFixture);
+      const request = await installAdmissionRequest(fixture, row, 'functional', purpose);
+      const reads = new Map();
+      const artifactReads = new Map();
+      const artifactInput = new Proxy(fixture.runtime.artifacts, {
+        get: (target, key) => {
+          assert.equal(key, artifactKey);
+          assert.equal(artifactReads.has(key), false);
+          artifactReads.set(key, 1);
+          return target[key];
+        },
+        ownKeys: () => { throw new Error('Do not enumerate private artifacts.'); }
+      });
+      const runtime = new Proxy(fixture.runtime, {
+        get: (target, key) => {
+          assert.ok(['executable', 'executableSha256', 'deviceFixture', 'connectKey', 'artifacts'].includes(key));
+          assert.equal(reads.has(key), false);
+          reads.set(key, 1);
+          return key === 'artifacts' ? artifactInput : target[key];
+        },
+        ownKeys: () => { throw new Error('Do not enumerate private runtime.'); }
+      });
+      const mocked = inner.mock.method(childProcess, 'spawn', (executable, args, options) => {
+        assert.equal(executable, fixture.runtime.executable);
+        assert.deepEqual(args, ['-t', fixture.runtime.connectKey, 'install', fixture.runtime.artifacts[artifactKey]]);
+        assert.equal(options.shell, false);
+        const child = new FakeHdcChild();
+        queueMicrotask(() => child.emit('close', 0, null));
+        return child;
+      });
+      syncBuiltinESMExports();
+      try {
+        const installs = createMysqlV1HdcInstallPorts({
+          root: fixture.root, procedureIds: fixture.procedureIds, runtime
+        });
+        const result = await installs[portName].invoke(request, { signal: new AbortController().signal });
+        assert.equal(reads.size, 5);
+        assert.equal(artifactReads.size, 1);
+        const text = await readFile(join(fixture.evidenceRoot, result.receipt.path), 'utf8');
+        assert.equal(text.includes(fixture.runtime.executable), false);
+        assert.equal(text.includes(fixture.runtime.artifacts[artifactKey]), false);
+        assert.equal(text.includes(fixture.runtime.connectKey), false);
+        assert.equal(JSON.parse(text).binding.procedurePurpose, purpose);
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  }
+});
+
+test('direct default port contains denied and raced private HAP filesystem errors before spawn', async (t) => {
+  for (const fault of ['denied-lstat', 'denied-parent', 'denied-open', 'replaced-parent', 'replaced-file']) {
+    await t.test(fault, async (inner) => {
+      const fixture = await installFixture(inner);
+      const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+      const request = await installAdmissionRequest(fixture, row, 'functional');
+      const privateDirectory = join(fixture.root, 'private-hap-input');
+      await mkdir(privateDirectory);
+      const path = join(privateDirectory, 'input.hap');
+      await writeFile(path, await readFile(fixture.runtime.artifacts.hap));
+      const runtime = { ...fixture.runtime, artifacts: { ...fixture.runtime.artifacts, hap: path } };
+      const lstatSync = fs.lstatSync;
+      const openSync = fs.openSync;
+      let injected = false;
+      let spawns = 0;
+      const mocked = inner.mock.method(childProcess, 'spawn', () => {
+        spawns++;
+        const child = new FakeHdcChild();
+        queueMicrotask(() => child.emit('close', 0, null));
+        return child;
+      });
+      const denied = () => Object.assign(new Error(`Denied private file ${path}`),
+        { code: 'EACCES', path, syscall: 'offline-read' });
+      try {
+        await withReceiptIoMocks(inner, {
+          lstatSync: (value, options) => {
+            if ((fault === 'denied-lstat' && value === path) ||
+              (fault === 'denied-parent' && value === privateDirectory)) {
+              injected = true;
+              throw denied();
+            }
+            return lstatSync(value, options);
+          },
+          openSync: (value, flags, mode) => {
+            if (value === path && !injected) {
+              if (fault === 'denied-open') {
+                injected = true;
+                throw denied();
+              }
+              if (fault === 'replaced-parent') {
+                injected = true;
+                fs.renameSync(privateDirectory, `${privateDirectory}.held`);
+                fs.writeFileSync(privateDirectory, 'foreign parent file\n');
+              } else if (fault === 'replaced-file') {
+                injected = true;
+                fs.renameSync(path, `${path}.held`);
+                fs.writeFileSync(path, Buffer.alloc(fixture.campaign.artifacts.hap.byteLength, 0x5a));
+              }
+            }
+            return openSync(value, flags, mode);
+          }
+        }, async () => {
+          const installs = createMysqlV1HdcInstallPorts({
+            root: fixture.root, procedureIds: fixture.procedureIds, runtime
+          });
+          await assert.rejects(installs.installProductionHap.invoke(
+            request, { signal: new AbortController().signal }), (error) => {
+            assert.equal(error.name, 'CampaignExecutionError');
+            assert.equal(error.code, 'binary-identity');
+            assert.equal(error.message.includes(privateDirectory), false);
+            assert.equal(error.stack.includes(privateDirectory), false);
+            assert.equal(Object.hasOwn(error, 'cause'), false);
+            assert.equal(Object.hasOwn(error, 'path'), false);
+            assert.equal(Object.hasOwn(error, 'syscall'), false);
+            return true;
+          });
+        });
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+      assert.equal(injected, true);
+      assert.equal(spawns, 0);
+      if (fault === 'replaced-parent') {
+        assert.equal(await readFile(privateDirectory, 'utf8'), 'foreign parent file\n');
+      }
+    });
+  }
+});
+
+test('direct default port preserves explicit private-input rejection codes without coercing object values', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  let conversions = 0;
+  let spawns = 0;
+  const objectValue = { toString: () => { conversions++; throw new Error('Do not coerce private input.'); },
+    toJSON: () => { conversions++; throw new Error('Do not serialize private input.'); } };
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    spawns++;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const [field, value, expected] of [
+      ['executable', objectValue, 'install-runtime'],
+      ['connectKey', objectValue, 'install-runtime'],
+      ['deviceFixture', objectValue, 'install-runtime'],
+      ['executableSha256', objectValue, 'hdc-tool-binding'],
+      ['hap', objectValue, 'unsafe-binary'],
+      ['hap', 'relative-private.hap', 'unsafe-binary']
+    ]) {
+      const runtime = { ...fixture.runtime, artifacts: { ...fixture.runtime.artifacts } };
+      if (field === 'hap') runtime.artifacts.hap = value;
+      else runtime[field] = value;
+      const installs = createMysqlV1HdcInstallPorts({
+        root: fixture.root, procedureIds: fixture.procedureIds, runtime
+      });
+      await assert.rejects(installs.installProductionHap.invoke(
+        request, { signal: new AbortController().signal }), { name: 'CampaignExecutionError', code: expected });
+    }
+    assert.equal(spawns, 0);
+    assert.equal(conversions, 0);
+    assert.equal(Object.isFrozen(objectValue), false);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('direct default port contains private HAP recheck failures after child completion without publishing receipts', async (t) => {
+  for (const fault of ['missing', 'denied']) {
+    await t.test(fault, async (inner) => {
+      const harness = await startDefaultInstall(inner, { direct: true });
+      const path = harness.fixture.runtime.artifacts.hap;
+      const lstatSync = fs.lstatSync;
+      if (fault === 'missing') await rename(path, `${path}.held`);
+      await withReceiptIoMocks(inner, {
+        lstatSync: (value, options) => {
+          if (fault === 'denied' && value === path) {
+            throw Object.assign(new Error(`Private recheck denied ${path}`), { code: 'EACCES', path });
+          }
+          return lstatSync(value, options);
+        }
+      }, async () => {
+        harness.child.emit('close', 0, null);
+        const outcome = await harness.completed;
+        assert.equal(outcome.error?.code, 'binary-identity');
+        assert.equal(outcome.error.message.includes(path), false);
+        assert.equal(outcome.error.stack.includes(path), false);
+        assert.equal(Object.hasOwn(outcome.error, 'cause'), false);
+        assert.equal(Object.hasOwn(outcome.error, 'path'), false);
+        assert.equal(outcome.value, undefined);
+      });
+      assert.equal(harness.spawns.length, 1);
+      await assert.rejects(access(join(harness.fixture.evidenceRoot, 'artifacts',
+        harness.request.binding.attemptId)), { code: 'ENOENT' });
+    });
+  }
+});
+
 test('wrong executable or HAP bytes fail before process launch', async (t) => {
   for (const target of ['executable', 'hap']) {
     await t.test(target, async (inner) => {
@@ -1708,10 +2083,10 @@ async function startDefaultInstall(t, { mockTime = false, onSpawn, configureFixt
   return { fixture, request, controller, child, spawns, completed, get settled() { return settled; } };
 }
 
-async function installAdmissionRequest(fixture, row, phase) {
+async function installAdmissionRequest(fixture, row, phase, purpose = 'install-production-hap') {
   const assessment = await assessMysqlV1Campaign({ root: fixture.root, runIds: [row.runId], phase });
   const { campaign } = fixture;
-  const procedure = campaign.procedures.find((value) => value.purpose === 'install-production-hap');
+  const procedure = campaign.procedures.find((value) => value.purpose === purpose);
   const device = campaign.devices.find((value) => value.fixtureId === row.deviceFixture);
   const approval = mysqlV1DeviceSelectorApproval(
     await readFile(join(fixture.evidenceRoot, device.attestation.path), 'utf8'), device);
