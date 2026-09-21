@@ -291,6 +291,19 @@ This grammar was inspected with local HDC `3.2.0d` read-only help; no installati
 to establish it. The child has bounded output and time; raw stdout/stderr and private arguments
 are not copied to evidence. Its receipt records a **procedure exit only**, with no scenario assertions.
 It does not prove application readiness, a Hypium pass, or installed application behavior.
+After the first deadline, abort, or output-limit stop request, the default process adapter waits
+at most five seconds for a terminal event. This fixed local grace matches the campaign's default
+shutdown grace and also bounds direct install-port calls without an outer executor. A missing
+terminal event rejects with `termination-unconfirmed`; an earlier error, close, or kill exception
+settles once through the same cleanup path. A kill request or late exit zero never confirms remote
+device cancellation.
+
+Unconfirmed settlement clears the adapter's timers, removes only its abort/data listeners,
+destroys its owned stdout/stderr streams, and releases its child-process event-loop reference. It keeps bounded
+terminal handlers until `close` to absorb late errors, then removes those handlers without touching
+other listeners. This does not establish that the child or device operation terminated. The outer
+campaign already has its own shutdown bound and retains the uncertainty lock; no receipt or
+automatic overlapping retry is admitted after unconfirmed settlement.
 The canonical `artifacts/` root must already contain the mandatory attestations used by admission;
 the installer never recreates missing attestation custody. It creates only the missing attempt
 directory, revalidates concurrent creation, and pins directory/file identities through receipt
