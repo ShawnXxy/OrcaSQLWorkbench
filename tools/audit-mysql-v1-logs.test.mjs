@@ -126,6 +126,50 @@ test('canary checks cover encodings, Unicode and fragments across rotation bound
   assert.match(result.violations.join(' '), /configured canary/);
 });
 
+test('canary matching decodes mixed and nested brace-form Unicode diagnostics', (t) => {
+  const marker = 'opaque-\u{1f600}-synthetic-\u79c1';
+  for (const encoded of [
+    'opaque-\\u{1f600}-synthetic-\u79c1',
+    'opaque-\\u{01F600}-synthetic-\\u{0079C1}',
+    [...marker].map((character) => `\\u{${character.codePointAt(0).toString(16).padStart(6, '0')}}`).join(''),
+    encodeURIComponent('opaque-\\u{1f600}-synthetic-\\u{79c1}'),
+    'opaque-\\u{5c}u{1f600}-synthetic-\\u79c1',
+    'opaque-\\ud83d\\ude00-synthetic-\\u{79c1}'
+  ]) {
+    const bundle = makeBundle(t);
+    bundle.manifest.canaries[0].value = marker;
+    appendMessage(bundle, encoded);
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.match(result.violations.join(' '), /configured canary/);
+    assert.equal(result.summary, null);
+    assert.equal(JSON.stringify(result).includes(marker), false);
+    assert.equal(JSON.stringify(result).includes(encoded), false);
+  }
+});
+
+test('invalid brace-form code points fail closed without echoing diagnostic content', (t) => {
+  for (const encoded of [
+    '\\u{d800}', '\\u{DFFF}', '\\u{110000}', '\\u{ffffff}', '\\u{}',
+    '\\u{0000000}', '\\u{not-hex}', '\\u{1234567}', '\\u{1f600', `\\u{${'f'.repeat(15000)}}`
+  ]) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, `synthetic-private-${encoded}`);
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.match(result.violations.join(' '), /invalid brace-form Unicode/);
+    assert.equal(result.summary, null);
+    assert.equal(JSON.stringify(result).includes('synthetic-private'), false);
+    assert.equal(JSON.stringify(result).includes(encoded), false);
+  }
+});
+
+test('valid brace-form scalar boundaries preserve benign capture handling', (t) => {
+  const bundle = makeBundle(t);
+  appendMessage(bundle, 'bounded\\u{20}diagnostic-\\u{d7ff}-\\u{e000}-\\u{10ffff}');
+  assert.equal(auditMysqlV1Logs(bundle.options).passed, true);
+});
+
 test('each active or rotated stream is audited, not just current main.log', (t) => {
   for (const [stream, rotation] of [['main', 0], ['main', 1], ['engine', 0], ['engine', 1]]) {
     const bundle = makeBundle(t);

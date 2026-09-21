@@ -260,8 +260,17 @@ function validateCanaries(canaries, files, binding) {
 function decodeDiagnosticEscapes(value) {
   let decoded = value;
   for (let round = 0; round < 2; round++) {
-    decoded = decoded.replace(/\\u([a-f0-9]{4})|\\x([a-f0-9]{2})/gi,
-      (_match, unicode, hex) => String.fromCharCode(Number.parseInt(unicode ?? hex, 16)));
+    decoded = decoded.replace(/\\u\{([a-f0-9]{1,6})\}|(\\u\{)|\\u([a-f0-9]{4})|\\x([a-f0-9]{2})/gi,
+      (_match, scalar, invalidBrace, unicode, hex) => {
+        evidenceCheck(invalidBrace === undefined, 'capture: invalid brace-form Unicode diagnostic');
+        if (scalar !== undefined) {
+          const codePoint = Number.parseInt(scalar, 16);
+          evidenceCheck(codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff),
+            'capture: invalid brace-form Unicode diagnostic');
+          return String.fromCodePoint(codePoint);
+        }
+        return String.fromCharCode(Number.parseInt(unicode ?? hex, 16));
+      });
     decoded = decoded.replace(/(?:%[a-f0-9]{2})+/gi, (sequence) => {
       try {
         return decodeURIComponent(sequence);
