@@ -293,6 +293,12 @@ Every fallback provider must implement `confirmFallbackTrigger`. The operation a
 positive confirmation before signing or credential staging; a caller-supplied primary outcome
 alone cannot authorize fallback.
 
+Credential and SDK provider exceptions become fresh `ReleaseOperationError` instances with an
+explicitly controlled code and canonical static message. An exported error class is not a trust
+signal: private messages, stacks, causes, and metadata are not propagated. Unknown or unreadable
+codes fail safely, while established signature, fallback, timeout, and admitted-root codes remain
+available to callers. Error-code inspection does not invoke provider accessors.
+
 The SDK binding is implemented and tested without real signing. Actual credentials, profiles,
 owner approvals, signed artifacts, and physical observations remain separate. AppGallery inspection
 reports three concrete unresolved contracts: HarmonyOS HAP/package support, remote digest and

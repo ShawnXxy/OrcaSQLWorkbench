@@ -103,6 +103,10 @@ test('admits guarded source but rejects unapproved activation before adapter acc
   const run = await loadFixtureOperation(root, 'agc-publish.mjs');
   const effects = [];
   const adapter = {
+    get root() {
+      effects.push('adapter root lookup');
+      throw new Error('unapproved root lookup');
+    },
     get perform() {
       effects.push('sensitive operation lookup');
       return () => effects.push('sensitive operation');
@@ -258,6 +262,30 @@ test('adapter root lookup failures do not expose injected diagnostics or invoke 
     return true;
   });
   assert.equal(executed, false);
+});
+
+test('signing adapter resolution preserves root rejection before input or provider access', async (t) => {
+  const root = await createBlockedFixture(t);
+  const foreignRoot = await createBlockedFixture(t);
+  await approveSigning(root, { fallback: false });
+  const { run } = await import('./materialize-signing.mjs');
+  let sensitiveReads = 0;
+  let factoryCalls = 0;
+  const adapter = {
+    root: foreignRoot,
+    get input() { sensitiveReads += 1; throw new Error('private input'); },
+    get provider() { sensitiveReads += 1; throw new Error('private provider'); }
+  };
+  for (const value of [adapter, async () => { factoryCalls += 1; return adapter; }]) {
+    await assert.rejects(run({
+      root, environment: { RELEASE_SIGNING_ENABLED: 'true' }
+    }, value), {
+      code: 'RELEASE_ROOT_MISMATCH',
+      message: 'Release adapter root must match the admitted repository'
+    });
+  }
+  assert.equal(sensitiveReads, 0);
+  assert.equal(factoryCalls, 1);
 });
 
 test('activation checks configuration without delivery subprocesses or ambient environment reads',
