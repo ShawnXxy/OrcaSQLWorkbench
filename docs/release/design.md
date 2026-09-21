@@ -403,6 +403,11 @@ use bounded native copies and cleanup rather than calling methods supplied by th
 Publication polling and retry delays race the remaining operation deadline and dispose the timer
 on settlement. Expiry rejects and clears owned credentials/tokens without issuing subsequent
 requests; it does not claim to cancel an uncooperative injected sleep promise.
+Elapsed publication deadlines use `performance.now()` or an explicitly injected `monotonicNow`;
+wall-clock `now` remains reserved for token expiry. Invalid or decreasing elapsed-clock readings
+fail closed. Upload-origin admission captures a normalized HTTPS origin set, and response checks
+use that same set, so host casing/default-port forms work without permitting unapproved authorities
+or configuration paths, credentials, queries or fragments.
 
 The SDK binding is implemented and tested without real signing. Actual credentials, profiles,
 owner approvals, signed artifacts, and physical observations remain separate. AppGallery inspection
