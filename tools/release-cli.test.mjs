@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inspectReleaseImplementation, main, runReleaseCli } from './release-cli.mjs';
+import { run as setAppVersion } from './set-app-version.mjs';
 
 const tools = fileURLToPath(new URL('.', import.meta.url));
 
@@ -87,6 +88,24 @@ test('injected factory receives the same root/environment and is invoked after s
   });
   assert.equal(result.versionCode, 2);
   assert.equal(calls, 1);
+});
+
+test('CLI and direct operations reject a different repository before version mutation', async (t) => {
+  const root = await fixture(t, true);
+  const foreignRoot = await fixture(t, true);
+  await fs.writeFile(join(foreignRoot, 'docs', 'release', 'toolchain-evidence.json'), '{invalid');
+  const manifest = join(foreignRoot, 'AppScope', 'app.json5');
+  const original = await fs.readFile(manifest);
+  for (const invoke of [
+    (adapter) => runReleaseCli({ root, argv: ['set-app-version'] }, () => adapter),
+    (adapter) => setAppVersion({ root }, adapter),
+    (adapter) => setAppVersion({ root }, async () => adapter)
+  ]) {
+    await assert.rejects(invoke({
+      root: foreignRoot, input: { schemaVersion: 1, tag: 'release-test' }
+    }), { code: 'RELEASE_ROOT_MISMATCH' });
+    assert.deepEqual(await fs.readFile(manifest), original);
+  }
 });
 
 test('rejects ambiguous CLI arguments rather than guessing flags, shells, or adapters', async (t) => {

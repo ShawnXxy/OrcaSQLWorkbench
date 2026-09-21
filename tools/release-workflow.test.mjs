@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document, releaseReadiness } from './check-release-readiness.mjs';
@@ -136,7 +136,7 @@ test('requires exact per-lane flags before any sensitive operation', async (t) =
       ].join('\n')));
       const run = await loadFixtureOperation(root, name);
       const effects = [];
-      const adapter = sensitiveAdapter(effects);
+      const adapter = sensitiveAdapter(root, effects);
 
       await assert.rejects(run({ root }, adapter), new RegExp(variable));
       assert.deepEqual(effects, []);
@@ -187,6 +187,79 @@ test('keeps every unapproved operation blocked even with exact enablement', asyn
   }
 });
 
+test('every approved lane binds its adapter to the admitted repository before input access', async (t) => {
+  const root = await createBlockedFixture(t);
+  const foreignRoot = await createBlockedFixture(t);
+  await approveDelivery(root);
+  for (const capability of [
+    'hostedCiReady', 'harReleaseReady', 'tagVersionReady',
+    'signingReady', 'fallbackReady', 'appGalleryReady'
+  ]) {
+    let effects = 0;
+    const run = defineReleaseOperation(capability, async (adapter) => {
+      const operations = typeof adapter === 'function' ? await adapter() : adapter;
+      return operations.input;
+    });
+    for (const adapterRoot of [foreignRoot, undefined, null, '', '.']) {
+      const adapter = {
+        root: adapterRoot,
+        get input() { effects += 1; return 'must not read'; }
+      };
+      for (const value of [adapter, async () => adapter]) {
+        await assert.rejects(run({
+          root, environment: { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' }
+        }, value), { code: 'RELEASE_ROOT_MISMATCH' });
+      }
+    }
+    assert.equal(effects, 0, capability);
+  }
+});
+
+test('root binding snapshots one normalized value without eagerly reading other adapter fields', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  let rootReads = 0;
+  let inputReads = 0;
+  const input = { fixture: true };
+  const adapter = {
+    get root() {
+      rootReads += 1;
+      return rootReads === 1 ? `${root}${sep}.` : join(root, 'different');
+    },
+    get input() { inputReads += 1; return input; }
+  };
+  const run = defineReleaseOperation('hostedCiReady', async (operations) => {
+    assert.equal(rootReads, 1);
+    assert.equal(inputReads, 0);
+    assert.equal(operations.root, root);
+    await Promise.resolve();
+    assert.equal(operations.root, root);
+    assert.throws(() => { operations.root = join(root, 'different'); }, TypeError);
+    assert.equal(Object.hasOwn(operations, 'input'), true);
+    return operations.input;
+  });
+  assert.equal(await run({ root }, adapter), input);
+  assert.equal(rootReads, 1);
+  assert.equal(inputReads, 1);
+  assert.equal(typeof Object.getOwnPropertyDescriptor(adapter, 'root').get, 'function');
+});
+
+test('adapter root lookup failures do not expose injected diagnostics or invoke the operation', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  let executed = false;
+  const run = defineReleaseOperation('hostedCiReady', async () => { executed = true; });
+  await assert.rejects(run({ root }, {
+    get root() { throw new Error('synthetic-private-root-diagnostic'); }
+  }), (error) => {
+    assert.equal(error.code, 'RELEASE_ROOT_MISMATCH');
+    assert.equal(error.message, 'Release adapter root must match the admitted repository');
+    assert.equal(error.stack.includes('synthetic-private-root-diagnostic'), false);
+    return true;
+  });
+  assert.equal(executed, false);
+});
+
 test('activation checks configuration without delivery subprocesses or ambient environment reads',
   async (t) => {
     const blockedRoot = await createBlockedFixture(t);
@@ -224,6 +297,7 @@ test('activation checks configuration without delivery subprocesses or ambient e
           get perform() { throw new Error('unapproved adapter access'); }
         }), /signingReady is required/);
         assert.equal(await run({ root: process.argv[3], environment }, {
+          root: process.argv[3],
           perform() { return 'approved'; }
         }), 'approved');
         assert.equal(subprocesses, 0);
@@ -272,7 +346,7 @@ test('activates version mutation only from its own approved policy', async (t) =
   const run = await loadFixtureOperation(root, 'set-app-version.mjs');
   const effects = [];
 
-  await run({ root }, { perform: () => effects.push('fixture version mutation') });
+  await run({ root }, { root, perform: () => effects.push('fixture version mutation') });
   assert.deepEqual(effects, ['fixture version mutation']);
   const readiness = await releaseReadiness(root);
   assert.equal(readiness.tagVersionReady, true);
@@ -314,6 +388,7 @@ test('rechecks policy on every operation and propagates adapter failures', async
   const run = defineReleaseOperation('signingReady', (adapter) => adapter.perform());
   const failure = new Error('fixture adapter failure');
   await assert.rejects(run({ root, environment }, {
+    root,
     perform: () => { throw failure; }
   }), (error) => error === failure);
 
@@ -1205,8 +1280,9 @@ function guardedSource(capability, body = '  return adapter.perform();') {
     `${body}\n});\n`;
 }
 
-function sensitiveAdapter(effects) {
+function sensitiveAdapter(root, effects) {
   return {
+    root,
     readCredentials() {
       effects.push('credential read');
       return 'fixture-only';
