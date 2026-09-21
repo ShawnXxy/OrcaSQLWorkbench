@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { access, lstat, mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -103,6 +104,258 @@ test('install readmission requires the canonical stage regardless of caller phas
     });
   }
 });
+
+test('unknown and spoofed procedure identities fail with install-binding before private runtime access', async (t) => {
+  for (const phase of ['functional', 'logging']) {
+    await t.test(phase, async (inner) => {
+      const fixture = await installFixture(inner);
+      if (phase === 'logging') await completeFunctionalFixture(fixture);
+      const scenarioId = phase === 'logging' ? 'logging-pii-audit' : 'connector-tls-auth';
+      const row = fixture.campaign.runs.find((value) => value.scenarioId === scenarioId &&
+        value.deviceFixture === fixture.runtime.deviceFixture);
+      const request = await installAdmissionRequest(fixture, row, phase);
+      let privateReads = 0;
+      const installs = createMysqlV1HdcInstallPorts({
+        root: fixture.root, procedureIds: fixture.procedureIds,
+        runtime: { get executable() { privateReads++; throw new Error('Unexpected private runtime read.'); } }
+      });
+      for (const mutate of [
+        (value) => { value.binding.procedureId = 'unknown-procedure'; },
+        (value) => { value.binding.procedureId = null; },
+        (value) => { value.binding.procedureId = 'pending-run-device-tests'; },
+        (value) => { value.binding.procedurePurpose = 'install-test-hap'; },
+        (value) => {
+          value.binding.procedureId = 'pending-install-test-hap';
+          value.binding.procedurePurpose = 'install-test-hap';
+        }
+      ]) {
+        const spoofed = structuredClone(request);
+        mutate(spoofed);
+        await assert.rejects(installs.installProductionHap.invoke(
+          spoofed, { signal: new AbortController().signal }),
+        { name: 'CampaignExecutionError', code: 'install-binding' });
+      }
+      assert.equal(privateReads, 0);
+    });
+  }
+});
+
+test('missing canonical attestation directories are rejected rather than fabricated for an install', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const artifacts = join(fixture.evidenceRoot, 'artifacts');
+  await rename(artifacts, join(fixture.evidenceRoot, 'attestations-held'));
+  let privateReads = 0;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds,
+    runtime: { get executable() { privateReads++; throw new Error('Unexpected private runtime read.'); } }
+  });
+  await assert.rejects(installs.installProductionHap.invoke(
+    request, { signal: new AbortController().signal }), { code: 'ENOENT' });
+  assert.equal(privateReads, 0);
+  await assert.rejects(access(artifacts), { code: 'ENOENT' });
+});
+
+test('receipt creation revalidates a concurrently created attempt directory without deleting its data', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const directory = join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId);
+  const mkdirSync = fs.mkdirSync;
+  let raced = false;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async () => ({ exitCode: 0 }));
+  let result;
+  await withReceiptIoMocks(t, {
+    mkdirSync: (path, options) => {
+      if (path === directory && !raced) {
+        raced = true;
+        mkdirSync(path, options);
+        fs.writeFileSync(join(path, 'other-step.txt'), 'another step owns this file\n');
+        throw Object.assign(new Error('Concurrent directory creation.'), { code: 'EEXIST' });
+      }
+      return mkdirSync(path, options);
+    }
+  }, async () => {
+    result = await installs.installProductionHap.invoke(request, { signal: new AbortController().signal });
+  });
+  assert.equal(raced, true);
+  const receipt = JSON.parse(await readFile(join(fixture.evidenceRoot, result.receipt.path), 'utf8'));
+  assert.equal(receipt.evidenceKind, 'procedure');
+  assert.deepEqual(receipt.assertions, []);
+  assert.equal(await readFile(join(directory, 'other-step.txt'), 'utf8'), 'another step owns this file\n');
+});
+
+test('failed receipt persistence removes only its new file and preserves another step', async (t) => {
+  for (const failure of ['write', 'sync']) {
+    await t.test(failure, async (inner) => {
+      const fixture = await installFixture(inner);
+      const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+      const request = await installAdmissionRequest(fixture, row, 'functional');
+      const directory = join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId);
+      await mkdir(directory);
+      await writeFile(join(directory, 'other-step.txt'), 'preserve this step\n');
+      const openSync = fs.openSync;
+      const writeFileSync = fs.writeFileSync;
+      const fsyncSync = fs.fsyncSync;
+      let receiptFd;
+      let receiptPath;
+      let failed = false;
+      const installs = createMysqlV1HdcInstallPorts({
+        root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+      }, async () => ({ exitCode: 0 }));
+      await withReceiptIoMocks(inner, {
+        openSync: (path, flags, mode) => {
+          const fd = openSync(path, flags, mode);
+          if (dirname(path) === directory && flags === 'wx') {
+            receiptFd = fd;
+            receiptPath = path;
+          }
+          return fd;
+        },
+        writeFileSync: (file, contents, options) => {
+          if (file === receiptFd && failure === 'write') {
+            fs.writeSync(file, Buffer.from(contents).subarray(0, 11));
+            failed = true;
+            throw Object.assign(new Error('Offline receipt write failure.'), { code: 'ENOSPC' });
+          }
+          return writeFileSync(file, contents, options);
+        },
+        fsyncSync: (fd) => {
+          if (fd === receiptFd && failure === 'sync') {
+            failed = true;
+            throw Object.assign(new Error('Offline receipt synchronization failure.'), { code: 'ENOSPC' });
+          }
+          return fsyncSync(fd);
+        }
+      }, async () => {
+        await assert.rejects(installs.installProductionHap.invoke(
+          request, { signal: new AbortController().signal }), { code: 'ENOSPC' });
+      });
+      assert.equal(failed, true);
+      await assert.rejects(access(receiptPath), { code: 'ENOENT' });
+      assert.equal(await readFile(join(directory, 'other-step.txt'), 'utf8'), 'preserve this step\n');
+    });
+  }
+});
+
+test('receipt creation rejects linked or non-directory attempt paths without changing foreign data', async (t) => {
+  for (const kind of ['file', 'junction']) {
+    await t.test(kind, async (inner) => {
+      const fixture = await installFixture(inner);
+      const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+      const request = await installAdmissionRequest(fixture, row, 'functional');
+      const directory = join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId);
+      let marker = directory;
+      if (kind === 'junction') {
+        const foreign = join(fixture.root, 'foreign-receipts');
+        await mkdir(foreign);
+        marker = join(foreign, 'keep.txt');
+        await writeFile(marker, 'foreign output\n');
+        await symlink(foreign, directory, 'junction');
+      } else {
+        await writeFile(marker, 'foreign output\n');
+      }
+      const installs = createMysqlV1HdcInstallPorts({
+        root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+      }, async () => ({ exitCode: 0 }));
+      await assert.rejects(installs.installProductionHap.invoke(
+        request, { signal: new AbortController().signal }), { code: 'unsafe-binary' });
+      assert.equal(await readFile(marker, 'utf8'), 'foreign output\n');
+      if (kind === 'junction') {
+        assert.equal((await lstat(directory)).isSymbolicLink(), true);
+        assert.deepEqual(await readdir(directory), ['keep.txt']);
+      }
+    });
+  }
+});
+
+test('receipt attempts are exclusive and never overwrite a previously persisted file', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async () => ({ exitCode: 0 }));
+  const first = await installs.installProductionHap.invoke(request, { signal: new AbortController().signal });
+  const path = join(fixture.evidenceRoot, first.receipt.path);
+  const bytes = await readFile(path);
+  const identity = await lstat(path, { bigint: true });
+  await assert.rejects(installs.installProductionHap.invoke(
+    request, { signal: new AbortController().signal }), { code: 'EEXIST' });
+  assert.deepEqual(await readFile(path), bytes);
+  assert.equal((await lstat(path, { bigint: true })).ino, identity.ino);
+});
+
+test('receipt persistence refuses replaced files or directories and never cleans up foreign replacements', async (t) => {
+  for (const replacement of ['file', 'directory']) {
+    await t.test(replacement, async (inner) => {
+      const fixture = await installFixture(inner);
+      const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+      const request = await installAdmissionRequest(fixture, row, 'functional');
+      const directory = join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId);
+      const openSync = fs.openSync;
+      const writeFileSync = fs.writeFileSync;
+      const closeSync = fs.closeSync;
+      let receiptFd;
+      let receiptPath;
+      let replaced = false;
+      const installs = createMysqlV1HdcInstallPorts({
+        root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+      }, async () => ({ exitCode: 0 }));
+      await withReceiptIoMocks(inner, {
+        openSync: (path, flags, mode) => {
+          const fd = openSync(path, flags, mode);
+          if (dirname(path) === directory && flags === 'wx') {
+            receiptFd = fd;
+            receiptPath = path;
+          }
+          return fd;
+        },
+        writeFileSync: (file, contents, options) => {
+          if (file === receiptFd && replacement === 'file') {
+            fs.writeSync(file, Buffer.from(contents).subarray(0, 11));
+            throw Object.assign(new Error('Offline receipt write failure.'), { code: 'ENOSPC' });
+          }
+          return writeFileSync(file, contents, options);
+        },
+        closeSync: (fd) => {
+          closeSync(fd);
+          if (fd === receiptFd) {
+            receiptFd = undefined;
+            if (replacement === 'file') {
+              fs.renameSync(receiptPath, `${receiptPath}.held`);
+            } else {
+              fs.renameSync(directory, `${directory}.held`);
+              fs.mkdirSync(directory);
+            }
+            writeFileSync(receiptPath, 'foreign replacement\n');
+            replaced = true;
+          }
+        }
+      }, async () => {
+        await assert.rejects(installs.installProductionHap.invoke(
+          request, { signal: new AbortController().signal }), { code: 'receipt-identity' });
+      });
+      assert.equal(replaced, true);
+      assert.equal(await readFile(receiptPath, 'utf8'), 'foreign replacement\n');
+    });
+  }
+});
+
+async function withReceiptIoMocks(t, overrides, operation) {
+  const mocks = Object.entries(overrides).map(([name, implementation]) =>
+    t.mock.method(fs, name, implementation));
+  syncBuiltinESMExports();
+  try {
+    return await operation();
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
 
 test('HDC install rejects an executable identity swap hidden by Number rounding', async (t) => {
   const fixture = await installFixture(t);
