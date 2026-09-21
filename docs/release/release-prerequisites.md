@@ -283,6 +283,9 @@ already-versioned manifests must agree before release/asset writes.
 The client may create or reuse an identical draft and upload the matching HAR; it does not
 publish, overwrite or delete releases/assets. It rechecks tag/commit identity and verifies actual
 asset state, size and SHA-256. A missing/null provider digest or a conflicting draft fails closed.
+The `reuse-identical-draft-v1` contract fixes the release title (`name`) to the requested tag,
+alongside the draft/prerelease flags and source marker. A renamed or missing title is a conflict,
+not permission to rename the draft or upload into it.
 Retain the real `releaseId`, `assetId`, `draft`, `reusedRelease`, `uploaded`, and `identity` result
 only after owner-authorized execution. This receipt is neither a storage approval nor an R12
 AppGallery publication record.

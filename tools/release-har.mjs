@@ -170,7 +170,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
   function validateRelease(value, expectedId) {
     if (!value || !Number.isSafeInteger(value.id) || value.id < 1 ||
       (expectedId !== undefined && value.id !== expectedId) ||
-      value.tag_name !== input.tag || value.draft !== true ||
+      value.tag_name !== input.tag || value.name !== input.tag || value.draft !== true ||
       value.prerelease !== version.prerelease || value.body !== marker) {
       throw new Error('same-tag release is not an identical draft; refusing to overwrite');
     }

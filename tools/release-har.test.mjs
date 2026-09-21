@@ -25,6 +25,7 @@ test('creates only a draft bound to immutable source/artifact identities and res
   assert.equal(first.uploaded, true);
   assert.equal(first.reusedRelease, false);
   assert.equal(first.identity.artifact.sha256, sha256(fixture.bytes));
+  assert.equal(fixture.state.releases[0].name, fixture.input.tag);
   assert.equal(fixture.state.releases[0].target_commitish, fixture.input.commit);
   assert.equal(fixture.state.releases[0].draft, true);
   assert.equal(fixture.state.releases[0].make_latest, 'false');
@@ -131,6 +132,20 @@ test('refuses published/different drafts and duplicate or conflicting assets wit
     await assert.rejects(fixture.run(), /draft|asset|multiple/);
     assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, writes);
     assert.equal(fixture.state.calls.some((call) => call.method === 'DELETE'), false);
+  }
+});
+
+test('identical-draft reuse rejects changed or missing titles before any upload', async (t) => {
+  for (const title of ['A different release title', '', null, undefined]) {
+    const fixture = await releaseFixture(t);
+    await fixture.run();
+    fixture.state.releases[0].name = title;
+    fixture.state.assets.length = 0;
+    const previousCalls = fixture.state.calls.length;
+    await assert.rejects(fixture.run(), /not an identical draft/);
+    assert.equal(fixture.state.calls.slice(previousCalls).some(
+      (call) => ['POST', 'PATCH', 'DELETE'].includes(call.method)), false);
+    assert.deepEqual(fixture.state.assets, []);
   }
 });
 
