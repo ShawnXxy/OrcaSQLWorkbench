@@ -355,6 +355,12 @@ purpose-bound procedures, nonce/digest-bound receipts, cancellation, and candida
 `mysql-v1-hdc-install.mjs` supplies independently admitted, pinned fixed-argument HDC installation
 ports only. It does not implement launch, scenario execution, or capture; every scenario still
 reports the `reviewed-default-runner` engineering blocker.
+The private HDC selector must match the digest in the independently reviewed
+[selector-approval attestation](mysql-v1-evidence/README.md) before installation. Requests and
+receipts bind the approved fixture and attestation/selector digests without recording the raw
+selector, and approval is readmitted across installation. `physicalDeviceIdentityVerified` remains
+`false`: this does not verify which physical hardware HDC currently selects or replace the required
+native observations. Digests are pseudonymous commitments, not anonymization.
 
 The compiled `CampaignRecoveryDevice.test.ets` exercises public RPC/workspace recovery through
 test-only Worker/timer ports. Those deterministic tests do not establish actual ThreadWorker death,
