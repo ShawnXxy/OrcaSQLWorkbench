@@ -200,7 +200,11 @@ that sequence. `migrationDestinations` maps run IDs to distinct approved, attest
 device fixture IDs before any operation begins. Every repetition executes the complete procedure
 sequence; Worker/Web recovery requires at least three, not one receipt with a repetition count.
 
-`invoke(request, { signal })` receives an immutable request. The response must be
+`invoke(request, { signal, revalidateCustody })` receives an immutable request and a local
+directory-custody check. Reviewed ports call this check before their effects and cleanup; it
+carries the executor's original directory identities rather than admitting a replacement tree.
+The default HDC port combines it with its own admission check. The callback and filesystem
+identities are not serialized into requests, receipts, or campaign records. The response must be
 `{ receipt: { path, sha256 } }`; only a capture/migration verification step may additionally return
 `privateBundle: { inputRoot, manifestPath }`. A command exit code alone, an empty callback result,
 a skipped assertion, or a deterministic test report cannot establish a scenario pass.
@@ -327,6 +331,18 @@ Filesystem identity comparisons use BigInt device/inode values and exact nanosec
 including binary identity across an install and ownership checks before cleanup. A file-size
 conversion to Number occurs only after checking the bounded size; filesystem identities are never
 rounded into Number or added to the JSON API.
+Input snapshots pin the exact filesystem device/inode identities of the repository's ancestor chain,
+contract/evidence directories, and an existing candidate-output directory. Those identities remain
+bound through preflight, callbacks, default-port readmission, publication, and cleanup. Newly created
+output directories are checked before use. Directory timestamps are not used as identity: writing
+an ordinary child file must not invalidate its unchanged parent.
+
+An ordinary directory replacement is rejected even when every copied file has identical bytes.
+Missing, linked, non-directory, or unverifiable previously admitted parents fail with a bounded
+`directory-custody` error. Cleanup does not follow a replacement chain to delete matching files.
+If custody is lost after a file has been created, owned files, temporary candidates, or execution
+locks may remain in the displaced tree for operator inspection; copied foreign files are preserved.
+The existing termination-uncertainty rule still takes precedence over automatic lock cleanup.
 
 Cancellation, a failed step, stale input, invalid evidence, or an incomplete repetition produces no
 accepted candidate and never advances the canonical campaign. Confirmed settlement releases the

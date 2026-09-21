@@ -5,7 +5,7 @@ import { access, link, lstat, mkdir, readFile, readdir, symlink, writeFile } fro
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import {
   assessMysqlV1Campaign, campaignScenarioInventory, executeMysqlV1Campaign
 } from './mysql-v1-campaign.mjs';
@@ -18,6 +18,245 @@ import { checkMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CAMPAIGN = new URL('../docs/release/mysql-v1-evidence/campaign.json', import.meta.url);
+
+test('executor rejects byte-identical directory-chain replacements before acquiring its lock', async (t) => {
+  for (const scope of ['repository', 'release-parent', 'evidence-root']) {
+    await t.test(scope, async (inner) => {
+      const fixture = await createCampaignFixture(inner);
+      const target = scope === 'repository' ? fixture.root :
+        scope === 'release-parent' ? dirname(fixture.evidenceRoot) : fixture.evidenceRoot;
+      const held = `${target}.original`;
+      const originalIdentity = await lstat(target, { bigint: true });
+      const originalCampaign = await readFile(join(fixture.evidenceRoot, 'campaign.json'));
+      const ports = fixturePorts(fixture);
+      const install = ports.installProductionHap;
+      let replaced = false;
+      Object.defineProperty(ports, 'installProductionHap', { get: () => {
+        if (!replaced) {
+          fs.renameSync(target, held);
+          fs.cpSync(held, target, { recursive: true });
+          replaced = true;
+        }
+        return install;
+      } });
+      if (scope === 'repository') inner.after(() => fs.promises.rm(held, { recursive: true, force: true }));
+
+      await assert.rejects(executeMysqlV1Campaign({
+        root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports, persist: true
+      }), { code: 'directory-custody' });
+
+      assert.equal(replaced, true);
+      assert.notEqual((await lstat(target, { bigint: true })).ino, originalIdentity.ino);
+      assert.deepEqual(await readFile(join(fixture.evidenceRoot, 'campaign.json')), originalCampaign);
+      assert.equal(fixture.calls.length, 0);
+      await assert.rejects(access(join(fixture.evidenceRoot, '.campaign-execution.lock')), { code: 'ENOENT' });
+      await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('executor preserves copied foreign trees and lock files after a final callback replaces their parent', async (t) => {
+  for (const scope of ['release-parent', 'evidence-root']) {
+    await t.test(scope, async (inner) => {
+      const fixture = await createCampaignFixture(inner);
+      const target = scope === 'release-parent' ? dirname(fixture.evidenceRoot) : fixture.evidenceRoot;
+      const held = `${target}.original`;
+      const heldEvidence = join(held, relative(target, fixture.evidenceRoot));
+      const before = await readFile(join(fixture.evidenceRoot, 'campaign.json'));
+      const ports = fixturePorts(fixture);
+      const invoke = ports.runDeviceTests.invoke;
+      let copiedLock;
+      ports.runDeviceTests.invoke = async (request, context) => {
+        const result = await invoke(request, context);
+        // All executor and receipt file descriptors have closed before this callback resolves.
+        fs.renameSync(target, held);
+        fs.cpSync(held, target, { recursive: true });
+        copiedLock = fs.readFileSync(join(fixture.evidenceRoot, '.campaign-execution.lock'));
+        return result;
+      };
+      await assert.rejects(executeMysqlV1Campaign({
+        root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports, persist: true
+      }), { code: 'directory-custody' });
+      assert.equal(fixture.calls.length, 3);
+      assert.deepEqual(await readFile(join(fixture.evidenceRoot, 'campaign.json')), before);
+      assert.deepEqual(await readFile(join(heldEvidence, 'campaign.json')), before);
+      assert.deepEqual(await readFile(join(fixture.evidenceRoot, '.campaign-execution.lock')), copiedLock);
+      assert.deepEqual(await readFile(join(heldEvidence, '.campaign-execution.lock')), copiedLock);
+      await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+      await assert.rejects(access(join(heldEvidence, 'candidates')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('an existing candidate directory remains bound to the input snapshot until publication', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const directory = join(fixture.evidenceRoot, 'candidates');
+  await mkdir(directory);
+  await writeFile(join(directory, 'earlier-attempt.txt'), 'previous attempt\n');
+  const ports = fixturePorts(fixture);
+  const invoke = ports.runDeviceTests.invoke;
+  ports.runDeviceTests.invoke = async (request, context) => {
+    const result = await invoke(request, context);
+    fs.renameSync(directory, `${directory}.original`);
+    fs.cpSync(`${directory}.original`, directory, { recursive: true });
+    return result;
+  };
+  await assert.rejects(executeMysqlV1Campaign({
+    root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports, persist: true
+  }), { code: 'directory-custody' });
+  assert.deepEqual(await readdir(directory), ['earlier-attempt.txt']);
+  assert.deepEqual(await readdir(`${directory}.original`), ['earlier-attempt.txt']);
+  await assert.rejects(access(join(fixture.evidenceRoot, '.campaign-execution.lock')), { code: 'ENOENT' });
+});
+
+test('candidate publication and cleanup reject a parent replaced after the temporary file closes', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const held = `${fixture.evidenceRoot}.original`;
+  const openSync = fs.openSync;
+  const closeSync = fs.closeSync;
+  let temporaryFd;
+  let replaced = false;
+  const mocks = [
+    t.mock.method(fs, 'openSync', (path, flags, mode) => {
+      const fd = openSync(path, flags, mode);
+      if (typeof path === 'string' && path.endsWith('.tmp') && flags === 'wx') temporaryFd = fd;
+      return fd;
+    }),
+    t.mock.method(fs, 'closeSync', (fd) => {
+      closeSync(fd);
+      if (fd === temporaryFd) {
+        temporaryFd = undefined;
+        fs.renameSync(fixture.evidenceRoot, held);
+        fs.cpSync(held, fixture.evidenceRoot, { recursive: true });
+        replaced = true;
+      }
+    })
+  ];
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture), persist: true
+    }), { code: 'directory-custody' });
+  } finally {
+    for (const mock of mocks) mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(replaced, true);
+  const original = await readdir(join(held, 'candidates'));
+  assert.equal(original.length, 1);
+  assert.ok(original[0].endsWith('.tmp'));
+  assert.deepEqual(await readdir(join(fixture.evidenceRoot, 'candidates')), original);
+  assert.deepEqual(await readFile(join(fixture.evidenceRoot, 'candidates', original[0])),
+    await readFile(join(held, 'candidates', original[0])));
+  await access(join(fixture.evidenceRoot, '.campaign-execution.lock'));
+  await access(join(held, '.campaign-execution.lock'));
+});
+
+test('executor rejects missing, linked, non-directory and unverifiable custody before any runner starts', async (t) => {
+  for (const change of ['missing', 'junction', 'file', 'unverifiable']) {
+    await t.test(change, async (inner) => {
+      const fixture = await createCampaignFixture(inner);
+      const target = fixture.evidenceRoot;
+      const held = `${target}.original`;
+      const ports = fixturePorts(fixture);
+      const install = ports.installProductionHap;
+      let changed = false;
+      const lstatSync = fs.lstatSync;
+      const mocked = inner.mock.method(fs, 'lstatSync', (path, options) => {
+        if (path === target && changed && change === 'unverifiable') {
+          throw Object.assign(new Error(`Denied private path ${target}`), { code: 'EACCES' });
+        }
+        return lstatSync(path, options);
+      });
+      syncBuiltinESMExports();
+      Object.defineProperty(ports, 'installProductionHap', { get: () => {
+        if (!changed) {
+          if (change !== 'unverifiable') fs.renameSync(target, held);
+          if (change === 'junction') fs.symlinkSync(held, target, 'junction');
+          if (change === 'file') fs.writeFileSync(target, 'foreign non-directory\n');
+          changed = true;
+        }
+        return install;
+      } });
+      try {
+        await assert.rejects(executeMysqlV1Campaign({
+          root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports, persist: true
+        }), (error) => {
+          assert.equal(error.code, 'directory-custody');
+          assert.equal(error.message.includes(fixture.root), false);
+          return true;
+        });
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+      assert.equal(changed, true);
+      assert.equal(fixture.calls.length, 0);
+      const evidence = change === 'unverifiable' ? fixture.evidenceRoot : held;
+      await assert.rejects(access(join(evidence, '.campaign-execution.lock')), { code: 'ENOENT' });
+      await assert.rejects(access(join(evidence, 'candidates')), { code: 'ENOENT' });
+      if (change === 'file') assert.equal(await readFile(target, 'utf8'), 'foreign non-directory\n');
+      if (change === 'junction') assert.equal((await lstat(target)).isSymbolicLink(), true);
+    });
+  }
+});
+
+test('failed lock initialization does not clean through a replacement parent with identical lock bytes', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const lock = join(fixture.evidenceRoot, '.campaign-execution.lock');
+  const held = `${fixture.evidenceRoot}.original`;
+  await withLockInitializationFailure(t, lock, {
+    afterClose: () => {
+      fs.renameSync(fixture.evidenceRoot, held);
+      fs.cpSync(held, fixture.evidenceRoot, { recursive: true });
+    }
+  }, async () => {
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports: fixturePorts(fixture)
+    }), { code: 'directory-custody' });
+  });
+  const original = await readFile(join(held, '.campaign-execution.lock'));
+  assert.equal(original.length, 11);
+  assert.deepEqual(await readFile(lock), original);
+  assert.equal(fixture.calls.length, 0);
+});
+
+test('directory custody compares exact BigInt identities even where Number values alias', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  const target = fixture.evidenceRoot;
+  const first = 2n ** 54n;
+  let replaced = false;
+  const lstatSync = fs.lstatSync;
+  const mocked = t.mock.method(fs, 'lstatSync', (path, options) => {
+    const metadata = lstatSync(path, options);
+    if (path === target) {
+      const identity = replaced ? first + 1n : first;
+      metadata.ino = options?.bigint ? identity : Number(identity);
+    }
+    return metadata;
+  });
+  syncBuiltinESMExports();
+  const ports = fixturePorts(fixture);
+  const install = ports.installProductionHap;
+  Object.defineProperty(ports, 'installProductionHap', { get: () => {
+    if (!replaced) {
+      fs.renameSync(target, `${target}.original`);
+      fs.cpSync(`${target}.original`, target, { recursive: true });
+      replaced = true;
+    }
+    return install;
+  } });
+  try {
+    assert.equal(Number(first), Number(first + 1n));
+    await assert.rejects(executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports
+    }), { code: 'directory-custody' });
+    assert.equal(fixture.calls.length, 0);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
 
 test('failed lock initialization removes its partial file before a later attempt retries', async (t) => {
   const fixture = await createCampaignFixture(t);
