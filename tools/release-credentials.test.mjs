@@ -99,6 +99,38 @@ test('approved contract reads honor root checkpoints before and after successful
   assert.equal(checks, 2, 'a failed read must not hide root replacement behind a contract error');
 });
 
+test('approved contract reads enforce the existing 1 MiB repository-document bound and strict decoding', async (t) => {
+  const root = await temporaryRoot(t);
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  await fs.mkdir(join(root, 'docs', 'release'), { recursive: true });
+  const document = JSON.stringify({
+    schemaVersion: 1, signing: { approved: true, references: ['fixture'] }
+  });
+  const maximumBytes = 1024 * 1024;
+  await fs.writeFile(path, document.padEnd(maximumBytes, ' '));
+  assert.equal((await readApprovedContract(root, 'signing', { reference: 'fixture' })).approved, true);
+  for (const bytes of [
+    Buffer.from(document.padEnd(maximumBytes + 1, ' ')),
+    Buffer.from('{"synthetic-private-contract-value":'),
+    Buffer.concat([Buffer.from(document.slice(0, -1) + ',"note":"'), Buffer.from([0xff]), Buffer.from('"}')])
+  ]) {
+    await fs.writeFile(path, bytes);
+    let checks = 0;
+    await assert.rejects(readApprovedContract(root, 'signing', { reference: 'fixture' },
+      async () => { checks++; }), (error) => {
+      assert.equal(error.code, 'RELEASE_CONTRACT_INVALID');
+      assert.equal(error.message, 'Cannot read the approved release contract');
+      assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(root));
+      assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-contract-value/);
+      return true;
+    });
+    assert.equal(checks, 2);
+  }
+  await fs.writeFile(path, 'null');
+  await assert.rejects(readApprovedContract(root, 'signing', { reference: 'fixture' }),
+    { code: 'RELEASE_CONTRACT_INVALID' });
+});
+
 test('provider failures preserve controlled codes but never provider-owned diagnostics or metadata', async (t) => {
   const marker = 'synthetic-private-error-boundary';
   class VendorError extends ReleaseOperationError {

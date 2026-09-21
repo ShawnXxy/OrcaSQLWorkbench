@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -31,6 +31,39 @@ test('AppGallery rejects non-exact flags, cross-lane flags, and unapproved polic
   await writeFile(path, JSON.stringify(document));
   await writeFile(join(fixture.root, 'AppScope', 'app.json5'), '{app:{vendor:"example"}}');
   await assert.rejects(run({ root: fixture.root, environment: enabled }, adapter), /appGalleryReady is required/);
+});
+
+test('AppGallery rejects linked approval records introduced after admission before credential or network work', async (t) => {
+  for (const kind of ['leaf-link', 'ancestor-link', 'hard-link']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-agc-approval-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const record = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      fixture.adapter.provider.resolveIdentity = () => assert.fail('linked approval must not start provider work');
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
+        if (kind === 'ancestor-link') {
+          const directory = dirname(record);
+          const external = join(outside, 'release');
+          await rename(directory, external);
+          await symlink(external, directory, 'junction');
+        } else {
+          const external = join(outside, 'release-prerequisites.json');
+          await rename(record, external);
+          if (kind === 'leaf-link') await symlink(external, record, 'file');
+          else await link(external, record);
+        }
+        return fixture.adapter;
+      }), (error) => {
+        assert.equal(error.code, 'RELEASE_CONTRACT_INVALID');
+        assert.equal(error.message, 'Cannot read the approved release contract');
+        assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(outside));
+        return true;
+      });
+      assert.equal(fixture.credentialReads(), 0);
+      assert.deepEqual(fixture.steps, []);
+    });
+  }
 });
 
 test('approved synthetic publication validates signed evidence, uploads exact bytes, polls and independently verifies success', async (t) => {
