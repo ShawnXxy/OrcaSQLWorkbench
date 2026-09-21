@@ -3,7 +3,7 @@ import { defineReleaseOperation } from './release-policy.mjs';
 export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   const operations = typeof adapter === 'function' ? await adapter() : adapter;
   const { object, integer, relativePath, readJsonWithin, readFileWithin, sha256,
-    inspectArchive, extractArchive, pathWithin } = await import('./release-io.mjs');
+    inspectArchive, extractArchiveWithCleanup, pathWithin } = await import('./release-io.mjs');
   const fs = await import('node:fs/promises');
   const { dirname, delimiter } = await import('node:path');
   const { spawnSync } = await import('node:child_process');
@@ -64,7 +64,8 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   if (!entries.some((entry) => entry.path.startsWith(`${layout.sdk}/`) && entry.type === 'file')) {
     throw new Error('approved layout is missing SDK contents');
   }
-  const destination = await extractArchive(root, input.destination, entries);
+  const extraction = await extractArchiveWithCleanup(root, input.destination, entries);
+  const destination = extraction.path;
   try {
     const hvigorw = await pathWithin(destination, layout.hvigorw);
     const node = await pathWithin(destination, layout.node);
@@ -100,7 +101,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     return { archiveSha256: archive.sha256, destination, hvigorw, node, ohpm, sdk, build };
   } catch (error) {
     try {
-      await fs.rm(destination, { recursive: true });
+      await extraction.cleanup();
     } catch (cleanup) {
       throw new AggregateError([error, cleanup], 'toolchain setup and cleanup failed');
     }

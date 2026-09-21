@@ -292,6 +292,10 @@ export function crc32(bytes) {
 }
 
 export async function extractArchive(root, destination, entries) {
+  return (await extractArchiveWithCleanup(root, destination, entries)).path;
+}
+
+export async function extractArchiveWithCleanup(root, destination, entries) {
   const directories = [];
   try {
     const target = await createPrivateDirectory(root, destination, directories);
@@ -306,7 +310,11 @@ export async function extractArchive(root, destination, entries) {
       }
     }
     await validateDirectoryChain(directories);
-    return target;
+    let cleanupResult;
+    return Object.freeze({
+      path: target,
+      cleanup: () => (cleanupResult ??= removeCreatedDirectories(directories))
+    });
   } catch (error) {
     try {
       await removeCreatedDirectories(directories);
