@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-09-21 |
 | **Status** | Local checks, dormant hosted templates, guarded version/HAR/SDK-signing operations, and separate code/delivery gates exist; hosted execution, physical certification, and publication are not established |
 
 This document describes the implemented automation and its current guards. Remaining engineering
@@ -147,12 +147,14 @@ not run delivery certification or copy the ambient process environment:
 | Delivery field | Meaning |
 |---|---|
 | `configurationReady` | All five approval capabilities are true and configuration has no consistency violations |
-| `implementationAvailable` | `build.yml`, `release.yml`, versioning, primary signing, fallback signing, and AppGallery entry points exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
+| `implementationAvailable` | Both dormant workflows, the setup action, the release CLI, all six operations, and their required runtime/checker helpers exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
 | `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication` |
 | `deliveryReady` | All three conditions above hold |
-| `implementationBlockers`, `certificationBlockers` | Missing entry points and authoritative certification failure diagnostics, separate from configuration violations |
+| `implementationBlockers`, `certificationBlockers` | Missing delivery sources and authoritative certification failure diagnostics, separate from configuration violations |
 
-`tools/delivery-readiness.mjs` checks availability without importing or executing delivery tools.
+`tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
+delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK
+providers, Hvigor wrapper, release/evidence checkers, delivery checker, and source fingerprinting.
 Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
 next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's
@@ -163,7 +165,8 @@ and peels only the immutable object, never a second lookup of the mutable ref. B
 explicit `refs/tags/` namespace. A final tag-name comparison additionally rejects a tag that stays
 moved after certification. Moving and restoring the ref cannot substitute a different certified
 commit. Untracked additions or working-tree replacements cannot repair missing, empty, or symlink
-entry points in a previously tagged release.
+delivery sources in a previously tagged release. Each inventory path is checked independently in
+both locations; a complete tag cannot repair a missing local source either.
 Checker invocation failures and timeouts are certification blockers.
 
 `check:mysql-v1-delivery-ready` requires this aggregate and reports its blockers. It is a

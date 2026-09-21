@@ -20,12 +20,17 @@ const approvedCapabilities = {
 const sources = new Map([
   ['.github/workflows/build.yml',
     'name: build\non: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n' +
-    '    steps:\n      - run: npm run build:core\n'],
+    '    steps:\n      - run: node tools/release-cli.mjs setup-harmonyos\n'],
   ['.github/workflows/release.yml',
     'name: release\non: workflow_dispatch\njobs:\n  release:\n    runs-on: ubuntu-latest\n' +
-    '    steps:\n      - run: node tools/set-app-version.mjs\n'],
+    '    steps:\n      - run: node tools/release-cli.mjs release-har\n'],
+  ['.github/actions/setup-harmonyos/action.yml',
+    'name: setup\nruns:\n  using: composite\n  steps:\n' +
+    '    - run: node tools/release-cli.mjs setup-harmonyos\n      shell: bash\n'],
   ...[
+    ['setup-harmonyos', 'hostedCiReady'],
     ['set-app-version', 'tagVersionReady'],
+    ['release-har', 'harReleaseReady'],
     ['materialize-signing', 'signingReady'],
     ['run-fallback-signing', 'fallbackReady'],
     ['agc-publish', 'appGalleryReady']
@@ -34,7 +39,12 @@ const sources = new Map([
     "import { defineReleaseOperation } from './release-policy.mjs';\n" +
     `export const run = defineReleaseOperation('${capability}',\n` +
     '  async (adapter) => adapter.execute());\n'
-  ])
+  ]),
+  ...[
+    'release-cli', 'release-policy', 'release-io', 'release-credentials',
+    'sdk-signing-provider', 'run-hvigor', 'check-release-readiness',
+    'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence'
+  ].map((name) => [`tools/${name}.mjs`, '// Availability fixture, not behavioral proof.\n'])
 ]);
 
 test('repository entry points do not supply approvals, tagged availability, or executed certification',
@@ -93,7 +103,7 @@ test('availability plus a successful certification validator permits aggregate r
     assert.match(uncertified.certificationBlockers.join('\n'), /campaign/);
   });
 
-test('each missing entry point independently blocks delivery even with certification',
+test('each missing delivery source independently blocks delivery even with certification',
   async (t) => {
     const root = await fixture(t);
     for (const path of sources.keys()) {
@@ -110,19 +120,36 @@ test('each missing entry point independently blocks delivery even with certifica
     }
   });
 
-test('checkout additions cannot supply entry points absent from the certified tag', async (t) => {
+test('a complete certified tag cannot supply a missing local delivery source', async (t) => {
   const root = await fixture(t);
   await writeSources(root);
-  await rm(join(root, 'tools', 'agc-publish.mjs'));
   await tagSources(root);
-  await write(root, 'tools/agc-publish.mjs', sources.get('tools/agc-publish.mjs'));
-  const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
-  assert.equal(result.certificationComplete, true);
-  assert.equal(result.implementationAvailable, false);
-  assert.equal(result.deliveryReady, false);
-  assert.deepEqual(result.implementationBlockers, [
-    'tools/agc-publish.mjs: delivery source is missing from the certified tag'
-  ]);
+  for (const [path, content] of sources) {
+    await rm(join(root, ...path.split('/')));
+    const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+    assert.equal(result.certificationComplete, true);
+    assert.equal(result.implementationAvailable, false);
+    assert.equal(result.deliveryReady, false);
+    assert.deepEqual(result.implementationBlockers, [`${path}: delivery source is missing`]);
+    await write(root, path, content);
+  }
+});
+
+test('checkout additions cannot supply delivery sources absent from the certified tag', async (t) => {
+  const root = await fixture(t);
+  for (const [path, content] of sources) {
+    await writeSources(root);
+    await rm(join(root, ...path.split('/')));
+    await tagSources(root);
+    await write(root, path, content);
+    const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+    assert.equal(result.certificationComplete, true);
+    assert.equal(result.implementationAvailable, false);
+    assert.equal(result.deliveryReady, false);
+    assert.deepEqual(result.implementationBlockers, [
+      `${path}: delivery source is missing from the certified tag`
+    ]);
+  }
 });
 
 test('checkout replacements cannot hide empty or symlink blobs in the certified tag', async (t) => {
