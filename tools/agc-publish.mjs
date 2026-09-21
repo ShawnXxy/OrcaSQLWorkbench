@@ -228,9 +228,22 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   }
 
   async function pause(milliseconds) {
-    requireRelease(milliseconds <= maximumDelayMs && now() + milliseconds < deadline,
+    const remaining = deadline - now();
+    requireRelease(milliseconds <= maximumDelayMs && milliseconds < remaining,
       'RELEASE_DEADLINE', 'Provider delay exceeds the bounded publication deadline');
-    await providerCall('Publication delay', () => sleep(milliseconds), () => undefined);
+    let timer;
+    try {
+      await Promise.race([
+        new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new ReleaseOperationError('RELEASE_DEADLINE', 'Publication exceeded its duration bound'));
+          }, remaining);
+        }),
+        providerCall('Publication delay', () => sleep(milliseconds), () => undefined)
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function request(step, payload, authenticated = true) {

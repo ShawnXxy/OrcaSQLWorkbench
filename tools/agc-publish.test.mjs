@@ -364,6 +364,161 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
   }
 });
 
+test('a never-settling publication delay expires at the remaining operation deadline', async (t) => {
+  for (const phase of ['poll', 'retry', 'authentication retry']) {
+    await t.test(phase, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const start = fixture.now();
+      let clock = start;
+      fixture.adapter.now = () => clock;
+      const deadline = start + fixture.adapter.input.limits.maximumElapsedMs;
+      const method = phase === 'poll' ? 'publish' : phase === 'retry' ? 'lookup' : 'authenticate';
+      const original = fixture.adapter.provider[method];
+      fixture.adapter.provider[method] = function (request) {
+        let result;
+        if (phase === 'authentication retry') {
+          fixture.steps.push('authenticate');
+          fixture.ownedBuffers.push(request.credentials.get('FIXTURE_AGC_CREDENTIAL'));
+        } else {
+          result = original.call(this, request);
+        }
+        clock += 250;
+        return phase === 'poll' ? result : { httpStatus: 503 };
+      };
+      let enteredDelay;
+      const delaying = new Promise((resolve) => { enteredDelay = resolve; });
+      fixture.adapter.sleep = (milliseconds) => {
+        fixture.delays.push(milliseconds);
+        enteredDelay();
+        return new Promise(() => {});
+      };
+      let outcome;
+      const completed = run({ root: fixture.root, environment: enabled }, fixture.adapter).then(
+        (value) => { outcome = { value }; },
+        (error) => { outcome = { error }; }
+      );
+      await delaying;
+      const stepsBeforeExpiry = [...fixture.steps];
+      assert.deepEqual(fixture.delays, [fixture.adapter.input.limits.delayMs]);
+      const remaining = deadline - clock;
+      clock = deadline - 1;
+      subtest.mock.timers.tick(remaining - 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(outcome, undefined, 'the delay must not expire before its remaining deadline');
+      clock = deadline;
+      subtest.mock.timers.tick(1);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(outcome?.error?.code, 'RELEASE_DEADLINE',
+        'the public operation must settle even when injected sleep never does');
+      assert.equal(outcome.error.message, 'Publication exceeded its duration bound');
+      await completed;
+      assert.deepEqual(fixture.steps, stepsBeforeExpiry);
+      assert.ok(!fixture.steps.includes('status'));
+      assert.ok(!fixture.steps.includes('verifyPublication'));
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('publication delay timers are cleared after success and sanitized sleep failures', async (t) => {
+  for (const outcome of ['resolve', 'throw', 'reject']) {
+    await t.test(outcome, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const scheduled = subtest.mock.method(globalThis, 'setTimeout');
+      const cleared = subtest.mock.method(globalThis, 'clearTimeout');
+      const normalSleep = fixture.adapter.sleep;
+      fixture.adapter.sleep = (milliseconds) => {
+        if (outcome === 'resolve') return Promise.resolve().then(() => normalSleep(milliseconds));
+        fixture.delays.push(milliseconds);
+        const error = new Error('synthetic-private-sleep-diagnostic');
+        if (outcome === 'throw') throw error;
+        return Promise.reject(error);
+      };
+      const operation = run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      if (outcome === 'resolve') {
+        assert.equal((await operation).status, 'published');
+        assert.ok(fixture.steps.includes('status'));
+        assert.ok(fixture.steps.includes('verifyPublication'));
+      } else {
+        await assert.rejects(operation, (error) => {
+          assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
+          assert.equal(error.message, 'Release provider operation failed; untrusted diagnostics are suppressed');
+          assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-sleep-diagnostic/);
+          return true;
+        });
+        assert.ok(!fixture.steps.includes('status'));
+        assert.ok(!fixture.steps.includes('verifyPublication'));
+      }
+      assert.deepEqual(fixture.delays, [fixture.adapter.input.limits.delayMs]);
+      const deadlines = scheduled.mock.calls.filter(
+        (call) => call.arguments[1] === fixture.adapter.input.limits.maximumElapsedMs);
+      assert.equal(deadlines.length, 1);
+      assert.equal(cleared.mock.calls.filter((call) => call.arguments[0] === deadlines[0].result).length, 1);
+      const stepsAfterSettlement = [...fixture.steps];
+      subtest.mock.timers.runAll();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(fixture.steps, stepsAfterSettlement);
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('late sleep resolution or rejection cannot restart a deadline-expired publication', async (t) => {
+  for (const lateOutcome of ['resolve', 'reject']) {
+    await t.test(lateOutcome, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const scheduled = subtest.mock.method(globalThis, 'setTimeout');
+      const cleared = subtest.mock.method(globalThis, 'clearTimeout');
+      let clock = fixture.now();
+      fixture.adapter.now = () => clock;
+      const deadline = clock + fixture.adapter.input.limits.maximumElapsedMs;
+      let enteredDelay;
+      const delaying = new Promise((resolve) => { enteredDelay = resolve; });
+      let settleSleep;
+      let sleepSettled = false;
+      fixture.adapter.sleep = (milliseconds) => {
+        fixture.delays.push(milliseconds);
+        const sleep = new Promise((resolve, reject) => { settleSleep = lateOutcome === 'resolve' ? resolve : reject; });
+        enteredDelay();
+        return sleep.then(
+          (value) => { sleepSettled = true; return value; },
+          (error) => { sleepSettled = true; throw error; }
+        );
+      };
+      let outcome;
+      const completed = run({ root: fixture.root, environment: enabled }, fixture.adapter).then(
+        (value) => { outcome = { value }; },
+        (error) => { outcome = { error }; }
+      );
+      await delaying;
+      clock = deadline;
+      subtest.mock.timers.tick(fixture.adapter.input.limits.maximumElapsedMs);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(outcome?.error?.code, 'RELEASE_DEADLINE');
+      assert.equal(outcome.error.message, 'Publication exceeded its duration bound');
+      await completed;
+      assert.equal(sleepSettled, false, 'expiring the await does not cancel injected sleep');
+      const deadlines = scheduled.mock.calls.filter(
+        (call) => call.arguments[1] === fixture.adapter.input.limits.maximumElapsedMs);
+      assert.equal(deadlines.length, 1);
+      assert.equal(cleared.mock.calls.filter((call) => call.arguments[0] === deadlines[0].result).length, 1);
+      const settledOutcome = outcome;
+      const stepsAfterExpiry = [...fixture.steps];
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+      settleSleep(lateOutcome === 'resolve' ? undefined : new Error('synthetic-private-late-sleep-diagnostic'));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(sleepSettled, true);
+      assert.equal(outcome, settledOutcome);
+      assert.doesNotMatch(`${outcome.error.stack}\n${JSON.stringify(outcome.error)}`,
+        /synthetic-private-late-sleep-diagnostic/);
+      assert.deepEqual(fixture.steps, stepsAfterExpiry);
+      assert.ok(!fixture.steps.includes('status'));
+      assert.ok(!fixture.steps.includes('verifyPublication'));
+      assert.deepEqual(fixture.delays, [fixture.adapter.input.limits.delayMs]);
+    });
+  }
+});
+
 test('post-upload artifact changes and late tag drift fail before success is reported', async (t) => {
   for (const name of ['artifact', 'tag']) {
     await t.test(name, async (subtest) => {
