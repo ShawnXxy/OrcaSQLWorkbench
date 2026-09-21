@@ -276,12 +276,21 @@ owner-provided non-secret input files. The exact input schemas, owner responsibi
 operation sequence are documented in [`release-prerequisites.md`](release-prerequisites.md) and
 [`toolchain-evidence.md`](toolchain-evidence.md). Version updates are not a multi-file
 power-failure-atomic transaction.
+The version transaction retains the exact opened lock identity and does not remove a replacement
+owner's lock when the operation finishes. A changed lock is an explicit cleanup failure, not a
+successful release of transaction ownership.
 
 Nested extraction destinations create and revalidate missing parents one component at a time.
 Setup retains the extraction helper's identity-bound cleanup handle for later validation or build
-failures; it refuses changed root, ancestor, or leaf ownership instead of deleting a replacement
-tree. Only newly created empty parents are removed during rollback. HTTPS acquisition rejects
-trailing-dot hostnames, `localhost`, and its subdomains without rewriting the approved URL.
+failures, including the extracted entries' identities and file digests. Setup checks the extracted
+tree before executing the optional build; cleanup refuses changed ownership or unrelated entries
+instead of recursively deleting foreign data. Only newly created empty parents are removed during
+rollback. The bounded manifest counts files and explicit/implicit directories against the
+100,000-entry limit, and validation streams directory membership. These checks detect observed
+filesystem changes, not an atomic OS execution lock.
+Launch exceptions and nonzero build exits use controlled diagnostics before cleanup.
+HTTPS acquisition rejects trailing-dot hostnames, `localhost`, and its subdomains without
+rewriting the approved URL.
 These hostname checks are not DNS-resolution or public-reachability certification.
 
 Draft HAR reuse is bound to the independently verified annotated tag and its immutable commit,
@@ -298,6 +307,13 @@ explicitly controlled code and canonical static message. An exported error class
 signal: private messages, stacks, causes, and metadata are not propagated. Unknown or unreadable
 codes fail safely, while established signature, fallback, timeout, and admitted-root codes remain
 available to callers. Error-code inspection does not invoke provider accessors.
+Structured provider results are also read and validated inside the guarded exception seam.
+Signing, fallback confirmation, and publication consume plain validated copies, not provider-owned
+getters or proxies that could throw private diagnostics during later field access.
+`providerCall(label, operation, validate)` awaits the operation-specific validator inside that
+guard. By default it accepts primitive/void values and genuine `Buffer` results; other
+object/function results require an explicit validator. Credential and authentication byte transfers
+use bounded native copies and cleanup rather than calling methods supplied by the returned object.
 
 The SDK binding is implemented and tested without real signing. Actual credentials, profiles,
 owner approvals, signed artifacts, and physical observations remain separate. AppGallery inspection
