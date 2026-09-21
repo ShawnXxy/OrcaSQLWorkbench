@@ -61,8 +61,12 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   if (sha256(bytes) !== archive.sha256) throw new Error('approved archive SHA-256 mismatch');
   const entries = inspectArchive(bytes, archive);
   for (const key of toolRoles) {
-    if (!entries.some((entry) => entry.path === layout[key] && entry.type === 'file' && entry.bytes.length > 0)) {
+    const entry = entries.find((value) => value.path === layout[key] && value.type === 'file');
+    if (!entry || entry.bytes.length === 0) {
       throw new Error(`approved layout is missing ${key}`);
+    }
+    if (runner.platform !== 'win32' && (entry.mode & 0o100) === 0) {
+      throw new Error(`approved layout ${key} must be executable on the POSIX runner`);
     }
   }
   if (!entries.some((entry) => entry.path.startsWith(`${layout.sdk}/`) && entry.type === 'file')) {

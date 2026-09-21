@@ -159,6 +159,45 @@ test('duplicate tool roles and case aliases fail before local or public archive 
   }
 });
 
+test('POSIX tool roles require executable archive entries before extraction or launch', async (t) => {
+  for (const platform of ['linux', 'darwin']) {
+    for (const role of ['hvigorw', 'node', 'ohpm']) {
+      for (const build of [false, true]) {
+        await t.test(`${platform}:${role}:build=${build}`, async (subtest) => {
+          const fixture = await setupFixture(subtest, { modes: { [role]: 0o600 } });
+          fixture.record.hostedSetup.runner.platform = platform;
+          await fixture.save();
+          if (build) Object.assign(fixture.input, {
+            hvigorArgs: ['assembleHar'], commandTimeoutMs: 1000, maximumOutputBytes: 1024
+          });
+          let launches = 0;
+          await assert.rejects(fixture.run({
+            runtime: { platform, arch: process.arch },
+            spawnSync() { launches++; return { status: 0, stdout: '', stderr: '' }; }
+          }), new RegExp(`${role}.*executable`));
+          assert.equal(launches, 0);
+          await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+        });
+      }
+    }
+  }
+});
+
+test('executable POSIX tools and Windows tool entries retain supported setup behavior', async (t) => {
+  for (const platform of ['linux', 'darwin', 'win32']) {
+    const mode = platform === 'win32' ? 0o600 : 0o700;
+    const fixture = await setupFixture(t, { modes: { hvigorw: mode, node: mode, ohpm: mode } });
+    fixture.record.hostedSetup.runner.platform = platform;
+    await fixture.save();
+    const result = await fixture.run({
+      runtime: { platform, arch: process.arch },
+      get spawnSync() { throw new Error('unexpected launch'); }
+    });
+    assert.equal(result.build, null);
+    assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+  }
+});
+
 test('failed builds remove only the newly installed toolchain and redact build output', async (t) => {
   for (const response of [
     { status: 1, stdout: 'do-not-expose-build-output', stderr: '' },
@@ -521,15 +560,16 @@ function assertControlledBuildFailure(error, forbidden, status) {
   assert.equal(error.stack, `Error: ${error.message}`);
 }
 
-async function setupFixture(t) {
+async function setupFixture(t, { modes = {} } = {}) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-setup-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   for (const path of ['docs/release', 'AppScope', 'tools', '.github/workflows']) {
     await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
   }
   const bytes = gzipSync(tar([
-    ['tool/hvigorw.bat', 'synthetic-hvigor'], ['tool/node.exe', 'synthetic-node'],
-    ['tool/ohpm.bat', 'synthetic-ohpm'], ['sdk/default/file', 'synthetic-sdk']
+    ['tool/hvigorw.bat', 'synthetic-hvigor', modes.hvigorw],
+    ['tool/node.exe', 'synthetic-node', modes.node],
+    ['tool/ohpm.bat', 'synthetic-ohpm', modes.ohpm], ['sdk/default/file', 'synthetic-sdk']
   ]));
   const record = { schemaVersion: 1, hostedConfigurationReady: true, hostedSetup: {
     schemaVersion: 1,
@@ -561,11 +601,11 @@ async function setupFixture(t) {
 
 function tar(members) {
   const chunks = [];
-  for (const [name, text] of members) {
+  for (const [name, text, mode = 0o700] of members) {
     const bytes = Buffer.from(text);
     const header = Buffer.alloc(512);
     header.write(name, 0, 100);
-    header.write('0000700', 100);
+    header.write(mode.toString(8).padStart(7, '0'), 100);
     header.write(bytes.length.toString(8).padStart(11, '0'), 124);
     header.fill(32, 148, 156);
     header.write('0', 156);
