@@ -534,10 +534,11 @@ function approvedDeviceSelector(snapshot, fixtureId) {
     throw new CampaignExecutionError('device-target-binding', 'Reviewed fixture selector approval is invalid.');
   }
   return {
-    kind: 'hdc-selector-sha256-v1',
+    kind: 'hdc-selector-tool-sha256-v2',
     fixtureId: device.fixtureId,
     attestationSha256: device.attestation.sha256,
     targetSha256: approval.hdcTargetSha256,
+    toolSha256: approval.hdcToolSha256,
     physicalDeviceIdentityVerified: false
   };
 }

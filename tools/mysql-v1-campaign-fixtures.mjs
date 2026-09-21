@@ -155,14 +155,15 @@ export async function saveCampaignFixture(fixture) {
   await writeMysqlV1EvidenceProjections(fixture.campaign, fixture.root);
 }
 
-export function deviceSelectorApprovalFixture(device, selector) {
+export function deviceSelectorApprovalFixture(device, selector, toolSha256 = sha256('offline tool fixture')) {
   return [
-    'format=mysql-v1-hdc-selector-approval-v1',
+    'format=mysql-v1-hdc-install-approval-v2',
     'status=approved',
     `fixtureId=${device.fixtureId}`,
     `deviceType=${device.deviceType}`,
     `apiLevel=${device.apiLevel}`,
     `hdcTargetSha256=${mysqlV1HdcSelectorSha256(device.fixtureId, selector)}`,
+    `hdcToolSha256=${toolSha256}`,
     'approvalSource=offline-device-review',
     'approvalDate=2026-08-30'
   ].join('\n') + '\n';

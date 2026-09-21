@@ -45,8 +45,12 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('device-target-binding',
             'The private HDC selector does not match the independently reviewed fixture approval.');
         }
+        if (executableSha256 !== admission.deviceApproval.toolSha256) {
+          throw new CampaignExecutionError('hdc-tool-binding',
+            'The runtime HDC digest does not match the independently reviewed tool approval.');
+        }
         const artifactPath = artifacts?.[name === 'installTestHap' ? 'testHap' : 'hap'];
-        const executableIdentity = verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024);
+        const executableIdentity = verifyApprovedHdcTool(executable, admission.deviceApproval.toolSha256);
         const artifactIdentity = verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
           512 * 1024 * 1024);
         if (signal.aborted) throw new CampaignExecutionError('cancelled', 'Install was cancelled before launch.');
@@ -66,13 +70,13 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           !Number.isSafeInteger(outcome.exitCode) || outcome.exitCode < 0 || outcome.exitCode > 255) {
           throw new CampaignExecutionError('install-result', 'HDC requires an observed process exit code.');
         }
-        verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024, executableIdentity);
+        verifyApprovedHdcTool(executable, admission.deviceApproval.toolSha256, executableIdentity);
         verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
           512 * 1024 * 1024, artifactIdentity);
         const readmitted = await admitMysqlV1InstallProcedure(request, { root });
         if (!isDeepStrictEqual(readmitted.deviceApproval, admission.deviceApproval)) {
           throw new CampaignExecutionError('device-target-binding',
-            'Reviewed fixture selector approval changed during installation.');
+            'Reviewed fixture selector or tool approval changed during installation.');
         }
         if (signal.aborted) {
           throw new CampaignExecutionError('termination-unconfirmed',
@@ -82,6 +86,15 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
       }
     }
   ]));
+}
+
+function verifyApprovedHdcTool(path, expectedSha256, expectedIdentity = null) {
+  try {
+    return verifyBinary(path, expectedSha256, null, 64 * 1024 * 1024, expectedIdentity);
+  } catch {
+    throw new CampaignExecutionError('hdc-tool-binding',
+      'The HDC executable does not match the independently reviewed tool approval.');
+  }
 }
 
 function runHdcInstall({ executable, args, cwd, signal, timeoutMs, maxOutputBytes }) {

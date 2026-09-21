@@ -1371,27 +1371,31 @@ export function mysqlV1DeviceSelectorApproval(text, device) {
   const normalized = text.replaceAll('\r\n', '\n');
   const lines = (normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized).split('\n');
   const prefix = [
-    'format=mysql-v1-hdc-selector-approval-v1',
+    'format=mysql-v1-hdc-install-approval-v2',
     'status=approved',
     `fixtureId=${device.fixtureId}`,
     `deviceType=${device.deviceType}`,
     `apiLevel=${device.apiLevel}`
   ];
-  if (lines.length !== 8 || !prefix.every((line, index) => lines[index] === line) ||
-    !lines[5].startsWith('hdcTargetSha256=') || !lines[6].startsWith('approvalSource=') ||
-    !lines[7].startsWith('approvalDate=')) {
-    throw new Error('Device selector approval must match the eight-line reviewed fixture contract.');
+  if (lines.length !== 9 || !prefix.every((line, index) => lines[index] === line) ||
+    !lines[5].startsWith('hdcTargetSha256=') || !lines[6].startsWith('hdcToolSha256=') ||
+    !lines[7].startsWith('approvalSource=') || !lines[8].startsWith('approvalDate=')) {
+    throw new Error('Device selector approval must match the nine-line reviewed selector and tool contract.');
   }
   const hdcTargetSha256 = lines[5].slice('hdcTargetSha256='.length);
-  const approvalSource = lines[6].slice('approvalSource='.length);
-  const approvalDate = lines[7].slice('approvalDate='.length);
+  const hdcToolSha256 = lines[6].slice('hdcToolSha256='.length);
+  const approvalSource = lines[7].slice('approvalSource='.length);
+  const approvalDate = lines[8].slice('approvalDate='.length);
   if (!DIGEST_PATTERN.test(hdcTargetSha256) || hdcTargetSha256 === ZERO_DIGEST) {
     throw new Error('Device selector approval requires a nonzero lowercase SHA-256 target digest.');
+  }
+  if (!DIGEST_PATTERN.test(hdcToolSha256) || hdcToolSha256 === ZERO_DIGEST) {
+    throw new Error('Device selector approval requires a nonzero lowercase SHA-256 HDC tool digest.');
   }
   if (!APPROVAL_SOURCE_PATTERN.test(approvalSource) || !validCalendarDate(approvalDate)) {
     throw new Error('Device selector approval requires a sanitized approval source and valid calendar date.');
   }
-  return { hdcTargetSha256, approvalSource, approvalDate };
+  return { hdcTargetSha256, hdcToolSha256, approvalSource, approvalDate };
 }
 
 function validateServers(values, evidenceRoot, violations) {
