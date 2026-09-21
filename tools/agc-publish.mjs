@@ -51,9 +51,16 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   requireRelease(Array.isArray(contract.endpoints) && contract.endpoints.length > 0,
     'RELEASE_CONTRACT_INVALID', 'Approved provider endpoints are required');
   const endpointOrigins = new Set(contract.endpoints.map((endpoint) => safeEndpoint(endpoint).origin));
-  requireRelease(Array.isArray(binding.uploadOrigins) && binding.uploadOrigins.length > 0 &&
-    binding.uploadOrigins.every((origin) => endpointOrigins.has(safeEndpoint(origin).origin)),
+  const suppliedOrigins = binding.uploadOrigins;
+  requireRelease(Array.isArray(suppliedOrigins) && suppliedOrigins.length > 0,
   'RELEASE_CONTRACT_INVALID', 'Upload origins must be explicitly present in the approved endpoint contract');
+  const uploadOrigins = new Set(suppliedOrigins.map((value) => {
+    const url = safeEndpoint(value);
+    requireRelease(/^https:\/\/[^/?#\\@\s]+\/?$/i.test(value) &&
+      url.pathname === '/' && url.search === '' && endpointOrigins.has(url.origin),
+    'RELEASE_CONTRACT_INVALID', 'Upload origins must be approved HTTPS origins without paths or queries');
+    return url.origin;
+  }));
 
   const now = operations.now ?? Date.now;
   const monotonicNow = operations.monotonicNow ?? (() => performance.now());
@@ -227,7 +234,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
     requireRelease(typeof uploadIdentifier === 'string' && /^[A-Za-z0-9._-]{1,256}$/.test(uploadIdentifier),
       'RELEASE_RESPONSE_INVALID', 'Upload negotiation must return a bounded opaque identifier');
     const url = safeEndpoint(value.url);
-    requireRelease(binding.uploadOrigins.includes(url.origin) && endpointOrigins.has(url.origin),
+    requireRelease(uploadOrigins.has(url.origin),
       'RELEASE_UPLOAD_ORIGIN', 'Upload negotiation returned an origin outside the approved contract');
     return { uploadIdentifier, url: url.href };
   }
