@@ -44,7 +44,7 @@ export async function deliveryReadiness(
   const implementationBlockers = [];
   for (const path of DELIVERY_SOURCES) {
     try {
-      const metadata = await lstat(join(repositoryRoot, ...path.split('/')));
+      const metadata = await deliverySourceMetadata(repositoryRoot, path);
       if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size === 0) {
         implementationBlockers.push(`${path}: delivery source must be a non-empty regular file`);
       }
@@ -102,6 +102,18 @@ export async function deliveryReadiness(
     implementationBlockers,
     certificationBlockers
   };
+}
+
+async function deliverySourceMetadata(root, path) {
+  const parts = path.split('/');
+  for (let depth = 0; depth < parts.length; depth++) {
+    const ancestor = parts.slice(0, depth);
+    const metadata = await lstat(join(root, ...ancestor));
+    if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
+      throw new Error(`ancestor ${ancestor.join('/') || '.'} must be a real directory`);
+    }
+  }
+  return lstat(join(root, ...parts));
 }
 
 function annotatedTagObject(root, tag) {

@@ -155,6 +155,9 @@ not run delivery certification or copy the ambient process environment:
 `tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
 delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK
 providers, Hvigor wrapper, release/evidence checkers, delivery checker, and source fingerprinting.
+On-disk availability also requires real directories from the repository root through every source
+ancestor. A regular leaf reached through a symbolic link or junction cannot count as available,
+even when the certified Git tree contains the expected blob at that path.
 Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
 next to the helper, not an executable under a caller-supplied `--root`, and retains the checker's

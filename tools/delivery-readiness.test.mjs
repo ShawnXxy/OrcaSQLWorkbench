@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -169,6 +169,41 @@ test('checkout replacements cannot hide empty or symlink blobs in the certified 
   assert.equal(result.implementationBlockers.length, 2);
   assert.ok(result.implementationBlockers.every((value) =>
     value.endsWith('certified delivery source must be a non-empty regular Git blob')));
+});
+
+test('a certified Git blob cannot mask linked on-disk delivery ancestors', async (t) => {
+  for (const path of ['.github', '.github/actions', '.github/actions/setup-harmonyos', 'tools']) {
+    await t.test(path, async (subtest) => {
+      const root = await fixture(subtest);
+      const foreign = await fixture(subtest);
+      await writeSources(root);
+      await tagSources(root);
+      const localPath = join(root, ...path.split('/'));
+      const foreignPath = join(foreign, 'tree');
+      await rename(localPath, foreignPath);
+      await symlink(foreignPath, localPath, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+      assert.equal(result.certificationComplete, true);
+      assert.equal(result.implementationAvailable, false);
+      assert.equal(result.deliveryReady, false);
+      assert.match(result.implementationBlockers.join('\n'), /ancestor.*real directory/);
+      assert.doesNotMatch(result.implementationBlockers.join('\n'), /certified tag|Git blob/);
+    });
+  }
+});
+
+test('a linked repository root cannot supply on-disk delivery availability', async (t) => {
+  const root = await fixture(t);
+  const parent = await fixture(t);
+  await writeSources(root);
+  await tagSources(root);
+  const alias = join(parent, 'checkout');
+  await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const result = await deliveryReadiness(alias, approvedCapabilities, [], () => [], releaseTag);
+  assert.equal(result.certificationComplete, true);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /ancestor.*real directory/);
 });
 
 test('availability requires an annotated tag, not a lightweight tag or branch', async (t) => {
