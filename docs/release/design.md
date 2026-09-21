@@ -124,7 +124,10 @@ Native checks use the existing strict runners for clean HAR, production HAP, and
 builds and both Hypium unit modules. Only the known generated artifacts and named Hypium
 `test_result.txt` files are invalidated before execution. Fresh reports must contain the registered
 class/case identities and consistent nonzero success counts with no failures, errors, or ignored
-tests. `hvigor ERROR` remains a failure even with exit zero. Bounded archive inspection checks the
+tests. Capture reads one bounded single-link descriptor snapshot, requiring stable exact identity,
+metadata and successful close before parsing or copying. Counts, captured bytes and report hashes
+therefore share one verified read; foreign aliases or replaced reports are not invalidated or accepted.
+`hvigor ERROR` remains a failure even with exit zero. Bounded archive inspection checks the
 captured artifact hashes, formats, and required package members. Compiling the target-test HAP is
 not execution on physical hardware.
 
