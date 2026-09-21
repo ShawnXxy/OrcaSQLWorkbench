@@ -322,6 +322,9 @@ Before staging any file, it captures the parent directory chains for every reque
 Each chain is revalidated for staging, replacement, rollback and cleanup. An unchanged target can
 still be rolled back when another target's parent is replaced, but foreign replacement trees and
 their copied staging files are preserved; the independently owned root lock can still be released.
+Version manifests additionally retain an opaque parent-custody checkpoint with their initial
+bounded read, before other manifests are read. Replacement carries that checkpoint forward rather
+than admitting a new same-content parent as its baseline. Ordinary reader result fields stay unchanged.
 
 Nested extraction destinations create and revalidate missing parents one component at a time.
 Setup retains the extraction helper's identity-bound cleanup handle for later validation or build

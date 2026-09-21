@@ -64,6 +64,15 @@ export async function readFileWithin(root, path, maximumBytes = 1024 * 1024) {
   return { path: absolute, bytes, mode };
 }
 
+export async function readFileForReplacement(root, path, maximumBytes = 1024 * 1024) {
+  const parents = await captureParentChain(root, path);
+  const snapshot = await readFileWithin(root, path, maximumBytes);
+  await validateDirectoryChain(parents);
+  return Object.defineProperty(snapshot, 'verifyParents', {
+    value: () => validateDirectoryChain(parents)
+  });
+}
+
 async function readFileSnapshotWithin(root, path, maximumBytes, expectedIdentity) {
   integer(maximumBytes, 'file size limit', 512 * 1024 * 1024);
   const absolute = await pathWithin(root, path);
@@ -569,6 +578,23 @@ async function directoryIdentity(path) {
   return { ino: metadata.ino, dev: metadata.dev };
 }
 
+async function captureParentChain(root, path, directories = new Map()) {
+  const parts = relativePath(path).split('/').slice(0, -1);
+  const chain = [];
+  let current = resolve(root);
+  for (const part of ['', ...parts]) {
+    if (part !== '') current = join(current, part);
+    let directory = directories.get(current);
+    if (directory === undefined) {
+      directory = { path: current, identity: await directoryIdentity(current) };
+      directories.set(current, directory);
+    }
+    chain.push(directory);
+  }
+  await validateDirectoryChain(chain);
+  return chain;
+}
+
 async function validateDirectoryChain(directories) {
   for (const directory of directories) {
     await directory.verifyRoot?.();
@@ -614,23 +640,14 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
     const plans = [];
     for (const change of changes) {
       await validateLock();
+      const verifyParents = change.verifyParents;
+      await verifyParents?.();
       const path = relativePath(change.path);
       const key = path.toLowerCase();
       if (names.has(key)) throw new Error('duplicate transaction path');
       names.add(key);
-      const chain = [parents[0]];
-      let directoryPath = parents[0].path;
-      for (const part of path.split('/').slice(0, -1)) {
-        directoryPath = join(directoryPath, part);
-        let directory = directories.get(directoryPath);
-        if (directory === undefined) {
-          directory = { path: directoryPath, identity: await directoryIdentity(directoryPath) };
-          directories.set(directoryPath, directory);
-        }
-        chain.push(directory);
-      }
-      await validateDirectoryChain(chain);
-      plans.push({ ...change, path, parents: chain });
+      const chain = await captureParentChain(root, path, directories);
+      plans.push({ ...change, path, parents: chain, verifyParents });
     }
     for (const change of plans) {
       await validateChange(change);
@@ -669,6 +686,7 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
   } finally {
     for (const item of staged) {
       try {
+        await item.verifyParents?.();
         await validateDirectoryChain(item.parents);
         await fs.rm(item.temporary, { force: true });
       } catch (cleanup) {
@@ -692,6 +710,7 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
 
   async function validateChange(item) {
     await validateLock();
+    await item.verifyParents?.();
     await validateDirectoryChain(item.parents);
   }
 

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { promises as mutableFs } from 'node:fs';
 import * as fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -136,6 +138,48 @@ test('restores both manifests when the second replacement fails', async (t) => {
   assert.deepEqual(await fs.readFile(join(root, 'AppScope', 'app.json5')), app);
   assert.deepEqual(await fs.readFile(join(root, 'orcasql_core', 'oh-package.json5')), core);
   assert.deepEqual((await fs.readdir(join(root, 'AppScope'))), ['app.json5']);
+});
+
+test('initial manifest parent custody survives later manifest reads before the transaction begins', async (t) => {
+  const root = await fixture(t);
+  const appDirectory = join(root, 'AppScope');
+  const app = await fs.readFile(join(appDirectory, 'app.json5'));
+  const corePath = join(root, 'orcasql_core', 'oh-package.json5');
+  const core = await fs.readFile(corePath);
+  const originalOpen = mutableFs.open;
+  let replaced = false;
+  t.mock.method(mutableFs, 'open', async (path, ...args) => {
+    const handle = await originalOpen(path, ...args);
+    if (path !== corePath || replaced) return handle;
+    return {
+      stat: (options) => handle.stat(options),
+      read: (...parameters) => handle.read(...parameters),
+      async close() {
+        await handle.close();
+        if (!replaced) {
+          replaced = true;
+          const saved = join(root, 'original-app');
+          await fs.rename(appDirectory, saved);
+          await fs.cp(saved, appDirectory, { recursive: true });
+          await fs.writeFile(join(appDirectory, 'foreign'), 'foreign data');
+        }
+      }
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let renames = 0;
+  await assert.rejects(run({ root }, {
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    rename: async (...args) => { renames++; return fs.rename(...args); }
+  }), /directory identity changed/);
+  assert.equal(replaced, true);
+  assert.equal(renames, 0);
+  assert.deepEqual(await fs.readFile(join(appDirectory, 'app.json5')), app);
+  assert.deepEqual(await fs.readFile(corePath), core);
+  assert.equal(await fs.readFile(join(appDirectory, 'foreign'), 'utf8'), 'foreign data');
+  assert.deepEqual((await fs.readdir(appDirectory)).sort(), ['app.json5', 'foreign']);
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
 });
 
 test('version transactions reject a same-content replacement parent before the next rename', async (t) => {

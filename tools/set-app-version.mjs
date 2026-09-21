@@ -2,7 +2,7 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('tagVersionReady', async (adapter) => {
   const operations = typeof adapter === 'function' ? await adapter() : adapter;
-  const { integer, object, parseJsonDocument, readJsonWithin, readFileWithin, replaceFiles } =
+  const { integer, object, parseJsonDocument, readJsonWithin, readFileForReplacement, replaceFiles } =
     await import('./release-io.mjs');
   const { parseJson5Document } = await import('./check-release-readiness.mjs');
   const { Worker } = await import('node:worker_threads');
@@ -48,7 +48,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     throw new Error('checkOnly must be boolean');
   }
 
-  const app = await readFileWithin(root, 'AppScope/app.json5');
+  const app = await readFileForReplacement(root, 'AppScope/app.json5');
   const appText = decode(app.bytes);
   const appDocument = parseJson5Document(appText);
   object(appDocument.app, 'app manifest');
@@ -57,17 +57,17 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     throw new Error('version mutation cannot downgrade the current versionCode');
   }
   const changes = [];
-  stage('AppScope/app.json5', app.bytes, appText, [
+  stage('AppScope/app.json5', app, appText, [
     [['app', 'versionName'], versionName], [['app', 'versionCode'], versionCode]
   ]);
   if (policy.updateCorePackageVersion) {
-    const core = await readFileWithin(root, 'orcasql_core/oh-package.json5');
+    const core = await readFileForReplacement(root, 'orcasql_core/oh-package.json5');
     const coreText = decode(core.bytes);
     const coreDocument = parseJson5Document(coreText);
     if (coreDocument.name !== '@arkdb/mysql' || typeof coreDocument.version !== 'string') {
       throw new Error('core package must identify @arkdb/mysql and its existing version');
     }
-    stage('orcasql_core/oh-package.json5', core.bytes, coreText, [[['version'], versionName]]);
+    stage('orcasql_core/oh-package.json5', core, coreText, [[['version'], versionName]]);
   }
   await replaceFiles(root, changes, operations.rename, operations.verifyRoot);
   return { ...result, changed: changes.map((change) => change.path) };
@@ -130,9 +130,10 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     }
   }
 
-  function stage(path, before, text, replacements) {
+  function stage(path, snapshot, text, replacements) {
+    const before = snapshot.bytes;
     const after = Buffer.from(replaceProperties(text, replacements));
-    if (!before.equals(after)) changes.push({ path, before, after });
+    if (!before.equals(after)) changes.push({ path, before, after, verifyParents: snapshot.verifyParents });
   }
 
   function replaceProperties(text, replacements) {

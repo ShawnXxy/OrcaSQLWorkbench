@@ -7,7 +7,8 @@ import { join, resolve } from 'node:path';
 import { deflateRawSync, gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { crc32, extractArchive, extractArchiveWithCleanup, inspectArchive, inspectArtifact, integer, object,
-  pathWithin, readFileWithin, readJsonWithin, relativePath, replaceFiles, sha256 } from './release-io.mjs';
+  pathWithin, readFileForReplacement, readFileWithin, readJsonWithin, relativePath, replaceFiles, sha256
+} from './release-io.mjs';
 
 const limits = { format: 'zip', maximumEntries: 100, maximumEntryBytes: 4096, maximumExpandedBytes: 65536 };
 
@@ -49,6 +50,26 @@ test('reads bounded regular inputs and rejects links, aliases, and missing paths
   await assert.rejects(readJsonWithin(root, 'bad.json'), SyntaxError);
 });
 
+test('replacement reads retain opaque parent custody without changing the ordinary reader shape', async (t) => {
+  const root = await fixture(t);
+  await fs.mkdir(join(root, 'parent'));
+  await fs.writeFile(join(root, 'parent', 'version'), 'old');
+  const snapshot = await readFileForReplacement(root, 'parent/version');
+  assert.deepEqual(Object.keys(snapshot), ['path', 'bytes', 'mode']);
+  assert.equal(typeof snapshot.verifyParents, 'function');
+  assert.throws(() => { snapshot.verifyParents = async () => {}; }, TypeError);
+  await snapshot.verifyParents();
+  await fs.rename(join(root, 'parent'), join(root, 'original-parent'));
+  await fs.cp(join(root, 'original-parent'), join(root, 'parent'), { recursive: true });
+  assert.deepEqual((await readFileWithin(root, 'parent/version')).bytes, snapshot.bytes);
+  await assert.rejects(snapshot.verifyParents(), /directory identity changed/);
+  await assert.rejects(replaceFiles(root, [{
+    path: 'parent/version', before: snapshot.bytes, after: Buffer.from('new'),
+    verifyParents: snapshot.verifyParents
+  }]), /directory identity changed/);
+  assert.equal(await fs.readFile(join(root, 'parent', 'version'), 'utf8'), 'old');
+  assert.deepEqual(await fs.readdir(join(root, 'parent')), ['version']);
+});
 test('repository JSON rejects duplicate decoded keys at every object depth without echoing them', async (t) => {
   const root = await fixture(t);
   for (const text of [
