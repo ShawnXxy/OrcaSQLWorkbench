@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join, parse, posix, relative, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -826,9 +826,12 @@ function inspectLogCoverage(coverage, violations) {
 async function removeGeneratedResult(path, label = 'test result') {
   await assertUnlinkedPath(path);
   try {
-    const metadata = await lstat(path);
+    const metadata = await lstat(path, { bigint: true });
     if (!metadata.isFile() || metadata.isSymbolicLink()) {
       throw new Error(`generated native ${label} must be a regular file before invalidation`);
+    }
+    if (label === 'test result' && metadata.nlink !== 1n) {
+      throw new Error('generated native test result must be single-link before invalidation');
     }
     await unlink(path);
   } catch (error) {
@@ -838,12 +841,44 @@ async function removeGeneratedResult(path, label = 'test result') {
 
 async function inspectNativeTestResult(check, artifactRoot, violations) {
   await assertUnlinkedPath(check.resultPath);
-  const metadata = await lstat(check.resultPath);
-  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size < 1 ||
-    metadata.size > 16 * 1024 * 1024) {
-    throw new Error('native test result must be a bounded non-empty regular file');
+  const before = await lstat(check.resultPath, { bigint: true });
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n ||
+    before.size < 1n || before.size > 16n * 1024n * 1024n) {
+    throw new Error('native test result must be a bounded non-empty regular single-link file');
   }
-  const bytes = await readFile(check.resultPath);
+  const sameSnapshot = (left, right, compareChangeTime = true) =>
+    right.isFile() && !right.isSymbolicLink() && right.nlink === 1n &&
+    left.dev === right.dev && left.ino === right.ino && left.size === right.size &&
+    left.mode === right.mode && left.mtimeNs === right.mtimeNs &&
+    (!compareChangeTime || left.ctimeNs === right.ctimeNs);
+  const handle = await open(check.resultPath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  let bytes;
+  try {
+    const opened = await handle.stat({ bigint: true });
+    // NTFS can finalize change time on the first reopen; identity and write time must still match.
+    if (!sameSnapshot(before, opened, process.platform !== 'win32')) {
+      throw new Error('native test result changed while opening');
+    }
+    bytes = Buffer.alloc(Number(before.size));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await handle.read(
+        bytes, offset, Math.min(64 * 1024, bytes.length - offset), offset);
+      if (bytesRead === 0) throw new Error('native test result was truncated while reading');
+      offset += bytesRead;
+    }
+    const { bytesRead: extraBytes } = await handle.read(Buffer.alloc(1), 0, 1, bytes.length);
+    if (extraBytes !== 0) throw new Error('native test result grew while reading');
+    const after = await handle.stat({ bigint: true });
+    await assertUnlinkedPath(check.resultPath);
+    const named = await lstat(check.resultPath, { bigint: true });
+    if (!sameSnapshot(opened, after) || !sameSnapshot(after, named)) {
+      throw new Error('native test result changed while reading');
+    }
+  } finally {
+    await handle.close();
+  }
   const assessment = assessHypiumResult(
     new TextDecoder('utf-8', { fatal: true }).decode(bytes), check.nativeRegistrations);
   violations.push(...assessment.violations);
