@@ -142,15 +142,15 @@ export async function readApprovedContract(root, section, binding, verifyRoot) {
   let document;
   let failure;
   try {
-    document = JSON.parse(await filesystem.readFile(
-      join(root, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
+    const { readJsonWithin } = await import('./release-io.mjs');
+    document = await readJsonWithin(root, 'docs/release/release-prerequisites.json');
   } catch {
     failure = new ReleaseOperationError('RELEASE_CONTRACT_INVALID', 'Cannot read the approved release contract');
   }
   await verifyRoot?.();
   if (failure !== undefined) throw failure;
-  const contract = document[section];
-  requireRelease(document.schemaVersion === 1 && contract?.approved === true &&
+  const contract = document?.[section];
+  requireRelease(document?.schemaVersion === 1 && contract?.approved === true &&
     Array.isArray(contract.references) && typeof binding?.reference === 'string' &&
     contract.references.includes(binding.reference),
   'RELEASE_CONTRACT_INVALID', 'The provider binding must name an approved contract reference');

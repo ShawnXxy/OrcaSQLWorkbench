@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -46,6 +46,41 @@ test('signing rejects unapproved and malformed policy before lazy adapter constr
     await writeFile(path, JSON.stringify(document));
     await assert.rejects(run({ root: fixture.root, environment: enabled },
       () => assert.fail('blocked lazy factory access')), /signingReady|secretNames/);
+  }
+});
+
+test('primary contract reads reject linked approval records introduced after admission before provider work', async (t) => {
+  for (const kind of ['leaf-link', 'ancestor-link', 'hard-link']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-approval-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const record = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      let constructed = 0;
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
+        constructed++;
+        if (kind === 'ancestor-link') {
+          const directory = dirname(record);
+          const external = join(outside, 'release');
+          await rename(directory, external);
+          await symlink(external, directory, 'junction');
+        } else {
+          const external = join(outside, 'release-prerequisites.json');
+          await rename(record, external);
+          if (kind === 'leaf-link') await symlink(external, record, 'file');
+          else await link(external, record);
+        }
+        return fixture.adapter;
+      }), (error) => {
+        assert.equal(error.code, 'RELEASE_CONTRACT_INVALID');
+        assert.equal(error.message, 'Cannot read the approved release contract');
+        assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(outside));
+        return true;
+      });
+      assert.equal(constructed, 1);
+      assert.deepEqual(fixture.effects, []);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
   }
 });
 

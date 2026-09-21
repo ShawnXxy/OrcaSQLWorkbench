@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -25,6 +25,41 @@ test('fallback exact flag and its independent approval reject before adapter acc
   await writeFile(path, JSON.stringify(prerequisites));
   await assert.rejects(run({ root: fixture.root, environment: enabled }, adapter),
     /fallbackReady is required/);
+});
+
+test('fallback rejects post-admission linked approval records before confirmation or staging', async (t) => {
+  for (const kind of ['leaf-link', 'ancestor-link', 'hard-link']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await fallbackFixture(subtest);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-fallback-approval-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const record = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      fixture.adapter.provider.resolveIdentity = () => assert.fail('linked approval must not start provider work');
+      fixture.adapter.protectDirectory = () => assert.fail('linked approval must not start credential staging');
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
+        if (kind === 'ancestor-link') {
+          const directory = dirname(record);
+          const external = join(outside, 'release');
+          await rename(directory, external);
+          await symlink(external, directory, 'junction');
+        } else {
+          const external = join(outside, 'release-prerequisites.json');
+          await rename(record, external);
+          if (kind === 'leaf-link') await symlink(external, record, 'file');
+          else await link(external, record);
+        }
+        return fixture.adapter;
+      }), (error) => {
+        assert.equal(error.code, 'RELEASE_CONTRACT_INVALID');
+        assert.equal(error.message, 'Cannot read the approved release contract');
+        assert.ok(!`${error.stack}\n${JSON.stringify(error)}`.includes(outside));
+        return true;
+      });
+      assert.equal(fixture.confirmations(), 0);
+      assert.equal(fixture.processes(), 0);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
 });
 
 test('fallback-only approval permits one synthetic fallback without activating primary signing', async (t) => {
