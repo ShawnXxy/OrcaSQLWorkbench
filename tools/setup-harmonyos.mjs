@@ -196,10 +196,22 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
       const chunks = [];
       let length = 0;
       try {
+        const { types } = await import('node:util');
+        const byteLength = Object.getOwnPropertyDescriptor(
+          Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
+        const copyBytes = Uint8Array.prototype.set;
         for await (const chunk of body) {
-          length += chunk.byteLength;
-          if (length > archive.maximumBytes) throw new Error('archive size exceeded');
-          chunks.push(Buffer.from(chunk));
+          if (!types.isUint8Array(chunk)) throw new Error('archive chunk must contain bytes');
+          const size = byteLength.call(chunk);
+          if (!Number.isSafeInteger(size) || size < 0 || size > archive.maximumBytes - length) {
+            throw new Error('archive size exceeded');
+          }
+          if (size === 0) continue;
+          // Native typed-array operations bypass chunk-owned size and conversion hooks.
+          const bytes = Buffer.alloc(size);
+          copyBytes.call(bytes, chunk);
+          length += size;
+          chunks.push(bytes);
         }
         return Buffer.concat(chunks);
       } catch {

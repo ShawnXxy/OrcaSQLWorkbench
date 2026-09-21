@@ -287,10 +287,22 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
         const chunks = [];
         let size = 0;
         try {
+          const { types } = await import('node:util');
+          const byteLength = Object.getOwnPropertyDescriptor(
+            Object.getPrototypeOf(Uint8Array.prototype), 'byteLength').get;
+          const copyBytes = Uint8Array.prototype.set;
           for await (const chunk of responseBody) {
-            size += chunk.byteLength;
-            if (size > provider.maximumResponseBytes) throw new Error('GitHub response size limit exceeded');
-            chunks.push(Buffer.from(chunk));
+            if (!types.isUint8Array(chunk)) throw new Error('GitHub response chunk must contain bytes');
+            const length = byteLength.call(chunk);
+            if (!Number.isSafeInteger(length) || length < 0 || length > provider.maximumResponseBytes - size) {
+              throw new Error('GitHub response size limit exceeded');
+            }
+            if (length === 0) continue;
+            // Native typed-array operations bypass chunk-owned size and conversion hooks.
+            const bytes = Buffer.alloc(length);
+            copyBytes.call(bytes, chunk);
+            size += length;
+            chunks.push(bytes);
           }
         } catch {
           controller.abort();
