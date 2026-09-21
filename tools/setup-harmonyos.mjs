@@ -36,7 +36,11 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     throw new Error('approved archive SHA-256 is required');
   }
   integer(archive.maximumBytes, 'archive size limit', 512 * 1024 * 1024);
-  for (const key of ['hvigorw', 'node', 'ohpm', 'sdk']) relativePath(layout[key]);
+  const toolRoles = ['hvigorw', 'node', 'ohpm'];
+  for (const key of [...toolRoles, 'sdk']) relativePath(layout[key]);
+  if (new Set(toolRoles.map((key) => layout[key].toLowerCase())).size !== toolRoles.length) {
+    throw new Error('approved required tool paths must be distinct, ignoring case');
+  }
   if (access.mode === 'preprovisioned-local') relativePath(input.archivePath);
   relativePath(input.destination);
   let command;
@@ -56,7 +60,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     : await acquirePublicArchive();
   if (sha256(bytes) !== archive.sha256) throw new Error('approved archive SHA-256 mismatch');
   const entries = inspectArchive(bytes, archive);
-  for (const key of ['hvigorw', 'node', 'ohpm']) {
+  for (const key of toolRoles) {
     if (!entries.some((entry) => entry.path === layout[key] && entry.type === 'file' && entry.bytes.length > 0)) {
       throw new Error(`approved layout is missing ${key}`);
     }

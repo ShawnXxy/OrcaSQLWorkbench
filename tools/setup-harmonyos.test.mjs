@@ -121,6 +121,44 @@ test('fails before extraction on invalid approvals, digest, layout, runner, or p
   }
 });
 
+test('required tool roles reject duplicate paths before extraction or execution', async (t) => {
+  for (const roles of [
+    ['hvigorw', 'node'], ['node', 'ohpm'], ['hvigorw', 'ohpm'], ['hvigorw', 'node', 'ohpm']
+  ]) {
+    await t.test(roles.join('+'), async (subtest) => {
+      const fixture = await setupFixture(subtest);
+      const path = fixture.record.hostedSetup.layout[roles[0]];
+      for (const role of roles) fixture.record.hostedSetup.layout[role] = path;
+      await fixture.save();
+      let launches = 0;
+      await assert.rejects(fixture.run({ get spawnSync() { launches++; return () => {}; } }),
+        /required tool paths must be distinct/);
+      assert.equal(launches, 0);
+      await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('duplicate tool roles and case aliases fail before local or public archive acquisition', async (t) => {
+  for (const mode of ['preprovisioned-local', 'approved-public-url']) {
+    for (const caseAlias of [false, true]) {
+      const fixture = await setupFixture(t);
+      const contract = fixture.record.hostedSetup;
+      contract.access.mode = mode;
+      contract.access.url = 'https://archive.invalid/approved.tgz';
+      contract.layout.node = caseAlias ? contract.layout.hvigorw.toUpperCase() : contract.layout.hvigorw;
+      await fixture.save();
+      await fs.unlink(join(fixture.root, 'archive.tgz'));
+      let acquisitions = 0;
+      await assert.rejects(fixture.run({
+        get fetch() { acquisitions++; throw new Error('unexpected acquisition'); }
+      }), /required tool paths must be distinct/);
+      assert.equal(acquisitions, 0);
+      await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    }
+  }
+});
+
 test('failed builds remove only the newly installed toolchain and redact build output', async (t) => {
   for (const response of [
     { status: 1, stdout: 'do-not-expose-build-output', stderr: '' },
