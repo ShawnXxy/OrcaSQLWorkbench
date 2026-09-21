@@ -21,6 +21,192 @@ import { mysqlV1DeviceSelectorApproval, mysqlV1HdcSelectorSha256 } from './check
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
+test('default install preserves the admitted attempt when its caller rewrites the mutable request', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const original = structuredClone(request);
+  const replacementAttempt = randomUUID();
+  let launched = 0;
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    launched++;
+    request.binding.attemptId = replacementAttempt;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    const installs = createMysqlV1HdcInstallPorts({
+      root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+    });
+    const result = await installs.installProductionHap.invoke(
+      request, { signal: new AbortController().signal });
+    const receipt = JSON.parse(await readFile(join(fixture.evidenceRoot, result.receipt.path), 'utf8'));
+    assert.equal(launched, 1);
+    assert.equal(receipt.binding.attemptId, original.binding.attemptId);
+    assert.equal(request.binding.attemptId, replacementAttempt);
+    assert.equal(Object.isFrozen(request), false);
+    assert.equal(Object.isFrozen(request.binding), false);
+    assert.ok(result.receipt.path.includes(original.binding.attemptId));
+    await assert.rejects(access(join(fixture.evidenceRoot, 'artifacts', replacementAttempt)), { code: 'ENOENT' });
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('default install receipts retain every admitted field when mutable caller fields change during spawn', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  for (const [name, mutate] of [
+    ['unchanged', () => {}],
+    ['procedure', (request) => {
+      request.binding.procedureId = 'pending-install-test-hap';
+      request.binding.procedurePurpose = 'install-test-hap';
+      request.procedureCommandSha256 = sha256(MYSQL_V1_HDC_INSTALL_COMMANDS.installTestHap);
+    }],
+    ['whole binding', (request) => {
+      request.binding = { ...request.binding, runId: 'rewritten-run', campaignId: 'rewritten-campaign',
+        repetition: 9, deviceFixture: '2in1-api24-pending', scenarioId: 'worker-exit-recovery' };
+    }],
+    ['procedure window', (request) => {
+      request.binding.startedAtUtc = '2020-01-01T00:00:00.000Z';
+      request.operationStartedAtUtc = '2020-01-01T00:00:00.000Z';
+    }],
+    ['artifact and source identity', (request) => {
+      request.artifactIdentity.productionHapSha256 = '9'.repeat(64);
+      request.binding.productionHapSha256 = '9'.repeat(64);
+      request.binding.sourceCommit = '9'.repeat(40);
+      request.inputSha256 = '9'.repeat(64);
+      request.sourceCaseId = 'rewritten-case';
+      request.serverFixture = 'rewritten-server';
+    }],
+    ['reviewed selector and tool identity', (request) => {
+      request.deviceApproval.targetSha256 = '9'.repeat(64);
+      request.deviceApproval.toolSha256 = '9'.repeat(64);
+      request.deviceApproval.attestationSha256 = '9'.repeat(64);
+      request.deviceApproval.physicalDeviceIdentityVerified = true;
+    }],
+    ['late getter and serialization hook', (request) => {
+      Object.defineProperty(request, 'binding', {
+        get: () => { throw new Error('private late getter must not be read'); }
+      });
+      Object.defineProperty(request, 'toJSON', {
+        value: () => { throw new Error('private serialization hook must not run'); }
+      });
+    }]
+  ]) {
+    await t.test(name, async (inner) => {
+      const request = await installAdmissionRequest(fixture, row, 'functional');
+      const original = structuredClone(request);
+      const mocked = inner.mock.method(childProcess, 'spawn', (executable, args) => {
+        assert.equal(executable, fixture.runtime.executable);
+        assert.deepEqual(args, ['-t', 'offline-device-key', 'install', fixture.runtime.artifacts.hap]);
+        mutate(request);
+        const child = new FakeHdcChild();
+        queueMicrotask(() => child.emit('close', 0, null));
+        return child;
+      });
+      syncBuiltinESMExports();
+      try {
+        const installs = createMysqlV1HdcInstallPorts({
+          root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+        });
+        const result = await installs.installProductionHap.invoke(
+          request, { signal: new AbortController().signal });
+        const text = await readFile(join(fixture.evidenceRoot, result.receipt.path), 'utf8');
+        const receipt = JSON.parse(text);
+        const { finishedAtUtc, ...binding } = receipt.binding;
+        assert.deepEqual(binding, original.binding);
+        assert.deepEqual(receipt.procedureWindow, {
+          startedAtUtc: original.operationStartedAtUtc, finishedAtUtc
+        });
+        for (const field of ['sourceCaseId', 'serverFixture', 'inputSha256',
+          'procedureCommandSha256', 'artifactIdentity', 'deviceApproval']) {
+          assert.deepEqual(receipt[field], original[field]);
+        }
+        assert.equal(receipt.evidenceKind, 'procedure');
+        assert.deepEqual(receipt.assertions, []);
+        assert.equal(receipt.deviceApproval.physicalDeviceIdentityVerified, false);
+        assert.equal(text.includes('private late getter'), false);
+        assert.equal(Object.isFrozen(request), false);
+      } finally {
+        mocked.mock.restore();
+        syncBuiltinESMExports();
+      }
+    });
+  }
+});
+
+test('install admission returns a detached immutable canonical request without freezing caller data', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const original = structuredClone(request);
+  let serializationCalls = 0;
+  Object.defineProperty(request, 'toJSON', { value: () => {
+    serializationCalls++;
+    throw new Error('Private serialization hook must not run.');
+  } });
+  const admission = await admitMysqlV1InstallProcedure(request, { root: fixture.root });
+  assert.deepEqual(admission.request, original);
+  assert.notEqual(admission.request, request);
+  for (const field of ['binding', 'artifactIdentity', 'deviceApproval', 'assertionIds']) {
+    assert.notEqual(admission.request[field], request[field]);
+    assert.equal(Object.isFrozen(admission.request[field]), true);
+    assert.equal(Object.isFrozen(request[field]), false);
+  }
+  assert.equal(Object.isFrozen(admission.request), true);
+  assert.equal(Object.isFrozen(request), false);
+  assert.equal(serializationCalls, 0);
+  request.binding.attemptId = randomUUID();
+  request.artifactIdentity.harSha256 = '9'.repeat(64);
+  assert.deepEqual(admission.request, original);
+});
+
+test('unreadable install request fields and object-valued snapshot scalars fail with bounded errors', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const privateMessage = `Private request diagnostic ${fixture.runtime.executable}`;
+  let privateReads = 0;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds,
+    runtime: { get executable() { privateReads++; throw new Error('Private runtime must not be read.'); } }
+  });
+  for (const field of ['binding', 'attemptId', 'operationStartedAtUtc', 'artifactIdentity']) {
+    await t.test(field, async () => {
+      const request = await installAdmissionRequest(fixture, row, 'functional');
+      const owner = field === 'attemptId' ? request.binding : request;
+      Object.defineProperty(owner, field, { get: () => { throw new Error(privateMessage); } });
+      await assert.rejects(installs.installProductionHap.invoke(
+        request, { signal: new AbortController().signal }), (error) => {
+        assert.equal(error.name, 'CampaignExecutionError');
+        assert.equal(error.code, 'install-binding');
+        assert.equal(error.message.includes(privateMessage), false);
+        assert.equal(error.message.includes(fixture.runtime.executable), false);
+        assert.equal(Object.hasOwn(error, 'cause'), false);
+        return true;
+      });
+    });
+  }
+  let hooks = 0;
+  const objectScalar = {
+    toString: () => { hooks++; throw new Error(privateMessage); },
+    toJSON: () => { hooks++; throw new Error(privateMessage); }
+  };
+  for (const field of ['attemptId', 'startedAtUtc', 'operationStartedAtUtc']) {
+    const request = await installAdmissionRequest(fixture, row, 'functional');
+    const owner = field === 'operationStartedAtUtc' ? request : request.binding;
+    owner[field] = objectScalar;
+    await assert.rejects(installs.installProductionHap.invoke(
+      request, { signal: new AbortController().signal }), { name: 'CampaignExecutionError', code: 'install-binding' });
+  }
+  assert.equal(privateReads, 0);
+  assert.equal(hooks, 0);
+  assert.equal(Object.isFrozen(objectScalar), false);
+});
+
 test('executor custody reaches the default install port across an intervening approved callback', async (t) => {
   const fixture = await installFixture(t);
   const held = `${fixture.evidenceRoot}.original`;
@@ -358,7 +544,7 @@ test('a caller cannot rewrite tool approval after the original approved executab
       root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
     });
     await assert.rejects(installs.installProductionHap.invoke(
-      request, { signal: new AbortController().signal }), { code: 'device-target-binding' });
+      request, { signal: new AbortController().signal }), { code: 'install-binding' });
     assert.equal(launches, 1);
     await assert.rejects(access(join(fixture.evidenceRoot, 'artifacts', originalAttempt)), { code: 'ENOENT' });
     await assert.rejects(access(join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId)), { code: 'ENOENT' });
@@ -534,7 +720,7 @@ test('a caller cannot rewrite an in-flight request to a newly approved different
     return { exitCode: 0 };
   });
   await assert.rejects(installs.installProductionHap.invoke(
-    request, { signal: new AbortController().signal }), { code: 'device-target-binding' });
+    request, { signal: new AbortController().signal }), { code: 'install-binding' });
   assert.notDeepEqual(request.deviceApproval, originalApproval);
   await assert.rejects(access(join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId)), { code: 'ENOENT' });
 });
