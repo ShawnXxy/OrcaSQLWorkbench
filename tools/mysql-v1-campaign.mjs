@@ -338,12 +338,18 @@ export async function executeMysqlV1Campaign({
 
 export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROOT } = {}) {
   const runId = request?.binding?.runId;
-  const assessment = await assessMysqlV1Campaign({ root, runIds: [runId] });
+  const snapshot = loadSnapshot(root);
+  const row = Array.isArray(snapshot.campaign?.runs)
+    ? snapshot.campaign.runs.find((value) => typeof runId === 'string' && value?.runId === runId)
+    : undefined;
+  if (!row) {
+    throw new CampaignExecutionError('preflight', 'Install requires a canonical campaign run.');
+  }
+  const phase = row.scenarioId === 'logging-pii-audit' ? 'logging' : 'functional';
+  const assessment = await assessMysqlV1Campaign({ root, runIds: [runId], phase });
   if (!assessment.contractReady) {
     throw new CampaignExecutionError('preflight', 'Install requires current approved campaign contracts.');
   }
-  const snapshot = loadSnapshot(root);
-  const row = snapshot.campaign.runs.find((value) => value.runId === runId);
   const procedure = snapshot.campaign.procedures.find((value) =>
     value.procedureId === request.binding.procedureId &&
     value.purpose === request.binding.procedurePurpose);

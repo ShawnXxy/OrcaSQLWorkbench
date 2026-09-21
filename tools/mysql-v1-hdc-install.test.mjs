@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -7,13 +8,101 @@ import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { executeMysqlV1Campaign } from './mysql-v1-campaign.mjs';
 import {
-  createCampaignFixture, fixturePorts, saveCampaignFixture, sha256, withDistinctInodeReads, writeReceipt
+  admitMysqlV1InstallProcedure, assessMysqlV1Campaign, campaignScenarioInventory, executeMysqlV1Campaign
+} from './mysql-v1-campaign.mjs';
+import {
+  completeFunctionalFixture, createCampaignFixture, fixturePorts, saveCampaignFixture,
+  sha256, withDistinctInodeReads, writeReceipt
 } from './mysql-v1-campaign-fixtures.mjs';
 import { createMysqlV1HdcInstallPorts, MYSQL_V1_HDC_INSTALL_COMMANDS } from './mysql-v1-hdc-install.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+test('logging install readmission selects its canonical phase without claiming logging readiness', async (t) => {
+  const fixture = await installFixture(t);
+  await completeFunctionalFixture(fixture);
+  const row = fixture.campaign.runs.find((value) => value.scenarioId === 'logging-pii-audit' &&
+    value.deviceFixture === fixture.runtime.deviceFixture);
+  const assessment = await assessMysqlV1Campaign({
+    root: fixture.root, runIds: [row.runId], phase: 'logging'
+  });
+  assert.equal(assessment.contractReady, true);
+  assert.equal(assessment.ready, false);
+  assert.deepEqual(assessment.implementationBlockers, ['reviewed-default-runner', 'native-hilog-contract']);
+  const original = await readFile(join(fixture.evidenceRoot, 'campaign.json'));
+  const request = await installAdmissionRequest(fixture, row, 'logging');
+  let invoked = 0;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async () => { invoked++; return { exitCode: 0 }; });
+  const result = await installs.installProductionHap.invoke(request, { signal: new AbortController().signal });
+  const receipt = JSON.parse(await readFile(join(fixture.evidenceRoot, result.receipt.path), 'utf8'));
+  assert.equal(receipt.binding.scenarioId, 'logging-pii-audit');
+  assert.equal(receipt.evidenceKind, 'procedure');
+  assert.deepEqual(receipt.assertions, []);
+  assert.equal(invoked, 1);
+  await assert.rejects(executeMysqlV1Campaign({
+    root: fixture.root, runIds: [row.runId], phase: 'logging',
+    ports: { ...fixturePorts(fixture), ...installs }
+  }), { code: 'preflight' });
+  assert.equal(invoked, 1);
+  assert.deepEqual(await readFile(join(fixture.evidenceRoot, 'campaign.json')), original);
+});
+
+test('install readmission rejects caller phase fields and mismatched canonical scenarios', async (t) => {
+  for (const phase of ['functional', 'logging']) {
+    await t.test(phase, async (inner) => {
+      const fixture = await installFixture(inner);
+      if (phase === 'logging') await completeFunctionalFixture(fixture);
+      const scenarioId = phase === 'logging' ? 'logging-pii-audit' : 'connector-tls-auth';
+      const oppositeScenario = phase === 'logging' ? 'connector-tls-auth' : 'logging-pii-audit';
+      const row = fixture.campaign.runs.find((value) => value.scenarioId === scenarioId &&
+        value.deviceFixture === fixture.runtime.deviceFixture);
+      const request = await installAdmissionRequest(fixture, row, phase);
+      const admitted = await admitMysqlV1InstallProcedure(request, { root: fixture.root });
+      assert.equal(admitted.procedure.purpose, 'install-production-hap');
+      assert.equal(admitted.artifact.role, 'hap');
+      let privateReads = 0;
+      const installs = createMysqlV1HdcInstallPorts({
+        root: fixture.root, procedureIds: fixture.procedureIds,
+        runtime: { get executable() { privateReads++; throw new Error('Unexpected private runtime read.'); } }
+      });
+      for (const mutate of [
+        (value) => { value.phase = phase === 'logging' ? 'functional' : 'logging'; },
+        (value) => { value.binding.phase = phase; },
+        (value) => { value.binding.scenarioId = oppositeScenario; }
+      ]) {
+        const spoofed = structuredClone(request);
+        mutate(spoofed);
+        await assert.rejects(installs.installProductionHap.invoke(
+          spoofed, { signal: new AbortController().signal }), { code: 'install-binding' });
+      }
+      const unknown = structuredClone(request);
+      unknown.binding.runId = 'not-a-canonical-run';
+      await assert.rejects(installs.installProductionHap.invoke(
+        unknown, { signal: new AbortController().signal }), { code: 'preflight' });
+      assert.equal(privateReads, 0);
+    });
+  }
+});
+
+test('install readmission requires the canonical stage regardless of caller phase options', async (t) => {
+  for (const phase of ['functional', 'logging']) {
+    await t.test(phase, async (inner) => {
+      const fixture = await installFixture(inner);
+      if (phase === 'functional') await completeFunctionalFixture(fixture);
+      const scenarioId = phase === 'logging' ? 'logging-pii-audit' : 'connector-tls-auth';
+      const row = fixture.campaign.runs.find((value) => value.scenarioId === scenarioId &&
+        value.deviceFixture === fixture.runtime.deviceFixture);
+      const request = await installAdmissionRequest(fixture, row, phase);
+      await assert.rejects(admitMysqlV1InstallProcedure(request, {
+        root: fixture.root, phase: phase === 'logging' ? 'functional' : 'logging'
+      }), { code: 'preflight' });
+      assert.equal(fixture.calls.length, 0);
+    });
+  }
+});
 
 test('HDC install rejects an executable identity swap hidden by Number rounding', async (t) => {
   const fixture = await installFixture(t);
@@ -384,6 +473,45 @@ async function startDefaultInstall(t, { mockTime = false, onSpawn } = {}) {
   ]);
   assert.equal(admission.spawned, true, admission.outcome?.error?.message);
   return { fixture, controller, child, spawns, completed, get settled() { return settled; } };
+}
+
+async function installAdmissionRequest(fixture, row, phase) {
+  const assessment = await assessMysqlV1Campaign({ root: fixture.root, runIds: [row.runId], phase });
+  const { campaign } = fixture;
+  const procedure = campaign.procedures.find((value) => value.purpose === 'install-production-hap');
+  const startedAtUtc = new Date().toISOString();
+  return {
+    binding: {
+      campaignId: campaign.campaignId,
+      runId: row.runId,
+      scenarioId: row.scenarioId,
+      deviceFixture: row.deviceFixture,
+      sourceCommit: campaign.gitCommit,
+      sourceFingerprint: campaign.sourceFingerprint,
+      productionHapSha256: campaign.artifacts.hap.sha256,
+      testHapSha256: campaign.artifacts.testHap.sha256,
+      attemptId: randomUUID(),
+      repetition: 1,
+      procedureId: procedure.procedureId,
+      procedurePurpose: procedure.purpose,
+      startedAtUtc
+    },
+    sourceCaseId: row.sourceCaseId,
+    serverFixture: row.serverFixture,
+    inputSha256: assessment.inputSha256,
+    operationStartedAtUtc: startedAtUtc,
+    procedureCommandSha256: sha256(procedure.command),
+    artifactIdentity: {
+      harSha256: campaign.artifacts.har.sha256,
+      productionHapSha256: campaign.artifacts.hap.sha256,
+      testHapSha256: campaign.artifacts.testHap.sha256
+    },
+    measurement: false,
+    assertionIds: [],
+    observationKind: campaignScenarioInventory().find((entry) => entry.scenarioId === row.scenarioId).observationKind,
+    expectedOutcome: row.connectorCase?.expectedOutcome ?? null,
+    sslMode: row.connectorCase?.sslMode ?? null
+  };
 }
 
 async function installFixture(t) {
