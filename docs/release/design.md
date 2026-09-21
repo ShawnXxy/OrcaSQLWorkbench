@@ -277,6 +277,18 @@ operation sequence are documented in [`release-prerequisites.md`](release-prereq
 [`toolchain-evidence.md`](toolchain-evidence.md). Version updates are not a multi-file
 power-failure-atomic transaction.
 
+Nested extraction destinations create and revalidate missing parents one component at a time.
+Setup retains the extraction helper's identity-bound cleanup handle for later validation or build
+failures; it refuses changed root, ancestor, or leaf ownership instead of deleting a replacement
+tree. Only newly created empty parents are removed during rollback. HTTPS acquisition rejects
+trailing-dot hostnames, `localhost`, and its subdomains without rewriting the approved URL.
+These hostname checks are not DNS-resolution or public-reachability certification.
+
+Draft HAR reuse is bound to the independently verified annotated tag and its immutable commit,
+not the existing draft's `target_commitish` metadata. A matching metadata string cannot override
+a moved remote tag or disambiguate multiple drafts. Identical existing assets are reused without
+another upload.
+
 Every fallback provider must implement `confirmFallbackTrigger`. The operation awaits a matching
 positive confirmation before signing or credential staging; a caller-supplied primary outcome
 alone cannot authorize fallback.
