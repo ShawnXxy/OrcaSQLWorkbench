@@ -109,6 +109,9 @@ regression floors are 80% lines, 60% branches, and at least one executed functio
 coarse regression tripwire, not a definition of completeness, and do not replace positive/negative
 behavior, default operation wiring, or scenario obligations. An unexercised default adapter is
 not excused by a high aggregate percentage.
+The shared `release-policy.mjs` guard is a required implementation and has a separate coverage
+pass mapped to `release-workflow.test.mjs`; passing ordinary tests cannot replace missing or
+below-floor policy coverage.
 
 Independent checks preserve repository architecture and evidence consistency, compare campaign
 scenario/assertion coverage with the acceptance contract, follow actual unconditional native
