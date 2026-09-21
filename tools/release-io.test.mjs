@@ -163,23 +163,29 @@ test('preserves exact large inode/device identities and nanosecond timestamps ac
     };
   });
   syncBuiltinESMExports();
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   try {
-    for (scenario of ['stable', 'open-ctime-change', 'opened-inode', 'named-inode', 'opened-device', 'named-device',
-      'after-mtime', 'named-mtime', 'after-ctime', 'named-ctime']) {
-      namedSnapshots = 0;
-      handleSnapshots = 0;
-      closed = 0;
-      if (scenario === 'stable' || scenario === 'open-ctime-change') {
-        const result = await readFileWithin(root, 'input.json');
-        assert.deepEqual(result.bytes, bytes);
-        assert.equal(result.mode, 0o600);
-      } else {
-        await assert.rejects(readFileWithin(root, 'input.json'),
-          scenario.startsWith('opened-') ? /changed while opening/ : /changed while reading/);
+    for (const host of ['win32', 'linux']) {
+      Object.defineProperty(process, 'platform', { ...platform, value: host });
+      for (scenario of ['stable', 'open-ctime-change', 'opened-inode', 'named-inode', 'opened-device', 'named-device',
+        'after-mtime', 'named-mtime', 'after-ctime', 'named-ctime']) {
+        namedSnapshots = 0;
+        handleSnapshots = 0;
+        closed = 0;
+        if (scenario === 'stable' || (scenario === 'open-ctime-change' && host === 'win32')) {
+          const result = await readFileWithin(root, 'input.json');
+          assert.deepEqual(result.bytes, bytes);
+          assert.equal(result.mode, 0o600);
+        } else {
+          await assert.rejects(readFileWithin(root, 'input.json'),
+            scenario.startsWith('opened-') || scenario === 'open-ctime-change'
+              ? /changed while opening/ : /changed while reading/);
+        }
+        assert.equal(closed, 1, `${host}:${scenario}`);
       }
-      assert.equal(closed, 1, scenario);
     }
   } finally {
+    Object.defineProperty(process, 'platform', platform);
     t.mock.restoreAll();
     syncBuiltinESMExports();
   }
@@ -190,7 +196,7 @@ test('preserves exact large inode/device identities and nanosecond timestamps ac
       dev: scenario === `${phase}-device` ? replacement : original,
       size: BigInt(bytes.length), nlink: 1n, mode: 0o600n,
       mtimeNs: scenario === `${phase}-mtime` ? replacement : original,
-      // An open-time ctime change is allowed; later single-nanosecond changes are not.
+      // Only the Windows reopen allowance may ignore this first change time.
       ctimeNs: scenario === `${phase}-ctime` ? replacement
         : scenario === 'open-ctime-change' && phase === 'before' ? original - 1n : original,
       isFile: () => true, isSymbolicLink: () => false

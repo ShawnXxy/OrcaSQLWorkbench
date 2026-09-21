@@ -96,7 +96,8 @@ async function readFileSnapshotWithin(root, path, maximumBytes, expectedIdentity
   const handle = await fs.open(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const opened = await handle.stat({ bigint: true });
-    if (opened.ino !== before.ino || opened.dev !== before.dev || !opened.isFile()) {
+    if (opened.ino !== before.ino || opened.dev !== before.dev || !opened.isFile() ||
+      (process.platform !== 'win32' && opened.ctimeNs !== before.ctimeNs)) {
       throw new Error('release input changed while opening');
     }
     const buffer = Buffer.alloc(Number(before.size) + 1);
@@ -109,7 +110,7 @@ async function readFileSnapshotWithin(root, path, maximumBytes, expectedIdentity
     const after = await handle.stat({ bigint: true });
     await pathWithin(root, path);
     const named = await fs.lstat(absolute, { bigint: true });
-    // Windows can update change time on open; compare the two handle snapshots.
+    // Keep the opened-to-final check even where Windows permits an open-time ctime update.
     if (BigInt(offset) !== before.size || after.size !== before.size ||
       after.mtimeNs !== before.mtimeNs || after.ctimeNs !== opened.ctimeNs || after.nlink !== 1n ||
       named.ino !== after.ino || named.dev !== after.dev || named.mtimeNs !== after.mtimeNs ||
