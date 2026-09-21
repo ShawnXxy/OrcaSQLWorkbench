@@ -484,6 +484,165 @@ test('does not overwrite a concurrent edit during transaction rollback', async (
   assert.equal(await fs.readFile(join(root, 'b'), 'utf8'), 'b');
 });
 
+test('unverified lock initialization closes the handle without unlinking an unknown lock', async (t) => {
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'version'), 'old');
+  const lockPath = join(root, '.release-version.lock');
+  const initializationFailure = new Error('synthetic lock metadata failure');
+  let closes = 0;
+  interceptFilesystem(t, 'open', async (open, path, ...args) => {
+    const handle = await open(path, ...args);
+    if (path !== lockPath) return handle;
+    return {
+      async stat(options) {
+        assert.deepEqual(options, { bigint: true });
+        throw initializationFailure;
+      },
+      async close() { await handle.close(); closes += 1; }
+    };
+  });
+
+  const failure = await replaceFiles(root, [{
+    path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+  }]).then(() => assert.fail('initialization must fail'), (error) => error);
+  assert.ok(errorIncludes(failure, initializationFailure));
+  assert.equal(closes, 1);
+  assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), 'old');
+  assert.equal((await fs.lstat(lockPath)).isFile(), true);
+  await assert.rejects(replaceFiles(root, [{
+    path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+  }]), { code: 'EEXIST' });
+});
+
+test('lock cleanup reports unlink or close failures without masking caller failures', async (t) => {
+  for (const operation of ['unlink', 'close']) {
+    for (const callerFails of [false, true]) {
+      await t.test(`${operation} with caller failure ${callerFails}`, async (subtest) => {
+        const root = await fixture(subtest);
+        await fs.writeFile(join(root, 'version'), 'old');
+        const lockPath = join(root, '.release-version.lock');
+        const cleanupFailure = new Error(`synthetic lock ${operation} failure`);
+        const callerFailure = new Error('synthetic rename failure');
+        let closes = 0;
+        interceptFilesystem(subtest, 'open', async (open, path, ...args) => {
+          const handle = await open(path, ...args);
+          if (path !== lockPath) return handle;
+          return {
+            stat: (options) => handle.stat(options),
+            async close() {
+              await handle.close();
+              closes += 1;
+              if (operation === 'close') throw cleanupFailure;
+            }
+          };
+        });
+        if (operation === 'unlink') {
+          interceptFilesystem(subtest, 'unlink', async (unlink, path) => {
+            if (path === lockPath) throw cleanupFailure;
+            return unlink(path);
+          });
+        }
+        const failure = await replaceFiles(root, [{
+          path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+        }], async (from, to) => {
+          if (callerFails) throw callerFailure;
+          await fs.rename(from, to);
+        }).then(() => assert.fail('cleanup must fail'), (error) => error);
+        assert.ok(errorIncludes(failure, cleanupFailure));
+        if (callerFails) assert.ok(errorIncludes(failure, callerFailure));
+        assert.equal(closes, 1);
+        assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), callerFails ? 'old' : 'new');
+        if (operation === 'unlink') assert.equal((await fs.lstat(lockPath)).isFile(), true);
+        else await assert.rejects(fs.lstat(lockPath), { code: 'ENOENT' });
+      });
+    }
+  }
+});
+
+test('version cleanup preserves a foreign lock under a replaced repository ancestor', async (t) => {
+  const container = await fixture(t);
+  const original = join(container, 'original');
+  const foreign = join(container, 'foreign');
+  const alias = join(container, 'current');
+  await fs.mkdir(join(original, 'repository'), { recursive: true });
+  await fs.mkdir(join(foreign, 'repository'), { recursive: true });
+  await fs.writeFile(join(original, 'repository', 'version'), 'old');
+  await fs.writeFile(join(foreign, 'repository', '.release-version.lock'), 'foreign owner', { flag: 'wx' });
+  await fs.writeFile(join(foreign, 'repository', 'version'), 'foreign version');
+  await fs.symlink(original, alias, 'junction');
+  const root = join(alias, 'repository');
+  const callerFailure = new Error('synthetic namespace replacement');
+  const failure = await replaceFiles(root, [{
+    path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+  }], async () => {
+    await fs.rename(alias, join(container, 'previous-link'));
+    await fs.symlink(foreign, alias, 'junction');
+    throw callerFailure;
+  }).then(() => assert.fail('replacement must fail'), (error) => error);
+
+  assert.ok(errorIncludes(failure, callerFailure),
+    `expected caller failure; observed ${failure?.name}/${failure?.code}/${failure?.syscall}`);
+  assert.equal(await fs.readFile(join(root, '.release-version.lock'), 'utf8'), 'foreign owner');
+  assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), 'foreign version');
+  assert.equal(await fs.readFile(join(original, 'repository', 'version'), 'utf8'), 'old');
+});
+
+test('lock identity uses distinct BigInt inode values that alias as Numbers', async (t) => {
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'version'), 'old');
+  const lockPath = join(root, '.release-version.lock');
+  const inode = 2n ** 54n;
+  assert.equal(Number(inode), Number(inode + 1n));
+  let closes = 0;
+  interceptFilesystem(t, 'open', async (open, path, ...args) => {
+    const handle = await open(path, ...args);
+    if (path !== lockPath) return handle;
+    return {
+      async stat(options) {
+        assert.deepEqual(options, { bigint: true });
+        const metadata = await handle.stat(options);
+        metadata.ino = inode;
+        return metadata;
+      },
+      async close() { await handle.close(); closes += 1; }
+    };
+  });
+  interceptFilesystem(t, 'lstat', async (lstat, path, options) => {
+    const metadata = await lstat(path, options);
+    if (path === lockPath && options?.bigint === true) metadata.ino = inode + 1n;
+    return metadata;
+  });
+
+  await assert.rejects(replaceFiles(root, [{
+    path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+  }]), /lock cleanup failed/);
+  assert.equal(closes, 1);
+  assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), 'old');
+  assert.equal((await fs.lstat(lockPath)).isFile(), true);
+});
+
+test('a falsy caller rejection cannot become a successful version transaction', async (t) => {
+  const root = await fixture(t);
+  await fs.writeFile(join(root, 'version'), 'old');
+  let rejected = false;
+  try {
+    await replaceFiles(root, [{
+      path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+    }], async () => { throw undefined; });
+  } catch (error) {
+    rejected = true;
+    assert.equal(error, undefined);
+  }
+  assert.equal(rejected, true);
+  assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), 'old');
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
+function errorIncludes(error, expected) {
+  return error === expected || error instanceof AggregateError &&
+    error.errors.some((nested) => errorIncludes(nested, expected));
+}
+
 function interceptFilesystem(t, name, implementation) {
   const original = mutableFs[name];
   t.mock.method(mutableFs, name, (...args) => implementation(original, ...args));

@@ -384,51 +384,99 @@ async function removeCreatedDirectories(directories) {
 
 export async function replaceFiles(root, changes, rename = fs.rename) {
   if (changes.length === 0) return;
+  const parents = [{ path: resolve(root), identity: await directoryIdentity(resolve(root)) }];
   const lockPath = await pathWithin(root, '.release-version.lock', true);
+  await validateDirectoryChain(parents);
   const lock = await fs.open(lockPath, 'wx', 0o600);
   const staged = [];
   const committed = [];
+  let lockIdentity = null;
   let failure;
+  let failed = false;
   try {
+    const opened = await lock.stat({ bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n) throw new Error('version lock must be a regular single-link file');
+    lockIdentity = { ino: opened.ino, dev: opened.dev };
+    await validateLock();
     const names = new Set();
     for (const change of changes) {
+      await validateLock();
       const key = relativePath(change.path).toLowerCase();
       if (names.has(key)) throw new Error('duplicate transaction path');
       names.add(key);
       const before = await readFileWithin(root, change.path);
       if (!before.bytes.equals(change.before)) throw new Error('version input changed before staging');
       const temporary = `${before.path}.release-${randomUUID()}.tmp`;
+      await validateLock();
       await fs.writeFile(temporary, change.after, { flag: 'wx', mode: before.mode });
       staged.push({ ...change, absolute: before.path, temporary, mode: before.mode });
     }
     for (const item of staged) {
+      await validateLock();
       const before = await readFileWithin(root, item.path);
       if (!before.bytes.equals(item.before)) throw new Error('version input changed before replacement');
+      await validateLock();
       await rename(item.temporary, item.absolute);
       committed.push(item);
+      await validateLock();
     }
   } catch (error) {
     failure = error;
+    failed = true;
     for (const item of committed.reverse()) {
       try {
+        await validateLock();
         const current = await readFileWithin(root, item.path);
         if (!current.bytes.equals(item.after)) throw new Error('concurrent edit prevents version rollback');
+        await validateLock();
         await fs.writeFile(item.temporary, item.before, { flag: 'wx', mode: item.mode });
+        await validateLock();
         await fs.rename(item.temporary, item.absolute);
       } catch (rollback) {
-        failure = new AggregateError([failure, rollback], 'version transaction rollback failed');
+        recordFailure(rollback, 'version transaction rollback failed');
       }
     }
   } finally {
     for (const item of staged) {
       try {
+        await validateDirectoryChain(parents);
         await fs.rm(item.temporary, { force: true });
       } catch (cleanup) {
-        failure = new AggregateError([failure, cleanup].filter(Boolean), 'version staging cleanup failed');
+        recordFailure(cleanup, 'version staging cleanup failed');
       }
     }
-    await lock.close();
-    await fs.rm(lockPath);
+    try {
+      await validateLock();
+      // Keep the opened object alive until its matching pathname has been unlinked.
+      await fs.unlink(lockPath);
+    } catch (cleanup) {
+      recordFailure(cleanup, 'version lock cleanup failed');
+    }
+    try {
+      await lock.close();
+    } catch (cleanup) {
+      recordFailure(cleanup, 'version lock close failed');
+    }
   }
-  if (failure) throw failure;
+  if (failed) throw failure;
+
+  async function validateLock() {
+    if (lockIdentity === null) {
+      throw new Error('version lock ownership was not established; refusing cleanup');
+    }
+    await validateDirectoryChain(parents);
+    const opened = await lock.stat({ bigint: true });
+    const named = await fs.lstat(lockPath, { bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n || !named.isFile() ||
+      named.isSymbolicLink() || named.nlink !== 1n ||
+      opened.ino !== lockIdentity.ino || opened.dev !== lockIdentity.dev ||
+      named.ino !== lockIdentity.ino || named.dev !== lockIdentity.dev) {
+      throw new Error('version lock ownership changed; refusing mutation or cleanup');
+    }
+  }
+
+  function recordFailure(error, message) {
+    failure = new AggregateError(failed ? [failure, error] : [error], message);
+    failed = true;
+  }
 }

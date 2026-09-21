@@ -126,6 +126,43 @@ test('restores both manifests when the second replacement fails', async (t) => {
   assert.deepEqual((await fs.readdir(join(root, 'AppScope'))), ['app.json5']);
 });
 
+test('version transactions preserve a replacement lock and stop further mutations', async (t) => {
+  for (const callerFails of [false, true]) {
+    const root = await fixture(t);
+    const lockPath = join(root, '.release-version.lock');
+    const corePath = join(root, 'orcasql_core', 'oh-package.json5');
+    const originalCore = await fs.readFile(corePath);
+    const callerFailure = new Error('synthetic caller rename failure');
+    let renames = 0;
+    const failure = await run({ root }, {
+      root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+      rename: async (from, to) => {
+        if (++renames === 1) {
+          await fs.rename(lockPath, join(root, '.original-version.lock'));
+          await fs.writeFile(lockPath, 'foreign transaction', { flag: 'wx' });
+          if (callerFails) throw callerFailure;
+        }
+        await fs.rename(from, to);
+      }
+    }).then(() => undefined, (error) => error);
+
+    assert.equal(await fs.readFile(lockPath, 'utf8'), 'foreign transaction');
+    assert.ok(failure instanceof Error);
+    assert.equal(renames, 1);
+    assert.deepEqual(await fs.readFile(corePath), originalCore);
+    if (callerFails) assert.ok(containsError(failure, callerFailure));
+    await assert.rejects(run({ root }, {
+      root, input: { schemaVersion: 1, tag: 'v2.3.4-23' }
+    }), { code: 'EEXIST' });
+    assert.equal(await fs.readFile(lockPath, 'utf8'), 'foreign transaction');
+  }
+
+  function containsError(error, expected) {
+    return error === expected || error instanceof AggregateError &&
+      error.errors.some((nested) => containsError(nested, expected));
+  }
+});
+
 async function fixture(t, overrides = {}) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-version-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
