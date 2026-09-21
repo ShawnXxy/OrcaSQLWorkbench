@@ -542,6 +542,65 @@ test('the effect checkpoint refuses changed reviewed sources after adapter const
   assert.equal(effects, 0);
 });
 
+test('readiness retains the complete executable inventory through lazy construction', async (t) => {
+  for (const path of [
+    '.github/workflows/added.yml', 'tools/added.mjs', 'tools/nested/added.mjs',
+    'tools/setup-harmonyos.mjs', 'tools/new.test.mjs'
+  ]) {
+    await t.test(path, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveHostedCi(root);
+      let effects = 0;
+      const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
+        const operations = await adapter();
+        effects++;
+        return operations;
+      });
+      await assert.rejects(run({ root }, async () => {
+        await writeFixture(root, path, '// Added after readiness.\n');
+        return { root };
+      }), { code: 'RELEASE_POLICY_CHANGED' });
+      assert.equal(effects, 0);
+    });
+  }
+});
+
+test('inventory custody preserves generated exclusions and outputs outside reviewed code trees', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  await mkdir(join(root, 'tools'));
+  const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
+    const operations = await adapter();
+    await operations.verifyRoot();
+    return 'complete';
+  });
+  assert.equal(await run({ root }, async () => {
+    await writeFixture(root, 'tools/node_modules/fixture/index.mjs', '// Generated dependency.\n');
+    await writeFixture(root, 'tools/build/generated.mjs', '// Generated output.\n');
+    await writeFixture(root, 'output/artifact.har', 'synthetic artifact');
+    return { root };
+  }), 'complete');
+});
+
+test('directory inventories retain identities for existing offline entries and empty directories', async (t) => {
+  for (const path of ['tools/release-cli.test.mjs', 'tools/empty']) {
+    await t.test(path, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveHostedCi(root);
+      if (path.endsWith('.mjs')) await writeFixture(root, path, '// Existing offline test.\n');
+      else await mkdir(join(root, ...path.split('/')), { recursive: true });
+      const run = defineReleaseOperation('hostedCiReady', async (adapter) => adapter());
+      await assert.rejects(run({ root }, async () => {
+        const source = join(root, ...path.split('/'));
+        const saved = join(root, 'previous-entry');
+        await rename(source, saved);
+        await cp(saved, source, { recursive: true });
+        return { root };
+      }), { code: 'RELEASE_POLICY_CHANGED' });
+    });
+  }
+});
+
 test('configuration exposes only its existing report fields while retaining opaque policy custody', async (t) => {
   const root = await createBlockedFixture(t);
   await approveHostedCi(root);

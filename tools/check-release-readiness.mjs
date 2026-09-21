@@ -162,6 +162,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
   const policySnapshots = [];
+  const directorySnapshots = [];
   const blockedCapabilities = {
     hostedCiReady: false,
     harReleaseReady: false,
@@ -328,7 +329,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const workflowNames = await directoryFileNames(
     join(repositoryRoot, '.github', 'workflows'),
     'workflow directory',
-    violations
+    violations, directorySnapshots
   );
   for (const name of workflowNames) {
     const content = await readText(
@@ -362,7 +363,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const toolPaths = await recursiveFilePaths(
     join(repositoryRoot, 'tools'),
     'tools directory',
-    violations
+    violations, directorySnapshots
   );
   for (const path of toolPaths) {
     if (!/\.mjs$/i.test(path)) {
@@ -404,6 +405,28 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   }
 
   const verifyPolicy = async () => {
+    for (const snapshot of directorySnapshots) {
+      if (snapshot.identity === null) {
+        try {
+          await lstat(snapshot.path);
+        } catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        throw new Error('release directory inventory changed');
+      }
+      const current = await lstat(snapshot.path, { bigint: true });
+      if (!current.isDirectory() || current.isSymbolicLink() ||
+        current.ino !== snapshot.identity.ino || current.dev !== snapshot.identity.dev) {
+        throw new Error('release directory inventory identity changed');
+      }
+      const entries = await inventoryEntries(snapshot.path,
+        await readdir(snapshot.path, { withFileTypes: true }), snapshot.ignoreGenerated);
+      if (entries.length !== snapshot.entries.length ||
+        entries.some((entry, index) => entry !== snapshot.entries[index])) {
+        throw new Error('release directory inventory changed');
+      }
+    }
     for (const { snapshot } of policySnapshots) {
       try {
         await snapshot.verifyUnchanged();
@@ -790,12 +813,29 @@ function json5LineTerminator(value) {
   return value === '\n' || value === '\r' || value === '\u2028' || value === '\u2029';
 }
 
-async function directoryFileNames(path, label, violations) {
+async function inventoryEntries(path, entries, ignoreGenerated) {
+  const inventory = [];
+  for (const entry of entries) {
+    if (ignoreGenerated && IGNORED_TOOL_DIRECTORIES.has(entry.name) &&
+      (entry.isDirectory() || entry.isSymbolicLink())) continue;
+    const metadata = await lstat(join(path, entry.name), { bigint: true });
+    const kind = metadata.isSymbolicLink() ? 'link' : metadata.isDirectory() ? 'directory' :
+      metadata.isFile() ? 'file' : 'other';
+    inventory.push(`${entry.name}\0${kind}\0${metadata.dev}\0${metadata.ino}` +
+      (metadata.isDirectory() ? '' : `\0${metadata.nlink}\0${metadata.mode}`));
+  }
+  return inventory.sort();
+}
+
+async function directoryFileNames(path, label, violations, snapshots) {
   let directory;
   try {
     directory = await lstat(path, { bigint: true });
   } catch (error) {
-    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOENT') {
+      snapshots?.push({ path, identity: null });
+      return [];
+    }
     violations.push(`${label}: ${error.message}`);
     return [];
   }
@@ -806,7 +846,10 @@ async function directoryFileNames(path, label, violations) {
       return [];
     }
     const names = [];
-    for (const entry of await readdir(path, { withFileTypes: true })) {
+    const entries = await readdir(path, { withFileTypes: true });
+    snapshots?.push({ path, identity: { ino: directory.ino, dev: directory.dev },
+      entries: await inventoryEntries(path, entries, false), ignoreGenerated: false });
+    for (const entry of entries) {
       try {
         const metadata = await lstat(join(path, entry.name), { bigint: true });
         if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
@@ -831,20 +874,23 @@ async function directoryFileNames(path, label, violations) {
   }
 }
 
-async function recursiveFilePaths(root, label, violations) {
+async function recursiveFilePaths(root, label, violations, snapshots) {
   const files = [];
 
   async function visit(path, prefix) {
     let entries;
     try {
-      const directory = await lstat(path);
+      const directory = await lstat(path, { bigint: true });
       if (directory.isSymbolicLink() || !directory.isDirectory()) {
         violations.push(`${label}: ${prefix || 'root'} must be a directory without symbolic links`);
         return;
       }
       entries = await readdir(path, { withFileTypes: true });
+      snapshots?.push({ path, identity: { ino: directory.ino, dev: directory.dev },
+        entries: await inventoryEntries(path, entries, true), ignoreGenerated: true });
     } catch (error) {
       if (error.code === 'ENOENT' && prefix.length === 0) {
+        snapshots?.push({ path, identity: null });
         return;
       }
       violations.push(`${label}: ${error.message}`);

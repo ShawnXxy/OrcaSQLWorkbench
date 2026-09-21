@@ -162,6 +162,9 @@ not run delivery certification or copy the ambient process environment:
 Configuration preflight reads repository records and inspected source through the bounded,
 link-free, single-link reader with fatal UTF-8 decoding. A linked or oversized approval document
 cannot authorize even a generic guarded callback before its adapter is constructed.
+POSIX input snapshots compare pre-open and opened change times as well as the later descriptor/path
+checks. The observed Windows read-open change-time allowance remains platform-specific; it does not
+disable detection of changes after opening.
 Strict JSON readers share decoded-key validation with the evidence readers: duplicate keys,
 including escaped aliases, are rejected at every object depth. The existing 24-level/20,000-node
 structural limits apply, with static parse diagnostics; JSON5 manifest parsing remains separate.
@@ -271,8 +274,12 @@ so adapter construction cannot substitute another approved policy tree or change
 version-manifest mutations remain separate from these immutable authority documents.
 Reviewed production tool sources and workflow bytes consulted by readiness join that same immutable
 admission snapshot. Their original parent, file identity and contents are revalidated before later
-effects rather than trusting a fresh replacement directory; this checkpoint excludes standalone
-`*.test.mjs` suites.
+effects rather than trusting a fresh replacement directory. Content snapshots exclude standalone
+`*.test.mjs` suites, but directory inventories still cover their entries.
+The scanned directory inventories are also retained, including absence, names, types and entry
+identities. Added workflows or executable files cannot enter an admitted operation later. Keep mutable
+outputs outside reviewed code trees or under the existing generated-directory exclusions; those
+explicit exclusions are preserved rather than replaced with a wildcard.
 `environment` defaults to an empty object, not the process environment; only the lane's enablement
 variable is read, never an enumeration of environment values. The signing and fallback lanes require
 `RELEASE_SIGNING_ENABLED === 'true'`; AppGallery requires `RELEASE_AGC_ENABLED === 'true'`.
