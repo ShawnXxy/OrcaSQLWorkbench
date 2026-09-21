@@ -66,10 +66,11 @@ export async function readFileWithin(root, path, maximumBytes = 1024 * 1024) {
 
 export async function readFileForReplacement(root, path, maximumBytes = 1024 * 1024) {
   const parents = await captureParentChain(root, path);
-  const snapshot = await readFileWithin(root, path, maximumBytes);
+  const { path: absolute, bytes, mode, identity } = await readFileSnapshotWithin(root, path, maximumBytes);
   await validateDirectoryChain(parents);
-  return Object.defineProperty(snapshot, 'verifyParents', {
-    value: () => validateDirectoryChain(parents)
+  return Object.defineProperties({ path: absolute, bytes, mode }, {
+    identity: { value: Object.freeze(identity) },
+    verifyParents: { value: () => validateDirectoryChain(parents) }
   });
 }
 
@@ -647,37 +648,40 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
       if (names.has(key)) throw new Error('duplicate transaction path');
       names.add(key);
       const chain = await captureParentChain(root, path, directories);
-      plans.push({ ...change, path, parents: chain, verifyParents });
+      const item = { ...change, path, parents: chain, verifyParents };
+      await validateChange(item);
+      const before = await readFileSnapshotWithin(root, path, 1024 * 1024, change.identity);
+      if (!before.bytes.equals(change.before) ||
+        (change.mode !== undefined && before.mode !== change.mode)) {
+        throw new Error('version input changed before staging');
+      }
+      const temporaryPath = `${path}.release-${randomUUID()}.tmp`;
+      plans.push({ ...item, absolute: before.path, originalIdentity: before.identity,
+        temporaryPath, temporary: join(resolve(root), ...temporaryPath.split('/')),
+        temporaryIdentity: null, mode: before.mode });
     }
-    for (const change of plans) {
-      await validateChange(change);
-      const before = await readFileWithin(root, change.path);
-      if (!before.bytes.equals(change.before)) throw new Error('version input changed before staging');
-      const temporary = `${before.path}.release-${randomUUID()}.tmp`;
-      await validateChange(change);
-      await fs.writeFile(temporary, change.after, { flag: 'wx', mode: before.mode });
-      staged.push({ ...change, absolute: before.path, temporary, mode: before.mode });
+    for (const item of plans) {
+      await verifyFile(item, item.path, item.originalIdentity, item.before);
+      await writeTemporary(item, item.after);
     }
     for (const item of staged) {
-      await validateChange(item);
-      const before = await readFileWithin(root, item.path);
-      if (!before.bytes.equals(item.before)) throw new Error('version input changed before replacement');
+      await verifyFile(item, item.path, item.originalIdentity, item.before);
+      await verifyFile(item, item.temporaryPath, item.temporaryIdentity, item.after);
       await validateChange(item);
       await rename(item.temporary, item.absolute);
+      item.committedIdentity = item.temporaryIdentity;
       committed.push(item);
-      await validateChange(item);
+      await verifyFile(item, item.path, item.committedIdentity, item.after);
     }
   } catch (error) {
     failure = error;
     failed = true;
     for (const item of committed.reverse()) {
       try {
-        await validateChange(item);
-        const current = await readFileWithin(root, item.path);
-        if (!current.bytes.equals(item.after)) throw new Error('concurrent edit prevents version rollback');
-        await validateChange(item);
-        await fs.writeFile(item.temporary, item.before, { flag: 'wx', mode: item.mode });
-        await validateChange(item);
+        await verifyFile(item, item.path, item.committedIdentity, item.after);
+        await writeTemporary(item, item.before);
+        await verifyFile(item, item.temporaryPath, item.temporaryIdentity, item.before);
+        await verifyFile(item, item.path, item.committedIdentity, item.after);
         await fs.rename(item.temporary, item.absolute);
       } catch (rollback) {
         recordFailure(rollback, 'version transaction rollback failed');
@@ -688,7 +692,19 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
       try {
         await item.verifyParents?.();
         await validateDirectoryChain(item.parents);
-        await fs.rm(item.temporary, { force: true });
+        let named;
+        try {
+          named = await fs.lstat(await pathWithin(root, item.temporaryPath), { bigint: true });
+        } catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        if (item.temporaryIdentity === null || !named.isFile() || named.isSymbolicLink() ||
+          named.nlink !== 1n || named.ino !== item.temporaryIdentity.ino ||
+          named.dev !== item.temporaryIdentity.dev) {
+          throw new Error('version staging ownership changed; refusing cleanup');
+        }
+        await fs.unlink(item.temporary);
       } catch (cleanup) {
         recordFailure(cleanup, 'version staging cleanup failed');
       }
@@ -707,6 +723,43 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
     }
   }
   if (failed) throw failure;
+
+  async function writeTemporary(item, bytes) {
+    await validateChange(item);
+    const handle = await fs.open(item.temporary, 'wx', item.mode);
+    if (!staged.includes(item)) staged.push(item);
+    item.temporaryIdentity = null;
+    let writeError;
+    let writeFailed = false;
+    try {
+      const opened = await handle.stat({ bigint: true });
+      if (!opened.isFile() || opened.nlink !== 1n || opened.size !== 0n) {
+        throw new Error('version staging ownership was not established');
+      }
+      item.temporaryIdentity = Object.freeze({ ino: opened.ino, dev: opened.dev });
+      await handle.writeFile(bytes);
+      await validateChange(item);
+    } catch (error) {
+      writeError = error;
+      writeFailed = true;
+    }
+    try {
+      await handle.close();
+    } catch (error) {
+      throw new AggregateError(writeFailed ? [writeError, error] : [error], 'version staging close failed');
+    }
+    if (writeFailed) throw writeError;
+  }
+
+  async function verifyFile(item, path, identity, bytes) {
+    await validateChange(item);
+    if (identity === null) throw new Error('version file ownership was not established');
+    const current = await readFileSnapshotWithin(root, path, Math.max(1, bytes.length), identity);
+    if (!current.bytes.equals(bytes) || current.mode !== item.mode) {
+      throw new Error('version file identity or contents changed');
+    }
+    await validateChange(item);
+  }
 
   async function validateChange(item) {
     await validateLock();

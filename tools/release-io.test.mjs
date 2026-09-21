@@ -56,6 +56,9 @@ test('replacement reads retain opaque parent custody without changing the ordina
   await fs.writeFile(join(root, 'parent', 'version'), 'old');
   const snapshot = await readFileForReplacement(root, 'parent/version');
   assert.deepEqual(Object.keys(snapshot), ['path', 'bytes', 'mode']);
+  assert.equal(typeof snapshot.identity.ino, 'bigint');
+  assert.equal(typeof snapshot.identity.dev, 'bigint');
+  assert.equal(Object.isFrozen(snapshot.identity), true);
   assert.equal(typeof snapshot.verifyParents, 'function');
   assert.throws(() => { snapshot.verifyParents = async () => {}; }, TypeError);
   await snapshot.verifyParents();
@@ -820,6 +823,50 @@ test('transaction parent chains are captured before any file is staged', async (
     assert.deepEqual(await fs.readdir(join(root, parent, 'nested')), ['version']);
   }
   await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
+test('staging descriptor failures close owned handles and never remove unverified files', async (t) => {
+  for (const phase of ['stat', 'partial-write', 'close']) {
+    await t.test(phase, async (subtest) => {
+      const root = await fixture(subtest);
+      await fs.writeFile(join(root, 'version'), 'old');
+      const failure = new Error(`synthetic staging ${phase}`);
+      let closes = 0;
+      let temporary;
+      interceptFilesystem(subtest, 'open', async (open, path, ...args) => {
+        const handle = await open(path, ...args);
+        if (!path.endsWith('.tmp')) return handle;
+        temporary = path;
+        return {
+          async stat(options) {
+            if (phase === 'stat') throw failure;
+            return handle.stat(options);
+          },
+          async writeFile(bytes) {
+            if (phase === 'partial-write') {
+              await handle.writeFile(bytes.subarray(0, 1));
+              throw failure;
+            }
+            return handle.writeFile(bytes);
+          },
+          async close() {
+            closes++;
+            await handle.close();
+            if (phase === 'close') throw failure;
+          }
+        };
+      });
+      const error = await replaceFiles(root, [{
+        path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+      }]).then(() => assert.fail('descriptor failure must reject'), (value) => value);
+      assert.ok(errorIncludes(error, failure));
+      assert.equal(closes, 1);
+      assert.equal(await fs.readFile(join(root, 'version'), 'utf8'), 'old');
+      if (phase === 'stat') assert.equal((await fs.lstat(temporary)).isFile(), true);
+      else await assert.rejects(fs.lstat(temporary), { code: 'ENOENT' });
+      await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+    });
+  }
 });
 
 test('a falsy caller rejection cannot become a successful version transaction', async (t) => {

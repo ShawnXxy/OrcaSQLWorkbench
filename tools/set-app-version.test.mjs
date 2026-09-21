@@ -182,6 +182,114 @@ test('initial manifest parent custody survives later manifest reads before the t
   await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
 });
 
+test('initial manifest inode survives later reads even when replacement bytes are identical', async (t) => {
+  const root = await fixture(t);
+  const appPath = join(root, 'AppScope', 'app.json5');
+  const originalApp = await fs.readFile(appPath);
+  const originalIdentity = await fs.lstat(appPath, { bigint: true });
+  const corePath = join(root, 'orcasql_core', 'oh-package.json5');
+  const open = mutableFs.open;
+  let replaced = false;
+  t.mock.method(mutableFs, 'open', async (path, ...args) => {
+    const handle = await open(path, ...args);
+    if (path !== corePath || replaced) return handle;
+    return {
+      stat: (options) => handle.stat(options),
+      read: (...parameters) => handle.read(...parameters),
+      async close() {
+        await handle.close();
+        if (!replaced) {
+          replaced = true;
+          const saved = join(root, 'original-app.json5');
+          await fs.rename(appPath, saved);
+          await fs.copyFile(saved, appPath);
+        }
+      }
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let renames = 0;
+  await assert.rejects(run({ root }, {
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    rename: async (...args) => { renames++; return fs.rename(...args); }
+  }));
+  assert.equal(renames, 0);
+  assert.notEqual((await fs.lstat(appPath, { bigint: true })).ino, originalIdentity.ino);
+  assert.deepEqual(await fs.readFile(appPath), originalApp);
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
+test('same-byte manifest substitution after staging cannot be committed or rolled back as owned', async (t) => {
+  for (const phase of ['commit', 'rollback']) {
+    await t.test(phase, async (subtest) => {
+      const root = await fixture(subtest);
+      const appPath = join(root, 'AppScope', 'app.json5');
+      const corePath = join(root, 'orcasql_core', 'oh-package.json5');
+      const originalApp = await fs.readFile(appPath);
+      const originalCore = await fs.readFile(corePath);
+      let foreignBytes;
+      let calls = 0;
+      await assert.rejects(run({ root }, {
+        root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+        rename: async (from, to) => {
+          calls++;
+          if (phase === 'commit' && calls > 1) return fs.rename(from, to);
+          if (calls === 1) {
+            await fs.rename(from, to);
+            if (phase === 'rollback') return;
+          }
+          const target = phase === 'commit' ? corePath : appPath;
+          const saved = `${target}.original`;
+          await fs.rename(target, saved);
+          await fs.copyFile(saved, target);
+          foreignBytes = await fs.readFile(target);
+          if (phase === 'rollback') throw new Error('synthetic second replacement failure');
+        }
+      }));
+      assert.equal(calls, phase === 'commit' ? 1 : 2);
+      assert.deepEqual(await fs.readFile(corePath), originalCore);
+      assert.deepEqual(await fs.readFile(appPath), phase === 'commit' ? originalApp : foreignBytes);
+      if (phase === 'rollback') assert.equal(parseJson5Document(foreignBytes.toString()).app.versionCode, 23);
+      await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('foreign copies of staging files are never committed or removed as transaction-owned files', async (t) => {
+  for (const phase of ['commit', 'cleanup']) {
+    await t.test(phase, async (subtest) => {
+      const root = await fixture(subtest);
+      const appPath = join(root, 'AppScope', 'app.json5');
+      const app = await fs.readFile(appPath);
+      const corePath = join(root, 'orcasql_core', 'oh-package.json5');
+      const core = await fs.readFile(corePath);
+      let foreignPath;
+      let foreignBytes;
+      let calls = 0;
+      await assert.rejects(run({ root }, {
+        root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+        rename: async (from, to) => {
+          calls++;
+          if (calls > 1) return fs.rename(from, to);
+          if (phase === 'commit') await fs.rename(from, to);
+          foreignPath = phase === 'cleanup' ? from : join(root, 'orcasql_core',
+            (await fs.readdir(join(root, 'orcasql_core'))).find((name) => name.includes('.release-')));
+          foreignBytes = await fs.readFile(foreignPath);
+          await fs.rename(foreignPath, `${foreignPath}.original`);
+          await fs.writeFile(foreignPath, foreignBytes, { flag: 'wx' });
+          if (phase === 'cleanup') throw new Error('synthetic failed rename');
+        }
+      }));
+      assert.equal(calls, 1);
+      assert.deepEqual(await fs.readFile(foreignPath), foreignBytes);
+      assert.deepEqual(await fs.readFile(appPath), app);
+      assert.deepEqual(await fs.readFile(corePath), core);
+      await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+    });
+  }
+});
+
 test('version transactions reject a same-content replacement parent before the next rename', async (t) => {
   const root = await fixture(t);
   const appPath = join(root, 'AppScope', 'app.json5');

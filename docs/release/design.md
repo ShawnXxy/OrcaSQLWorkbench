@@ -333,6 +333,10 @@ their copied staging files are preserved; the independently owned root lock can 
 Version manifests additionally retain an opaque parent-custody checkpoint with their initial
 bounded read, before other manifests are read. Replacement carries that checkpoint forward rather
 than admitting a new same-content parent as its baseline. Ordinary reader result fields stay unchanged.
+The original file's exact identity is retained too: same-byte replacement inodes are not adopted.
+Staging captures identity from the creation descriptor; commit verifies the original and staged
+files, rollback verifies the owned committed inode, and cleanup removes only a matching staged inode.
+Unknown creation/close outcomes and foreign copies remain explicit failures rather than unsafe deletion.
 
 Nested extraction destinations create and revalidate missing parents one component at a time.
 Setup retains the extraction helper's identity-bound cleanup handle for later validation or build

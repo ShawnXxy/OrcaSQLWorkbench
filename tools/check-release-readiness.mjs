@@ -401,7 +401,10 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     for (const { path, snapshot } of policySnapshots) {
       await snapshot.verifyParents();
       const current = await readFileWithin(repositoryRoot, path);
-      if (!current.bytes.equals(snapshot.bytes)) throw new Error('release approval policy contents changed');
+      const named = await lstat(snapshot.path, { bigint: true });
+      if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1n ||
+        !current.bytes.equals(snapshot.bytes) || named.ino !== snapshot.identity.ino ||
+        named.dev !== snapshot.identity.dev) throw new Error('release approval policy contents or identity changed');
       await snapshot.verifyParents();
     }
   };

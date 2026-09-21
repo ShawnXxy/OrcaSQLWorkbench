@@ -447,7 +447,7 @@ test('root identity is checked after readiness reads and before any adapter fact
 });
 
 test('admitted approval files cannot change parent custody or contents during lazy construction', async (t) => {
-  for (const mutation of ['parent', 'prerequisites', 'toolchain']) {
+  for (const mutation of ['parent', 'file', 'prerequisites', 'toolchain']) {
     await t.test(mutation, async (subtest) => {
       const root = await createBlockedFixture(subtest);
       await approveHostedCi(root);
@@ -462,6 +462,11 @@ test('admitted approval files cannot change parent custody or contents during la
           const saved = join(root, 'original-policy');
           await rename(directory, saved);
           await cp(saved, directory, { recursive: true });
+        } else if (mutation === 'file') {
+          const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+          const saved = join(root, 'original-policy.json');
+          await rename(path, saved);
+          await nativeFs.promises.copyFile(saved, path);
         } else {
           const name = mutation === 'prerequisites' ? 'release-prerequisites.json' : 'toolchain-evidence.json';
           const path = join(root, 'docs', 'release', name);
@@ -501,7 +506,7 @@ test('configuration exposes only its existing report fields while retaining opaq
   await readiness.verifyPolicy();
   const path = join(root, 'docs', 'release', 'toolchain-evidence.json');
   await writeFile(path, await readFile(path, 'utf8') + '\n');
-  await assert.rejects(readiness.verifyPolicy(), /policy contents changed/);
+  await assert.rejects(readiness.verifyPolicy(), /policy contents or identity changed/);
 });
 
 test('a successful callback cannot report success after replacing the admitted repository', async (t) => {

@@ -133,7 +133,10 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
   function stage(path, snapshot, text, replacements) {
     const before = snapshot.bytes;
     const after = Buffer.from(replaceProperties(text, replacements));
-    if (!before.equals(after)) changes.push({ path, before, after, verifyParents: snapshot.verifyParents });
+    if (!before.equals(after)) changes.push({
+      path, before, after, mode: snapshot.mode, identity: snapshot.identity,
+      verifyParents: snapshot.verifyParents
+    });
   }
 
   function replaceProperties(text, replacements) {
