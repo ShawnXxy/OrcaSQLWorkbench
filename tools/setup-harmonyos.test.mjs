@@ -44,6 +44,19 @@ test('verifies and installs an approved preprovisioned archive without executing
   assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
 });
 
+test('installs and resolves the approved toolchain under missing nested destination parents', async (t) => {
+  const fixture = await setupFixture(t);
+  fixture.input.destination = 'nested/cache/installed';
+
+  const result = await fixture.run({
+    get spawnSync() { throw new Error('unexpected native command lookup'); }
+  });
+  assert.equal(result.destination, join(fixture.root, 'nested', 'cache', 'installed'));
+  assert.equal(result.hvigorw, join(result.destination, 'tool', 'hvigorw.bat'));
+  assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+  assert.equal(result.build, null);
+});
+
 test('forwards exact build arguments through the existing bounded Hvigor wrapper', async (t) => {
   const fixture = await setupFixture(t);
   fixture.input.hvigorArgs = ['--mode', 'module', '-p', 'literal=$HOME & ; value', 'assembleHar'];
@@ -119,6 +132,21 @@ test('failed builds remove only the newly installed toolchain and redact build o
     await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
     assert.deepEqual(await fs.readFile(join(fixture.root, 'archive.tgz')), fixture.bytes);
   }
+});
+
+test('failed nested builds preserve preexisting parent contents', async (t) => {
+  const fixture = await setupFixture(t);
+  await fs.mkdir(join(fixture.root, 'existing'));
+  await fs.writeFile(join(fixture.root, 'existing', 'keep'), 'existing parent content');
+  Object.assign(fixture.input, {
+    destination: 'existing/installed', hvigorArgs: ['assembleHar'],
+    commandTimeoutMs: 1000, maximumOutputBytes: 1024
+  });
+
+  await assert.rejects(fixture.run({ spawnSync: () => ({ status: 1, stdout: '', stderr: '' }) }),
+    /Hvigor command failed/);
+  assert.deepEqual(await fs.readdir(join(fixture.root, 'existing')), ['keep']);
+  assert.equal(await fs.readFile(join(fixture.root, 'existing', 'keep'), 'utf8'), 'existing parent content');
 });
 
 test('acquires only the approved public URL with bounded GET and no credential bindings', async (t) => {

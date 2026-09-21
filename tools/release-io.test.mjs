@@ -232,6 +232,184 @@ test('extracts exclusively, cleans incomplete trees, and preserves preexisting d
   await assert.rejects(fs.stat(join(root, 'escape')), { code: 'ENOENT' });
 });
 
+test('extracts into a nested destination whose parents do not yet exist', async (t) => {
+  const root = await fixture(t);
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'synthetic toolchain' }]), limits);
+
+  assert.equal(await extractArchive(root, 'nested/cache/installed', entries),
+    join(root, 'nested', 'cache', 'installed'));
+  assert.equal((await readFileWithin(root, 'nested/cache/installed/tool')).bytes.toString(),
+    'synthetic toolchain');
+});
+
+test('reuses safe parents without clobbering existing destinations or parent contents', async (t) => {
+  const root = await fixture(t);
+  await fs.mkdir(join(root, 'cache'));
+  await fs.writeFile(join(root, 'cache', 'keep'), 'existing parent content');
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  await extractArchive(root, 'cache/installed', entries);
+  await assert.rejects(extractArchive(root, 'cache/installed', entries), { code: 'EEXIST' });
+  assert.equal((await readFileWithin(root, 'cache/installed/tool')).bytes.toString(), 'toolchain');
+  assert.equal((await readFileWithin(root, 'cache/keep')).bytes.toString(), 'existing parent content');
+});
+
+test('rejects junction and non-directory destination parents without modifying their contents', async (t) => {
+  const root = await fixture(t);
+  await fs.mkdir(join(root, 'outside'));
+  await fs.writeFile(join(root, 'outside', 'keep'), 'outside content');
+  await fs.symlink(join(root, 'outside'), join(root, 'junction'), 'junction');
+  await fs.writeFile(join(root, 'not-directory'), 'original file');
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  for (const destination of ['junction/installed', 'not-directory/installed']) {
+    await assert.rejects(extractArchive(root, destination, entries), /links or non-directories/);
+  }
+  assert.deepEqual(await fs.readdir(join(root, 'outside')), ['keep']);
+  assert.equal(await fs.readFile(join(root, 'not-directory'), 'utf8'), 'original file');
+});
+
+test('rolls back only created empty parents after a nested directory creation failure', async (t) => {
+  const root = await fixture(t);
+  await fs.mkdir(join(root, 'existing'));
+  await fs.writeFile(join(root, 'existing', 'keep'), 'parent content');
+  const failure = Object.assign(new Error('synthetic directory creation failure'), { code: 'EACCES' });
+  interceptFilesystem(t, 'mkdir', async (mkdir, path, options) => {
+    if (path === join(root, 'existing', 'new', 'blocked')) throw failure;
+    return mkdir(path, options);
+  });
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'existing/new/blocked/installed', entries),
+    (error) => error === failure);
+  assert.deepEqual(await fs.readdir(join(root, 'existing')), ['keep']);
+  assert.equal(await fs.readFile(join(root, 'existing', 'keep'), 'utf8'), 'parent content');
+});
+
+test('rolls back created parents and the extraction tree when writing an archive member fails', async (t) => {
+  const root = await fixture(t);
+  const failure = new Error('synthetic archive write failure');
+  interceptFilesystem(t, 'writeFile', async (writeFile, path, ...args) => {
+    if (path === join(root, 'new', 'cache', 'installed', 'fail')) throw failure;
+    return writeFile(path, ...args);
+  });
+  const entries = inspectArchive(zip([{ path: 'ok', text: 'first' }, { path: 'fail', text: 'second' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'new/cache/installed', entries), (error) => error === failure);
+  assert.deepEqual(await fs.readdir(root), []);
+});
+
+test('retains a concurrently created safe parent instead of claiming cleanup ownership', async (t) => {
+  const root = await fixture(t);
+  interceptFilesystem(t, 'mkdir', async (mkdir, path, options) => {
+    if (path === join(root, 'shared')) {
+      await mkdir(path, options);
+      await fs.writeFile(join(path, 'keep'), 'concurrent parent content');
+      throw Object.assign(new Error('another writer created the parent'), { code: 'EEXIST' });
+    }
+    return mkdir(path, options);
+  });
+  const entries = inspectArchive(zip([{ path: 'ok', text: 'first' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'shared/installed',
+    [...entries, { path: '../escape', type: 'file' }]), /safe portable/);
+  assert.deepEqual(await fs.readdir(join(root, 'shared')), ['keep']);
+  assert.equal(await fs.readFile(join(root, 'shared', 'keep'), 'utf8'), 'concurrent parent content');
+});
+
+test('refuses cleanup when a newly created parent is replaced with a junction before validation', async (t) => {
+  const root = await fixture(t);
+  await fs.mkdir(join(root, 'outside'));
+  await fs.writeFile(join(root, 'outside', 'keep'), 'outside content');
+  interceptFilesystem(t, 'mkdir', async (mkdir, path, options) => {
+    await mkdir(path, options);
+    if (path === join(root, 'new')) {
+      await fs.rename(path, join(root, 'moved'));
+      await fs.symlink(join(root, 'outside'), path, 'junction');
+    }
+  });
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'new/installed', entries), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.match(error.errors[0].message, /link or non-directory/);
+    assert.match(error.errors[1].message, /ownership was not established/);
+    return true;
+  });
+  assert.deepEqual(await fs.readdir(join(root, 'outside')), ['keep']);
+  assert.equal((await fs.lstat(join(root, 'new'))).isSymbolicLink(), true);
+});
+
+test('surfaces validation failure without deleting a directory whose ownership is unknown', async (t) => {
+  const root = await fixture(t);
+  const target = join(root, 'new', 'installed');
+  const failure = Object.assign(new Error('synthetic metadata validation failure'), { code: 'EACCES' });
+  interceptFilesystem(t, 'lstat', async (lstat, path, options) => {
+    if (path === target && options?.bigint === true) throw failure;
+    return lstat(path, options);
+  });
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'new/installed', entries), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors[0], failure);
+    assert.match(error.errors[1].message, /ownership was not established/);
+    return true;
+  });
+  assert.deepEqual(await fs.readdir(target), []);
+});
+
+test('preserves concurrent parent contents rather than recursively deleting them on rollback', async (t) => {
+  const root = await fixture(t);
+  const writeFailure = new Error('synthetic write failure');
+  interceptFilesystem(t, 'writeFile', async (writeFile, path, ...args) => {
+    if (path === join(root, 'new', 'installed', 'tool')) {
+      await writeFile(join(root, 'new', 'keep'), 'concurrent parent content');
+      throw writeFailure;
+    }
+    return writeFile(path, ...args);
+  });
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'new/installed', entries), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors[0], writeFailure);
+    return true;
+  });
+  assert.deepEqual(await fs.readdir(join(root, 'new')), ['keep']);
+  assert.equal(await fs.readFile(join(root, 'new', 'keep'), 'utf8'), 'concurrent parent content');
+});
+
+test('rejects a replacement parent with a distinct BigInt inode before extraction or cleanup', async (t) => {
+  const root = await fixture(t);
+  const parent = join(root, 'new');
+  const inode = 2n ** 54n;
+  let replaced = false;
+  assert.equal(Number(inode), Number(inode + 1n));
+  interceptFilesystem(t, 'lstat', async (lstat, path, options) => {
+    const metadata = await lstat(path, options);
+    if (path === parent && options?.bigint === true) metadata.ino = replaced ? inode + 1n : inode;
+    return metadata;
+  });
+  interceptFilesystem(t, 'mkdir', async (mkdir, path, options) => {
+    await mkdir(path, options);
+    if (path === join(parent, 'installed')) {
+      await fs.writeFile(join(parent, 'keep'), 'replacement content');
+      replaced = true;
+    }
+  });
+  const entries = inspectArchive(zip([{ path: 'tool', text: 'toolchain' }]), limits);
+
+  await assert.rejects(extractArchive(root, 'new/installed', entries), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.match(error.errors[0].message, /directory identity changed/);
+    assert.match(error.errors[1].message, /directory identity changed/);
+    return true;
+  });
+  assert.deepEqual(await fs.readdir(join(parent, 'installed')), []);
+  assert.equal(await fs.readFile(join(parent, 'keep'), 'utf8'), 'replacement content');
+});
+
 test('atomically replaces version files and rolls back errors without losing originals', async (t) => {
   const root = await fixture(t);
   await fs.writeFile(join(root, 'a.json'), 'old a');
@@ -274,6 +452,16 @@ test('does not overwrite a concurrent edit during transaction rollback', async (
   assert.equal(await fs.readFile(join(root, 'a'), 'utf8'), 'concurrent user edit');
   assert.equal(await fs.readFile(join(root, 'b'), 'utf8'), 'b');
 });
+
+function interceptFilesystem(t, name, implementation) {
+  const original = mutableFs[name];
+  t.mock.method(mutableFs, name, (...args) => implementation(original, ...args));
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
 
 async function fixture(t) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-release-io-'));
