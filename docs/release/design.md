@@ -307,6 +307,9 @@ Launch exceptions and nonzero build exits use controlled diagnostics before clea
 HTTPS acquisition rejects trailing-dot hostnames, `localhost`, and its subdomains without
 rewriting the approved URL.
 These hostname checks are not DNS-resolution or public-reachability certification.
+Archive and HAR fetch results project required status/body fields inside their fixed-diagnostic
+error guards before consumption. Unused error bodies are not read; successful native response
+streams retain their receiver and existing byte/time bounds.
 
 Draft HAR reuse is bound to the independently verified annotated tag and its immutable commit,
 not the existing draft's `target_commitish` metadata. A matching metadata string cannot override
@@ -330,6 +333,9 @@ getters or proxies that could throw private diagnostics during later field acces
 guard. By default it accepts primitive/void values and genuine `Buffer` results; other
 object/function results require an explicit validator. Credential and authentication byte transfers
 use bounded native copies and cleanup rather than calling methods supplied by the returned object.
+Publication polling and retry delays race the remaining operation deadline and dispose the timer
+on settlement. Expiry rejects and clears owned credentials/tokens without issuing subsequent
+requests; it does not claim to cancel an uncooperative injected sleep promise.
 
 The SDK binding is implemented and tested without real signing. Actual credentials, profiles,
 owner approvals, signed artifacts, and physical observations remain separate. AppGallery inspection
