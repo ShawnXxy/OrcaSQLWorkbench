@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
-  openSync, readSync, realpathSync, writeFileSync
+  closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync,
+  openSync, readSync, realpathSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { admitMysqlV1InstallProcedure, CampaignExecutionError } from './mysql-v1-campaign.mjs';
@@ -189,10 +189,19 @@ function assertLocalRegularPath(path, directory) {
 
 function writeInstallReceipt(root, request, observedExitCode) {
   const artifacts = join(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts');
-  assertLocalRegularPath(artifacts, true);
+  const artifactsIdentity = assertLocalRegularPath(artifacts, true);
   const directory = join(artifacts, request.binding.attemptId);
-  if (!existsSync(directory)) mkdirSync(directory);
-  assertLocalRegularPath(directory, true);
+  try {
+    mkdirSync(directory);
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  assertReceiptIdentity(artifacts, true, artifactsIdentity);
+  const directoryIdentity = assertLocalRegularPath(directory, true);
+  const revalidateParents = () => {
+    assertReceiptIdentity(artifacts, true, artifactsIdentity);
+    assertReceiptIdentity(directory, true, directoryIdentity);
+  };
   const name = `${request.binding.runId}-${request.binding.repetition}-${request.binding.procedurePurpose}.json`;
   const finishedAtUtc = new Date().toISOString();
   const receipt = {
@@ -210,14 +219,40 @@ function writeInstallReceipt(root, request, observedExitCode) {
     connectorObservation: null
   };
   const bytes = Buffer.from(`${JSON.stringify(receipt, null, 2)}\n`);
-  const fd = openSync(join(directory, name), 'wx', 0o600);
+  const path = join(directory, name);
+  let owned;
   try {
-    writeFileSync(fd, bytes);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    revalidateParents();
+    const fd = openSync(path, 'wx', 0o600);
+    try {
+      owned = fstatSync(fd, { bigint: true });
+      writeFileSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    revalidateParents();
+    assertReceiptIdentity(path, false, owned);
+  } catch (error) {
+    if (owned !== undefined) {
+      try {
+        revalidateParents();
+        assertReceiptIdentity(path, false, owned);
+        unlinkSync(path);
+      } catch (cleanupError) {
+        if (cleanupError.code !== 'ENOENT') throw cleanupError;
+      }
+    }
+    throw error;
   }
   return { path: `artifacts/${request.binding.attemptId}/${name}`, sha256: sha256(bytes) };
+}
+
+function assertReceiptIdentity(path, directory, expected) {
+  const current = assertLocalRegularPath(path, directory);
+  if (current.dev !== expected.dev || current.ino !== expected.ino) {
+    throw new CampaignExecutionError('receipt-identity', 'Receipt output identity changed.');
+  }
 }
 
 function sha256(bytes) {

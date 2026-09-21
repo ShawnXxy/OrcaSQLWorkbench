@@ -355,7 +355,7 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
     value.purpose === request.binding.procedurePurpose);
   const purpose = procedure?.purpose;
   const policy = snapshot.acceptance.requiredProcedurePurposesByScenario[row.scenarioId];
-  if (!['install-production-hap', 'install-test-hap'].includes(purpose) ||
+  if (procedure === undefined || !['install-production-hap', 'install-test-hap'].includes(purpose) ||
     !policy.allOf.includes(purpose) || procedure.approved !== true ||
     !/^[0-9a-f-]{36}$/.test(request.binding.attemptId) ||
     !Number.isSafeInteger(request.binding.repetition) || request.binding.repetition < 1 ||

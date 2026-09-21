@@ -222,6 +222,12 @@ This grammar was inspected with local HDC `3.2.0d` read-only help; no installati
 to establish it. The child has bounded output and time; raw stdout/stderr and private arguments
 are not copied to evidence. Its receipt records a **procedure exit only**, with no scenario assertions.
 It does not prove application readiness, a Hypium pass, or installed application behavior.
+The canonical `artifacts/` root must already contain the mandatory attestations used by admission;
+the installer never recreates missing attestation custody. It creates only the missing attempt
+directory, revalidates concurrent creation, and pins directory/file identities through receipt
+persistence. Failed writes or synchronization remove only the newly created file when its exact
+identity and parents still match. Existing receipts, replaced paths, and other steps' data are
+preserved; directory trees are never recursively created or deleted by this writer.
 
 The generated test HAP contains `entry_test`, `TestAbility`, and the SDK's
 `OpenHarmonyTestRunner`. Generated runner metadata identifies the SDK bootstrap, not the campaign's
