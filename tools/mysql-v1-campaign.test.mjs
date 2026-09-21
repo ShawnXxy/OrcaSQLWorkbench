@@ -414,6 +414,9 @@ test('receipt assertions and provenance reject no-op, partial, failed, replayed 
     ['wrong fingerprint', (r) => { r.binding.sourceFingerprint = '9'.repeat(64); }],
     ['wrong artifact', (r) => { r.artifactIdentity.productionHapSha256 = '9'.repeat(64); }],
     ['wrong test artifact', (r) => { r.binding.testHapSha256 = '9'.repeat(64); }],
+    ['wrong device selector approval', (r) => { r.deviceApproval.targetSha256 = '9'.repeat(64); }, 'receipt-binding'],
+    ['stale device approval artifact', (r) => { r.deviceApproval.attestationSha256 = '9'.repeat(64); }, 'receipt-binding'],
+    ['false physical identity claim', (r) => { r.deviceApproval.physicalDeviceIdentityVerified = true; }, 'receipt-binding'],
     ['wrong procedure', (r) => { r.procedureCommandSha256 = '9'.repeat(64); }],
     ['stale inputs', (r) => { r.inputSha256 = '9'.repeat(64); }],
     ['replayed attempt', (r) => { r.binding.attemptId = 'earlier-attempt'; }],
@@ -423,14 +426,14 @@ test('receipt assertions and provenance reject no-op, partial, failed, replayed 
     ['deterministic evidence', (r) => { r.evidenceKind = 'deterministic-test'; }],
     ['sensitive observation', (r) => { r.connectorObservation.authMarker = 'password=not-real'; }]
   ];
-  for (const [name, mutate] of cases) {
+  for (const [name, mutate, code] of cases) {
     await t.test(name, async () => {
       const ports = fixturePorts(fixture, (receipt, request) => {
         if (request.measurement) mutate(receipt);
       });
       await assert.rejects(executeMysqlV1Campaign({
         root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'], ports, persist: true
-      }));
+      }), code ? { code } : undefined);
       await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
       await assert.rejects(access(join(fixture.evidenceRoot, '.campaign-execution.lock')), { code: 'ENOENT' });
     });

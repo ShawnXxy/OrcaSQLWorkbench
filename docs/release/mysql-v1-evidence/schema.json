@@ -387,6 +387,7 @@
     },
     "device": {
       "type": "object",
+      "description": "Approved fixtures require a digest-verified eight-line mysql-v1-hdc-selector-approval-v1 attestation binding fixtureId, deviceType, apiLevel and a domain-separated hdcTargetSha256 to a reviewed approval source/date. This approves the exact private HDC selector, not physical-device identity. Unapproved blocked fixtures retain attestation: null.",
       "required": [
         "fixtureId",
         "deviceType",

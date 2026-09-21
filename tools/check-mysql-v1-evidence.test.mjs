@@ -7,11 +7,13 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { certificationViolations, deliveryReadiness } from './delivery-readiness.mjs';
+import { deviceSelectorApprovalFixture } from './mysql-v1-campaign-fixtures.mjs';
 import {
   artifactDownloadRequestViolations,
   artifactUploadKindViolations,
   artifactUploadResultViolations,
   manifestResolutionResultViolations,
+  mysqlV1HdcSelectorSha256,
   mysqlV1EvidenceViolations,
   storedArtifactManifestViolations
 } from './check-mysql-v1-evidence.mjs';
@@ -26,6 +28,49 @@ const acceptanceTemplate = JSON.parse(await readFile(
 ));
 const requiredCasesPath = join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json');
 const checkerPath = join(repoRoot, 'tools', 'check-mysql-v1-evidence.mjs');
+
+test('approved devices require fixture-bound reviewed selector evidence, not generic attestation text', async (t) => {
+  const fixture = await createFrozenFixture(t, 'device-selector-approval');
+  const device = fixture.campaign.devices.find((value) => value.approved);
+  const original = deviceSelectorApprovalFixture(device, 'offline-device-key');
+  assert.deepEqual(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot), []);
+  const invalid = [
+    'fixtureStatus=approved\n',
+    original.replace('status=approved', 'status=pending'),
+    original.replace(`fixtureId=${device.fixtureId}`, 'fixtureId=foreign-device'),
+    original.replace(`deviceType=${device.deviceType}`, 'deviceType=foreign'),
+    original.replace('apiLevel=24', 'apiLevel=23'),
+    original.replace(/hdcTargetSha256=[^\n]+/, `hdcTargetSha256=${'0'.repeat(64)}`),
+    original.replace(/hdcTargetSha256=[^\n]+/, 'hdcTargetSha256=invalid'),
+    original.replace('approvalSource=offline-device-review', 'approvalSource='),
+    original.replace('approvalDate=2026-08-30', 'approvalDate=2026-02-30'),
+    original + 'unreviewedField=extra\n'
+  ];
+  for (const [index, text] of invalid.entries()) {
+    device.attestation = await writeArtifact(fixture.evidenceRoot,
+      `artifacts/invalid-device-selector-${index}.txt`, text);
+    assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /device selector approval/i);
+  }
+});
+
+test('selector digests are exact, domain-separated and fixture-scoped without returning private inputs', () => {
+  const selector = 'offline-selector-a';
+  const digest = mysqlV1HdcSelectorSha256('fixture-a', selector);
+  const expected = createHash('sha256').update(
+    'orcasql-mysql-v1-hdc-selector-v1\0fixture-a\0offline-selector-a', 'utf8').digest('hex');
+  assert.equal(digest, expected);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.notEqual(digest, mysqlV1HdcSelectorSha256('fixture-b', selector));
+  assert.notEqual(digest, mysqlV1HdcSelectorSha256('fixture-a', selector.toUpperCase()));
+  for (const value of ['', 'any', 'ALL', 'not allowed', 'private\nselector']) {
+    assert.throws(() => mysqlV1HdcSelectorSha256('fixture-a', value), (error) => {
+      assert.equal(error.message, 'A canonical fixture ID and exact single-device HDC selector are required.');
+      return true;
+    });
+  }
+});
+
 const expectedScenarioOutcomes = {
   'connector-tls-auth':
     'The canonical TLS and authentication case completes with its declared expected outcome.',
@@ -1141,7 +1186,7 @@ test('rejects inconsistent signed-HAP metadata across device smoke rows', async 
   secondDevice.attestation = await writeArtifact(
     fixture.evidenceRoot,
     'artifacts/2in1-attestation.txt',
-    'fixtureStatus=approved\n'
+    deviceSelectorApprovalFixture(secondDevice, 'offline-device-key')
   );
   fixture.campaign.signedRuns = [
     await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending'),
@@ -1166,7 +1211,7 @@ test('rejects signed smoke rows that disagree on release tag or source commit', 
   secondDevice.attestation = await writeArtifact(
     fixture.evidenceRoot,
     'artifacts/2in1-identity-attestation.txt',
-    'fixtureStatus=approved\n'
+    deviceSelectorApprovalFixture(secondDevice, 'offline-device-key')
   );
   fixture.campaign.signedRuns = [
     await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending'),
@@ -1921,7 +1966,7 @@ async function createFrozenFixture(t, name) {
   device.attestation = await writeArtifact(
     temporaryEvidenceRoot,
     'artifacts/tablet-attestation.txt',
-    'fixtureStatus=approved\n'
+    deviceSelectorApprovalFixture(device, 'offline-device-key')
   );
   const server = campaign.servers.find((value) => value.fixtureId === executed.serverFixture);
   server.approved = true;
@@ -1965,7 +2010,11 @@ async function createLabReadyFixture(t, name) {
   );
   for (const device of fixture.campaign.devices) {
     device.approved = true;
-    device.attestation = attestation;
+    device.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      `artifacts/${device.fixtureId}-selector.txt`,
+      deviceSelectorApprovalFixture(device, 'offline-device-key')
+    );
   }
   for (const server of fixture.campaign.servers) {
     server.approved = true;
@@ -2003,7 +2052,11 @@ async function createExecutedFixture(t, name) {
   );
   for (const device of fixture.campaign.devices) {
     device.approved = true;
-    device.attestation = fixtureAttestation;
+    device.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      `artifacts/${device.fixtureId}-selector.txt`,
+      deviceSelectorApprovalFixture(device, 'offline-device-key')
+    );
   }
   for (const server of fixture.campaign.servers) {
     server.approved = true;

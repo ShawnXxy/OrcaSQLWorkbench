@@ -1330,7 +1330,14 @@ function validateDevices(values, evidenceRoot, violations) {
       if (value.attestation === null) {
         violations.push(`${path}.attestation: approved device requires an attestation`);
       } else {
-        validateArtifactRef(value.attestation, `${path}.attestation`, evidenceRoot, violations);
+        const text = validateArtifactRef(value.attestation, `${path}.attestation`, evidenceRoot, violations);
+        if (text !== null) {
+          try {
+            mysqlV1DeviceSelectorApproval(text, value);
+          } catch (error) {
+            violations.push(`${path}.attestation: ${error.message}`);
+          }
+        }
       }
     } else if (value.attestation !== null) {
       violations.push(`${path}.attestation: unapproved device requires null`);
@@ -1342,6 +1349,49 @@ function validateDevices(values, evidenceRoot, violations) {
     }
   }
   return devices;
+}
+
+export function mysqlV1HdcSelectorSha256(fixtureId, selector) {
+  if (typeof fixtureId !== 'string' || !ID_PATTERN.test(fixtureId) ||
+    typeof selector !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(selector) ||
+    ['any', 'all'].includes(selector.toLowerCase())) {
+    throw new Error('A canonical fixture ID and exact single-device HDC selector are required.');
+  }
+  return createHash('sha256')
+    .update('orcasql-mysql-v1-hdc-selector-v1\0', 'utf8')
+    .update(fixtureId, 'utf8').update('\0', 'utf8').update(selector, 'utf8').digest('hex');
+}
+
+export function mysqlV1DeviceSelectorApproval(text, device) {
+  if (typeof text !== 'string' || !plainObject(device) || device.approved !== true ||
+    typeof device.fixtureId !== 'string' || !ID_PATTERN.test(device.fixtureId) ||
+    !DEVICE_TYPES.has(device.deviceType) || device.apiLevel !== 24) {
+    throw new Error('Device selector approval requires an approved canonical device fixture.');
+  }
+  const normalized = text.replaceAll('\r\n', '\n');
+  const lines = (normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized).split('\n');
+  const prefix = [
+    'format=mysql-v1-hdc-selector-approval-v1',
+    'status=approved',
+    `fixtureId=${device.fixtureId}`,
+    `deviceType=${device.deviceType}`,
+    `apiLevel=${device.apiLevel}`
+  ];
+  if (lines.length !== 8 || !prefix.every((line, index) => lines[index] === line) ||
+    !lines[5].startsWith('hdcTargetSha256=') || !lines[6].startsWith('approvalSource=') ||
+    !lines[7].startsWith('approvalDate=')) {
+    throw new Error('Device selector approval must match the eight-line reviewed fixture contract.');
+  }
+  const hdcTargetSha256 = lines[5].slice('hdcTargetSha256='.length);
+  const approvalSource = lines[6].slice('approvalSource='.length);
+  const approvalDate = lines[7].slice('approvalDate='.length);
+  if (!DIGEST_PATTERN.test(hdcTargetSha256) || hdcTargetSha256 === ZERO_DIGEST) {
+    throw new Error('Device selector approval requires a nonzero lowercase SHA-256 target digest.');
+  }
+  if (!APPROVAL_SOURCE_PATTERN.test(approvalSource) || !validCalendarDate(approvalDate)) {
+    throw new Error('Device selector approval requires a sanitized approval source and valid calendar date.');
+  }
+  return { hdcTargetSha256, approvalSource, approvalDate };
 }
 
 function validateServers(values, evidenceRoot, violations) {

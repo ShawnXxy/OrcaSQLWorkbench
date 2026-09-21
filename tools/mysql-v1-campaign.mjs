@@ -7,7 +7,7 @@ import {
 import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
+import { mysqlV1DeviceSelectorApproval, mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 import { checkMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs';
 import {
   computeProductionSourceFingerprint, computeProductionSourceFingerprintAtCommit
@@ -376,7 +376,8 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
   return {
     root: snapshot.root,
     procedure: structuredClone(procedure),
-    artifact: structuredClone(snapshot.campaign.artifacts[purpose === 'install-test-hap' ? 'testHap' : 'hap'])
+    artifact: structuredClone(snapshot.campaign.artifacts[purpose === 'install-test-hap' ? 'testHap' : 'hap']),
+    deviceApproval: expected.deviceApproval
   };
 }
 
@@ -503,6 +504,7 @@ function createRequest(snapshot, plan, step, attemptId, repetition, repetitionSt
     inputSha256: snapshotDigest(snapshot),
     operationStartedAtUtc: new Date().toISOString(),
     procedureCommandSha256: digest(step.procedure.command),
+    deviceApproval: approvedDeviceSelector(snapshot, row.deviceFixture),
     artifactIdentity: {
       harSha256: campaign.artifacts.har.sha256,
       productionHapSha256: campaign.artifacts.hap.sha256,
@@ -514,6 +516,30 @@ function createRequest(snapshot, plan, step, attemptId, repetition, repetitionSt
     expectedOutcome: row.connectorCase?.expectedOutcome ?? null,
     sslMode: row.connectorCase?.sslMode ?? null
   });
+}
+
+function approvedDeviceSelector(snapshot, fixtureId) {
+  const device = snapshot.campaign.devices.find((value) => value.fixtureId === fixtureId);
+  if (device?.approved !== true || !device.attestation) {
+    throw new CampaignExecutionError('device-target-binding', 'A reviewed fixture selector approval is required.');
+  }
+  const bytes = safeRead(snapshot.root, `${EVIDENCE}/${device.attestation.path}`);
+  if (digest(bytes) !== device.attestation.sha256) {
+    throw new CampaignExecutionError('device-target-binding', 'Reviewed fixture selector evidence changed.');
+  }
+  let approval;
+  try {
+    approval = mysqlV1DeviceSelectorApproval(DECODER.decode(bytes), device);
+  } catch {
+    throw new CampaignExecutionError('device-target-binding', 'Reviewed fixture selector approval is invalid.');
+  }
+  return {
+    kind: 'hdc-selector-sha256-v1',
+    fixtureId: device.fixtureId,
+    attestationSha256: device.attestation.sha256,
+    targetSha256: approval.hdcTargetSha256,
+    physicalDeviceIdentityVerified: false
+  };
 }
 
 function validateReceipt(snapshot, request, procedure, result) {
@@ -540,7 +566,7 @@ function validateReceipt(snapshot, request, procedure, result) {
   }
   requireKeys(receipt, ['schemaVersion', 'binding', 'sourceCaseId', 'serverFixture', 'inputSha256',
     'procedureCommandSha256', 'artifactIdentity', 'evidenceKind', 'observedExitCode',
-    'assertions', 'connectorObservation', 'procedureWindow']);
+    'assertions', 'connectorObservation', 'procedureWindow', 'deviceApproval']);
   requireKeys(receipt.binding, [...Object.keys(request.binding), 'finishedAtUtc']);
   requireKeys(receipt.procedureWindow, ['startedAtUtc', 'finishedAtUtc']);
   const finished = Date.parse(receipt.binding.finishedAtUtc);
@@ -553,7 +579,7 @@ function validateReceipt(snapshot, request, procedure, result) {
   }
   if (receipt.schemaVersion !== 1 ||
     !isDeepStrictEqual(receipt.binding, { ...request.binding, finishedAtUtc: receipt.binding.finishedAtUtc }) ||
-    ['sourceCaseId', 'serverFixture', 'inputSha256', 'procedureCommandSha256', 'artifactIdentity']
+    ['sourceCaseId', 'serverFixture', 'inputSha256', 'procedureCommandSha256', 'artifactIdentity', 'deviceApproval']
       .some((key) => !isDeepStrictEqual(receipt[key], request[key]))) {
     throw new CampaignExecutionError('receipt-binding',
       'Receipt must match the fresh invocation, case, fixtures, procedure, source and artifacts.');

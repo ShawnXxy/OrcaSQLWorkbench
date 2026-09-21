@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs';
 import { computeProductionSourceFingerprintAtCommit } from './source-fingerprint.mjs';
+import { mysqlV1HdcSelectorSha256 } from './check-mysql-v1-evidence.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PURPOSE_PORTS = {
@@ -111,7 +112,8 @@ export async function createCampaignFixture(t) {
   const attestation = await writeReceipt(fixture, 'fixture-approval.txt', 'fixtureStatus=approved\n');
   for (const device of campaign.devices) {
     device.approved = true;
-    device.attestation = attestation;
+    device.attestation = await writeReceipt(fixture, `${device.fixtureId}-selector.txt`,
+      deviceSelectorApprovalFixture(device, 'offline-device-key'));
   }
   for (const server of campaign.servers) {
     server.approved = true;
@@ -151,6 +153,19 @@ export async function createCampaignFixture(t) {
 export async function saveCampaignFixture(fixture) {
   await writeFixtureJson(join(fixture.evidenceRoot, 'campaign.json'), fixture.campaign);
   await writeMysqlV1EvidenceProjections(fixture.campaign, fixture.root);
+}
+
+export function deviceSelectorApprovalFixture(device, selector) {
+  return [
+    'format=mysql-v1-hdc-selector-approval-v1',
+    'status=approved',
+    `fixtureId=${device.fixtureId}`,
+    `deviceType=${device.deviceType}`,
+    `apiLevel=${device.apiLevel}`,
+    `hdcTargetSha256=${mysqlV1HdcSelectorSha256(device.fixtureId, selector)}`,
+    'approvalSource=offline-device-review',
+    'approvalDate=2026-08-30'
+  ].join('\n') + '\n';
 }
 
 export async function completeFunctionalFixture(fixture) {
@@ -209,6 +224,7 @@ export function fixturePorts(fixture, mutate = () => {}) {
           serverFixture: request.serverFixture,
           inputSha256: request.inputSha256,
           procedureCommandSha256: request.procedureCommandSha256,
+          deviceApproval: structuredClone(request.deviceApproval),
           artifactIdentity: request.artifactIdentity,
           evidenceKind: request.measurement ? 'physical-scenario' : 'procedure',
           observedExitCode: 0,

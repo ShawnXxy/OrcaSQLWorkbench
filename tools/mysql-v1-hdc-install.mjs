@@ -5,7 +5,9 @@ import {
   openSync, readSync, realpathSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { admitMysqlV1InstallProcedure, CampaignExecutionError } from './mysql-v1-campaign.mjs';
+import { mysqlV1HdcSelectorSha256 } from './check-mysql-v1-evidence.mjs';
 
 export const MYSQL_V1_HDC_INSTALL_COMMANDS = Object.freeze({
   installProductionHap:
@@ -32,11 +34,16 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
         }
         // Private target and local binary paths are read only after independent admission.
         const { executable, executableSha256, deviceFixture, connectKey, artifacts } = runtime ?? {};
-        if (deviceFixture !== request.binding.deviceFixture ||
+        if (deviceFixture !== admission.deviceApproval.fixtureId ||
           typeof connectKey !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(connectKey) ||
           ['any', 'all'].includes(connectKey.toLowerCase()) ||
           typeof executable !== 'string' || !/^hdc(?:\.exe)?$/i.test(basename(executable))) {
           throw new CampaignExecutionError('install-runtime', 'An explicit single reviewed HDC target is required.');
+        }
+        if (mysqlV1HdcSelectorSha256(admission.deviceApproval.fixtureId, connectKey) !==
+          admission.deviceApproval.targetSha256) {
+          throw new CampaignExecutionError('device-target-binding',
+            'The private HDC selector does not match the independently reviewed fixture approval.');
         }
         const artifactPath = artifacts?.[name === 'installTestHap' ? 'testHap' : 'hap'];
         const executableIdentity = verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024);
@@ -62,12 +69,16 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
         verifyBinary(executable, executableSha256, null, 64 * 1024 * 1024, executableIdentity);
         verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
           512 * 1024 * 1024, artifactIdentity);
-        await admitMysqlV1InstallProcedure(request, { root });
+        const readmitted = await admitMysqlV1InstallProcedure(request, { root });
+        if (!isDeepStrictEqual(readmitted.deviceApproval, admission.deviceApproval)) {
+          throw new CampaignExecutionError('device-target-binding',
+            'Reviewed fixture selector approval changed during installation.');
+        }
         if (signal.aborted) {
           throw new CampaignExecutionError('termination-unconfirmed',
             'Install cancellation requires operator confirmation before another attempt.');
         }
-        return { receipt: writeInstallReceipt(admission.root, request, outcome.exitCode) };
+        return { receipt: writeInstallReceipt(admission.root, request, outcome.exitCode, admission.deviceApproval) };
       }
     }
   ]));
@@ -187,7 +198,7 @@ function assertLocalRegularPath(path, directory) {
   return metadata;
 }
 
-function writeInstallReceipt(root, request, observedExitCode) {
+function writeInstallReceipt(root, request, observedExitCode, deviceApproval) {
   const artifacts = join(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts');
   const artifactsIdentity = assertLocalRegularPath(artifacts, true);
   const directory = join(artifacts, request.binding.attemptId);
@@ -212,6 +223,7 @@ function writeInstallReceipt(root, request, observedExitCode) {
     serverFixture: request.serverFixture,
     inputSha256: request.inputSha256,
     procedureCommandSha256: request.procedureCommandSha256,
+    deviceApproval,
     artifactIdentity: request.artifactIdentity,
     evidenceKind: 'procedure',
     observedExitCode,
