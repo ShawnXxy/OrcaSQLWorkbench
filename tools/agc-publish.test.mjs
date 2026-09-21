@@ -81,6 +81,15 @@ test('approved synthetic publication validates signed evidence, uploads exact by
   for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
 });
 
+test('publication rejects a real hard-linked signed artifact before credentials or network work', async (t) => {
+  const fixture = await publicationFixture(t);
+  await link(fixture.adapter.input.artifact.path, join(fixture.root, 'foreign-signed-alias.hap'));
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_ARTIFACT_INVALID' });
+  assert.equal(fixture.credentialReads(), 0);
+  assert.deepEqual(fixture.steps, []);
+});
+
 test('publication transport and nested DTO getters are validated inside the provider error seam', async (t) => {
   for (const [step, scope, field] of [
     ['authenticate', 'transport', 'httpStatus'],

@@ -255,9 +255,9 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
     requireRelease(typeof path === 'string' && isAbsolute(path),
       'RELEASE_ARTIFACT_INVALID', 'Artifact paths must be absolute');
     const before = await fs.lstat(path, { bigint: true });
-    requireRelease(before.isFile() && !before.isSymbolicLink() &&
+    requireRelease(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n &&
       before.size > 0n && before.size <= BigInt(Number.MAX_SAFE_INTEGER),
-      'RELEASE_ARTIFACT_INVALID', 'Artifact must be a nonempty regular file, not a link');
+      'RELEASE_ARTIFACT_INVALID', 'Artifact must be a nonempty regular single-link file');
     if (expected !== undefined) {
       requireRelease(before.size === BigInt(expected.byteLength), 'RELEASE_ARTIFACT_CHANGED',
         'Artifact byte length differs from the expected identity');
@@ -300,6 +300,7 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
 
 function sameFile(left, right) {
   return right.isFile() && !right.isSymbolicLink() && typeof right.ino === 'bigint' &&
+    left.nlink === 1n && right.nlink === 1n &&
     left.dev === right.dev && left.ino === right.ino && left.size === right.size &&
     left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs;
 }
@@ -804,7 +805,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
     () => provider.inspectSignature({ artifact, execute }),
     (value) => validateSignature(value, artifact, null, 'unsigned'));
   await adapter.verifyRoot?.();
-  return withCredentialFiles({
+  const receipt = await withCredentialFiles({
     temporaryDirectory: input.temporaryDirectory, files: input.credentials,
     approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
     fs, platform: adapter.platform, protectDirectory: adapter.protectDirectory
@@ -841,4 +842,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
         signerSha256: signature.signerSha256, verifier: signature.verifier }
     };
   });
+  await adapter.verifyRoot?.();
+  await hashRegularArtifact(input.outputPath, receipt.artifact, fs);
+  return receipt;
 }
