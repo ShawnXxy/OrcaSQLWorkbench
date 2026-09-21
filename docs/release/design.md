@@ -350,6 +350,13 @@ explicitly controlled code and canonical static message. An exported error class
 signal: private messages, stacks, causes, and metadata are not propagated. Unknown or unreadable
 codes fail safely, while established signature, fallback, timeout, and admitted-root codes remain
 available to callers. Error-code inspection does not invoke provider accessors.
+Operation-time approval reads use the same bounded repository custody checks as preflight
+(1 MiB); the default publication campaign reader keeps the executor's 4 MiB bound and strict
+UTF-8/JSON decoding. Explicit injected campaign-reader and validator interfaces remain supported.
+Signed/published artifacts must remain single-link files at every hash identity snapshot. Owned
+no-clobber hard-link promotion briefly has two owned names; the public receipt is returned only
+after verified private cleanup and a fresh single-link hash of the published artifact. Uncertain
+outputs or foreign aliases are not deleted to manufacture success.
 Structured provider results are also read and validated inside the guarded exception seam.
 Signing, fallback confirmation, and publication consume plain validated copies, not provider-owned
 getters or proxies that could throw private diagnostics during later field access.
