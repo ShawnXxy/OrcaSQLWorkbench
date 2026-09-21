@@ -126,6 +126,83 @@ test('restores both manifests when the second replacement fails', async (t) => {
   assert.deepEqual((await fs.readdir(join(root, 'AppScope'))), ['app.json5']);
 });
 
+test('version transactions reject a same-content replacement parent before the next rename', async (t) => {
+  const root = await fixture(t);
+  const appPath = join(root, 'AppScope', 'app.json5');
+  const coreDirectory = join(root, 'orcasql_core');
+  const corePath = join(coreDirectory, 'oh-package.json5');
+  const app = await fs.readFile(appPath);
+  const core = await fs.readFile(corePath);
+  let renames = 0;
+  await assert.rejects(run({ root }, {
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    rename: async (from, to) => {
+      renames++;
+      await fs.rename(from, to);
+      if (renames === 1) {
+        const saved = join(root, 'original-core');
+        await fs.rename(coreDirectory, saved);
+        await fs.cp(saved, coreDirectory, { recursive: true });
+        await fs.writeFile(join(coreDirectory, 'foreign.txt'), 'foreign data');
+      }
+    }
+  }));
+  assert.equal(renames, 1);
+  assert.deepEqual(await fs.readFile(appPath), app, 'unchanged parent permits the owned rollback');
+  assert.deepEqual(await fs.readFile(corePath), core);
+  assert.equal(await fs.readFile(join(coreDirectory, 'foreign.txt'), 'utf8'), 'foreign data');
+  assert.ok((await fs.readdir(coreDirectory)).some((name) => name.includes('.release-')),
+    'copied staging files belong to the replacement tree, not this transaction');
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
+test('version rollback never rewrites a same-content replacement parent', async (t) => {
+  const root = await fixture(t);
+  const appDirectory = join(root, 'AppScope');
+  const appPath = join(appDirectory, 'app.json5');
+  const corePath = join(root, 'orcasql_core', 'oh-package.json5');
+  const core = await fs.readFile(corePath);
+  let renames = 0;
+  let foreignApp;
+  await assert.rejects(run({ root }, {
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    rename: async (from, to) => {
+      if (++renames === 1) return fs.rename(from, to);
+      const saved = join(root, 'original-app');
+      await fs.rename(appDirectory, saved);
+      await fs.cp(saved, appDirectory, { recursive: true });
+      foreignApp = await fs.readFile(appPath);
+      throw new Error('synthetic second replacement failure');
+    }
+  }));
+  assert.equal(renames, 2);
+  assert.equal(parseJson5Document(foreignApp.toString('utf8')).app.versionCode, 23);
+  assert.deepEqual(await fs.readFile(appPath), foreignApp, 'foreign post-image must not be rolled back');
+  assert.deepEqual(await fs.readFile(corePath), core);
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
+test('version failure cleanup preserves copied staging data under a replaced parent', async (t) => {
+  const root = await fixture(t);
+  const appDirectory = join(root, 'AppScope');
+  const app = await fs.readFile(join(appDirectory, 'app.json5'));
+  let foreignEntries;
+  await assert.rejects(run({ root }, {
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    rename: async () => {
+      const saved = join(root, 'original-app');
+      await fs.rename(appDirectory, saved);
+      await fs.cp(saved, appDirectory, { recursive: true });
+      foreignEntries = (await fs.readdir(appDirectory)).sort();
+      throw new Error('synthetic first replacement failure');
+    }
+  }));
+  assert.ok(foreignEntries.some((name) => name.includes('.release-')));
+  assert.deepEqual((await fs.readdir(appDirectory)).sort(), foreignEntries);
+  assert.deepEqual(await fs.readFile(join(appDirectory, 'app.json5')), app);
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
 test('version transactions preserve a replacement lock and stop further mutations', async (t) => {
   for (const callerFails of [false, true]) {
     const root = await fixture(t);

@@ -737,6 +737,35 @@ test('lock identity uses distinct BigInt inode values that alias as Numbers', as
   assert.equal((await fs.lstat(lockPath)).isFile(), true);
 });
 
+test('transaction parent chains are captured before any file is staged', async (t) => {
+  const root = await fixture(t);
+  for (const parent of ['first', 'second']) {
+    await fs.mkdir(join(root, parent, 'nested'), { recursive: true });
+    await fs.writeFile(join(root, parent, 'nested', 'version'), 'old');
+  }
+  let replaced = false;
+  interceptFilesystem(t, 'writeFile', async (writeFile, path, ...args) => {
+    const result = await writeFile(path, ...args);
+    if (!replaced && path.startsWith(join(root, 'first', 'nested', 'version.release-'))) {
+      replaced = true;
+      await fs.rename(join(root, 'second'), join(root, 'original-second'));
+      await fs.cp(join(root, 'original-second'), join(root, 'second'), { recursive: true });
+      await fs.writeFile(join(root, 'second', 'foreign'), 'foreign data');
+    }
+    return result;
+  });
+  await assert.rejects(replaceFiles(root, ['first', 'second'].map((parent) => ({
+    path: `${parent}/nested/version`, before: Buffer.from('old'), after: Buffer.from('new')
+  }))), /directory identity changed/);
+  assert.equal(replaced, true);
+  assert.equal(await fs.readFile(join(root, 'second', 'foreign'), 'utf8'), 'foreign data');
+  for (const parent of ['first', 'second']) {
+    assert.equal(await fs.readFile(join(root, parent, 'nested', 'version'), 'utf8'), 'old');
+    assert.deepEqual(await fs.readdir(join(root, parent, 'nested')), ['version']);
+  }
+  await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+});
+
 test('a falsy caller rejection cannot become a successful version transaction', async (t) => {
   const root = await fixture(t);
   await fs.writeFile(join(root, 'version'), 'old');

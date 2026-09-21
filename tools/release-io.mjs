@@ -549,38 +549,57 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
     lockIdentity = { ino: opened.ino, dev: opened.dev };
     await validateLock();
     const names = new Set();
+    const directories = new Map([[parents[0].path, parents[0]]]);
+    const plans = [];
     for (const change of changes) {
       await validateLock();
-      const key = relativePath(change.path).toLowerCase();
+      const path = relativePath(change.path);
+      const key = path.toLowerCase();
       if (names.has(key)) throw new Error('duplicate transaction path');
       names.add(key);
+      const chain = [parents[0]];
+      let directoryPath = parents[0].path;
+      for (const part of path.split('/').slice(0, -1)) {
+        directoryPath = join(directoryPath, part);
+        let directory = directories.get(directoryPath);
+        if (directory === undefined) {
+          directory = { path: directoryPath, identity: await directoryIdentity(directoryPath) };
+          directories.set(directoryPath, directory);
+        }
+        chain.push(directory);
+      }
+      await validateDirectoryChain(chain);
+      plans.push({ ...change, path, parents: chain });
+    }
+    for (const change of plans) {
+      await validateChange(change);
       const before = await readFileWithin(root, change.path);
       if (!before.bytes.equals(change.before)) throw new Error('version input changed before staging');
       const temporary = `${before.path}.release-${randomUUID()}.tmp`;
-      await validateLock();
+      await validateChange(change);
       await fs.writeFile(temporary, change.after, { flag: 'wx', mode: before.mode });
       staged.push({ ...change, absolute: before.path, temporary, mode: before.mode });
     }
     for (const item of staged) {
-      await validateLock();
+      await validateChange(item);
       const before = await readFileWithin(root, item.path);
       if (!before.bytes.equals(item.before)) throw new Error('version input changed before replacement');
-      await validateLock();
+      await validateChange(item);
       await rename(item.temporary, item.absolute);
       committed.push(item);
-      await validateLock();
+      await validateChange(item);
     }
   } catch (error) {
     failure = error;
     failed = true;
     for (const item of committed.reverse()) {
       try {
-        await validateLock();
+        await validateChange(item);
         const current = await readFileWithin(root, item.path);
         if (!current.bytes.equals(item.after)) throw new Error('concurrent edit prevents version rollback');
-        await validateLock();
+        await validateChange(item);
         await fs.writeFile(item.temporary, item.before, { flag: 'wx', mode: item.mode });
-        await validateLock();
+        await validateChange(item);
         await fs.rename(item.temporary, item.absolute);
       } catch (rollback) {
         recordFailure(rollback, 'version transaction rollback failed');
@@ -589,7 +608,7 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
   } finally {
     for (const item of staged) {
       try {
-        await validateDirectoryChain(parents);
+        await validateDirectoryChain(item.parents);
         await fs.rm(item.temporary, { force: true });
       } catch (cleanup) {
         recordFailure(cleanup, 'version staging cleanup failed');
@@ -609,6 +628,11 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
     }
   }
   if (failed) throw failure;
+
+  async function validateChange(item) {
+    await validateLock();
+    await validateDirectoryChain(item.parents);
+  }
 
   async function validateLock() {
     if (lockIdentity === null) {

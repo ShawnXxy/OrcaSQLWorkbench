@@ -299,6 +299,10 @@ power-failure-atomic transaction.
 The version transaction retains the exact opened lock identity and does not remove a replacement
 owner's lock when the operation finishes. A changed lock is an explicit cleanup failure, not a
 successful release of transaction ownership.
+Before staging any file, it captures the parent directory chains for every requested change.
+Each chain is revalidated for staging, replacement, rollback and cleanup. An unchanged target can
+still be rolled back when another target's parent is replaced, but foreign replacement trees and
+their copied staging files are preserved; the independently owned root lock can still be released.
 
 Nested extraction destinations create and revalidate missing parents one component at a time.
 Setup retains the extraction helper's identity-bound cleanup handle for later validation or build
