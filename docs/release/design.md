@@ -315,6 +315,9 @@ These hostname checks are not DNS-resolution or public-reachability certificatio
 Archive and HAR fetch results project required status/body fields inside their fixed-diagnostic
 error guards before consumption. Unused error bodies are not read; successful native response
 streams retain their receiver and existing byte/time bounds.
+Stream chunks must be native `Uint8Array`/`Buffer` bytes. Intrinsic byte length is compared with the
+remaining budget before allocating an owned copy; caller-supplied length and conversion hooks
+cannot bypass accounting.
 
 Draft HAR reuse is bound to the independently verified annotated tag and its immutable commit,
 not the existing draft's `target_commitish` metadata. A matching metadata string cannot override
@@ -325,6 +328,10 @@ equal the requested tag, matching creation; a conflicting title is rejected rath
 Every fallback provider must implement `confirmFallbackTrigger`. The operation awaits a matching
 positive confirmation before signing or credential staging; a caller-supplied primary outcome
 alone cannot authorize fallback.
+The concrete SDK fallback additionally requires the existing complete signing
+credential/materialization contract and five distinct approved credential-file mappings before
+provider effects. This is specific to `harmonyos-sdk-hap-sign-tool-v1`; generic fallback providers
+retain their independent lane and no new approval fields are inferred.
 
 Credential and SDK provider exceptions become fresh `ReleaseOperationError` instances with an
 explicitly controlled code and canonical static message. An exported error class is not a trust
@@ -376,12 +383,14 @@ purpose-bound procedures, nonce/digest-bound receipts, cancellation, and candida
 `mysql-v1-hdc-install.mjs` supplies independently admitted, pinned fixed-argument HDC installation
 ports only. It does not implement launch, scenario execution, or capture; every scenario still
 reports the `reviewed-default-runner` engineering blocker.
-The private HDC selector must match the digest in the independently reviewed
-[selector-approval attestation](mysql-v1-evidence/README.md) before installation. Requests and
-receipts bind the approved fixture and attestation/selector digests without recording the raw
-selector, and approval is readmitted across installation. `physicalDeviceIdentityVerified` remains
-`false`: this does not verify which physical hardware HDC currently selects or replace the required
-native observations. Digests are pseudonymous commitments, not anonymization.
+The private HDC selector and actual executable bytes must match the independently reviewed
+[install-approval v2 attestation](mysql-v1-evidence/README.md) before installation. Requests and
+receipts bind the approved fixture and attestation/selector/tool digests without recording the raw
+selector or tool path. Approval and executable identity are rechecked across installation;
+caller-supplied tool hashes are not authority. Selector-only approved records need renewed review,
+not automatic migration. `physicalDeviceIdentityVerified` remains `false`: these checks do not
+verify current hardware, vendor signatures or SDK distribution trust, or replace native
+observations. Digests are pseudonymous commitments, not anonymization.
 
 The compiled `CampaignRecoveryDevice.test.ets` exercises public RPC/workspace recovery through
 test-only Worker/timer ports. Those deterministic tests do not establish actual ThreadWorker death,

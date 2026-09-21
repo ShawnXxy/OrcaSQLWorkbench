@@ -405,6 +405,39 @@ test('signing adapter resolution preserves root rejection before input or provid
   assert.equal(factoryCalls, 1);
 });
 
+test('signing and publication contract reads retain admitted root identity after adapter input access', async (t) => {
+  for (const operation of ['materialize-signing', 'run-fallback-signing', 'agc-publish']) {
+    await t.test(operation, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      const foreign = await createBlockedFixture(subtest);
+      const moved = `${root}-admitted`;
+      subtest.after(() => rm(moved, { recursive: true, force: true }));
+      await approveDelivery(root);
+      await approveDelivery(foreign);
+      let replaced = false;
+      let providerReads = 0;
+      const input = { schemaVersion: 1, binding: { reference: 'test-only' } };
+      const { run } = await import(`./${operation}.mjs`);
+      await assert.rejects(run({
+        root, environment: { RELEASE_SIGNING_ENABLED: 'true', RELEASE_AGC_ENABLED: 'true' }
+      }, {
+        root,
+        get input() {
+          if (!replaced) {
+            replaced = true;
+            nativeFs.renameSync(root, moved);
+            nativeFs.renameSync(foreign, root);
+          }
+          return input;
+        },
+        provider: new Proxy({}, { get() { providerReads++; assert.fail('unadmitted provider lookup'); } })
+      }), { code: 'RELEASE_ROOT_MISMATCH' });
+      assert.equal(replaced, true);
+      assert.equal(providerReads, 0);
+    });
+  }
+});
+
 test('activation checks configuration without delivery subprocesses or ambient environment reads',
   async (t) => {
     const blockedRoot = await createBlockedFixture(t);
