@@ -12,6 +12,7 @@ import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { computeProductionSourceFingerprintAtCommit } from './source-fingerprint.mjs';
+import { readMysqlV1ArtifactBytes } from './mysql-v1-evidence-input.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ZERO_COMMIT = '0'.repeat(40);
@@ -27,6 +28,7 @@ const RFC3339_UTC_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 const BINARY_CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
 const SQL_STATEMENT =
   /(?:^|[\s;])(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|CALL)\s+\S|\bWITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\s*\(/i;
 const URI_WITH_SCHEME = /(?:^|[^a-z0-9+.$-])[a-z][a-z0-9+.-]*:(?=\S)/i;
@@ -2752,7 +2754,13 @@ function validateArtifactRef(value, path, evidenceRoot, violations) {
     violations.push(`${path}.path: canonical artifact path must stay under the canonical root`);
   }
   if (linked || escaped) return null;
-  const bytes = readFileSync(canonicalPath);
+  let bytes;
+  try {
+    bytes = readMysqlV1ArtifactBytes(resolvedPath, MAX_ARTIFACT_BYTES);
+  } catch {
+    violations.push(`${path}: artifact must be a bounded, link-free, single-link file with stable identity`);
+    return null;
+  }
   let text = null;
   try {
     text = UTF8_DECODER.decode(bytes);

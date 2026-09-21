@@ -35,6 +35,10 @@ Blocked runs contain no observations, procedure results, or artifacts. Executed 
 approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
 `artifacts/` root, and matching lowercase SHA-256 digests. Binary metadata refers only to opaque
 persistent-storage record IDs plus committed five-line UTF-8 attestations.
+Canonical text artifact reads use the shared descriptor-based custody checks: a regular single-link
+file, stable exact identity before/after reading, link-free ancestry, and at most 4 MiB per file,
+matching the campaign executor. Existing artifact text decoding remains separate from the stricter
+private verifier-bundle framing rules.
 
 `syntheticDatasetApproval.profileIds` must exactly match the acceptance contract. Frozen and
 executed campaigns require an approved UTF-8 dataset attestation whose five-line metadata binds the

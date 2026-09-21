@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -58,6 +58,40 @@ test('approved devices require fixture-bound reviewed selector evidence, not gen
     assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
       /device selector approval/i);
   }
+});
+
+test('canonical device approvals reject outside hard-link aliases', async (t) => {
+  const fixture = await createFrozenFixture(t, 'single-link-device-approval');
+  const device = fixture.campaign.devices.find((value) => value.approved);
+  const path = join(fixture.evidenceRoot, device.attestation.path);
+  const alias = join(fixture.root, 'outside-device-approval.txt');
+  await link(path, alias);
+  const violations = mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot);
+  assert.match(violations.join('\n'), /devices\[\d+\]\.attestation:.*single-link/);
+  await rm(alias);
+  assert.deepEqual(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot), []);
+});
+
+test('canonical attestation reads enforce the campaign artifact byte bound', async (t) => {
+  const fixture = await createFrozenFixture(t, 'bounded-device-approval');
+  const device = fixture.campaign.devices.find((value) => value.approved);
+  const text = deviceSelectorApprovalFixture(device, 'offline-device-key');
+  const bytes = Buffer.from(text + ' '.repeat(4 * 1024 * 1024 - Buffer.byteLength(text) + 1));
+  device.attestation = await writeArtifact(fixture.evidenceRoot, 'artifacts/oversized-device.txt', bytes);
+  assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /devices\[\d+\]\.attestation:.*bounded/);
+});
+
+test('canonical artifact byte custody preserves existing text decoding and the exact size boundary', async (t) => {
+  const fixture = await createFrozenFixture(t, 'artifact-byte-boundary');
+  const run = fixture.campaign.runs.find((value) => value.verdict === 'pass');
+  for (const bytes of [Buffer.alloc(0), Buffer.from('\uFEFFstatus=pass\r\n'), Buffer.alloc(4 * 1024 * 1024, 0x5a)]) {
+    run.evidence[0] = await writeArtifact(fixture.evidenceRoot, 'artifacts/byte-boundary.txt', bytes);
+    assert.deepEqual(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot), []);
+  }
+  run.evidence[0] = await writeArtifact(fixture.evidenceRoot,
+    'artifacts/byte-boundary.txt', Buffer.alloc(4 * 1024 * 1024 + 1, 0x5a));
+  assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'), /bounded/);
 });
 
 test('selector digests are exact, domain-separated and fixture-scoped without returning private inputs', () => {

@@ -216,12 +216,12 @@ function parseEvidenceJson(text, label) {
   return value;
 }
 
-function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
+function readRegularEvidenceBytes(absolutePath, original, maximumBytes) {
   evidenceCheck(original.isFile() && !original.isSymbolicLink() && original.nlink === 1n,
     'input: regular single-link files are required');
   evidenceCheck(Number.isSafeInteger(maximumBytes) && maximumBytes > 0 &&
     maximumBytes <= MYSQL_V1_INPUT_LIMITS.fileBytes &&
-    original.size > 0n && original.size <= BigInt(maximumBytes),
+    original.size >= 0n && original.size <= BigInt(maximumBytes),
   'input: evidence exceeds its format limit');
   const byteLength = Number(original.size);
   let descriptor;
@@ -256,6 +256,22 @@ function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
+  return { metadata: opened, bytes };
+}
+
+export function readMysqlV1ArtifactBytes(absolutePath, maximumBytes) {
+  // Reuse file custody without imposing the private bundle's text framing.
+  try {
+    return readRegularEvidenceBytes(absolutePath, lstatSync(absolutePath, EXACT_STATS), maximumBytes).bytes;
+  } catch (error) {
+    if (error instanceof MysqlV1EvidenceError) throw error;
+    throw new MysqlV1EvidenceError('input: evidence file is unreadable');
+  }
+}
+
+function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
+  evidenceCheck(original.size > 0n, 'input: evidence exceeds its format limit');
+  const { metadata: opened, bytes } = readRegularEvidenceBytes(absolutePath, original, maximumBytes);
   let text;
   try {
     text = DECODER.decode(bytes);
