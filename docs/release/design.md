@@ -222,6 +222,9 @@ directories, and requires discovered files to be regular single-link files befor
 registry classification. Outside hard-link aliases cannot supply reviewed tool bytes. The explicit
 generated `build`, `coverage`, `dist`, and `node_modules` directory
 exclusions remain unchanged.
+Workflow discovery separately requires a canonical directory with unlinked ancestors and checks
+every entry as a regular single-link file before applying baseline or dormant-workflow rules.
+Linked entries and nested directories are errors, not silently omitted candidates.
 
 Each corresponding source file may contain only inert comments, or this import-safe declaration
 with its assigned capability (the example is the AppGallery lane):

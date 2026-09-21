@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { lstat, readdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, readdir, realpath } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
 import { parseJsonDocument, readFileForReplacement, readFileWithin } from './release-io.mjs';
@@ -787,13 +787,41 @@ function json5LineTerminator(value) {
 }
 
 async function directoryFileNames(path, label, violations) {
+  let directory;
   try {
-    const entries = await readdir(path, { withFileTypes: true });
-    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    directory = await lstat(path, { bigint: true });
   } catch (error) {
-    if (error.code === 'ENOENT') {
+    if (error.code === 'ENOENT') return [];
+    violations.push(`${label}: ${error.message}`);
+    return [];
+  }
+  try {
+    if (!directory.isDirectory() || directory.isSymbolicLink() ||
+      relative(path, await realpath(path)) !== '') {
+      violations.push(`${label}: must be a canonical directory without linked ancestors`);
       return [];
     }
+    const names = [];
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      try {
+        const metadata = await lstat(join(path, entry.name), { bigint: true });
+        if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
+          violations.push(`${label}: ${entry.name} must be a regular single-link file`);
+        } else {
+          names.push(entry.name);
+        }
+      } catch (error) {
+        violations.push(`${label}: ${entry.name}: ${error.message}`);
+      }
+    }
+    const after = await lstat(path, { bigint: true });
+    if (!after.isDirectory() || after.isSymbolicLink() ||
+      after.ino !== directory.ino || after.dev !== directory.dev) {
+      violations.push(`${label}: directory identity changed during discovery`);
+      return [];
+    }
+    return names;
+  } catch (error) {
     violations.push(`${label}: ${error.message}`);
     return [];
   }

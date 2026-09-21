@@ -1008,6 +1008,48 @@ test('allows build.yml when hosted CI is ready and later lanes remain blocked', 
   assert.equal(result.status, 0, result.stderr);
 });
 
+test('workflow discovery rejects linked and non-regular entries before name classification', async (t) => {
+  for (const [name, kind] of [
+    ['build.yml', 'symbolic'], ['release.yml', 'symbolic'],
+    ['sql-editor-checks.yml', 'symbolic'], ['unreviewed.yml', 'symbolic'],
+    ['sql-editor-checks.yml', 'hard'], ['build.yml', 'directory'], ['nested', 'directory']
+  ]) {
+    await t.test(`${name}:${kind}`, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-workflow-alias-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const target = join(root, '.github', 'workflows', name);
+      await mkdir(dirname(target), { recursive: true });
+      const source = join(outside, 'workflow.yml');
+      await writeFile(source, 'name: external\non: push\njobs: {}\n');
+      if (kind === 'directory') await mkdir(target);
+      else if (kind === 'hard') await link(source, target);
+      else await symlink(source, target, 'file');
+      const result = runChecker(root);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /workflow directory:.*regular|workflow directory:.*link/);
+    });
+  }
+});
+
+test('workflow discovery rejects its linked directory or ancestor even with only baseline names', async (t) => {
+  for (const scope of ['workflows', '.github']) {
+    await t.test(scope, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await writeFixture(root, '.github/workflows/sql-editor-checks.yml', 'name: baseline\n');
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-workflow-root-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const original = scope === 'workflows' ? join(root, '.github', 'workflows') : join(root, '.github');
+      const external = join(outside, 'external');
+      await rename(original, external);
+      await symlink(external, original, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = runChecker(root);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /workflow directory:.*(directory|canonical|link)/);
+    });
+  }
+});
+
 test('rejects build.yml before hosted CI is ready', async (t) => {
   const root = await createBlockedFixture(t);
   await writeFixture(root, '.github/workflows/build.yml', 'name: build\n');
