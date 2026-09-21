@@ -22,8 +22,17 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
     name, {
       procedureId: procedureIds?.[name],
       commandSha256: sha256(command),
-      invoke: async (request, { signal } = {}) => {
+      invoke: async (request, { signal, revalidateCustody } = {}) => {
+        if (revalidateCustody !== undefined && typeof revalidateCustody !== 'function') {
+          throw new CampaignExecutionError('directory-custody', 'Install custody validation must be callable.');
+        }
+        revalidateCustody?.();
         const admission = await admitMysqlV1InstallProcedure(request, { root });
+        const assertCustody = () => {
+          revalidateCustody?.();
+          admission.revalidateCustody();
+        };
+        assertCustody();
         if (admission.procedure.command !== command ||
           request.procedureCommandSha256 !== sha256(command)) {
           throw new CampaignExecutionError('install-command',
@@ -53,6 +62,7 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
         const executableIdentity = verifyApprovedHdcTool(executable, admission.deviceApproval.toolSha256);
         const artifactIdentity = verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
           512 * 1024 * 1024);
+        assertCustody();
         if (signal.aborted) throw new CampaignExecutionError('cancelled', 'Install was cancelled before launch.');
         const outcome = await runProcess(Object.freeze({
           executable,
@@ -66,6 +76,7 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('termination-unconfirmed',
             'HDC client termination does not establish remote install cancellation.');
         }
+        assertCustody();
         if (!outcome || Object.keys(outcome).length !== 1 ||
           !Number.isSafeInteger(outcome.exitCode) || outcome.exitCode < 0 || outcome.exitCode > 255) {
           throw new CampaignExecutionError('install-result', 'HDC requires an observed process exit code.');
@@ -74,6 +85,7 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
         verifyBinary(artifactPath, admission.artifact.sha256, admission.artifact.byteLength,
           512 * 1024 * 1024, artifactIdentity);
         const readmitted = await admitMysqlV1InstallProcedure(request, { root });
+        assertCustody();
         if (!isDeepStrictEqual(readmitted.deviceApproval, admission.deviceApproval)) {
           throw new CampaignExecutionError('device-target-binding',
             'Reviewed fixture selector or tool approval changed during installation.');
@@ -82,7 +94,7 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
           throw new CampaignExecutionError('termination-unconfirmed',
             'Install cancellation requires operator confirmation before another attempt.');
         }
-        return { receipt: writeInstallReceipt(admission.root, request, outcome.exitCode, admission.deviceApproval) };
+        return { receipt: writeInstallReceipt(admission, request, outcome.exitCode, assertCustody) };
       }
     }
   ]));
@@ -211,10 +223,13 @@ function assertLocalRegularPath(path, directory) {
   return metadata;
 }
 
-function writeInstallReceipt(root, request, observedExitCode, deviceApproval) {
+function writeInstallReceipt(admission, request, observedExitCode, revalidateCustody) {
+  const { root, deviceApproval } = admission;
+  revalidateCustody();
   const artifacts = join(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts');
   const artifactsIdentity = assertLocalRegularPath(artifacts, true);
   const directory = join(artifacts, request.binding.attemptId);
+  revalidateCustody();
   try {
     mkdirSync(directory);
   } catch (error) {
@@ -223,6 +238,7 @@ function writeInstallReceipt(root, request, observedExitCode, deviceApproval) {
   assertReceiptIdentity(artifacts, true, artifactsIdentity);
   const directoryIdentity = assertLocalRegularPath(directory, true);
   const revalidateParents = () => {
+    revalidateCustody();
     assertReceiptIdentity(artifacts, true, artifactsIdentity);
     assertReceiptIdentity(directory, true, directoryIdentity);
   };
@@ -251,6 +267,7 @@ function writeInstallReceipt(root, request, observedExitCode, deviceApproval) {
     const fd = openSync(path, 'wx', 0o600);
     try {
       owned = fstatSync(fd, { bigint: true });
+      revalidateParents();
       writeFileSync(fd, bytes);
       fsyncSync(fd);
     } finally {

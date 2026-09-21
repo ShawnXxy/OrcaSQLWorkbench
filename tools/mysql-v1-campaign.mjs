@@ -4,7 +4,7 @@ import {
   closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync,
   openSync, readSync, realpathSync, unlinkSync, writeFileSync
 } from 'node:fs';
-import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { mysqlV1DeviceSelectorApproval, mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
@@ -226,6 +226,7 @@ export async function assessMysqlV1Campaign({
       implementationBlockers.add(error instanceof CampaignExecutionError ? error.code : 'procedure-bindings');
     }
   }
+  assertDirectoryCustody(snapshot.directories);
   return {
     schemaVersion: 1,
     ready: contractReady && implementationBlockers.size === 0,
@@ -254,6 +255,7 @@ export async function executeMysqlV1Campaign({
 } = {}) {
   const snapshot = loadSnapshot(root);
   const assessment = await assessMysqlV1Campaign({ root, runIds, phase, ports, migrationDestinations });
+  assertDirectoryCustody(snapshot.directories);
   if (!assessment.ready || assessment.inputSha256 !== snapshotDigest(snapshot)) {
     throw new CampaignExecutionError('preflight', 'Approved, current campaign prerequisites are required.');
   }
@@ -296,7 +298,9 @@ export async function executeMysqlV1Campaign({
           const request = createRequest(
             snapshot, plan, step, attemptId, repetition, repetitionStartedAtUtc);
           const result = await invokeBounded(
-            step.port.invoke, request, signal, budget, shutdownTimeoutMs);
+            step.port.invoke, request, signal, budget, shutdownTimeoutMs,
+            () => assertDirectoryCustody(snapshot.directories));
+          assertDirectoryCustody(snapshot.directories);
           const receipt = validateReceipt(snapshot, request, step.procedure, result);
           if (request.measurement && ['migration', 'logs'].includes(plan.definition.observationKind)) {
             const remaining = Math.min(stepTimeoutMs, deadline - performance.now());
@@ -347,6 +351,7 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
   }
   const phase = row.scenarioId === 'logging-pii-audit' ? 'logging' : 'functional';
   const assessment = await assessMysqlV1Campaign({ root, runIds: [runId], phase });
+  assertDirectoryCustody(snapshot.directories);
   if (!assessment.contractReady) {
     throw new CampaignExecutionError('preflight', 'Install requires current approved campaign contracts.');
   }
@@ -377,7 +382,8 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
     root: snapshot.root,
     procedure: structuredClone(procedure),
     artifact: structuredClone(snapshot.campaign.artifacts[purpose === 'install-test-hap' ? 'testHap' : 'hap']),
-    deviceApproval: expected.deviceApproval
+    deviceApproval: expected.deviceApproval,
+    revalidateCustody: () => assertDirectoryCustody(snapshot.directories)
   };
 }
 
@@ -417,7 +423,8 @@ async function verifyPrivateBundle(snapshot, plan, request, receipt, result,
     ...request.binding, finishedAtUtc: receipt.binding.finishedAtUtc
   });
   const verified = await invokeBounded(plan.verify,
-    deepFreeze({ inputRoot, manifestPath, expectedBinding }), signal, timeoutMs, shutdownTimeoutMs);
+    deepFreeze({ inputRoot, manifestPath, expectedBinding }), signal, timeoutMs, shutdownTimeoutMs,
+    () => assertDirectoryCustody(snapshot.directories));
   requireKeys(verified, ['passed', 'violations', 'binding', 'observation', 'summary']);
   if (verified.passed !== true || !Array.isArray(verified.violations) || verified.violations.length !== 0 ||
     !isDeepStrictEqual(verified.binding, expectedBinding)) {
@@ -523,7 +530,8 @@ function approvedDeviceSelector(snapshot, fixtureId) {
   if (device?.approved !== true || !device.attestation) {
     throw new CampaignExecutionError('device-target-binding', 'A reviewed fixture selector approval is required.');
   }
-  const bytes = safeRead(snapshot.root, `${EVIDENCE}/${device.attestation.path}`);
+  const bytes = safeRead(snapshot.root, `${EVIDENCE}/${device.attestation.path}`,
+    MAX_FILE_BYTES, snapshot.directories);
   if (digest(bytes) !== device.attestation.sha256) {
     throw new CampaignExecutionError('device-target-binding', 'Reviewed fixture selector evidence changed.');
   }
@@ -555,7 +563,8 @@ function validateReceipt(snapshot, request, procedure, result) {
     !result.receipt.path.replaceAll('\\', '/').startsWith('artifacts/')) {
     throw new CampaignExecutionError('receipt', 'A contained receipt with a SHA-256 digest is required.');
   }
-  const bytes = safeRead(snapshot.root, `${EVIDENCE}/${result.receipt.path}`, MAX_RECEIPT_BYTES);
+  const bytes = safeRead(snapshot.root, `${EVIDENCE}/${result.receipt.path}`,
+    MAX_RECEIPT_BYTES, snapshot.directories);
   if (digest(bytes) !== result.receipt.sha256) {
     throw new CampaignExecutionError('receipt-digest', 'Receipt digest differs from captured bytes.');
   }
@@ -639,7 +648,7 @@ function recordStep(row, receipt, ref) {
   row.evidence.push(structuredClone(ref));
 }
 
-async function invokeBounded(invoke, request, signal, timeoutMs, shutdownTimeoutMs) {
+async function invokeBounded(invoke, request, signal, timeoutMs, shutdownTimeoutMs, revalidateCustody) {
   const controller = new AbortController();
   let abort;
   const interrupted = new Promise((resolveAbort) => { abort = resolveAbort; });
@@ -651,10 +660,12 @@ async function invokeBounded(invoke, request, signal, timeoutMs, shutdownTimeout
   const timer = setTimeout(cancel, timeoutMs);
   const operation = Promise.resolve().then(() => {
     throwIfAborted(signal);
-    return invoke(request, { signal: controller.signal });
+    revalidateCustody();
+    return invoke(request, { signal: controller.signal, revalidateCustody });
   }).then((value) => ({ value }), (error) => ({
     failed: true,
-    terminationUnconfirmed: error instanceof CampaignExecutionError && error.code === 'termination-unconfirmed'
+    terminationUnconfirmed: error instanceof CampaignExecutionError && error.code === 'termination-unconfirmed',
+    custodyChanged: error instanceof CampaignExecutionError && error.code === 'directory-custody'
   }));
   try {
     const outcome = await Promise.race([operation, interrupted]);
@@ -677,6 +688,10 @@ async function invokeBounded(invoke, request, signal, timeoutMs, shutdownTimeout
       throw new CampaignExecutionError('termination-unconfirmed',
         'Runner cannot confirm remote termination; the execution lock is retained.');
     }
+    if (outcome.custodyChanged) {
+      throw new CampaignExecutionError('directory-custody',
+        'Campaign directory custody changed during the operation; no output was accepted.');
+    }
     if (outcome.failed) {
       throw new CampaignExecutionError('procedure-failed', 'Runner failed; private diagnostics were not copied.');
     }
@@ -692,18 +707,20 @@ function throwIfAborted(signal) {
 }
 
 function assertFresh(snapshot) {
+  assertDirectoryCustody(snapshot.directories);
   for (const [path, expected] of snapshot.files) {
-    if (digest(safeRead(snapshot.root, path)) !== expected) {
+    if (digest(safeRead(snapshot.root, path, MAX_FILE_BYTES, snapshot.directories)) !== expected) {
       throw new CampaignExecutionError('stale-input', 'Campaign inputs changed; repeat preflight.');
     }
   }
   if (computeProductionSourceFingerprint(snapshot.root) !== snapshot.campaign.sourceFingerprint) {
     throw new CampaignExecutionError('stale-source', 'Production source changed; repeat the approved freeze.');
   }
+  assertDirectoryCustody(snapshot.directories);
 }
 
 function acquireLock(snapshot, attemptId) {
-  safePath(snapshot.root, EVIDENCE);
+  safePath(snapshot.root, EVIDENCE, snapshot.directories);
   const path = `${EVIDENCE}/.campaign-execution.lock`;
   const contents = `${attemptId}\n${snapshotDigest(snapshot)}\n`;
   let fd;
@@ -716,6 +733,7 @@ function acquireLock(snapshot, attemptId) {
   try {
     try {
       owned = fstatSync(fd, { bigint: true });
+      safePath(snapshot.root, EVIDENCE, snapshot.directories);
       writeFileSync(fd, contents);
     } finally {
       closeSync(fd);
@@ -723,7 +741,7 @@ function acquireLock(snapshot, attemptId) {
   } catch (error) {
     if (owned !== undefined) {
       try {
-        removeOwnedFile(snapshot.root, path, owned);
+        removeOwnedFile(snapshot.root, path, owned, snapshot.directories);
       } catch (cleanupError) {
         if (cleanupError.code !== 'ENOENT') throw cleanupError;
       }
@@ -731,20 +749,21 @@ function acquireLock(snapshot, attemptId) {
     throw error;
   }
   return () => {
-    const current = lstatSync(safePath(snapshot.root, path), { bigint: true });
+    const current = lstatSync(safePath(snapshot.root, path, snapshot.directories), { bigint: true });
     if (current.dev !== owned.dev || current.ino !== owned.ino) {
       throw new CampaignExecutionError('execution-lock', 'Execution lock file identity changed; it was not removed.');
     }
-    if (digest(safeRead(snapshot.root, path, 1024)) !== digest(contents)) {
+    if (digest(safeRead(snapshot.root, path, 1024, snapshot.directories)) !== digest(contents)) {
       throw new CampaignExecutionError('execution-lock', 'Execution lock ownership changed; it was not removed.');
     }
-    unlinkSync(safePath(snapshot.root, path));
+    unlinkSync(safePath(snapshot.root, path, snapshot.directories));
   };
 }
 
 function validateCandidate(snapshot, campaign) {
+  assertDirectoryCustody(snapshot.directories);
   for (const ref of artifactReferences(campaign)) {
-    const bytes = safeRead(snapshot.root, `${EVIDENCE}/${ref.path}`);
+    const bytes = safeRead(snapshot.root, `${EVIDENCE}/${ref.path}`, MAX_FILE_BYTES, snapshot.directories);
     if (digest(bytes) !== ref.sha256) {
       throw new CampaignExecutionError('receipt-digest', 'Evidence changed after capture.');
     }
@@ -755,15 +774,16 @@ function validateCandidate(snapshot, campaign) {
     throw new CampaignExecutionError('invalid-evidence',
       'Candidate evidence failed the canonical shape, provenance, or privacy checks.');
   }
+  assertDirectoryCustody(snapshot.directories);
 }
 
 function persistCandidate(snapshot, attemptId, campaign, signal) {
-  safePath(snapshot.root, EVIDENCE);
+  safePath(snapshot.root, EVIDENCE, snapshot.directories);
   const directory = `${EVIDENCE}/candidates`;
   if (!existsSync(join(snapshot.root, directory))) {
     mkdirSync(join(snapshot.root, directory));
   }
-  if (!lstatSync(safePath(snapshot.root, directory)).isDirectory()) {
+  if (!lstatSync(safePath(snapshot.root, directory, snapshot.directories)).isDirectory()) {
     throw new CampaignExecutionError('unsafe-path', 'Candidate output requires a regular directory.');
   }
   const target = `${directory}/${attemptId}.json`;
@@ -781,6 +801,7 @@ function persistCandidate(snapshot, attemptId, campaign, signal) {
   let complete = false;
   try {
     try {
+      safePath(snapshot.root, directory, snapshot.directories);
       writeFileSync(fd, bytes);
       fsyncSync(fd);
     } finally {
@@ -789,10 +810,10 @@ function persistCandidate(snapshot, attemptId, campaign, signal) {
     throwIfAborted(signal);
     assertFresh(snapshot);
     validateCandidate(snapshot, campaign);
-    safePath(snapshot.root, directory);
+    safePath(snapshot.root, directory, snapshot.directories);
     // link is atomic and exclusive, unlike rename which can replace an existing attempt.
     try {
-      linkSync(safePath(snapshot.root, temporary), join(snapshot.root, target));
+      linkSync(safePath(snapshot.root, temporary, snapshot.directories), join(snapshot.root, target));
       linked = true;
     } catch (error) {
       if (error.code === 'EEXIST') {
@@ -800,25 +821,27 @@ function persistCandidate(snapshot, attemptId, campaign, signal) {
       }
       throw new CampaignExecutionError('candidate-write', 'Exclusive candidate publication failed.');
     }
-    unlinkSync(safePath(snapshot.root, temporary));
-    if (digest(safeRead(snapshot.root, target)) !== digest(bytes)) {
+    unlinkSync(safePath(snapshot.root, temporary, snapshot.directories));
+    if (digest(safeRead(snapshot.root, target, MAX_FILE_BYTES, snapshot.directories)) !== digest(bytes)) {
       throw new CampaignExecutionError('candidate-write', 'Persisted candidate differs from validated bytes.');
     }
     complete = true;
     return target;
   } finally {
-    if (existsSync(join(snapshot.root, temporary))) removeOwnedFile(snapshot.root, temporary, owned);
-    if (linked && !complete) removeOwnedFile(snapshot.root, target, owned);
+    if (existsSync(join(snapshot.root, temporary))) {
+      removeOwnedFile(snapshot.root, temporary, owned, snapshot.directories);
+    }
+    if (linked && !complete) removeOwnedFile(snapshot.root, target, owned, snapshot.directories);
   }
 }
 
-function removeOwnedFile(root, path, owned) {
-  const absolute = safePath(root, path);
+function removeOwnedFile(root, path, owned, directories) {
+  const absolute = safePath(root, path, directories);
   const current = lstatSync(absolute, { bigint: true });
   if (current.ino !== owned.ino || current.dev !== owned.dev || !current.isFile()) {
     throw new CampaignExecutionError('cleanup-ownership', 'Output ownership changed; cleanup was refused.');
   }
-  unlinkSync(absolute);
+  unlinkSync(safePath(root, path, directories));
 }
 
 function snapshotDigest(snapshot) {
@@ -864,9 +887,10 @@ function labReadyView(campaign) {
 
 function loadSnapshot(root) {
   const canonicalRoot = resolve(root);
+  const directories = new Map();
   const files = new Map();
   const documents = INPUTS.map((path) => {
-    const bytes = safeRead(canonicalRoot, path);
+    const bytes = safeRead(canonicalRoot, path, MAX_FILE_BYTES, directories);
     files.set(path, digest(bytes));
     return JSON.parse(DECODER.decode(bytes));
   });
@@ -877,13 +901,27 @@ function loadSnapshot(root) {
       throw new CampaignExecutionError('unsafe-artifact', 'Evidence must stay in the artifact root.');
     }
     const path = `${EVIDENCE}/${normalized}`;
-    const bytes = safeRead(canonicalRoot, path);
+    const bytes = safeRead(canonicalRoot, path, MAX_FILE_BYTES, directories);
     files.set(path, digest(bytes));
   }
+  const candidates = `${EVIDENCE}/candidates`;
+  let candidatesExist = true;
+  try {
+    lstatSync(join(canonicalRoot, candidates), { bigint: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      throw new CampaignExecutionError('directory-custody', 'Candidate directory custody is unavailable.');
+    }
+    candidatesExist = false;
+  }
+  if (candidatesExist) {
+    pinDirectory(safePath(canonicalRoot, candidates, directories), directories);
+  }
+  assertDirectoryCustody(directories);
   return {
     root: canonicalRoot,
     evidenceRoot: join(canonicalRoot, EVIDENCE),
-    campaign, acceptance, requiredCases, storage, files
+    campaign, acceptance, requiredCases, storage, files, directories
   };
 }
 
@@ -895,8 +933,8 @@ function artifactReferences(value) {
   return Object.values(value).flatMap(artifactReferences);
 }
 
-function safeRead(root, path, maxBytes = MAX_FILE_BYTES) {
-  const absolute = safePath(root, path);
+function safeRead(root, path, maxBytes = MAX_FILE_BYTES, directories = new Map()) {
+  const absolute = safePath(root, path, directories);
   const before = lstatSync(absolute, { bigint: true });
   if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maxBytes)) {
     throw new CampaignExecutionError('unsafe-file', 'Input must be a bounded, unlinked regular file.');
@@ -918,7 +956,7 @@ function safeRead(root, path, maxBytes = MAX_FILE_BYTES) {
       length += count;
     }
     const after = fstatSync(fd, { bigint: true });
-    const current = lstatSync(safePath(root, path), { bigint: true });
+    const current = lstatSync(safePath(root, path, directories), { bigint: true });
     if (length !== byteLength || after.size !== opened.size || after.nlink !== 1n ||
       after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs ||
       current.ino !== opened.ino || current.dev !== opened.dev || current.nlink !== 1n) {
@@ -930,22 +968,34 @@ function safeRead(root, path, maxBytes = MAX_FILE_BYTES) {
   }
 }
 
-function safePath(root, path) {
+function safePath(root, path, directories = new Map()) {
   const segments = typeof path === 'string' ? path.split(/[\\/]/) : [];
   if (segments.length === 0 || isAbsolute(path) || win32.isAbsolute(path) ||
     segments.some((segment) => segment === '' || segment === '.' || segment === '..' ||
       /[:\u0000-\u001f]/.test(segment))) {
     throw new CampaignExecutionError('unsafe-path', 'Input path must be a contained relative path.');
   }
-  if (relative(root, realpathSync(root)) !== '' || lstatSync(root).isSymbolicLink()) {
+  const ancestors = [];
+  for (let current = root; ; current = dirname(current)) {
+    ancestors.push(current);
+    if (dirname(current) === current) break;
+  }
+  for (const directory of ancestors.reverse()) pinDirectory(directory, directories);
+  if (relative(root, realpathSync(root)) !== '') {
     throw new CampaignExecutionError('unsafe-root', 'Repository root must not have linked ancestors.');
   }
   let current = root;
-  for (const segment of segments) {
+  for (const [index, segment] of segments.entries()) {
     current = join(current, segment);
-    if (lstatSync(current).isSymbolicLink()) {
+    if (index < segments.length - 1 || directories.has(current)) {
+      pinDirectory(current, directories);
+      continue;
+    }
+    const metadata = lstatSync(current, { bigint: true });
+    if (metadata.isSymbolicLink()) {
       throw new CampaignExecutionError('unsafe-path', 'Input path must not contain links.');
     }
+    if (metadata.isDirectory()) pinDirectory(current, directories);
   }
   const canonical = realpathSync(current);
   const child = relative(root, canonical);
@@ -954,6 +1004,27 @@ function safePath(root, path) {
     throw new CampaignExecutionError('unsafe-path', 'Input escapes the repository root.');
   }
   return current;
+}
+
+function pinDirectory(path, directories) {
+  let metadata;
+  try {
+    metadata = lstatSync(path, { bigint: true });
+  } catch (error) {
+    throw new CampaignExecutionError(directories.has(path) ? 'directory-custody' : error?.code ?? 'directory-custody',
+      'Campaign directory custody is unavailable; no path was followed or removed.');
+  }
+  const expected = directories.get(path);
+  if (metadata.isSymbolicLink() || !metadata.isDirectory() ||
+    (expected !== undefined && (metadata.dev !== expected.dev || metadata.ino !== expected.ino))) {
+    throw new CampaignExecutionError('directory-custody',
+      'Campaign directory custody changed; the replacement tree was not accepted.');
+  }
+  if (expected === undefined) directories.set(path, { dev: metadata.dev, ino: metadata.ino });
+}
+
+function assertDirectoryCustody(directories) {
+  for (const path of directories.keys()) pinDirectory(path, directories);
 }
 
 function digest(bytes) {
