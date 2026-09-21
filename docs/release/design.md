@@ -305,7 +305,8 @@ These hostname checks are not DNS-resolution or public-reachability certificatio
 Draft HAR reuse is bound to the independently verified annotated tag and its immutable commit,
 not the existing draft's `target_commitish` metadata. A matching metadata string cannot override
 a moved remote tag or disambiguate multiple drafts. Identical existing assets are reused without
-another upload.
+another upload. The app-owned identical-draft policy also requires the returned release title to
+equal the requested tag, matching creation; a conflicting title is rejected rather than renamed.
 
 Every fallback provider must implement `confirmFallbackTrigger`. The operation awaits a matching
 positive confirmation before signing or credential staging; a caller-supplied primary outcome
