@@ -470,6 +470,119 @@ test('acquires only the approved public URL with bounded GET and no credential b
   assert.equal(result.archiveSha256, sha256(fixture.bytes));
 });
 
+test('public acquisition contains throwing response status and body accessors', async (t) => {
+  for (const property of ['status', 'body']) {
+    for (const shape of ['getter', 'proxy']) {
+      await t.test(`${property} ${shape}`, async (subtest) => {
+        const fixture = await publicFixture(subtest);
+        const canary = 'SYNTHETIC_PRIVATE_ARCHIVE_RESPONSE';
+        const raw = new Error(canary, { cause: new Error(`${canary}_CAUSE`) });
+        raw.stack = `${canary}_STACK`;
+        const response = shape === 'proxy'
+          ? new Proxy(new Response(fixture.bytes), {
+            get(target, key) {
+              if (key === property) throw raw;
+              return Reflect.get(target, key, target);
+            }
+          })
+          : Object.defineProperty({ status: 200, body: new Response(fixture.bytes).body },
+            property, { get() { throw raw; } });
+        let signal;
+        const failure = await fixture.run({
+          fetch: async (url, options) => {
+            signal = options.signal;
+            return response;
+          }
+        }).then(() => undefined, (error) => error);
+
+        assertArchiveFailure(failure, 'approved public archive acquisition failed', canary);
+        assert.equal(signal.aborted, true);
+        await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+      });
+    }
+  }
+});
+
+test('public acquisition reads each native response field once and streams the original body', async (t) => {
+  const fixture = await publicFixture(t);
+  const response = new Response(fixture.bytes);
+  const reads = { status: 0, body: 0 };
+  const projected = new Proxy(response, {
+    get(target, key) {
+      if (Object.hasOwn(reads, key) && ++reads[key] > 1) {
+        throw new Error('synthetic repeated response access');
+      }
+      return Reflect.get(target, key, target);
+    }
+  });
+
+  const result = await fixture.run({ fetch: async () => projected });
+  assert.deepEqual(reads, { status: 1, body: 1 });
+  assert.equal(response.bodyUsed, true);
+  assert.equal(result.archiveSha256, sha256(fixture.bytes));
+});
+
+test('public acquisition does not read bodies for rejected or malformed statuses', async (t) => {
+  const canary = 'SYNTHETIC_UNUSED_ARCHIVE_BODY';
+  for (const status of [undefined, null, '200', 200n, 200.5, NaN, Infinity, 199, 201,
+    302, 404, 503, 600, { [Symbol.toPrimitive]() { throw new Error(canary); } }]) {
+    const fixture = await publicFixture(t);
+    let statusReads = 0;
+    let bodyReads = 0;
+    let signal;
+    const failure = await fixture.run({ fetch: async (url, options) => {
+      signal = options.signal;
+      return {
+        get status() { statusReads += 1; return status; },
+        get body() { bodyReads += 1; throw new Error(canary); }
+      };
+    } }).then(() => undefined, (error) => error);
+
+    assertArchiveFailure(failure, 'approved public archive returned an unexpected response', canary);
+    assert.equal(statusReads, 1);
+    assert.equal(bodyReads, 0);
+    assert.equal(signal.aborted, true);
+  }
+});
+
+test('public acquisition sanitizes projected body iteration and byte conversion failures', async (t) => {
+  for (const stage of ['iterator-getter', 'iterator-call', 'iterator-next', 'chunk-size', 'chunk-conversion']) {
+    const fixture = await publicFixture(t);
+    const canary = 'SYNTHETIC_PRIVATE_ARCHIVE_STREAM';
+    const raw = new Error(canary, { cause: new Error(`${canary}_CAUSE`) });
+    raw.stack = `${canary}_STACK`;
+    const body = {
+      [Symbol.asyncIterator]() {
+        assert.equal(this, body);
+        if (stage === 'iterator-call') throw raw;
+        return {
+          async next() {
+            if (stage === 'iterator-next') throw raw;
+            const chunk = stage === 'chunk-size'
+              ? { get byteLength() { throw raw; } }
+              : { byteLength: 1, get length() { throw raw; } };
+            return { done: false, value: chunk };
+          }
+        };
+      }
+    };
+    if (stage === 'iterator-getter') {
+      Object.defineProperty(body, Symbol.asyncIterator, { get() { throw raw; } });
+    }
+    let bodyReads = 0;
+    let signal;
+    const failure = await fixture.run({ fetch: async (url, options) => {
+      signal = options.signal;
+      return { status: 200, get body() { bodyReads += 1; return body; } };
+    } }).then(() => undefined, (error) => error);
+
+    assertArchiveFailure(failure, 'approved archive could not be read within its size/time bounds', canary);
+    assert.equal(bodyReads, 1);
+    assert.equal(signal.aborted, true);
+    await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  }
+});
+
 test('public acquisition rejects localhost aliases and trailing DNS dots before fetch', async (t) => {
   assert.equal(new URL('https://LoCaLhOsT./toolchain.tgz').hostname, 'localhost.');
   for (const host of [
@@ -548,6 +661,13 @@ async function publicFixture(t) {
   });
   await fixture.save();
   return fixture;
+}
+
+function assertArchiveFailure(error, message, canary) {
+  assert.ok(error instanceof Error);
+  assert.equal(inspect(error, { depth: 10, customInspect: false }).includes(canary), false);
+  assert.equal(error.message, message);
+  assert.equal(error.cause, undefined);
 }
 
 function assertControlledBuildFailure(error, forbidden, status) {
