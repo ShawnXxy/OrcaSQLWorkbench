@@ -436,6 +436,10 @@ purpose-bound procedures, nonce/digest-bound receipts, cancellation, and candida
 `mysql-v1-hdc-install.mjs` supplies independently admitted, pinned fixed-argument HDC installation
 ports only. It does not implement launch, scenario execution, or capture; every scenario still
 reports the `reviewed-default-runner` engineering blocker.
+After its first stop request, the direct HDC process port allows five seconds for a terminal event,
+then rejects with termination uncertainty and disposes only its owned resources. The outer executor
+already had its own bounded drain; both paths preserve the uncertainty lock and never claim the
+device operation or child actually stopped merely because the local await settled.
 Campaign snapshots retain exact directory-chain identities as well as file digests. Original
 custody is carried through the local runner context into default HDC admission and rechecked at
 lock, receipt and candidate effects and cleanup. Same-byte replacement directories do not regain
