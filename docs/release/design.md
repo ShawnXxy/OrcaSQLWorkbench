@@ -270,7 +270,9 @@ separately from configuration approval. The available implementations are:
 | `agc-publish.mjs` | Guarded publication orchestration, digest/status verification, bounded retry/polling, deduplication, and conflict handling through a provider; no complete default AppGallery wire binding |
 
 Archive processing is bounded to 512 MiB and excludes ZIP64, PAX/extended TAR, links, and unsafe
-paths. This supported-input contract does not establish compatibility with an unverified real
+paths. The required `hvigorw`, `node`, and `ohpm` roles must name distinct archive-relative file
+paths, ignoring case under the portable archive rules; duplicates fail before archive acquisition
+or extraction. This supported-input contract does not establish compatibility with an unverified real
 distribution. The setup action calls the same CLI; the dormant workflows name explicit
 owner-provided non-secret input files. The exact input schemas, owner responsibilities, and
 operation sequence are documented in [`release-prerequisites.md`](release-prerequisites.md) and
