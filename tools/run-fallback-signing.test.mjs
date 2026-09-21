@@ -79,6 +79,30 @@ test('fallback-only approval permits one synthetic fallback without activating p
   assert.equal(fixture.processes(), 1);
 });
 
+test('fallback rejects oversized signing input before confirmation, reads, staging or execution', async (t) => {
+  const fixture = await fallbackFixture(t);
+  const fs = await import('node:fs/promises');
+  const oversized = 512 * 1024 * 1024 + 1;
+  fixture.adapter.input.artifact.byteLength = oversized;
+  let opens = 0;
+  fixture.adapter.fs = {
+    ...fs,
+    async lstat(path, options) {
+      const metadata = await fs.lstat(path, options);
+      if (path === fixture.adapter.input.artifact.path) metadata.size = BigInt(oversized);
+      return metadata;
+    },
+    open() { opens++; throw new Error('oversized fallback input must not be opened'); },
+    copyFile() { assert.fail('oversized fallback input must not be copied'); }
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+  assert.equal(fixture.confirmations(), 0);
+  assert.equal(fixture.processes(), 0);
+  assert.equal(opens, 0);
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
 test('fallback requires a callable independent trigger confirmation before signing', async (t) => {
   for (const [label, confirmation] of [
     ['missing', undefined], ['null', null], ['boolean', true], ['object', {}]

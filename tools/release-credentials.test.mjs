@@ -8,7 +8,8 @@ import test from 'node:test';
 import { inspect } from 'node:util';
 import {
   boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, encodeJavaArguments, hashRegularArtifact,
-  inspectReleaseBindings, protectWindowsDirectory, providerCall, readApprovedContract,
+  inspectReleaseBindings, inspectSigningArtifact, MAX_SIGNING_ARTIFACT_BYTES, protectWindowsDirectory,
+  providerCall, readApprovedContract,
   ReleaseOperationError, requireAbsent, requireProviderMethods, resolveOperationAdapter,
   runBoundedProcess, sameIdentity, usingSecrets, validateArtifact, validateIdentity,
   validateSignature, verifyPublicationEvidence, withCredentialFiles
@@ -293,6 +294,111 @@ test('artifact hashing is bounded and detects symlinks, truncation, replacement,
   await assert.rejects(requireAbsent(path, {
     lstat: () => { throw new Error('sensitive-path-diagnostic'); }
   }), { code: 'RELEASE_OUTPUT_IO' });
+});
+
+test('the local signing ceiling is exactly 512 MiB and is checked without opening boundary-sized inputs', async () => {
+  assert.equal(MAX_SIGNING_ARTIFACT_BYTES, 536_870_912);
+  for (const byteLength of [536_870_911, 536_870_912, 536_870_913]) {
+    const artifact = {
+      role: 'hap', path: join(process.cwd(), 'boundary.hap'), fileName: 'boundary.hap',
+      byteLength, sha256: 'd'.repeat(64)
+    };
+    let inspections = 0;
+    const io = {
+      lstat(path, options) {
+        assert.equal(path, artifact.path);
+        assert.deepEqual(options, { bigint: true });
+        inspections++;
+        return {
+          isFile: () => true, isSymbolicLink: () => false, nlink: 1n, size: BigInt(byteLength)
+        };
+      },
+      open() { assert.fail('the size preflight must not open or allocate the artifact'); }
+    };
+    if (byteLength <= 536_870_912) {
+      assert.deepEqual(await inspectSigningArtifact(artifact, io), artifact);
+      assert.equal(inspections, 1);
+    } else {
+      await assert.rejects(inspectSigningArtifact(artifact, io), { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+      assert.equal(inspections, 0, 'a declared oversize input requires no file inspection');
+    }
+  }
+});
+
+test('bounded hashing rejects over-limit growth at preopen, opened, after-read and named snapshots', async (t) => {
+  const bytes = Buffer.alloc(64 * 1024 + 7, 23);
+  for (const phase of ['before', 'opened', 'after', 'named']) {
+    await t.test(phase, async () => {
+      let pathReads = 0;
+      let statReads = 0;
+      let readBytes = 0;
+      let opens = 0;
+      let closes = 0;
+      const snapshot = (current) => ({
+        isFile: () => true, isSymbolicLink: () => false,
+        dev: 1n, ino: 2n, nlink: 1n, mtimeNs: 3n, ctimeNs: 4n,
+        size: current === phase ? 536_870_913n : BigInt(bytes.length)
+      });
+      const io = {
+        lstat(_path, options) {
+          assert.deepEqual(options, { bigint: true });
+          return snapshot(++pathReads === 1 ? 'before' : 'named');
+        },
+        open() {
+          opens++;
+          return {
+            stat: () => snapshot(++statReads === 1 ? 'opened' : 'after'),
+            read(buffer, offset, length, position) {
+              assert.ok(buffer.length <= 64 * 1024);
+              assert.ok(position + length <= bytes.length);
+              bytes.copy(buffer, offset, position, position + length);
+              readBytes += length;
+              return { bytesRead: length };
+            },
+            close() { closes++; }
+          };
+        }
+      };
+      await assert.rejects(hashRegularArtifact(join(process.cwd(), 'growing.hap'),
+        { byteLength: bytes.length, sha256: digest(bytes) }, io, MAX_SIGNING_ARTIFACT_BYTES),
+      { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+      assert.equal(opens, phase === 'before' ? 0 : 1);
+      assert.equal(closes, opens);
+      assert.equal(readBytes, ['before', 'opened'].includes(phase) ? 0 : bytes.length);
+    });
+  }
+});
+
+test('general artifact hashing keeps its separate caller limit rather than inheriting the signing ceiling', async () => {
+  const byteLength = 536_870_913;
+  let opens = 0;
+  let reads = 0;
+  let closes = 0;
+  const snapshot = () => ({
+    isFile: () => true, isSymbolicLink: () => false, nlink: 1n,
+    size: BigInt(byteLength), dev: 1n, ino: 2n, mtimeNs: 3n, ctimeNs: 4n
+  });
+  await assert.rejects(hashRegularArtifact(join(process.cwd(), 'publication-only.hap'),
+    { byteLength, sha256: 'd'.repeat(64) }, {
+      lstat: snapshot,
+      open() {
+        opens++;
+        return {
+          stat: snapshot,
+          read(buffer, offset, length, position) {
+            reads++;
+            assert.equal(buffer.length, 64 * 1024);
+            assert.equal(length, 64 * 1024);
+            assert.equal(position, 0);
+            return { bytesRead: 0 };
+          },
+          close() { closes++; }
+        };
+      }
+    }), { code: 'RELEASE_ARTIFACT_CHANGED' });
+  assert.equal(opens, 1);
+  assert.equal(reads, 1);
+  assert.equal(closes, 1);
 });
 
 test('artifact identity rejects distinct 64-bit inodes that round to the same JavaScript number', async (t) => {

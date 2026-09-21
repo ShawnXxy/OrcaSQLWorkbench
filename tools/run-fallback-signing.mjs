@@ -2,8 +2,8 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('fallbackReady', async (adapter) => {
   const {
-    providerCall, readApprovedContract, requireProviderMethods, requireRelease, resolveOperationAdapter, sameIdentity,
-    SDK_SIGNING_PROVIDER_ID, signVerifiedArtifact, validateArtifact, validateIdentity
+    inspectSigningArtifact, providerCall, readApprovedContract, requireProviderMethods, requireRelease,
+    resolveOperationAdapter, sameIdentity, SDK_SIGNING_PROVIDER_ID, signVerifiedArtifact, validateIdentity
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
   const { input } = operations;
@@ -16,7 +16,7 @@ export const run = defineReleaseOperation('fallbackReady', async (adapter) => {
     validateSdkFallbackContract(contract, input);
   }
   const identity = validateIdentity(input.identity);
-  const artifact = validateArtifact(input.artifact);
+  const artifact = await inspectSigningArtifact(input.artifact, operations.fs);
   const previous = input.primaryOutcome;
   requireRelease(previous?.status === 'not-started' && previous.signingAttempted === false &&
     previous.trigger === contract.fallbackTrigger && previous.artifactSha256 === artifact.sha256 &&
