@@ -474,6 +474,9 @@ Default HDC installation detaches a validated immutable request at admission and
 post-execution readmission and receipt creation. Mutating the caller's request does not change the
 recorded attempt, procedure or artifact identity, and the caller's object is not frozen. Changes to
 canonical approval or directory custody still reject the original snapshot.
+The direct port captures required private runtime scalars once inside a controlled error seam and
+normalizes unexpected private HAP filesystem failures to static diagnostics. Explicit identity and
+termination classifications are preserved; this complements the outer executor's existing error guard.
 
 The compiled `CampaignRecoveryDevice.test.ets` exercises public RPC/workspace recovery through
 test-only Worker/timer ports. Those deterministic tests do not establish actual ThreadWorker death,
