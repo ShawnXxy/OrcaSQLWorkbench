@@ -175,31 +175,35 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     }
 
     async function download() {
-      let response;
+      let status;
+      let body;
       try {
-        response = await (operations.fetch ?? fetch)(url.href, {
+        const response = await (operations.fetch ?? fetch)(url.href, {
           method: 'GET', redirect: 'error', signal: controller.signal
         });
+        status = response.status;
+        if (status === 200) body = response.body;
       } catch {
+        controller.abort();
         throw new Error('approved public archive acquisition failed');
       }
-      if (response.status !== 200 || !response.body) {
+      if (status !== 200 || !body) {
         controller.abort();
         throw new Error('approved public archive returned an unexpected response');
       }
       const chunks = [];
       let length = 0;
       try {
-        for await (const chunk of response.body) {
+        for await (const chunk of body) {
           length += chunk.byteLength;
           if (length > archive.maximumBytes) throw new Error('archive size exceeded');
           chunks.push(Buffer.from(chunk));
         }
+        return Buffer.concat(chunks);
       } catch {
         controller.abort();
         throw new Error('approved archive could not be read within its size/time bounds');
       }
-      return Buffer.concat(chunks);
     }
   }
 });
