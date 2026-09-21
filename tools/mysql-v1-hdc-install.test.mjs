@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { access, lstat, mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises';
@@ -14,11 +14,170 @@ import {
 } from './mysql-v1-campaign.mjs';
 import {
   completeFunctionalFixture, createCampaignFixture, fixturePorts, saveCampaignFixture,
-  sha256, withDistinctInodeReads, writeReceipt
+  deviceSelectorApprovalFixture, sha256, withDistinctInodeReads, writeReceipt
 } from './mysql-v1-campaign-fixtures.mjs';
 import { createMysqlV1HdcInstallPorts, MYSQL_V1_HDC_INSTALL_COMMANDS } from './mysql-v1-hdc-install.mjs';
+import { mysqlV1DeviceSelectorApproval, mysqlV1HdcSelectorSha256 } from './check-mysql-v1-evidence.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+test('default install rejects a foreign target under the approved fixture label', async (t) => {
+  const fixture = await installFixture(t);
+  const device = fixture.campaign.devices.find((value) => value.fixtureId === fixture.runtime.deviceFixture);
+  const reviewedDigest = createHash('sha256')
+    .update('orcasql-mysql-v1-hdc-selector-v1\0')
+    .update(device.fixtureId).update('\0').update('offline-device-key').digest('hex');
+  device.attestation = await writeReceipt(fixture, 'reviewed-device-selector.txt', [
+    'format=mysql-v1-hdc-selector-approval-v1',
+    'status=approved',
+    `fixtureId=${device.fixtureId}`,
+    `deviceType=${device.deviceType}`,
+    `apiLevel=${device.apiLevel}`,
+    `hdcTargetSha256=${reviewedDigest}`,
+    'approvalSource=offline-device-review',
+    'approvalDate=2026-09-21'
+  ].join('\n') + '\n');
+  await saveCampaignFixture(fixture);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  fixture.runtime.connectKey = 'offline-foreign-target';
+  fixture.runtime.expectedTargetSha256 = mysqlV1HdcSelectorSha256(device.fixtureId, fixture.runtime.connectKey);
+  let launches = 0;
+  const mocked = t.mock.method(childProcess, 'spawn', () => {
+    launches++;
+    const child = new FakeHdcChild();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    const installs = createMysqlV1HdcInstallPorts({
+      root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+    });
+    await assert.rejects(installs.installProductionHap.invoke(
+      request, { signal: new AbortController().signal }), { code: 'device-target-binding' });
+    assert.equal(launches, 0);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('missing or malformed reviewed target custody rejects before reading private runtime configuration', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const device = fixture.campaign.devices.find((value) => value.fixtureId === row.deviceFixture);
+  const original = deviceSelectorApprovalFixture(device, 'offline-device-key');
+  let privateReads = 0;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds,
+    runtime: { get executable() { privateReads++; throw new Error('Unexpected private input read.'); } }
+  });
+  const malformed = [
+    null,
+    'fixtureStatus=approved\n',
+    original.replace(/hdcTargetSha256=[^\n]+/, 'hdcTargetSha256=private-selector-not-a-digest'),
+    original.replace(`fixtureId=${device.fixtureId}`, 'fixtureId=foreign-device'),
+    original.replace('approvalSource=offline-device-review', 'approvalSource='),
+    original.replace('status=approved', 'status=pending')
+  ];
+  for (const [index, text] of malformed.entries()) {
+    device.attestation = text === null ? null :
+      await writeReceipt(fixture, `invalid-target-${index}.txt`, text);
+    await saveCampaignFixture(fixture);
+    await assert.rejects(installs.installProductionHap.invoke(
+      request, { signal: new AbortController().signal }), (error) => {
+      assert.equal(error.code, 'preflight');
+      assert.equal(error.message.includes('private-selector-not-a-digest'), false);
+      return true;
+    });
+  }
+  assert.equal(privateReads, 0);
+});
+
+test('a foreign runtime fixture label cannot borrow another approved target selector', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  fixture.runtime.deviceFixture = '2in1-api24-pending';
+  let launched = false;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async () => { launched = true; return { exitCode: 0 }; });
+  await assert.rejects(installs.installProductionHap.invoke(
+    request, { signal: new AbortController().signal }), { code: 'install-runtime' });
+  assert.equal(launched, false);
+});
+
+test('default install captures the private selector once and binds its reviewed digest to the receipt', async (t) => {
+  let reads = 0;
+  const harness = await startDefaultInstall(t, {
+    configureFixture: (fixture) => {
+      Object.defineProperty(fixture.runtime, 'connectKey', {
+        get: () => ++reads === 1 ? 'offline-device-key' : 'offline-foreign-target'
+      });
+    }
+  });
+  assert.equal(reads, 1);
+  assert.equal(harness.spawns[0][1][1], 'offline-device-key');
+  harness.child.emit('close', 0, null);
+  const outcome = await harness.completed;
+  assert.equal(outcome.error, undefined, outcome.error?.message);
+  assert.equal(reads, 1);
+  const row = outcome.value.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const receiptText = await readFile(join(harness.fixture.evidenceRoot, row.evidence[0].path), 'utf8');
+  const receipt = JSON.parse(receiptText);
+  const device = harness.fixture.campaign.devices.find((value) => value.fixtureId === row.deviceFixture);
+  assert.deepEqual(receipt.deviceApproval, {
+    kind: 'hdc-selector-sha256-v1', fixtureId: device.fixtureId,
+    attestationSha256: device.attestation.sha256,
+    targetSha256: mysqlV1HdcSelectorSha256(device.fixtureId, 'offline-device-key'),
+    physicalDeviceIdentityVerified: false
+  });
+  assert.equal(receiptText.includes('offline-device-key'), false);
+  assert.equal(receiptText.includes('offline-foreign-target'), false);
+});
+
+test('renewed target approval invalidates stale requests before private runtime reads', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const device = fixture.campaign.devices.find((value) => value.fixtureId === row.deviceFixture);
+  device.attestation = await writeReceipt(fixture, 'renewed-target.txt',
+    deviceSelectorApprovalFixture(device, 'offline-new-reviewed-target'));
+  await saveCampaignFixture(fixture);
+  let privateReads = 0;
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds,
+    runtime: { get executable() { privateReads++; throw new Error('Unexpected private input read.'); } }
+  });
+  await assert.rejects(installs.installProductionHap.invoke(
+    request, { signal: new AbortController().signal }), { code: 'install-binding' });
+  assert.equal(privateReads, 0);
+});
+
+test('a caller cannot rewrite an in-flight request to a newly approved different target', async (t) => {
+  const fixture = await installFixture(t);
+  const row = fixture.campaign.runs.find((value) => value.runId === 'tls-system-ca-fast-auth-tablet');
+  const request = await installAdmissionRequest(fixture, row, 'functional');
+  const device = fixture.campaign.devices.find((value) => value.fixtureId === row.deviceFixture);
+  const originalApproval = structuredClone(request.deviceApproval);
+  const installs = createMysqlV1HdcInstallPorts({
+    root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
+  }, async (invocation) => {
+    assert.equal(invocation.args[1], 'offline-device-key');
+    device.attestation = await writeReceipt(fixture, 'in-flight-target-renewal.txt',
+      deviceSelectorApprovalFixture(device, 'offline-new-reviewed-target'));
+    await saveCampaignFixture(fixture);
+    Object.assign(request, await installAdmissionRequest(fixture, row, 'functional'));
+    return { exitCode: 0 };
+  });
+  await assert.rejects(installs.installProductionHap.invoke(
+    request, { signal: new AbortController().signal }), { code: 'device-target-binding' });
+  assert.notDeepEqual(request.deviceApproval, originalApproval);
+  await assert.rejects(access(join(fixture.evidenceRoot, 'artifacts', request.binding.attemptId)), { code: 'ENOENT' });
+});
 
 test('logging install readmission selects its canonical phase without claiming logging readiness', async (t) => {
   const fixture = await installFixture(t);
@@ -679,8 +838,9 @@ class FakeHdcChild extends EventEmitter {
   }
 }
 
-async function startDefaultInstall(t, { mockTime = false, onSpawn } = {}) {
+async function startDefaultInstall(t, { mockTime = false, onSpawn, configureFixture } = {}) {
   const fixture = await installFixture(t);
+  await configureFixture?.(fixture);
   const controller = new AbortController();
   const child = new FakeHdcChild();
   const spawns = [];
@@ -732,6 +892,9 @@ async function installAdmissionRequest(fixture, row, phase) {
   const assessment = await assessMysqlV1Campaign({ root: fixture.root, runIds: [row.runId], phase });
   const { campaign } = fixture;
   const procedure = campaign.procedures.find((value) => value.purpose === 'install-production-hap');
+  const device = campaign.devices.find((value) => value.fixtureId === row.deviceFixture);
+  const approval = mysqlV1DeviceSelectorApproval(
+    await readFile(join(fixture.evidenceRoot, device.attestation.path), 'utf8'), device);
   const startedAtUtc = new Date().toISOString();
   return {
     binding: {
@@ -754,6 +917,13 @@ async function installAdmissionRequest(fixture, row, phase) {
     inputSha256: assessment.inputSha256,
     operationStartedAtUtc: startedAtUtc,
     procedureCommandSha256: sha256(procedure.command),
+    deviceApproval: {
+      kind: 'hdc-selector-sha256-v1',
+      fixtureId: device.fixtureId,
+      attestationSha256: device.attestation.sha256,
+      targetSha256: approval.hdcTargetSha256,
+      physicalDeviceIdentityVerified: false
+    },
     artifactIdentity: {
       harSha256: campaign.artifacts.har.sha256,
       productionHapSha256: campaign.artifacts.hap.sha256,

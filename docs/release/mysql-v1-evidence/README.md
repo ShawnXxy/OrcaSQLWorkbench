@@ -41,6 +41,37 @@ executed campaigns require an approved UTF-8 dataset attestation whose five-line
 approval to the profile count and canonical inventory SHA-256. Blocked campaigns preserve the
 required inventory and digest with `approved: false` and `attestation: null`.
 
+Every approved device now requires a reviewed selector-binding attestation, not generic approval
+text. Its digest-verified UTF-8 file contains exactly these eight ordered `key=value` lines:
+
+| Key | Required value |
+|---|---|
+| `format` | `mysql-v1-hdc-selector-approval-v1` |
+| `status` | `approved` |
+| `fixtureId` | The canonical device fixture ID |
+| `deviceType` | The canonical device type |
+| `apiLevel` | `24` |
+| `hdcTargetSha256` | Nonzero lowercase SHA-256 of the independently reviewed private selector binding |
+| `approvalSource` | Sanitized, non-secret approval reference |
+| `approvalDate` | Valid `YYYY-MM-DD` date |
+
+The exact digest is SHA-256 over UTF-8
+`"orcasql-mysql-v1-hdc-selector-v1\0" + fixtureId + "\0" + connectKey`, where `\0` denotes one NUL byte.
+There is no trimming, case folding, address resolution, or other normalization: the selector is
+exactly the string passed as the single HDC `-t` argument. The pure
+`mysqlV1HdcSelectorSha256(fixtureId, selector)` helper computes this value without I/O or logging.
+The custodian must obtain the expected selector from the independently reviewed private fixture
+mapping, not from an untrusted runtime or receipt. Keep raw keys, addresses, and serials private;
+the executor never records or approves them. The attestation path and byte digest remain pinned
+by the canonical approved device record and campaign input snapshot.
+
+This is approval of a routing selector, **not physical-device attestation**. It does not query HDC
+or prove which hardware currently owns a reused selector. Digests are pseudonymous commitments,
+not anonymization; their evidence use and the private mapping require owner review. Unapproved
+blocked fixtures remain readable with `attestation: null`; generic or missing selector approvals
+are rejected on approved/lab-ready/frozen/executed paths. No existing fixture is automatically
+approved or migrated by this tooling.
+
 Only C5 rows referencing a declared `MariaDB` / `mariadb-experimental` server may be non-blocking;
 adding C5 to a MySQL or serverless row does not reclassify it. Run IDs are unique across functional,
 signed-smoke, and publication records. Storage operations remain unavailable until the storage
@@ -173,6 +204,7 @@ The receipt is bounded UTF-8 JSON below this campaign's `artifacts/` directory w
 | `sourceCaseId`, `serverFixture` | The immutable selected row's identities, including null where appropriate |
 | `inputSha256` | Executor-provided digest of the pinned contracts and original referenced evidence |
 | `procedureCommandSha256` | Exact approved command digest |
+| `deviceApproval` | Independently admitted selector binding: `kind`, `fixtureId`, `attestationSha256`, `targetSha256`, and `physicalDeviceIdentityVerified: false` |
 | `artifactIdentity` | `harSha256`, `productionHapSha256`, and `testHapSha256` |
 | `evidenceKind` | `procedure` for setup operations; `physical-scenario` for the measurement |
 | `observedExitCode` | Observed code, equal to the approved procedure's expected code |
@@ -187,6 +219,11 @@ Migration measurement bindings additionally contain `destinationDeviceFixture` a
 `startedAtUtc` bounds the whole repetition, including source/destination baseline observations
 and backup creation. `procedureWindow` records each actual step separately. Timestamps use canonical
 UTC milliseconds. A connector's `observedAtUtc` must be inside its current procedure window.
+`deviceApproval.kind` is `hdc-selector-sha256-v1`. The executor constructs this separate request/
+receipt field from the reviewed attestation, not runtime-supplied expected values. Its fixture ID,
+attestation digest, target digest, and non-physical-verification marker must match exactly.
+Renewed approvals invalidate stale requests and receipts; an in-flight request cannot be rewritten
+to substitute a different reviewed target. Common log/migration verifier binding keys are unchanged.
 
 The producer is responsible for executing and measuring the real approved scenario. Required
 assertion IDs are obligations, not instructions to manufacture successful assertions. The executor
@@ -209,8 +246,12 @@ Install readmission derives its functional or logging phase from the canonical r
 the bound run ID, not from a caller-provided phase. The bound scenario and all other request fields
 must still match that row. This admits only the individual install contract; it does not remove
 the whole-campaign default-runner or native HiLog blockers.
-The single connect key must correspond to the approved fixture; wildcard/all-device targets
-are rejected. Local regular executable/HAP files are hash-checked before and after the process;
+The single connect key is captured once, hashed with the independently admitted fixture ID, and
+compared with the approved attestation's target digest before installation. A matching caller label
+or runtime-provided expected digest is insufficient. Wildcard/all-device targets are rejected.
+The attestation identity is pinned across installation, and receipts use that admitted identity,
+not a caller echo. Raw selector values never appear in errors or receipts.
+Local regular executable/HAP files are hash-checked before and after the process;
 HAP length and digest must match the campaign's stored binary metadata. Inputs cannot use linked
 paths or hard links. Executables are bounded to 64 MiB and HAPs to 512 MiB.
 
