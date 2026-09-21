@@ -222,6 +222,43 @@ test('acquires only the approved public URL with bounded GET and no credential b
   assert.equal(result.archiveSha256, sha256(fixture.bytes));
 });
 
+test('public acquisition rejects localhost aliases and trailing DNS dots before fetch', async (t) => {
+  assert.equal(new URL('https://LoCaLhOsT./toolchain.tgz').hostname, 'localhost.');
+  for (const host of [
+    'localhost.', 'localhost..', 'foo.localhost.', 'foo.localhost', 'LOCALHOST',
+    'FoO.LoCaLhOsT..', 'a.b.localhost.', '%6cocalhost.', 'localhost\u3002',
+    'downloads.example.test.', 'downloads.example.test..'
+  ]) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.downloadUrl = `https://${host}/toolchain.tgz`;
+    await fixture.save();
+    let requests = 0;
+    await assert.rejects(fixture.run({ fetch: async () => {
+      requests += 1;
+      return new Response(fixture.bytes);
+    } }), /public HTTPS/);
+    assert.equal(requests, 0, host);
+  }
+});
+
+test('public acquisition accepts non-local dotted hostnames without changing the request contract', async (t) => {
+  for (const host of ['downloads.example.com', 'DOWNLOADS.EXAMPLE.COM', 'localhost.example.com',
+    'downloads.localhost.example.com', 'not-localhost.example.com']) {
+    const fixture = await publicFixture(t);
+    fixture.record.hostedSetup.archive.downloadUrl = `https://${host}/toolchain.tgz`;
+    await fixture.save();
+    let requests = 0;
+    await fixture.run({ fetch: async (url, options) => {
+      requests += 1;
+      assert.equal(new URL(url).hostname, host.toLowerCase());
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.headers, undefined);
+      return new Response(fixture.bytes);
+    } });
+    assert.equal(requests, 1);
+  }
+});
+
 test('public acquisition rejects credentials, redirects, oversized data, failures, and timeouts', async (t) => {
   for (const url of ['http://downloads.example.test/file', 'https://user:pass@example.test/file',
     'https://example.test/file?token=secret', 'https://example.test/file#fragment',

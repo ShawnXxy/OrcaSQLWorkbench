@@ -117,8 +117,11 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
       throw new Error('approved-public-url requires an exact approved downloadUrl, not a local override');
     }
     const url = new URL(archive.downloadUrl);
+    const hostname = url.hostname.toLowerCase();
+    // Reject trailing-dot aliases instead of rewriting an owner-approved URL.
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
-      !url.hostname.includes('.') || /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith('[')) {
+      hostname.endsWith('.') || hostname === 'localhost' || hostname.endsWith('.localhost') ||
+      !hostname.includes('.') || /^[\d.]+$/.test(hostname) || hostname.startsWith('[')) {
       throw new Error('approved archive URL must be public HTTPS without credentials, query, or fragment');
     }
     integer(archive.requestTimeoutMs, 'archive request timeout', 5 * 60 * 1000);
