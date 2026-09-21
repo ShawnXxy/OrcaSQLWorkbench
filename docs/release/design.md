@@ -366,6 +366,8 @@ not the existing draft's `target_commitish` metadata. A matching metadata string
 a moved remote tag or disambiguate multiple drafts. Identical existing assets are reused without
 another upload. The app-owned identical-draft policy also requires the returned release title to
 equal the requested tag, matching creation; a conflicting title is rejected rather than renamed.
+Repository app/package manifests and the packaged HAR manifest all use fatal UTF-8 decoding before
+JSON5 parsing and identity checks; malformed bytes are not silently repaired before credential access.
 
 Every fallback provider must implement `confirmFallbackTrigger`. The operation awaits a matching
 positive confirmation before signing or credential staging; a caller-supplied primary outcome

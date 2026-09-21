@@ -713,6 +713,50 @@ test('detects tag and asset changes during final verification rather than claimi
   }
 });
 
+test('HAR manifest decoding rejects malformed UTF-8 after admission before credential or network access', async (t) => {
+  for (const path of ['AppScope/app.json5', 'orcasql_core/oh-package.json5']) {
+    await t.test(path, async (subtest) => {
+      const fixture = await releaseFixture(subtest);
+      const file = join(fixture.root, ...path.split('/'));
+      const document = JSON.parse(await fs.readFile(file, 'utf8'));
+      document.note = 'fixture-utf8-marker';
+      const [before, after] = JSON.stringify(document).split('fixture-utf8-marker');
+      const bytes = Buffer.concat([Buffer.from(before), Buffer.from([0xc3, 0x28]), Buffer.from(after)]);
+      let mutated = false;
+      fixture.adapter.fingerprint.working = async () => {
+        if (!mutated) {
+          mutated = true;
+          await fs.writeFile(file, bytes);
+        }
+        return fixture.input.sourceFingerprint;
+      };
+      let credentials = 0;
+      Object.defineProperty(fixture.adapter.environment, 'SYNTHETIC_GITHUB_TOKEN', {
+        get() { credentials++; return 'synthetic-token'; }
+      });
+      await assert.rejects(fixture.run(), { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
+      assert.equal(mutated, true);
+      assert.equal(credentials, 0);
+      assert.deepEqual(fixture.state.calls, []);
+    });
+  }
+});
+
+test('HAR repository and packaged manifests continue to support valid Unicode text', async (t) => {
+  const fixture = await releaseFixture(t, {
+    name: '@arkdb/mysql', version: '2.3.4', main: 'Index.ets', description: '\u6d4b\u8bd5 \u03c0'
+  });
+  for (const path of ['AppScope/app.json5', 'orcasql_core/oh-package.json5']) {
+    const file = join(fixture.root, ...path.split('/'));
+    const document = JSON.parse(await fs.readFile(file, 'utf8'));
+    document.note = '\u6d4b\u8bd5 \u03c0';
+    await fs.writeFile(file, JSON.stringify(document));
+  }
+  const result = await fixture.run();
+  assert.equal(result.identity.packageVersion, '2.3.4');
+  assert.equal(fixture.state.assets.length, 1);
+});
+
 async function releaseFixture(t, manifest = { name: '@arkdb/mysql', version: '2.3.4', main: 'Index.ets' }) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-har-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

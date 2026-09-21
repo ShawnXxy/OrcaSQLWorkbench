@@ -65,11 +65,14 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
     commit: () => computeProductionSourceFingerprintAtCommit(root, input.commit)
   };
   await assertLocalIdentity();
-  const app = parseJson5Document((await readFileWithin(root, 'AppScope/app.json5')).bytes.toString('utf8'));
+  const manifestDecoder = new TextDecoder('utf-8', { fatal: true });
+  const appFile = await readFileWithin(root, 'AppScope/app.json5');
+  const app = parseJson5Document(manifestDecoder.decode(appFile.bytes));
   if (app.app?.versionName !== version.versionName || app.app?.versionCode !== version.versionCode) {
     throw new Error('app manifest must already contain the approved tag version');
   }
-  const core = parseJson5Document((await readFileWithin(root, 'orcasql_core/oh-package.json5')).bytes.toString('utf8'));
+  const coreFile = await readFileWithin(root, 'orcasql_core/oh-package.json5');
+  const core = parseJson5Document(manifestDecoder.decode(coreFile.bytes));
   const expectedPackageVersion = version.corePackageVersion ?? core.version;
   const { bytes } = await readFileWithin(root, input.artifactPath, archive.maximumBytes);
   if (sha256(bytes) !== input.artifactSha256) throw new Error('HAR artifact SHA-256 mismatch');
@@ -79,7 +82,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
   if (!manifest || !entryPoint || entryPoint.bytes.length === 0) {
     throw new Error('HAR is missing approved manifest or entry point');
   }
-  const packaged = parseJson5Document(new TextDecoder('utf-8', { fatal: true }).decode(manifest.bytes));
+  const packaged = parseJson5Document(manifestDecoder.decode(manifest.bytes));
   relativePath(packaged.main);
   const expectedEntry = posix.dirname(archive.manifestPath) === '.'
     ? packaged.main : `${posix.dirname(archive.manifestPath)}/${packaged.main}`;
