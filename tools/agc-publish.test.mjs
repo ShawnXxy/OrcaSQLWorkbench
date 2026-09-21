@@ -319,7 +319,17 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
     ['retry delay', (f) => {
       f.adapter.provider.lookup = () => ({ httpStatus: 503, retryAfterMs: 999999 });
     }, 'RELEASE_INPUT_INVALID'],
-    ['deadline', (f) => { f.adapter.input.limits.maximumElapsedMs = 5; }, 'RELEASE_DEADLINE'],
+    ['deadline', (f) => {
+      const deadline = f.now() + f.adapter.input.limits.maximumElapsedMs;
+      let clock = f.now();
+      f.adapter.now = () => clock;
+      f.adapter.provider.publish = () => {
+        f.steps.push('publish');
+        // Reach the exact poll-delay boundary without racing file IO against a 5 ms timer.
+        clock = deadline - f.adapter.input.limits.delayMs;
+        return response(f.publication('processing'));
+      };
+    }, 'RELEASE_DEADLINE'],
     ['expired during poll', (f) => {
       f.adapter.provider.authenticate = () => response({
         accessToken: Buffer.from('synthetic-access-token'), expiresAtMs: f.now() + 1
@@ -340,6 +350,13 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
       setup(fixture);
       await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), { code });
       assert.ok(!fixture.steps.includes('verifyPublication'));
+      if (name === 'deadline') {
+        assert.ok(fixture.steps.includes('publish'));
+        assert.ok(!fixture.steps.includes('status'));
+        assert.deepEqual(fixture.delays, []);
+        assert.equal(fixture.adapter.now() + fixture.adapter.input.limits.delayMs,
+          fixture.now() + fixture.adapter.input.limits.maximumElapsedMs);
+      }
     });
   }
 });
