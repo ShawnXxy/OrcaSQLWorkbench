@@ -86,6 +86,8 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
         throw new Error('Windows batch wrapper path contains expansion characters');
       }
       const execute = operations.spawnSync ?? spawnSync;
+      // This is a user-space integrity checkpoint, not an atomic filesystem-to-exec handoff.
+      await extraction.validate();
       const result = runHvigor(input.hvigorArgs, {
         hvigorw, env: childEnvironment, platform: runtime.platform,
         output: { write() {} },
@@ -98,6 +100,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
       }
       build = { exitCode: result.status };
     }
+    await extraction.validate();
     return { archiveSha256: archive.sha256, destination, hvigorw, node, ohpm, sdk, build };
   } catch (error) {
     try {

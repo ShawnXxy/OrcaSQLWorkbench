@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync,
+  writeFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -202,6 +203,92 @@ test('setup cleanup refuses replaced ancestors and junctions after a failed buil
     assert.match(result.errors[0].message, /Hvigor command failed/);
     assert.match(result.errors[1].message, /directory identity changed|link or non-directory/);
   }
+});
+
+test('setup rejects altered extracted files and dependencies before launching the build', async (t) => {
+  for (const change of ['missing', 'replaced', 'wrapper-content', 'node-content', 'dependency-content',
+    'hardlink', 'junction', 'foreign']) {
+    const fixture = await setupFixture(t);
+    const target = join(fixture.root, 'installed');
+    await fs.writeFile(join(fixture.root, 'foreign-file'), 'foreign file data');
+    await fs.mkdir(join(fixture.root, 'foreign-sdk', 'default'), { recursive: true });
+    await fs.writeFile(join(fixture.root, 'foreign-sdk', 'default', 'file'), 'foreign dependency');
+    Object.assign(fixture.input, {
+      hvigorArgs: ['assembleHar'], commandTimeoutMs: 1000, maximumOutputBytes: 1024
+    });
+    let launches = 0;
+    const failure = await fixture.run({
+      get spawnSync() {
+        const wrapper = join(target, 'tool', 'hvigorw.bat');
+        const node = join(target, 'tool', 'node.exe');
+        const dependency = join(target, 'sdk', 'default', 'file');
+        if (change === 'missing') unlinkSync(dependency);
+        else if (change === 'replaced') {
+          const bytes = readFileSync(wrapper);
+          const mode = statSync(wrapper).mode & 0o777;
+          renameSync(wrapper, join(fixture.root, 'original-wrapper'));
+          writeFileSync(wrapper, bytes, { mode });
+        } else if (change.endsWith('-content')) {
+          const path = change === 'wrapper-content' ? wrapper : change === 'node-content' ? node : dependency;
+          writeFileSync(path, Buffer.alloc(readFileSync(path).length, 88));
+        } else if (change === 'hardlink') {
+          unlinkSync(node);
+          linkSync(join(fixture.root, 'foreign-file'), node);
+        } else if (change === 'junction') {
+          renameSync(join(target, 'sdk'), join(fixture.root, 'original-sdk'));
+          symlinkSync(join(fixture.root, 'foreign-sdk'), join(target, 'sdk'), 'junction');
+        } else {
+          writeFileSync(join(target, 'foreign'), 'foreign child');
+        }
+        return () => {
+          launches += 1;
+          return { status: 0, stdout: '', stderr: '' };
+        };
+      }
+    }).then(() => undefined, (error) => error);
+
+    assert.equal(launches, 0, change);
+    assert.ok(failure instanceof Error, change);
+    assert.equal((await fs.lstat(target)).isDirectory(), true, 'non-pristine tree must be preserved');
+    if (change === 'foreign') assert.equal(await fs.readFile(join(target, 'foreign'), 'utf8'), 'foreign child');
+    if (change === 'hardlink') {
+      assert.equal(await fs.readFile(join(fixture.root, 'foreign-file'), 'utf8'), 'foreign file data');
+    }
+  }
+});
+
+test('setup validates the extracted tree before returning without a build', async (t) => {
+  const fixture = await setupFixture(t);
+  const dependency = join(fixture.root, 'installed', 'sdk', 'default', 'file');
+  const failure = await fixture.run({
+    environment: {
+      get PATH() {
+        writeFileSync(dependency, Buffer.alloc(readFileSync(dependency).length, 88));
+        return 'synthetic-path';
+      }
+    }
+  }).then(() => undefined, (error) => error);
+
+  assert.ok(failure instanceof Error);
+  assert.equal((await fs.readFile(dependency)).every((byte) => byte === 88), true);
+});
+
+test('failed-build cleanup preserves a foreign child inserted into the still-owned extraction directory', async (t) => {
+  const fixture = await setupFixture(t);
+  Object.assign(fixture.input, {
+    hvigorArgs: ['assembleHar'], commandTimeoutMs: 1000, maximumOutputBytes: 1024
+  });
+  const foreign = join(fixture.root, 'installed', 'foreign');
+  const failure = await fixture.run({
+    spawnSync() {
+      writeFileSync(foreign, 'foreign child data');
+      return { status: 1, stdout: '', stderr: '' };
+    }
+  }).then(() => undefined, (error) => error);
+
+  assert.equal(await fs.readFile(foreign, 'utf8'), 'foreign child data');
+  assert.ok(failure instanceof AggregateError);
+  assert.equal(await fs.readFile(join(fixture.root, 'installed', 'tool', 'node.exe'), 'utf8'), 'synthetic-node');
 });
 
 test('acquires only the approved public URL with bounded GET and no credential bindings', async (t) => {
