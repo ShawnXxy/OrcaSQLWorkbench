@@ -341,7 +341,22 @@ export async function executeMysqlV1Campaign({
 }
 
 export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROOT } = {}) {
-  const runId = request?.binding?.runId;
+  let input;
+  try {
+    const binding = request?.binding;
+    input = {
+      runId: binding?.runId,
+      procedureId: binding?.procedureId,
+      procedurePurpose: binding?.procedurePurpose,
+      attemptId: binding?.attemptId,
+      repetition: binding?.repetition,
+      startedAtUtc: binding?.startedAtUtc,
+      operationStartedAtUtc: request?.operationStartedAtUtc
+    };
+  } catch {
+    throw new CampaignExecutionError('install-binding', 'Install request fields could not be read.');
+  }
+  const { runId } = input;
   const snapshot = loadSnapshot(root);
   const row = Array.isArray(snapshot.campaign?.runs)
     ? snapshot.campaign.runs.find((value) => typeof runId === 'string' && value?.runId === runId)
@@ -356,25 +371,33 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
     throw new CampaignExecutionError('preflight', 'Install requires current approved campaign contracts.');
   }
   const procedure = snapshot.campaign.procedures.find((value) =>
-    value.procedureId === request.binding.procedureId &&
-    value.purpose === request.binding.procedurePurpose);
+    value.procedureId === input.procedureId &&
+    value.purpose === input.procedurePurpose);
   const purpose = procedure?.purpose;
   const policy = snapshot.acceptance.requiredProcedurePurposesByScenario[row.scenarioId];
   if (procedure === undefined || !['install-production-hap', 'install-test-hap'].includes(purpose) ||
     !policy.allOf.includes(purpose) || procedure.approved !== true ||
-    !/^[0-9a-f-]{36}$/.test(request.binding.attemptId) ||
-    !Number.isSafeInteger(request.binding.repetition) || request.binding.repetition < 1 ||
-    request.binding.repetition > row.repetitions) {
+    typeof input.attemptId !== 'string' || !/^[0-9a-f-]{36}$/.test(input.attemptId) ||
+    !Number.isSafeInteger(input.repetition) || input.repetition < 1 ||
+    input.repetition > row.repetitions ||
+    typeof input.startedAtUtc !== 'string' || typeof input.operationStartedAtUtc !== 'string') {
     throw new CampaignExecutionError('install-binding', 'Only the bound approved install purpose is allowed.');
   }
   const expected = createRequest(snapshot,
     { row, definition: INVENTORY.find((entry) => entry.scenarioId === row.scenarioId) },
-    { procedure }, request.binding.attemptId, request.binding.repetition, request.binding.startedAtUtc);
-  const observedStart = request.operationStartedAtUtc;
+    { procedure }, input.attemptId, input.repetition, input.startedAtUtc);
+  const observedStart = input.operationStartedAtUtc;
+  const admittedRequest = deepFreeze({ ...expected, operationStartedAtUtc: observedStart });
+  let matches;
+  try {
+    matches = isDeepStrictEqual(admittedRequest, request);
+  } catch {
+    throw new CampaignExecutionError('install-binding', 'Install request fields could not be verified.');
+  }
   const started = Date.parse(observedStart);
-  if (!isDeepStrictEqual({ ...expected, operationStartedAtUtc: observedStart }, request) ||
+  if (!matches ||
     !Number.isFinite(started) || new Date(started).toISOString() !== observedStart ||
-    started > Date.now() || started < Date.parse(request.binding.startedAtUtc) ||
+    started > Date.now() || started < Date.parse(input.startedAtUtc) ||
     assessment.inputSha256 !== snapshotDigest(snapshot)) {
     throw new CampaignExecutionError('install-binding', 'Install request differs from the approved invocation.');
   }
@@ -383,6 +406,7 @@ export async function admitMysqlV1InstallProcedure(request, { root = DEFAULT_ROO
     procedure: structuredClone(procedure),
     artifact: structuredClone(snapshot.campaign.artifacts[purpose === 'install-test-hap' ? 'testHap' : 'hap']),
     deviceApproval: expected.deviceApproval,
+    request: admittedRequest,
     revalidateCustody: () => assertDirectoryCustody(snapshot.directories)
   };
 }

@@ -22,12 +22,13 @@ export function createMysqlV1HdcInstallPorts({ root, procedureIds, runtime } = {
     name, {
       procedureId: procedureIds?.[name],
       commandSha256: sha256(command),
-      invoke: async (request, { signal, revalidateCustody } = {}) => {
+      invoke: async (suppliedRequest, { signal, revalidateCustody } = {}) => {
         if (revalidateCustody !== undefined && typeof revalidateCustody !== 'function') {
           throw new CampaignExecutionError('directory-custody', 'Install custody validation must be callable.');
         }
         revalidateCustody?.();
-        const admission = await admitMysqlV1InstallProcedure(request, { root });
+        const admission = await admitMysqlV1InstallProcedure(suppliedRequest, { root });
+        const request = admission.request;
         const assertCustody = () => {
           revalidateCustody?.();
           admission.revalidateCustody();

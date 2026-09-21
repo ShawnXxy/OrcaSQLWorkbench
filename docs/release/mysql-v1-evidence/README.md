@@ -257,6 +257,14 @@ starts HDC with a fixed argument array and `shell: false`.
 Private, operator-maintained `runtime` fields are `executable`, `executableSha256`,
 `deviceFixture`, `connectKey`, and `artifacts: { hap, testHap }`. Do not commit their values.
 The factory does not read those fields until independent canonical admission succeeds.
+Admission constructs an independent immutable request from the canonical row and validated
+primitive invocation fields. The default port uses that snapshot for execution, readmission,
+receipt contents, and output naming. A direct caller may still mutate its own request, but those
+changes cannot rewrite the admitted attempt, procedure, window, artifact, or approval identity.
+The port neither freezes nor modifies the caller's object, and does not serialize it through
+`toJSON` to make a copy. Unreadable request fields fail with a bounded `install-binding` error.
+If canonical evidence or approvals change during execution, the original snapshot must still pass
+readmission; rewriting the caller's request cannot authorize the change.
 `runtime.executableSha256` is a redundant caller declaration: it must equal the independently
 approved `hdcToolSha256` and cannot authorize a different executable. The path and declaration are
 captured once. The executable's actual bytes and exact filesystem identity are checked against
