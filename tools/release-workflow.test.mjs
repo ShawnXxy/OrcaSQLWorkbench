@@ -739,6 +739,16 @@ test('exposes the exact delivery-ready package script', async () => {
   );
 });
 
+test('the fast CI gate includes the canonical evidence suites and projection check exactly once', async () => {
+  const { scripts } = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  const steps = scripts['check:sql-editor'].split(/\s*&&\s*/);
+  assert.equal(steps.filter((step) => step === 'npm run check:mysql-v1-evidence').length, 1);
+  assert.equal(scripts['check:mysql-v1-evidence'],
+    'npm run test:mysql-v1-evidence && node tools/check-mysql-v1-evidence.mjs && node tools/project-mysql-v1-evidence.mjs --check');
+  assert.equal(scripts['test:mysql-v1-evidence'],
+    'node --test tools/check-mysql-v1-evidence.test.mjs tools/project-mysql-v1-evidence.test.mjs tools/source-fingerprint.test.mjs');
+});
+
 test('runs the fast CI gate for setup-action and target-test changes on both triggers', async () => {
   const workflow = await readFile(
     join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');

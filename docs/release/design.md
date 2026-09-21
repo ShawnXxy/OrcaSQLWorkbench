@@ -33,6 +33,7 @@ test:architecture
   -> Hvigor wrapper and strict Hypium runner tests
   -> release workflow, provider, and readiness tests
   -> campaign/HDC and offline evidence-verifier tests
+  -> canonical MySQL evidence, projection, and fingerprint suites plus current evidence checks
   -> code-completeness gate fixture tests
   -> check:release-readiness
   -> check:ohos-tests
