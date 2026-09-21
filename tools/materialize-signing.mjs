@@ -2,8 +2,8 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('signingReady', async (adapter) => {
   const {
-    providerCall, readApprovedContract, requireProviderMethods, requireRelease,
-    resolveOperationAdapter, sameIdentity, signVerifiedArtifact, validateArtifact, validateIdentity
+    inspectSigningArtifact, providerCall, readApprovedContract, requireProviderMethods, requireRelease,
+    resolveOperationAdapter, sameIdentity, signVerifiedArtifact, validateIdentity
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
   const { input, provider } = operations;
@@ -11,7 +11,7 @@ export const run = defineReleaseOperation('signingReady', async (adapter) => {
   requireRelease(input.binding.mechanism === contract.primaryMechanism,
     'RELEASE_CONTRACT_INVALID', 'Primary mechanism must match the approved signing contract');
   const identity = validateIdentity(input.identity);
-  const artifact = validateArtifact(input.artifact);
+  const artifact = await inspectSigningArtifact(input.artifact, operations.fs);
   requireProviderMethods(provider, ['checkAvailability', 'resolveIdentity']);
   await providerCall('Release identity resolution',
     () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));

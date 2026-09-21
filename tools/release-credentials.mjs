@@ -9,6 +9,8 @@ const COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const FILE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const MAX_SECRET_BYTES = 1024 * 1024;
+// Local engineering bound shared with archive/HDC handling, not a Huawei platform limit.
+export const MAX_SIGNING_ARTIFACT_BYTES = 512 * 1024 * 1024;
 // Matches the campaign executor's document read and candidate-write bound.
 const MAX_CAMPAIGN_BYTES = 4 * 1024 * 1024;
 const BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
@@ -25,7 +27,7 @@ const PROVIDER_FAILURES = new Map(Object.entries({
   RELEASE_ARTIFACT_INVALID: 'Release artifact must be a nonempty regular HAP with a valid identity',
   RELEASE_ARTIFACT_CHANGED: 'Release artifact differs from its expected identity',
   RELEASE_ARTIFACT_IO: 'Cannot read the regular release artifact',
-  RELEASE_ARTIFACT_TOO_LARGE: 'Release artifact exceeds the approved size limit',
+  RELEASE_ARTIFACT_TOO_LARGE: 'Release artifact exceeds its applicable size limit',
   RELEASE_OUTPUT_IO: 'Cannot inspect the release output',
   RELEASE_OUTPUT_EXISTS: 'Release output already exists; never overwrite or sign twice',
   RELEASE_CREDENTIAL_INVALID: 'Signing credentials are invalid or unavailable',
@@ -251,21 +253,50 @@ export function takeProviderBuffer(value, maximumBytes, code = 'RELEASE_CREDENTI
   }
 }
 
-export async function hashRegularArtifact(path, expected, fs = filesystem) {
+export async function inspectSigningArtifact(value, fs = filesystem) {
+  try {
+    const artifact = validateArtifact(value);
+    await regularArtifactSnapshot(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+    return artifact;
+  } catch (error) {
+    throw sanitizeProviderError(error, 'RELEASE_ARTIFACT_IO');
+  }
+}
+
+function requireArtifactSize(metadata, maximumBytes) {
+  requireRelease(metadata.size <= BigInt(maximumBytes),
+    'RELEASE_ARTIFACT_TOO_LARGE', 'Release artifact exceeds its applicable size limit');
+}
+
+async function regularArtifactSnapshot(path, expected, fs, maximumBytes) {
+  boundedInteger(maximumBytes, 1, Number.MAX_SAFE_INTEGER, 'Artifact byte limit');
+  requireRelease(typeof path === 'string' && isAbsolute(path),
+    'RELEASE_ARTIFACT_INVALID', 'Artifact paths must be absolute');
+  requireRelease(expected === undefined || expected.byteLength <= maximumBytes,
+    'RELEASE_ARTIFACT_TOO_LARGE', 'Release artifact exceeds its applicable size limit');
+  const before = await fs.lstat(path, { bigint: true });
+  requireRelease(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n &&
+    before.size > 0n && before.size <= BigInt(Number.MAX_SAFE_INTEGER),
+  'RELEASE_ARTIFACT_INVALID', 'Artifact must be a nonempty regular single-link file');
+  requireArtifactSize(before, maximumBytes);
+  if (expected !== undefined) {
+    requireRelease(before.size === BigInt(expected.byteLength), 'RELEASE_ARTIFACT_CHANGED',
+      'Artifact byte length differs from the expected identity');
+  }
+  return before;
+}
+
+export async function hashRegularArtifact(path, expected, fs = filesystem, maximumBytes = Number.MAX_SAFE_INTEGER) {
+  return readRegularArtifact(path, expected, fs, maximumBytes);
+}
+
+async function readRegularArtifact(path, expected, fs, maximumBytes, consume) {
   let handle;
   try {
-    requireRelease(typeof path === 'string' && isAbsolute(path),
-      'RELEASE_ARTIFACT_INVALID', 'Artifact paths must be absolute');
-    const before = await fs.lstat(path, { bigint: true });
-    requireRelease(before.isFile() && !before.isSymbolicLink() && before.nlink === 1n &&
-      before.size > 0n && before.size <= BigInt(Number.MAX_SAFE_INTEGER),
-      'RELEASE_ARTIFACT_INVALID', 'Artifact must be a nonempty regular single-link file');
-    if (expected !== undefined) {
-      requireRelease(before.size === BigInt(expected.byteLength), 'RELEASE_ARTIFACT_CHANGED',
-        'Artifact byte length differs from the expected identity');
-    }
+    const before = await regularArtifactSnapshot(path, expected, fs, maximumBytes);
     handle = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const opened = await handle.stat({ bigint: true });
+    requireArtifactSize(opened, maximumBytes);
     requireRelease(sameFile(before, opened), 'RELEASE_ARTIFACT_CHANGED',
       'Artifact changed while opening it');
     const buffer = Buffer.alloc(64 * 1024);
@@ -273,14 +304,18 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
     let byteLength = 0;
     const size = Number(before.size);
     while (byteLength < size) {
-      const { bytesRead } = await handle.read(buffer, 0,
-        Math.min(buffer.length, size - byteLength), byteLength);
-      requireRelease(bytesRead > 0, 'RELEASE_ARTIFACT_CHANGED', 'Artifact was truncated while reading');
+      const requested = Math.min(buffer.length, size - byteLength);
+      const { bytesRead } = await handle.read(buffer, 0, requested, byteLength);
+      requireRelease(Number.isInteger(bytesRead) && bytesRead > 0 && bytesRead <= requested,
+        'RELEASE_ARTIFACT_CHANGED', 'Artifact read did not match its bounded extent');
       hash.update(buffer.subarray(0, bytesRead));
+      if (consume !== undefined) await consume(buffer.subarray(0, bytesRead), byteLength);
       byteLength += bytesRead;
     }
     const after = await handle.stat({ bigint: true });
     const named = await fs.lstat(path, { bigint: true });
+    requireArtifactSize(after, maximumBytes);
+    requireArtifactSize(named, maximumBytes);
     requireRelease(sameFile(before, after) && sameFile(before, named),
       'RELEASE_ARTIFACT_CHANGED', 'Artifact changed while hashing');
     const sha256 = hash.digest('hex');
@@ -295,6 +330,43 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
         await handle.close();
       } catch {
         throw new ReleaseOperationError('RELEASE_ARTIFACT_IO', 'Cannot close the release artifact');
+      }
+    }
+  }
+}
+
+async function copySigningArtifact(source, destination, artifact, fs) {
+  let output;
+  try {
+    await regularArtifactSnapshot(source, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+    output = await fs.open(destination,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
+    const created = await output.stat({ bigint: true });
+    requireRelease(created.isFile() && created.nlink === 1n && created.size === 0n,
+      'RELEASE_ARTIFACT_INVALID', 'Staged input must be an empty exclusive regular file');
+    await readRegularArtifact(source, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES, async (bytes, position) => {
+      let written = 0;
+      while (written < bytes.length) {
+        const { bytesWritten } = await output.write(bytes, written, bytes.length - written, position + written);
+        requireRelease(Number.isInteger(bytesWritten) && bytesWritten > 0 && bytesWritten <= bytes.length - written,
+          'RELEASE_ARTIFACT_IO', 'Cannot write the complete bounded signing input');
+        written += bytesWritten;
+      }
+    });
+    await output.sync();
+    const after = await output.stat({ bigint: true });
+    requireArtifactSize(after, MAX_SIGNING_ARTIFACT_BYTES);
+    requireRelease(after.isFile() && after.nlink === 1n && after.ino === created.ino &&
+      after.dev === created.dev && after.size === BigInt(artifact.byteLength),
+    'RELEASE_ARTIFACT_CHANGED', 'Staged input changed during the bounded copy');
+  } catch (error) {
+    throw sanitizeProviderError(error, 'RELEASE_ARTIFACT_IO');
+  } finally {
+    if (output !== undefined) {
+      try {
+        await output.close();
+      } catch {
+        throw new ReleaseOperationError('RELEASE_ARTIFACT_IO', 'Cannot close the bounded signing input');
       }
     }
   }
@@ -823,7 +895,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   await adapter.verifyRoot?.();
   const { input, provider, fs = filesystem } = adapter;
   const identity = validateIdentity(input.identity);
-  const artifact = validateArtifact(input.artifact);
+  const artifact = await inspectSigningArtifact(input.artifact, fs);
   const publishedPath = input.outputPath;
   requireRelease(typeof publishedPath === 'string' && isAbsolute(publishedPath) &&
     publishedPath !== artifact.path && basename(publishedPath).endsWith('.hap') &&
@@ -837,7 +909,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   const execute = (command) => runBoundedProcess(command, input.limits, adapter.spawnSync);
   await providerCall('Release identity resolution',
     () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
-  await hashRegularArtifact(artifact.path, artifact, fs);
+  await hashRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
   await requireAbsent(publishedPath, fs);
   await providerCall('Unsigned input inspection',
     () => provider.inspectSignature({ artifact, execute }),
@@ -851,8 +923,8 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   }, async ({ directory, credentialFiles, writePrivateFile }) => {
     const inputPath = join(directory, 'input.hap');
     const outputPath = join(directory, 'signed.hap');
-    await fs.copyFile(artifact.path, inputPath, constants.COPYFILE_EXCL);
-    await hashRegularArtifact(inputPath, artifact, fs);
+    await copySigningArtifact(artifact.path, inputPath, artifact, fs);
+    await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
     const command = await providerCall('Signing command preparation',
       () => provider.signCommand({
         mechanism, inputPath, outputPath, credentialFiles, writePrivateFile, directory
@@ -860,13 +932,13 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
     await adapter.verifyRoot?.();
     await outputParentChain(publishedPath, fs, outputParents);
     execute(command);
-    await hashRegularArtifact(inputPath, artifact, fs);
-    const signed = await hashRegularArtifact(outputPath, undefined, fs);
+    const signed = await hashRegularArtifact(outputPath, undefined, fs, MAX_SIGNING_ARTIFACT_BYTES);
+    await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
     const signature = await providerCall('Signed artifact verification',
       () => provider.inspectSignature({ artifact: { ...signed, path: outputPath, role: 'hap' }, execute }),
       (value) => validateSignature(value, signed, input.binding.expectedSignerSha256, 'signed'));
-    await hashRegularArtifact(outputPath, signed, fs);
-    await hashRegularArtifact(artifact.path, artifact, fs);
+    await hashRegularArtifact(outputPath, signed, fs, MAX_SIGNING_ARTIFACT_BYTES);
+    await hashRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
     await providerCall('Release identity recheck',
       () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
     await adapter.verifyRoot?.();
@@ -884,7 +956,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   });
   await adapter.verifyRoot?.();
   await outputParentChain(publishedPath, fs, outputParents);
-  await hashRegularArtifact(publishedPath, receipt.artifact, fs);
+  await hashRegularArtifact(publishedPath, receipt.artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
   await adapter.verifyRoot?.();
   await outputParentChain(publishedPath, fs, outputParents);
   return receipt;

@@ -66,6 +66,65 @@ test('default SDK binding drives actual command builders, identity resolution, r
   assert.ok(fixture.secretReads.every((name) => Object.values(fixture.credentialNames).includes(name)));
 });
 
+test('actual default SDK primary and fallback reject oversized input before SDK inspection, secrets or processes', async (t) => {
+  for (const lane of ['primary', 'fallback']) {
+    for (const declared of [false, true]) {
+      await t.test(`${lane} ${declared ? 'declared' : 'observed'}`, async (subtest) => {
+        const fixture = await sdkFixture(subtest);
+        if (lane === 'fallback') configureSdkFallback(fixture);
+        if (declared) fixture.adapter.input.artifact.byteLength = 536_870_913;
+        let opens = 0;
+        fixture.adapter.sdkEffects.fs = {
+          ...fs,
+          async lstat(path, options) {
+            const metadata = await fs.lstat(path, options);
+            if (path === fixture.adapter.input.artifact.path) metadata.size = 536_870_913n;
+            return metadata;
+          },
+          open() { opens++; throw new Error('oversized SDK input must not be opened'); },
+          copyFile() { assert.fail('oversized SDK input must not be copied'); }
+        };
+        assert.equal(fixture.adapter.provider, undefined);
+        await assert.rejects((lane === 'primary' ? primary : fallback)(
+          { root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+        assert.equal(opens, 0);
+        assert.deepEqual(fixture.secretReads, []);
+        assert.deepEqual(fixture.events, []);
+        assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+      });
+    }
+  }
+});
+
+test('default SDK fallback rejects oversized signer output before invoking signed-output verification', async (t) => {
+  const fixture = await sdkFixture(t);
+  configureSdkFallback(fixture);
+  let signedReads = 0;
+  fixture.adapter.sdkEffects.fs = {
+    ...fs,
+    async lstat(path, options) {
+      const metadata = await fs.lstat(path, options);
+      if (basename(path) === 'signed.hap') metadata.size = 536_870_913n;
+      return metadata;
+    },
+    open(path, ...args) {
+      if (basename(path) === 'signed.hap') {
+        signedReads++;
+        throw new Error('oversized SDK output must not be opened');
+      }
+      return fs.open(path, ...args);
+    }
+  };
+  await assert.rejects(fallback({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+  assert.equal(fixture.events.filter((value) => value === 'sign').length, 1);
+  assert.equal(fixture.events.filter((value) => value === 'verify').length, 1);
+  assert.equal(signedReads, 0);
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+  await assert.rejects(fs.readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+});
+
 test('missing primary SDK emits a concrete observation and an alternative SDK fallback rechecks it before one signing attempt', async (t) => {
   const first = await sdkFixture(t);
   await fs.unlink(first.adapter.input.sdk.javaPath);

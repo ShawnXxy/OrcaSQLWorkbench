@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { constants, writeFileSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './materialize-signing.mjs';
@@ -160,6 +160,173 @@ test('primary signing rejects a real hard-linked input before credential staging
   assert.ok(!fixture.effects.includes('process'));
   assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
   await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+});
+
+test('primary rejects signing inputs above the local 512 MiB ceiling before opening or staging bytes', async (t) => {
+  for (const declaredOversize of [false, true]) {
+    await t.test(declaredOversize ? 'declared size' : 'observed size', async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const maximumBytes = 512 * 1024 * 1024;
+      if (declaredOversize) fixture.adapter.input.artifact.byteLength = maximumBytes + 1;
+      let opens = 0;
+      let copies = 0;
+      fixture.adapter.fs = {
+        ...fs,
+        async lstat(path, options) {
+          const metadata = await fs.lstat(path, options);
+          if (path === fixture.adapter.input.artifact.path) metadata.size = BigInt(maximumBytes + 1);
+          return metadata;
+        },
+        open() { opens++; throw new Error('oversized input must not be opened'); },
+        copyFile() { copies++; throw new Error('oversized input must not be copied'); }
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+      assert.equal(opens, 0);
+      assert.equal(copies, 0);
+      assert.deepEqual(fixture.effects, []);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('oversized signed output is rejected before it is opened, verified or promoted', async (t) => {
+  const fixture = await signingFixture(t);
+  const fs = await import('node:fs/promises');
+  let signedReads = 0;
+  let signatureChecks = 0;
+  let promotions = 0;
+  const inspect = fixture.adapter.provider.inspectSignature;
+  fixture.adapter.provider.inspectSignature = (request) => {
+    signatureChecks++;
+    return inspect(request);
+  };
+  fixture.adapter.fs = {
+    ...fs,
+    async lstat(path, options) {
+      const metadata = await fs.lstat(path, options);
+      if (basename(path) === 'signed.hap') {
+        metadata.size = 536_870_913n;
+      }
+      return metadata;
+    },
+    open(path, ...args) {
+      assert.ok(!fixture.effects.includes('process'),
+        'an oversized signer output must be detected before reopening any artifact');
+      if (basename(path) === 'signed.hap') {
+        signedReads++;
+        throw new Error('oversized signed output must not be opened');
+      }
+      return fs.open(path, ...args);
+    },
+    link() { promotions++; assert.fail('oversized signed output must not be promoted'); }
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_ARTIFACT_TOO_LARGE' });
+  assert.equal(fixture.effects.filter((value) => value === 'process').length, 1);
+  assert.equal(signatureChecks, 1, 'only unsigned-input verification may have run');
+  assert.equal(signedReads, 0);
+  assert.equal(promotions, 0);
+  assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+  await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+});
+
+test('signing copies fixed-size chunks and rejects growth, truncation or incomplete writes without a bulk copy', async (t) => {
+  for (const scenario of ['stable', 'before copy growth', 'during copy growth', 'staged growth', 'truncated',
+    'oversized read result', 'zero write']) {
+    await t.test(scenario, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const fs = await import('node:fs/promises');
+      const source = fixture.adapter.input.artifact.path;
+      const bytes = Buffer.alloc(128 * 1024 + 11, 37);
+      await writeFile(source, bytes);
+      fixture.adapter.input.artifact.byteLength = bytes.length;
+      fixture.adapter.input.artifact.sha256 = digest(bytes);
+      const inspect = fixture.adapter.provider.inspectSignature;
+      fixture.adapter.provider.inspectSignature = (request) => request.artifact.sha256 === digest(bytes)
+        ? { state: 'unsigned', sha256: request.artifact.sha256 } : inspect(request);
+      let copied = 0;
+      let largestRead = 0;
+      let largestWrite = 0;
+      let sourceOpens = 0;
+      let grew = false;
+      let stagePath;
+      const readSecret = fixture.adapter.readSecret;
+      fixture.adapter.readSecret = (name) => {
+        const value = readSecret(name);
+        if (scenario === 'before copy growth') grew = true;
+        return value;
+      };
+      fixture.adapter.fs = {
+        ...fs,
+        copyFile() { assert.fail('signing must not issue an unbounded bulk copy'); },
+        async lstat(path, options) {
+          const metadata = await fs.lstat(path, options);
+          if ((scenario === 'before copy growth' && grew && path === source) ||
+            (scenario === 'staged growth' && path === stagePath)) metadata.size = 536_870_913n;
+          return metadata;
+        },
+        async open(path, flags, mode) {
+          const handle = await fs.open(path, flags, mode);
+          if (path !== source && basename(path) === 'input.hap' && (flags & constants.O_WRONLY) !== 0) {
+            stagePath = path;
+            return {
+              stat: (options) => handle.stat(options),
+              async write(buffer, offset, length, position) {
+                largestWrite = Math.max(largestWrite, buffer.length);
+                assert.ok(length <= 64 * 1024);
+                assert.ok(position + length <= bytes.length);
+                if (scenario === 'zero write') return { bytesWritten: 0 };
+                const result = await handle.write(buffer, offset, Math.min(length, 8192), position);
+                copied += result.bytesWritten;
+                return result;
+              },
+              sync: () => handle.sync(),
+              close: () => handle.close()
+            };
+          }
+          if (path !== source || ++sourceOpens !== 2) return handle;
+          let reads = 0;
+          return {
+            async stat(options) {
+              const metadata = await handle.stat(options);
+              if (scenario === 'during copy growth' && grew) metadata.size = 536_870_913n;
+              return metadata;
+            },
+            async read(buffer, offset, length, position) {
+              largestRead = Math.max(largestRead, buffer.length);
+              assert.ok(length <= 64 * 1024);
+              assert.ok(position + length <= bytes.length);
+              if (++reads === 1 && scenario === 'truncated') await fs.truncate(source, 1);
+              if (scenario === 'oversized read result') return { bytesRead: length + 1 };
+              const result = await handle.read(buffer, offset, length, position);
+              if (scenario === 'during copy growth') grew = true;
+              return result;
+            },
+            close: () => handle.close()
+          };
+        }
+      };
+      const operation = run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      if (scenario === 'stable') {
+        assert.equal((await operation).status, 'signed');
+        assert.equal(copied, bytes.length);
+        assert.equal(largestRead, 64 * 1024);
+        assert.equal(largestWrite, 64 * 1024);
+      } else {
+        const code = scenario.includes('growth') ? 'RELEASE_ARTIFACT_TOO_LARGE' :
+          scenario === 'zero write' ? 'RELEASE_ARTIFACT_IO' : 'RELEASE_ARTIFACT_CHANGED';
+        await assert.rejects(operation, { code });
+        assert.ok(!fixture.effects.includes('process'));
+        assert.ok(copied <= bytes.length);
+        await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+      }
+      assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
 });
 
 test('owned no-clobber promotion finishes single-linked and refuses a late foreign alias without deleting it', async (t) => {
