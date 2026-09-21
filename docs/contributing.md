@@ -124,8 +124,12 @@ When sharing a toolchain, serialize this command with all other Hvigor/Hypium wo
 
 `setup:hosted`, `release:set-version`, `release:har`, `release:sign`,
 `release:sign-fallback`, and `release:appgallery` dispatch through `tools/release-cli.mjs`.
-Each accepts `-- --input RELATIVE_JSON` (and optionally `--root PATH`); setup also accepts
-bounded Hvigor arguments after a second `--`. These are **operations**, not evidence checks.
+With npm, use `npm run release:har -- --input RELATIVE_JSON` (optionally adding `--root PATH`);
+npm consumes that first `--`. For direct invocation, put the input flags before the CLI separator:
+`node tools\release-cli.mjs release-har --input RELATIVE_JSON`.
+Only setup accepts bounded Hvigor arguments after the CLI's own separator, for example
+`npm run setup:hosted -- --input RELATIVE_JSON -- --mode module`.
+These are **operations**, not evidence checks.
 They require the independent approved capability and exact enablement flag where applicable,
 before input/credential materialization or adapter construction. Do not activate them merely
 because their fixture suites passed.
