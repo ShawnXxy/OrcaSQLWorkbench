@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import {
   boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, hashRegularArtifact, hasProviderErrorCode,
   inspectBoundedProcess, ReleaseOperationError, requireAbsent, requireRelease,
-  sanitizeProviderError, SDK_SIGNING_PROVIDER_ID, validateArtifact, validateIdentity, withCredentialFiles
+  sanitizeProviderError, SDK_SIGNING_PROVIDER_ID, validateArtifact, validateCredentialFiles, validateIdentity,
+  withCredentialFiles
 } from './release-credentials.mjs';
 
 export { SDK_SIGNING_PROVIDER_ID } from './release-credentials.mjs';
@@ -17,7 +18,27 @@ const FINGERPRINT_SCRIPT =
   `import { computeProductionSourceFingerprintAtCommit } from ${JSON.stringify(FINGERPRINT_MODULE)};` +
   'process.stdout.write(computeProductionSourceFingerprintAtCommit(process.argv[1], process.argv[2]));';
 
-export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffects = {} }) {
+export function validateSdkFallbackContract(contract, input) {
+  const nonEmpty = (value) => typeof value === 'string' && value.trim().length > 0;
+  requireRelease(contract?.approved === true &&
+    ['configurationFields', 'fileTypes', 'secretNames', 'references'].every((field) =>
+      Array.isArray(contract[field]) && contract[field].length > 0 && contract[field].every(nonEmpty)) &&
+    ['encoding', 'materializationProcedure', 'cleanupProcedure', 'verificationCommand', 'primaryMechanism']
+      .every((field) => nonEmpty(contract[field])),
+  'RELEASE_CONTRACT_INVALID',
+  'SDK fallback requires the complete approved primary signing credential and materialization contract');
+  validateCredentialFiles(input.credentials, contract.secretNames);
+  const material = input.sdk?.credentialNames;
+  const fields = ['storeFile', 'storePassword', 'keyPassword', 'certpath', 'profile'];
+  const declaredNames = new Set(input.credentials.map((file) => file.secretName));
+  requireRelease(material !== null && typeof material === 'object' &&
+    fields.every((field) => typeof material[field] === 'string' &&
+      contract.secretNames.includes(material[field]) && declaredNames.has(material[field])) &&
+    new Set(fields.map((field) => material[field])).size === fields.length,
+  'RELEASE_CREDENTIAL_INVALID', 'SDK fallback requires five distinct approved credential-file mappings');
+}
+
+export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffects = {}, verifyRoot }) {
   const sdk = input.sdk;
   requireRelease(input.binding?.providerId === SDK_SIGNING_PROVIDER_ID &&
     sdk?.toolchainVersion === '6.1.1.125' && sdk.apiLevel === 24 &&
@@ -109,6 +130,7 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
       }
     }
   };
+  if (verifyRoot !== undefined) Object.defineProperty(adapter, 'verifyRoot', { value: verifyRoot });
   return adapter;
 }
 

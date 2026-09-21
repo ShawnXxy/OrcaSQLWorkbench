@@ -3,14 +3,18 @@ import { defineReleaseOperation } from './release-policy.mjs';
 export const run = defineReleaseOperation('fallbackReady', async (adapter) => {
   const {
     providerCall, readApprovedContract, requireProviderMethods, requireRelease, resolveOperationAdapter, sameIdentity,
-    signVerifiedArtifact, validateArtifact, validateIdentity
+    SDK_SIGNING_PROVIDER_ID, signVerifiedArtifact, validateArtifact, validateIdentity
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
   const { input } = operations;
-  const contract = await readApprovedContract(operations.root, 'signing', input.binding);
+  const contract = await readApprovedContract(operations.root, 'signing', input.binding, operations.verifyRoot);
   requireRelease(input.binding.mechanism === contract.fallbackMechanism &&
     typeof contract.fallbackTrigger === 'string' && contract.fallbackTrigger.length > 0,
   'RELEASE_CONTRACT_INVALID', 'Fallback mechanism and trigger must match their separately approved contract');
+  if (input.binding.providerId === SDK_SIGNING_PROVIDER_ID) {
+    const { validateSdkFallbackContract } = await import('./sdk-signing-provider.mjs');
+    validateSdkFallbackContract(contract, input);
+  }
   const identity = validateIdentity(input.identity);
   const artifact = validateArtifact(input.artifact);
   const previous = input.primaryOutcome;

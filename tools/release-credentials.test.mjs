@@ -71,6 +71,34 @@ test('adapter, provider and identity validators reject incomplete and ambiguous 
     { code: 'RELEASE_CONTRACT_INVALID' });
 });
 
+test('approved contract reads honor root checkpoints before and after successful or failed reads', async (t) => {
+  const root = await temporaryRoot(t);
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  await fs.mkdir(join(root, 'docs', 'release'), { recursive: true });
+  await fs.writeFile(path, JSON.stringify({
+    schemaVersion: 1, signing: { approved: true, references: ['fixture'] }
+  }));
+  const failure = Object.assign(new Error('Release adapter root must match the admitted repository'),
+    { code: 'RELEASE_ROOT_MISMATCH' });
+  for (const failAt of [0, 1, 2]) {
+    let checks = 0;
+    const verifyRoot = async (...args) => {
+      assert.deepEqual(args, []);
+      if (++checks === failAt) throw failure;
+    };
+    const operation = readApprovedContract(root, 'signing', { reference: 'fixture' }, verifyRoot);
+    if (failAt === 0) assert.equal((await operation).approved, true);
+    else await assert.rejects(operation, (error) => error === failure);
+    assert.equal(checks, failAt === 1 ? 1 : 2);
+  }
+  await fs.unlink(path);
+  let checks = 0;
+  await assert.rejects(readApprovedContract(root, 'signing', { reference: 'fixture' }, async () => {
+    if (++checks === 2) throw failure;
+  }), (error) => error === failure);
+  assert.equal(checks, 2, 'a failed read must not hide root replacement behind a contract error');
+});
+
 test('provider failures preserve controlled codes but never provider-owned diagnostics or metadata', async (t) => {
   const marker = 'synthetic-private-error-boundary';
   class VendorError extends ReleaseOperationError {
@@ -661,6 +689,41 @@ test('publication evidence default uses the trusted checker and rejects blocked/
   await fs.mkdir(path, { recursive: true });
   await fs.writeFile(join(path, 'campaign.json'), '{"status":"blocked"}');
   await assert.rejects(verifyPublicationEvidence({ root }, identity, {}), { code: 'RELEASE_EVIDENCE_REQUIRED' });
+});
+
+test('publication evidence root checkpoints surround evidence access without masking root mismatch', async (t) => {
+  const root = await temporaryRoot(t);
+  const identity = { releaseTag: 'fixture-v1', sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
+  const artifact = { fileName: 'fixture.hap', byteLength: 7, sha256: 'd'.repeat(64) };
+  const failure = Object.assign(new Error('Release adapter root must match the admitted repository'),
+    { code: 'RELEASE_ROOT_MISMATCH' });
+  for (const failAt of [0, 1, 2]) {
+    let checks = 0;
+    let reads = 0;
+    const adapter = {
+      root,
+      async verifyRoot() { if (++checks === failAt) throw failure; },
+      readCampaign() {
+        reads++;
+        return {
+          status: 'executed', gitCommit: identity.sourceCommit, sourceFingerprint: identity.sourceFingerprint,
+          signedRuns: [{ signedArtifact: { ...artifact, releaseTag: identity.releaseTag, sourceCommit: identity.sourceCommit } }]
+        };
+      },
+      validateCampaign: () => []
+    };
+    const operation = verifyPublicationEvidence(adapter, identity, artifact);
+    if (failAt === 0) await operation;
+    else await assert.rejects(operation, (error) => error === failure);
+    assert.equal(checks, failAt === 1 ? 1 : 2);
+    assert.equal(reads, failAt === 1 ? 0 : 1);
+  }
+  let checks = 0;
+  await assert.rejects(verifyPublicationEvidence({
+    root, async verifyRoot() { if (++checks === 2) throw failure; },
+    readCampaign() { throw new Error('unavailable evidence'); }
+  }, identity, artifact), (error) => error === failure);
+  assert.equal(checks, 2);
 });
 
 async function temporaryRoot(t) {
