@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,6 +10,7 @@ import { run } from './agc-publish.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const enabled = { RELEASE_AGC_ENABLED: 'true' };
+const wallClockSetTimeout = setTimeout;
 
 test('AppGallery rejects non-exact flags, cross-lane flags, and unapproved policy with zero adapter effects', async (t) => {
   const fixture = await publicationFixture(t);
@@ -346,7 +348,7 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
     }, 'RELEASE_REQUEST_TIMEOUT']
   ]) {
     await t.test(name, async (subtest) => {
-      const fixture = await publicationFixture(subtest);
+      const fixture = await publicationFixture(subtest, { realTimers: name === 'ambiguous timeout' });
       setup(fixture);
       await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), { code });
       assert.ok(!fixture.steps.includes('verifyPublication'));
@@ -357,6 +359,7 @@ test('poll count, retry delay, deadline, token expiry and request timeout are bo
         assert.equal(fixture.adapter.now() + fixture.adapter.input.limits.delayMs,
           fixture.now() + fixture.adapter.input.limits.maximumElapsedMs);
       }
+      if (name === 'ambiguous timeout') assert.ok(fixture.steps.includes('aborted'));
     });
   }
 });
@@ -365,26 +368,40 @@ test('post-upload artifact changes and late tag drift fail before success is rep
   for (const name of ['artifact', 'tag']) {
     await t.test(name, async (subtest) => {
       const fixture = await publicationFixture(subtest);
+      let uploadFinished = Promise.resolve();
       if (name === 'artifact') {
         const upload = fixture.adapter.provider.upload;
+        let completeUpload;
+        uploadFinished = new Promise((resolve) => { completeUpload = resolve; });
         fixture.adapter.provider.upload = async (request) => {
-          const uploaded = await upload(request);
-          await writeFile(fixture.adapter.input.artifact.path, 'changed');
-          return uploaded;
+          try {
+            const uploaded = await upload(request);
+            // Host IO may exceed the request duration while the scenario's virtual clock stays fixed.
+            await new Promise((resolve) => wallClockSetTimeout(resolve,
+              fixture.adapter.input.limits.requestTimeoutMs * 2));
+            await writeFile(fixture.adapter.input.artifact.path, 'changed');
+            return uploaded;
+          } finally {
+            completeUpload();
+          }
         };
       } else {
         let reads = 0;
         fixture.adapter.provider.resolveIdentity = (identity) =>
           ++reads < 3 ? identity : { ...identity, tagObject: '9'.repeat(40) };
       }
-      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
-        { code: name === 'artifact' ? 'RELEASE_ARTIFACT_CHANGED' : 'RELEASE_IDENTITY_CHANGED' });
+      try {
+        await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+          { code: name === 'artifact' ? 'RELEASE_ARTIFACT_CHANGED' : 'RELEASE_IDENTITY_CHANGED' });
+      } finally {
+        await uploadFinished;
+      }
     });
   }
 });
 
 test('timed-out authentication erases a late token without retrying an ambiguous request', async (t) => {
-  const fixture = await publicationFixture(t);
+  const fixture = await publicationFixture(t, { realTimers: true });
   let complete;
   let calls = 0;
   fixture.adapter.input.limits.requestTimeoutMs = 5;
@@ -403,7 +420,7 @@ test('timed-out authentication erases a late token without retrying an ambiguous
 });
 
 test('late authentication DTO validation failures retain timeout semantics and erase acquired token bytes', async (t) => {
-  const fixture = await publicationFixture(t);
+  const fixture = await publicationFixture(t, { realTimers: true });
   let complete;
   let calls = 0;
   fixture.adapter.input.limits.requestTimeoutMs = 5;
@@ -425,17 +442,27 @@ test('late authentication DTO validation failures retain timeout semantics and e
 });
 
 test('default clock and bounded sleep work without injected timers', async (t) => {
-  const fixture = await publicationFixture(t);
+  const fixture = await publicationFixture(t, { realTimers: true });
   delete fixture.adapter.now;
   delete fixture.adapter.sleep;
   fixture.adapter.input.limits.delayMs = 1;
   fixture.adapter.provider.authenticate = () => response({
     accessToken: Buffer.from('synthetic-access-token'), expiresAtMs: Date.now() + 60_000
   });
+  fixture.adapter.provider.upload = ({ artifactPath, artifactSha256 }) => {
+    fixture.steps.push('upload');
+    assert.equal(artifactPath, fixture.adapter.input.artifact.path);
+    assert.equal(artifactSha256, fixture.adapter.input.artifact.sha256);
+    const bytes = readFileSync(artifactPath);
+    assert.equal(bytes.length, fixture.adapter.input.artifact.byteLength);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), artifactSha256);
+    return response({ artifactIdentifier: 'artifact-1', artifactSha256, byteLength: bytes.length });
+  };
   assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'published');
 });
 
-async function publicationFixture(t) {
+async function publicationFixture(t, { realTimers = false } = {}) {
+  if (!realTimers) t.mock.timers.enable({ apis: ['setTimeout'] });
   const root = await mkdtemp(join(tmpdir(), 'orcasql-publication-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const prerequisites = JSON.parse(await readFile(
