@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import test from 'node:test';
@@ -58,6 +58,74 @@ test('admits exact reviewed offline tooling without exempting new executable loo
   assert.match(unknown.stderr, /unlisted executable tool tools\/release-io\.extra\.mjs/);
   assert.match(unknown.stderr, /unlisted executable tool tools\/unreviewed-release-provider\.mjs/);
   assert.match(unknown.stderr, /unlisted executable tool tools\/mysql-v1\/execute\.mjs/);
+});
+
+test('tool classifications never admit symbolic links as reviewed executable files', async (t) => {
+  for (const name of [
+    'check-mysql-v1-code-complete.mjs', 'release-cli.mjs',
+    'materialize-signing.test.mjs', 'materialize-signing.mjs'
+  ]) {
+    await t.test(name, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await writeFixture(root, 'outside/source.mjs', '// Inert source outside the tools tree.\n');
+      await mkdir(join(root, 'tools'));
+      await symlink(join(root, 'outside', 'source.mjs'), join(root, 'tools', name), 'file');
+      const result = runChecker(root);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, new RegExp(`${escapeRegex(name)}.*symbolic link`));
+    });
+  }
+});
+
+test('tool discovery refuses linked root and nested source directories', async (t) => {
+  for (const path of ['tools', 'tools/sql-editor-web']) {
+    await t.test(path, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await writeFixture(root, 'outside/release-cli.mjs', '// Inert external source.\n');
+      const linked = join(root, ...path.split('/'));
+      await mkdir(dirname(linked), { recursive: true });
+      await symlink(join(root, 'outside'), linked, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = runChecker(root);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /tools directory:.*symbolic link/);
+      assert.doesNotMatch(result.stderr, /unlisted executable tool/);
+    });
+  }
+});
+
+test('a dangling reviewed-tool link blocks approved activation before adapter access', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  await mkdir(join(root, 'tools'));
+  await symlink(join(root, 'missing.mjs'), join(root, 'tools', 'release-cli.mjs'), 'file');
+  let effects = 0;
+  const run = defineReleaseOperation('hostedCiReady', async (adapter) => adapter());
+  await assert.rejects(run({ root }, () => {
+    effects++;
+    return { root };
+  }), /release-cli\.mjs.*symbolic link/);
+  assert.equal(effects, 0);
+});
+
+test('a directory cannot impersonate a reviewed executable path', async (t) => {
+  const root = await createBlockedFixture(t);
+  await mkdir(join(root, 'tools', 'release-cli.mjs'), { recursive: true });
+  const result = runChecker(root);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /release-cli\.mjs.*regular file/);
+});
+
+test('tool discovery retains its explicit generated-directory exclusions', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of ['build', 'coverage', 'dist', 'node_modules']) {
+    await writeFixture(root, `tools/${name}/not-classified.mjs`, '// Generated fixture.\n');
+  }
+  await writeFixture(root, 'outside/not-classified.mjs', '// Unrelated dependency fixture.\n');
+  await mkdir(join(root, 'tools', 'nested'));
+  await symlink(join(root, 'outside'), join(root, 'tools', 'nested', 'node_modules'),
+    process.platform === 'win32' ? 'junction' : 'dir');
+  const result = runChecker(root);
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('classified hosted and HAR operations still require their own capability before factory access',

@@ -185,6 +185,10 @@ credential, SDK-provider, and release-CLI paths are individually listed. Setup, 
 release, signing, fallback, and AppGallery sources retain their assigned capability guards. Neither
 helpers nor `*.test.mjs` names receive a wildcard exemption. Offline tests use synthetic records
 and system-boundary adapters, not real credentials, devices, or publication endpoints.
+Discovery rejects symbolic links at source paths, including the tools root and nested source
+directories, and requires executable entries to be regular files before applying any registry
+classification. The explicit generated `build`, `coverage`, `dist`, and `node_modules` directory
+exclusions remain unchanged.
 
 Each corresponding source file may contain only inert comments, or this import-safe declaration
 with its assigned capability (the example is the AppGallery lane):

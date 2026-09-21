@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
@@ -778,6 +778,11 @@ async function recursiveFilePaths(root, label, violations) {
   async function visit(path, prefix) {
     let entries;
     try {
+      const directory = await lstat(path);
+      if (directory.isSymbolicLink() || !directory.isDirectory()) {
+        violations.push(`${label}: ${prefix || 'root'} must be a directory without symbolic links`);
+        return;
+      }
       entries = await readdir(path, { withFileTypes: true });
     } catch (error) {
       if (error.code === 'ENOENT' && prefix.length === 0) {
@@ -791,12 +796,26 @@ async function recursiveFilePaths(root, label, violations) {
       const relativePath = prefix.length === 0
         ? entry.name
         : `${prefix}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (!IGNORED_TOOL_DIRECTORIES.has(entry.name)) {
-          await visit(join(path, entry.name), relativePath);
-        }
-      } else {
+      if (IGNORED_TOOL_DIRECTORIES.has(entry.name) &&
+        (entry.isDirectory() || entry.isSymbolicLink())) {
+        continue;
+      }
+      const absolutePath = join(path, entry.name);
+      let metadata;
+      try {
+        metadata = await lstat(absolutePath);
+      } catch (error) {
+        violations.push(`${label}: ${relativePath}: ${error.message}`);
+        continue;
+      }
+      if (metadata.isSymbolicLink()) {
+        violations.push(`${label}: ${relativePath} must not be a symbolic link`);
+      } else if (metadata.isDirectory() && !/\.mjs$/i.test(relativePath)) {
+        await visit(absolutePath, relativePath);
+      } else if (metadata.isFile()) {
         files.push(relativePath);
+      } else {
+        violations.push(`${label}: ${relativePath} must be a regular file`);
       }
     }
   }
