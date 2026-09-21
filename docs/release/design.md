@@ -164,6 +164,9 @@ including escaped aliases, are rejected at every object depth. The existing 24-l
 structural limits apply, with static parse diagnostics; JSON5 manifest parsing remains separate.
 The same rule covers operation-time contracts, nested JSON version mappings, campaign inputs,
 receipts and projection input so a later reader cannot restore ambiguous authorization.
+Canonical evidence and projection CLIs use the existing bounded single-link readers before
+parsing repository inputs. Campaign/acceptance/storage inputs keep the 4 MiB campaign bound;
+release approval inputs keep 1 MiB. Unsafe campaign input is rejected before projection writes.
 
 `tools/delivery-readiness.mjs` checks its explicit source inventory without importing or executing
 delivery tools. The helper inventory includes the policy guard, bounded IO, credential and SDK

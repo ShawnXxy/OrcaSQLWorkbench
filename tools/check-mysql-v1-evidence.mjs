@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
-  readFileSync,
   realpathSync,
   statSync
 } from 'node:fs';
@@ -30,6 +29,7 @@ const RFC3339_UTC_PATTERN =
 const BINARY_CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
+const MAX_APPROVAL_BYTES = 1024 * 1024;
 const SQL_STATEMENT =
   /(?:^|[\s;])(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|CALL)\s+\S|\bWITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\s*\(/i;
 const URI_WITH_SCHEME = /(?:^|[^a-z0-9+.$-])[a-z][a-z0-9+.-]*:(?=\S)/i;
@@ -478,7 +478,8 @@ export function mysqlV1EvidenceViolations(
     ? readJsonContract(
       join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
       'release prerequisites',
-      violations
+      violations,
+      MAX_APPROVAL_BYTES
     )
     : {};
   if (acceptance === null || requiredCasesDocument === null ||
@@ -2911,9 +2912,13 @@ function validateRequirements(value, path, violations) {
   }
 }
 
-function readJsonContract(path, label, violations) {
+function readRepositoryJson(path, label, maximumBytes = MAX_ARTIFACT_BYTES) {
+  return parseJsonDocument(UTF8_DECODER.decode(readMysqlV1ArtifactBytes(path, maximumBytes)), label);
+}
+
+function readJsonContract(path, label, violations, maximumBytes = MAX_ARTIFACT_BYTES) {
   try {
-    return parseJsonDocument(readFileSync(path, 'utf8'), label);
+    return readRepositoryJson(path, label, maximumBytes);
   } catch (error) {
     violations.push(error instanceof SyntaxError ? error.message :
       `${label}: ${error instanceof Error ? error.message : String(error)}`);
@@ -3049,7 +3054,7 @@ function main(args) {
   const evidenceRoot = join(resolve(options.root), 'docs', 'release', 'mysql-v1-evidence');
   let document;
   try {
-    document = parseJsonDocument(readFileSync(join(evidenceRoot, 'campaign.json'), 'utf8'), 'campaign');
+    document = readRepositoryJson(join(evidenceRoot, 'campaign.json'), 'campaign');
   } catch (error) {
     const message = error instanceof SyntaxError ? error.message : `campaign: ${error.message}`;
     process.stderr.write(`MySQL v1 evidence failed:\n- ${message}\n`);
@@ -3105,10 +3110,9 @@ function main(args) {
       return 1;
     }
     try {
-      const prerequisites = parseJsonDocument(readFileSync(
+      const prerequisites = readRepositoryJson(
         join(resolve(options.root), 'docs', 'release', 'release-prerequisites.json'),
-        'utf8'
-      ), 'release prerequisites');
+        'release prerequisites', MAX_APPROVAL_BYTES);
       if (prerequisites.tagVersionPolicy?.approved === true &&
         typeof prerequisites.tagVersionPolicy.tagPattern === 'string') {
         options.approvedTagPattern = new RegExp(prerequisites.tagVersionPolicy.tagPattern);

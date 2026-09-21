@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -131,6 +131,96 @@ test('canonical evidence and projection CLIs reject duplicate decoded campaign f
     assert.equal(projection.status, 1);
     assert.match(projection.stderr, /duplicate JSON field/);
   }
+});
+
+test('canonical JSON contracts reject symbolic and hard-link aliases', async (t) => {
+  for (const [path, label] of [
+    ['docs/release/mysql-v1-acceptance.json', 'acceptance contract'],
+    ['docs/connector/evidence/required-cases.json', 'required connector cases'],
+    ['docs/release/artifact-storage.json', 'artifact storage contract'],
+    ['docs/release/release-prerequisites.json', 'release prerequisites']
+  ]) {
+    for (const kind of ['symbolic', 'hard', 'parent']) {
+      await t.test(`${label}:${kind}`, async (subtest) => {
+        const fixture = await createFrozenFixture(subtest, 'linked-json-contract');
+        const file = join(fixture.root, ...path.split('/'));
+        const outside = await mkdtemp(join(tmpdir(), 'orcasql-contract-alias-'));
+        subtest.after(() => rm(outside, { recursive: true, force: true }));
+        const alias = join(outside, 'contract.json');
+        if (kind === 'symbolic' || kind === 'parent') {
+          const target = kind === 'parent' ? dirname(file) : file;
+          await rename(target, alias);
+          await symlink(alias, target,
+            kind === 'parent' ? process.platform === 'win32' ? 'junction' : 'dir' : 'file');
+        } else {
+          await link(file, alias);
+        }
+        const result = mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot, {
+          requireAppGalleryPublication: true
+        });
+        assert.ok(result.some((value) => value.startsWith(`${label}:`) &&
+          /single-link|linked|canonical/.test(value)), result.join('\n'));
+      });
+    }
+  }
+});
+
+test('canonical and projection campaign reads reject aliases before rewriting outputs', async (t) => {
+  for (const kind of ['symbolic', 'hard']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await createFrozenFixture(subtest, 'linked-campaign-input');
+      await writeCliCampaign(fixture, fixture.campaign);
+      const campaign = join(fixture.evidenceRoot, 'campaign.json');
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-campaign-alias-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const alias = join(outside, 'campaign.json');
+      if (kind === 'symbolic') {
+        await rename(campaign, alias);
+        await symlink(alias, campaign, 'file');
+      } else {
+        await link(campaign, alias);
+      }
+      const roadmap = join(fixture.root, 'docs', 'roadmap.md');
+      const before = '# Unchanged owner notes\n';
+      await writeFile(roadmap, before);
+      const checker = runChecker(fixture.root, []);
+      const projection = spawnSync(process.execPath, [
+        join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs'), '--root', fixture.root
+      ], { encoding: 'utf8', windowsHide: true });
+      assert.equal(projection.status, 1, projection.stdout);
+      assert.match(projection.stderr, /single-link|linked|links/);
+      assert.equal(await readFile(roadmap, 'utf8'), before);
+      assert.equal(checker.status, 1, checker.stdout);
+      assert.match(checker.stderr, /single-link|linked|links/);
+    });
+  }
+});
+
+test('canonical and projection campaign reads accept the byte limit and reject overflow before output', async (t) => {
+  const fixture = await createFrozenFixture(t, 'campaign-read-bound');
+  await writeCliCampaign(fixture, fixture.campaign);
+  const path = join(fixture.evidenceRoot, 'campaign.json');
+  const original = await readFile(path);
+  const limit = 4 * 1024 * 1024;
+  const exact = Buffer.concat([original, Buffer.alloc(limit - original.length, 0x20)]);
+  await writeFile(path, exact);
+  const valid = runChecker(fixture.root, []);
+  assert.equal(valid.status, 0, valid.stderr);
+  const tool = join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs');
+  const projected = spawnSync(process.execPath, [tool, '--root', fixture.root, '--dry-run'],
+    { encoding: 'utf8', windowsHide: true });
+  assert.equal(projected.status, 0, projected.stderr);
+  await writeFile(path, Buffer.concat([exact, Buffer.from(' ')]));
+  const invalid = runChecker(fixture.root, []);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /format limit/);
+  const roadmap = join(fixture.root, 'docs', 'roadmap.md');
+  await writeFile(roadmap, '# Retained\n');
+  const refused = spawnSync(process.execPath, [tool, '--root', fixture.root],
+    { encoding: 'utf8', windowsHide: true });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /bounded/);
+  assert.equal(await readFile(roadmap, 'utf8'), '# Retained\n');
 });
 
 const expectedScenarioOutcomes = {
