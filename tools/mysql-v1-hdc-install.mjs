@@ -9,6 +9,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { admitMysqlV1InstallProcedure, CampaignExecutionError } from './mysql-v1-campaign.mjs';
 import { mysqlV1HdcSelectorSha256 } from './check-mysql-v1-evidence.mjs';
 
+const HDC_STOP_GRACE_MS = 5000;
+
 export const MYSQL_V1_HDC_INSTALL_COMMANDS = Object.freeze({
   installProductionHap:
     '& $env:MYSQL_V1_HDC -t $env:MYSQL_V1_DEVICE_CONNECT_KEY install $env:MYSQL_V1_PRODUCTION_HAP',
@@ -117,49 +119,83 @@ function runHdcInstall({ executable, args, cwd, signal, timeoutMs, maxOutputByte
     for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP']) {
       if (typeof process.env[key] === 'string') environment[key] = process.env[key];
     }
-    const child = spawn(executable, args, {
-      cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: environment
-    });
+    let child;
+    try {
+      child = spawn(executable, args, {
+        cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: environment
+      });
+    } catch {
+      rejectRun(new CampaignExecutionError('install-process',
+        'HDC process could not be started; private process diagnostics were not retained.'));
+      return;
+    }
+    const pid = child.pid;
+    const stdout = child.stdout;
+    const stderr = child.stderr;
     let stopped = false;
+    let settled = false;
     let bytes = 0;
+    let timer;
+    let stopTimer;
     const stop = () => {
-      if (stopped) return;
+      if (stopped || settled) return;
       stopped = true;
+      clearTimeout(timer);
+      stopTimer = setTimeout(() => {
+        finish(new CampaignExecutionError('termination-unconfirmed',
+          'HDC did not report a terminal state within the post-kill grace period.'));
+      }, HDC_STOP_GRACE_MS);
       try {
         child.kill();
       } catch {
-        cleanup();
-        rejectRun(new CampaignExecutionError('termination-unconfirmed',
+        finish(new CampaignExecutionError('termination-unconfirmed',
           'HDC client termination failed; remote operation state remains unconfirmed.'));
       }
     };
-    const timer = setTimeout(stop, timeoutMs);
+    const countOutput = (data) => {
+      if (stopped || settled) return;
+      bytes += data.byteLength;
+      if (bytes > maxOutputBytes) stop();
+    };
+    function finish(error, code, closed = false) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(stopTimer);
+      signal.removeEventListener('abort', stop);
+      stdout.removeListener('data', countOutput);
+      stderr.removeListener('data', countOutput);
+      if (!closed) {
+        stdout.destroy();
+        stderr.destroy();
+        child.unref();
+      }
+      if (error) rejectRun(error);
+      else resolveRun({ exitCode: code });
+    }
+    function onError() {
+      if (settled) return;
+      finish(new CampaignExecutionError(pid === undefined ? 'install-process' : 'termination-unconfirmed',
+        'HDC process failed; private process diagnostics were not retained.'));
+    }
+    function onClose(code, terminationSignal) {
+      child.removeListener('error', onError);
+      if (settled) return;
+      if (stopped || terminationSignal !== null || !Number.isSafeInteger(code)) {
+        finish(new CampaignExecutionError('termination-unconfirmed',
+          'HDC cannot confirm the device terminal state after interruption.'), undefined, true);
+      } else {
+        finish(null, code, true);
+      }
+    }
+    // Keep only terminal handlers until close so late process errors cannot escape rejection.
+    child.on('error', onError);
+    child.once('close', onClose);
+    stdout.on('data', countOutput);
+    stderr.on('data', countOutput);
+    timer = setTimeout(stop, timeoutMs);
     signal.addEventListener('abort', stop, { once: true });
     if (signal.aborted) stop();
-    const countOutput = (data) => {
-      bytes += data.byteLength;
-      if (bytes > maxOutputBytes && !stopped) stop();
-    };
-    child.stdout.on('data', countOutput);
-    child.stderr.on('data', countOutput);
-    function cleanup() {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', stop);
-    }
-    child.once('error', () => {
-      cleanup();
-      rejectRun(new CampaignExecutionError(child.pid === undefined ? 'install-process' : 'termination-unconfirmed',
-        'HDC process failed; private process diagnostics were not retained.'));
-    });
-    child.once('close', (code, terminationSignal) => {
-      cleanup();
-      if (stopped || terminationSignal !== null || !Number.isSafeInteger(code)) {
-        rejectRun(new CampaignExecutionError('termination-unconfirmed',
-          'HDC cannot confirm the device terminal state after interruption.'));
-      } else {
-        resolveRun({ exitCode: code });
-      }
-    });
   });
 }
 

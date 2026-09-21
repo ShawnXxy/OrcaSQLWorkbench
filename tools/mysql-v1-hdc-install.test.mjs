@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 import fs from 'node:fs';
 import { access, lstat, mkdir, readFile, readdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -1396,7 +1396,217 @@ test('default process enforces its own 120-second deadline before the campaign d
   assert.equal(harness.child.killCalls, 1);
 });
 
-test('default process abort settles only after close and never confirms remote cancellation', async (t) => {
+test('direct default port bounds a missing terminal event after its deadline kill', async (t) => {
+  const harness = await startDefaultInstall(t, { mockTime: true, direct: true });
+  t.mock.timers.tick(119999);
+  assert.equal(harness.child.killCalls, 0);
+  assert.equal(harness.settled, false);
+  t.mock.timers.tick(1);
+  assert.equal(harness.child.killCalls, 1);
+  t.mock.timers.tick(4999);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, false);
+  t.mock.timers.tick(1);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, true);
+  const outcome = await harness.completed;
+  assert.equal(outcome.error?.code, 'termination-unconfirmed');
+  assert.equal(outcome.value, undefined);
+  assert.equal(harness.child.killCalls, 1);
+  await assert.rejects(access(join(harness.fixture.evidenceRoot, 'artifacts',
+    harness.request.binding.attemptId)), { code: 'ENOENT' });
+});
+
+test('outer campaign already settles an aborted child with no terminal event and retains its uncertainty lock', async (t) => {
+  const harness = await startDefaultInstall(t, { mockTime: true });
+  harness.controller.abort();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.child.killCalls, 1);
+  assert.equal(harness.settled, false);
+  t.mock.timers.tick(4999);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, false);
+  t.mock.timers.tick(1);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, true);
+  const outcome = await harness.completed;
+  assert.equal(outcome.error?.code, 'termination-unconfirmed');
+  assert.equal(outcome.value, undefined);
+  assert.equal(harness.fixture.calls.length, 0);
+  await access(join(harness.fixture.evidenceRoot, '.campaign-execution.lock'));
+  await assert.rejects(access(join(harness.fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+  await assert.rejects(executeMysqlV1Campaign({
+    root: harness.fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
+    ports: fixturePorts(harness.fixture)
+  }), { code: 'execution-lock' });
+  assert.equal(harness.spawns.length, 1);
+});
+
+test('direct default port bounds abort and output stops, preserves foreign listeners and ignores late termination events', async (t) => {
+  for (const trigger of ['abort', 'overflow']) {
+    await t.test(trigger, async (inner) => {
+      let foreignErrors = 0;
+      let foreignCloses = 0;
+      const foreignData = () => {};
+      const foreignError = () => { foreignErrors++; };
+      const foreignClose = () => { foreignCloses++; };
+      const harness = await startDefaultInstall(inner, {
+        mockTime: true, direct: true,
+        onSpawn: (child) => {
+          child.killBehavior = () => false;
+          child.stdout.on('data', foreignData);
+          child.stderr.on('data', foreignData);
+          child.on('error', foreignError);
+          child.on('close', foreignClose);
+        }
+      });
+      const foreignAbort = () => {};
+      harness.controller.signal.addEventListener('abort', foreignAbort);
+      let foreignTimerCalls = 0;
+      setTimeout(() => { foreignTimerCalls++; }, 7000);
+      if (trigger === 'abort') harness.controller.abort();
+      else {
+        harness.child.stdout.write(Buffer.alloc(32768));
+        harness.child.stderr.write(Buffer.alloc(32768));
+        assert.equal(harness.child.killCalls, 0);
+        harness.child.stderr.write(Buffer.alloc(1));
+      }
+      assert.equal(harness.child.killCalls, 1);
+      inner.mock.timers.tick(4999);
+      await new Promise((done) => setImmediate(done));
+      assert.equal(harness.settled, false);
+      harness.controller.abort();
+      assert.equal(harness.child.killCalls, 1);
+      inner.mock.timers.tick(1);
+      await new Promise((done) => setImmediate(done));
+      assert.equal(harness.settled, true);
+      const outcome = await harness.completed;
+      assert.equal(outcome.error?.code, 'termination-unconfirmed');
+      assert.equal(outcome.value, undefined);
+      assert.equal(outcome.error.message.includes(harness.fixture.runtime.executable), false);
+      assert.equal(harness.child.unrefCalls, 1);
+      assert.equal(harness.child.stdout.destroyed, true);
+      assert.equal(harness.child.stderr.destroyed, true);
+      assert.deepEqual(harness.child.stdout.listeners('data'), [foreignData]);
+      assert.deepEqual(harness.child.stderr.listeners('data'), [foreignData]);
+      assert.deepEqual(getEventListeners(harness.controller.signal, 'abort'), [foreignAbort]);
+      assert.doesNotThrow(() => harness.child.emit('error', new Error('private late process diagnostic')));
+      assert.equal(foreignErrors, 1);
+      harness.child.emit('close', 0, null);
+      assert.equal(foreignCloses, 1);
+      assert.deepEqual(harness.child.listeners('error'), [foreignError]);
+      assert.deepEqual(harness.child.listeners('close'), [foreignClose]);
+      inner.mock.timers.tick(600000);
+      assert.equal(harness.child.killCalls, 1);
+      assert.equal(harness.child.unrefCalls, 1);
+      assert.equal(foreignTimerCalls, 1);
+      assert.equal(await harness.completed, outcome);
+      await assert.rejects(access(join(harness.fixture.evidenceRoot, 'artifacts',
+        harness.request.binding.attemptId)), { code: 'ENOENT' });
+      harness.controller.signal.removeEventListener('abort', foreignAbort);
+    });
+  }
+});
+
+test('outer campaign retains the uncertainty lock when the HDC post-kill grace expires without close', async (t) => {
+  const harness = await startDefaultInstall(t, { mockTime: true });
+  t.mock.timers.tick(120000);
+  assert.equal(harness.child.killCalls, 1);
+  assert.equal(harness.controller.signal.aborted, false);
+  t.mock.timers.tick(4999);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, false);
+  t.mock.timers.tick(1);
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, true);
+  const outcome = await harness.completed;
+  assert.equal(outcome.error?.code, 'termination-unconfirmed');
+  assert.equal(harness.fixture.calls.length, 0);
+  assert.equal(harness.child.unrefCalls, 1);
+  const lock = join(harness.fixture.evidenceRoot, '.campaign-execution.lock');
+  const contents = await readFile(lock);
+  assert.doesNotThrow(() => harness.child.emit('error', new Error('private late process diagnostic')));
+  harness.child.emit('close', 0, null);
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(await readFile(lock), contents);
+  await assert.rejects(access(join(harness.fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+  await assert.rejects(executeMysqlV1Campaign({
+    root: harness.fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
+    ports: fixturePorts(harness.fixture)
+  }), { code: 'execution-lock' });
+  assert.equal(harness.spawns.length, 1);
+  assert.equal(harness.child.killCalls, 1);
+});
+
+test('default process captures PID classification once and bounds an error without a later close', async (t) => {
+  let pidReads = 0;
+  const harness = await startDefaultInstall(t, {
+    mockTime: true, direct: true,
+    onSpawn: (child) => {
+      Object.defineProperty(child, 'pid', { get: () => ++pidReads === 1 ? 1234 : undefined });
+    }
+  });
+  harness.child.emit('error', new Error(`Private error for ${harness.fixture.runtime.executable}`));
+  await new Promise((done) => setImmediate(done));
+  assert.equal(harness.settled, true);
+  const outcome = await harness.completed;
+  assert.equal(outcome.error?.code, 'termination-unconfirmed');
+  assert.equal(outcome.error.message.includes(harness.fixture.runtime.executable), false);
+  assert.equal(pidReads, 1);
+  assert.equal(harness.child.unrefCalls, 1);
+  assert.equal(harness.child.stdout.destroyed, true);
+  assert.equal(harness.child.stderr.destroyed, true);
+  t.mock.timers.tick(600000);
+  assert.equal(harness.child.killCalls, 0);
+  assert.doesNotThrow(() => harness.child.emit('error', new Error('private repeated error')));
+  harness.child.emit('close', null, 'SIGTERM');
+  assert.equal(harness.child.listenerCount('error'), 0);
+  assert.equal(harness.child.listenerCount('close'), 0);
+});
+
+test('default process observes synchronous close from an abort during spawn and cancels its grace', async (t) => {
+  const harness = await startDefaultInstall(t, {
+    mockTime: true, direct: true,
+    onSpawn: (child, controller) => {
+      child.killBehavior = () => {
+        child.emit('close', 0, null);
+        return true;
+      };
+      controller.abort();
+    }
+  });
+  const outcome = await harness.completed;
+  assert.equal(outcome.error?.code, 'termination-unconfirmed');
+  assert.equal(harness.child.killCalls, 1);
+  assert.equal(harness.child.unrefCalls, 0);
+  assert.equal(harness.child.listenerCount('error'), 0);
+  assert.equal(harness.child.listenerCount('close'), 0);
+  assert.equal(harness.child.stdout.listenerCount('data'), 0);
+  assert.equal(harness.child.stderr.listenerCount('data'), 0);
+  t.mock.timers.tick(600000);
+  assert.equal(harness.child.killCalls, 1);
+  await assert.rejects(access(join(harness.fixture.evidenceRoot, 'artifacts',
+    harness.request.binding.attemptId)), { code: 'ENOENT' });
+});
+
+test('direct default port sanitizes synchronous spawn failures without leaving a deadline behind', async (t) => {
+  const diagnostic = 'Private executable path and process invocation details';
+  const harness = await startDefaultInstall(t, {
+    mockTime: true, direct: true,
+    onSpawn: () => { throw new Error(diagnostic); }
+  });
+  const outcome = await harness.completed;
+  assert.equal(outcome.error?.code, 'install-process');
+  assert.equal(outcome.error.message.includes(diagnostic), false);
+  assert.equal(Object.hasOwn(outcome.error, 'cause'), false);
+  t.mock.timers.tick(600000);
+  assert.equal(harness.child.killCalls, 0);
+  assert.equal(harness.child.unrefCalls, 0);
+  await assert.rejects(access(join(harness.fixture.evidenceRoot, 'artifacts',
+    harness.request.binding.attemptId)), { code: 'ENOENT' });
+});
+
+test('default process abort waits for close within the grace and never confirms remote cancellation', async (t) => {
   const harness = await startDefaultInstall(t, { mockTime: true });
   harness.controller.abort();
   await new Promise((done) => setImmediate(done));
@@ -1430,17 +1640,24 @@ class FakeHdcChild extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
   killCalls = 0;
+  unrefCalls = 0;
   killBehavior = () => true;
 
   kill() {
     this.killCalls++;
     return this.killBehavior();
   }
+
+  unref() {
+    this.unrefCalls++;
+  }
 }
 
-async function startDefaultInstall(t, { mockTime = false, onSpawn, configureFixture } = {}) {
+async function startDefaultInstall(t, { mockTime = false, onSpawn, configureFixture, direct = false } = {}) {
   const fixture = await installFixture(t);
   await configureFixture?.(fixture);
+  const request = direct ? await installAdmissionRequest(fixture,
+    fixture.campaign.runs.find((row) => row.runId === 'tls-system-ca-fast-auth-tablet'), 'functional') : null;
   const controller = new AbortController();
   const child = new FakeHdcChild();
   const spawns = [];
@@ -1457,11 +1674,14 @@ async function startDefaultInstall(t, { mockTime = false, onSpawn, configureFixt
     root: fixture.root, procedureIds: fixture.procedureIds, runtime: fixture.runtime
   });
   let settled = false;
-  const completed = executeMysqlV1Campaign({
-    root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
-    ports: { ...fixturePorts(fixture), ...installs }, signal: controller.signal,
-    stepTimeoutMs: 600000, totalTimeoutMs: 600000, persist: true
-  }).then((value) => {
+  const operation = direct
+    ? installs.installProductionHap.invoke(request, { signal: controller.signal })
+    : executeMysqlV1Campaign({
+      root: fixture.root, runIds: ['tls-system-ca-fast-auth-tablet'],
+      ports: { ...fixturePorts(fixture), ...installs }, signal: controller.signal,
+      stepTimeoutMs: 600000, totalTimeoutMs: 600000, persist: true
+    });
+  const completed = operation.then((value) => {
     settled = true;
     return { value };
   }, (error) => {
@@ -1485,7 +1705,7 @@ async function startDefaultInstall(t, { mockTime = false, onSpawn, configureFixt
     completed.then((outcome) => ({ spawned: false, outcome }))
   ]);
   assert.equal(admission.spawned, true, admission.outcome?.error?.message);
-  return { fixture, controller, child, spawns, completed, get settled() { return settled; } };
+  return { fixture, request, controller, child, spawns, completed, get settled() { return settled; } };
 }
 
 async function installAdmissionRequest(fixture, row, phase) {
