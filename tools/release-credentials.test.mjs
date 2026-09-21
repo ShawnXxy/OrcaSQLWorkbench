@@ -5,6 +5,7 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
+import { inspect } from 'node:util';
 import {
   boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, encodeJavaArguments, hashRegularArtifact,
   inspectReleaseBindings, protectWindowsDirectory, providerCall, readApprovedContract,
@@ -49,7 +50,12 @@ test('adapter, provider and identity validators reject incomplete and ambiguous 
     { code: 'RELEASE_SIGNATURE_INVALID' });
   assert.throws(() => boundedInteger(Infinity, 1, 3, 'test'), { code: 'RELEASE_INPUT_INVALID' });
   const failure = new ReleaseOperationError('RELEASE_PROCESS_FAILED', 'safe message');
-  await assert.rejects(providerCall('fixture', () => { throw failure; }), (error) => error === failure);
+  await assert.rejects(providerCall('fixture', () => { throw failure; }), (error) => {
+    assert.notEqual(error, failure);
+    assert.equal(error.code, 'RELEASE_PROCESS_FAILED');
+    assert.equal(error.message, 'Signing process did not complete successfully; output is suppressed');
+    return true;
+  });
   await assert.rejects(providerCall('fixture', () => { throw new Error('private-diagnostic'); }), (error) => {
     assert.equal(error.code, 'RELEASE_PROVIDER_FAILED');
     assert.ok(!String(error.stack).includes('private-diagnostic'));
@@ -63,6 +69,96 @@ test('adapter, provider and identity validators reject incomplete and ambiguous 
   assert.equal((await readApprovedContract(root, 'signing', { reference: 'fixture' })).approved, true);
   await assert.rejects(readApprovedContract(root, 'signing', { reference: 'unknown' }),
     { code: 'RELEASE_CONTRACT_INVALID' });
+});
+
+test('provider failures preserve controlled codes but never provider-owned diagnostics or metadata', async (t) => {
+  const marker = 'synthetic-private-error-boundary';
+  class VendorError extends ReleaseOperationError {
+    toJSON() { return { privateData: marker }; }
+    toString() { return marker; }
+    [inspect.custom]() { return marker; }
+  }
+  const contracts = [
+    ['RELEASE_ROOT_MISMATCH', 'Release adapter root must match the admitted repository'],
+    ['RELEASE_SDK_UNSUPPORTED', 'Configured SDK tools do not match the supported signing contract'],
+    ['RELEASE_FALLBACK_REFUSED', 'The approved pre-signing fallback condition was not confirmed'],
+    ['RELEASE_PROCESS_TIMEOUT', 'Signing process exceeded its time bound'],
+    ['RELEASE_PROCESS_OUTPUT_LIMIT', 'Signing process exceeded its output bound'],
+    ['RELEASE_SIGNATURE_INVALID', 'Signature verification did not match the artifact and approved signer'],
+    ['RELEASE_REQUEST_TIMEOUT', 'AppGallery request timed out; ambiguous mutations are not blindly retried']
+  ];
+  for (const [code, message] of contracts) {
+    for (const kind of ['ordinary', 'exported', 'subclass']) {
+      await t.test(`${code} ${kind}`, async () => {
+        const failure = kind === 'ordinary' ? Object.assign(new Error(marker), { code }) :
+          kind === 'exported' ? new ReleaseOperationError(code, marker) : new VendorError(code, marker);
+        failure.stack = marker;
+        failure.cause = new Error(marker);
+        failure.details = { credential: marker };
+        failure.stderr = marker;
+        await assert.rejects(providerCall(marker, async () => { throw failure; }), (error) => {
+          assert.notEqual(error, failure);
+          assert.equal(Object.getPrototypeOf(error), ReleaseOperationError.prototype);
+          assert.equal(error.code, code);
+          assert.equal(error.message, message);
+          assert.deepEqual(Object.keys(error).sort(), ['code', 'name']);
+          assert.doesNotMatch(`${error}\n${error.stack}\n${inspect(error, { showHidden: true })}\n${JSON.stringify(error)}`,
+            /synthetic-private-error-boundary/);
+          return true;
+        });
+      });
+    }
+  }
+});
+
+test('provider error inspection rejects hostile accessors, proxies, unknown codes and primitives without evaluating diagnostics', async (t) => {
+  const marker = 'synthetic-private-error-accessor';
+  const genericMessage = 'Release provider operation failed; untrusted diagnostics are suppressed';
+  let accessorCalls = 0;
+  const forbidden = () => { accessorCalls++; throw new Error(marker); };
+  const known = () => new ReleaseOperationError('RELEASE_PROCESS_TIMEOUT', marker);
+  const diagnosticGetters = known();
+  for (const property of ['name', 'message', 'stack', 'cause', 'details']) {
+    Object.defineProperty(diagnosticGetters, property, { get: forbidden });
+  }
+  const codeGetter = known();
+  Object.defineProperty(codeGetter, 'code', { get: forbidden });
+  const inheritedGetter = Object.create(Object.defineProperty({}, 'code', { get: forbidden }));
+  const coercibleCode = { code: { toString: forbidden, [Symbol.toPrimitive]: forbidden } };
+  const revoked = Proxy.revocable(known(), {});
+  revoked.revoke();
+  const samples = [
+    ['ordinary error', new Error(marker)],
+    ['unknown exported code', new ReleaseOperationError(marker, marker)],
+    ['unrecognized release code', new ReleaseOperationError('RELEASE_UNREVIEWED_CODE', marker)],
+    ['accessor code', codeGetter],
+    ['inherited accessor code', inheritedGetter],
+    ['coercible code', coercibleCode],
+    ['descriptor trap', new Proxy(known(), { getOwnPropertyDescriptor: forbidden })],
+    ['revoked proxy', revoked.proxy],
+    ['plain string', marker],
+    ['symbol', Symbol(marker)],
+    ['null', null],
+    ['undefined', undefined],
+    ['uncontracted external abort', Object.assign(new Error(marker), { name: 'AbortError', code: 'ABORT_ERR' })],
+    ['diagnostic accessors', diagnosticGetters, 'RELEASE_PROCESS_TIMEOUT'],
+    ['prototype and get traps', new Proxy(known(), { getPrototypeOf: forbidden, get: forbidden, ownKeys: forbidden }),
+      'RELEASE_PROCESS_TIMEOUT']
+  ];
+  for (const [name, failure, code = 'RELEASE_PROVIDER_FAILED'] of samples) {
+    await t.test(name, async () => {
+      await assert.rejects(providerCall({ toString: forbidden }, () => { throw failure; }), (error) => {
+        assert.equal(error.code, code);
+        assert.equal(error.message, code === 'RELEASE_PROCESS_TIMEOUT'
+          ? 'Signing process exceeded its time bound' : genericMessage);
+        assert.deepEqual(Object.keys(error).sort(), ['code', 'name']);
+        assert.doesNotMatch(`${error}\n${error.stack}\n${inspect(error, { showHidden: true })}\n${JSON.stringify(error)}`,
+          /synthetic-private-error-accessor/);
+        return true;
+      });
+    });
+  }
+  assert.equal(accessorCalls, 1, 'only the unavoidable Proxy descriptor trap may execute');
 });
 
 test('artifact hashing is bounded and detects symlinks, truncation, replacement, length and digest changes', async (t) => {
