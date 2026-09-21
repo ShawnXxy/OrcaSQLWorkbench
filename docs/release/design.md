@@ -186,6 +186,9 @@ device/inode identity is rechecked before tagged-source and certification work a
 certification; an initially invalid root returns explicit blockers without running certification.
 Root replacement during certification adds a certification blocker as well as an availability
 blocker, so `certificationComplete` cannot stay true for a mixed-identity check.
+Required local source snapshots retain parent/leaf identities, mode and bytes, and are rechecked
+before and after certification. Changed custody blocks availability and certification; it does not
+turn the availability inventory into a local-versus-tagged byte-equivalence certificate.
 These checks detect observed replacement and aliasing, not an atomic filesystem snapshot.
 Availability alone is **not** a code-complete or behavioral-correctness claim: empty/comment
 placeholders and approvals cannot replace certification. Certification uses the trusted checker
@@ -266,6 +269,10 @@ toolchain approval records. A non-enumerable verifier is composed into the same 
 so adapter construction cannot substitute another approved policy tree or change its contents.
 `RELEASE_POLICY_CHANGED` rejects that drift without exposing private diagnostics. Legitimate
 version-manifest mutations remain separate from these immutable authority documents.
+Reviewed production tool sources and workflow bytes consulted by readiness join that same immutable
+admission snapshot. Their original parent, file identity and contents are revalidated before later
+effects rather than trusting a fresh replacement directory; this checkpoint excludes standalone
+`*.test.mjs` suites.
 `environment` defaults to an empty object, not the process environment; only the lane's enablement
 variable is read, never an enumeration of environment values. The signing and fallback lanes require
 `RELEASE_SIGNING_ENABLED === 'true'`; AppGallery requires `RELEASE_AGC_ENABLED === 'true'`.

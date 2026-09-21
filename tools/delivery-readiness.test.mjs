@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { promises as mutableFs } from 'node:fs';
 import { cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -208,7 +210,7 @@ test('a certified Git blob cannot mask linked on-disk delivery ancestors', async
       assert.equal(result.certificationComplete, true);
       assert.equal(result.implementationAvailable, false);
       assert.equal(result.deliveryReady, false);
-      assert.match(result.implementationBlockers.join('\n'), /ancestor.*real directory/);
+      assert.match(result.implementationBlockers.join('\n'), /release directory must not be a link or non-directory/);
       assert.doesNotMatch(result.implementationBlockers.join('\n'), /certified tag|Git blob/);
     });
   }
@@ -287,6 +289,79 @@ test('a different directory with identical tagged files cannot replace the admit
   assert.equal(result.deliveryReady, false);
   assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
   assert.match(result.certificationBlockers.join('\n'), /repository root.*changed/);
+});
+
+test('delivery retains source parents, leaf identities and bytes through certification', async (t) => {
+  for (const mutation of ['tools-parent', 'workflow-parent', 'same-byte-file', 'in-place-bytes']) {
+    await t.test(mutation, async (subtest) => {
+      const root = await fixture(subtest);
+      await writeSources(root);
+      await tagSources(root);
+      let validations = 0;
+      const result = await deliveryReadiness(root, approvedCapabilities, [], async () => {
+        validations++;
+        if (mutation.endsWith('parent')) {
+          const path = mutation === 'tools-parent' ? join(root, 'tools') : join(root, '.github', 'workflows');
+          const original = join(root, 'original-sources');
+          await rename(path, original);
+          await cp(original, path, { recursive: true });
+        } else {
+          const path = join(root, 'tools', 'release-cli.mjs');
+          if (mutation === 'same-byte-file') {
+            const original = join(root, 'original-cli.mjs');
+            await rename(path, original);
+            await cp(original, path);
+          } else {
+            await writeFile(path, '// Source changed during certification.\n');
+          }
+        }
+        return [];
+      }, releaseTag);
+      assert.equal(validations, 1);
+      assert.equal(result.implementationAvailable, false);
+      assert.equal(result.certificationComplete, false);
+      assert.equal(result.deliveryReady, false);
+      assert.match(result.implementationBlockers.join('\n'), /source.*changed/);
+      assert.match(result.certificationBlockers.join('\n'), /source/);
+    });
+  }
+});
+
+test('source changes during inventory capture reject before certification is invoked', async (t) => {
+  const root = await fixture(t);
+  await writeSources(root);
+  await tagSources(root);
+  const last = join(root, 'tools', 'mysql-v1-evidence-input.mjs');
+  const target = join(root, 'tools', 'release-cli.mjs');
+  const open = mutableFs.open;
+  let changed = false;
+  t.mock.method(mutableFs, 'open', async (path, ...args) => {
+    const handle = await open(path, ...args);
+    if (path !== last || changed) return handle;
+    return {
+      stat: (options) => handle.stat(options),
+      read: (...parameters) => handle.read(...parameters),
+      async close() {
+        await handle.close();
+        if (!changed) {
+          changed = true;
+          await writeFile(target, '// Changed while inventory was read.\n');
+        }
+      }
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let validations = 0;
+  const result = await deliveryReadiness(root, approvedCapabilities, [], () => {
+    validations++;
+    return [];
+  }, releaseTag);
+  assert.equal(changed, true);
+  assert.equal(validations, 0);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.certificationComplete, false);
+  assert.match(result.certificationBlockers.join('\n'), /unchanged delivery source custody/);
 });
 
 test('availability requires an annotated tag, not a lightweight tag or branch', async (t) => {

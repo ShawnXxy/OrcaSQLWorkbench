@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseRootIdentity } from './release-policy.mjs';
+import { readFileForReplacement } from './release-io.mjs';
 
 const EVIDENCE_CHECKER = fileURLToPath(new URL('./check-mysql-v1-evidence.mjs', import.meta.url));
 const DELIVERY_CAPABILITIES = [
@@ -59,11 +59,14 @@ export async function deliveryReadiness(
     };
   }
   const implementationBlockers = [];
+  const sourceSnapshots = [];
   for (const path of DELIVERY_SOURCES) {
     try {
-      const metadata = await deliverySourceMetadata(repositoryRoot, path);
-      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n || metadata.size === 0n) {
+      const snapshot = await readFileForReplacement(repositoryRoot, path);
+      if (snapshot.bytes.length === 0) {
         implementationBlockers.push(`${path}: delivery source must be a non-empty single-link regular file`);
+      } else {
+        sourceSnapshots.push({ path, snapshot });
       }
     } catch (error) {
       implementationBlockers.push(error.code === 'ENOENT'
@@ -101,6 +104,11 @@ export async function deliveryReadiness(
   let certificationBlockers;
   try {
     await releaseRootIdentity(repositoryRoot, rootIdentity);
+    const changedSources = await sourceCustodyViolations(sourceSnapshots);
+    if (changedSources.length > 0) {
+      implementationBlockers.push(...changedSources);
+      certificationBlockers = ['certification requires unchanged delivery source custody'];
+    }
   } catch {
     implementationBlockers.push('repository root changed before delivery certification');
     certificationBlockers = ['certification requires an unchanged canonical repository root'];
@@ -125,6 +133,14 @@ export async function deliveryReadiness(
       implementationBlockers.push(`release tag changed during delivery certification: ${error.message}`);
     }
   }
+  if (rootUnchanged) {
+    const changedSources = await sourceCustodyViolations(sourceSnapshots);
+    if (changedSources.length > 0) {
+      implementationBlockers.push(...changedSources);
+      certificationBlockers = [...certificationBlockers,
+        'delivery source custody changed during certification'];
+    }
+  }
   const implementationAvailable = implementationBlockers.length === 0;
   const certificationComplete = certificationBlockers.length === 0;
   return {
@@ -137,16 +153,16 @@ export async function deliveryReadiness(
   };
 }
 
-async function deliverySourceMetadata(root, path) {
-  const parts = path.split('/');
-  for (let depth = 0; depth < parts.length; depth++) {
-    const ancestor = parts.slice(0, depth);
-    const metadata = await lstat(join(root, ...ancestor));
-    if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
-      throw new Error(`ancestor ${ancestor.join('/') || '.'} must be a real directory`);
+async function sourceCustodyViolations(snapshots) {
+  const violations = [];
+  for (const { path, snapshot } of snapshots) {
+    try {
+      await snapshot.verifyUnchanged();
+    } catch {
+      violations.push(`${path}: delivery source custody changed after admission`);
     }
   }
-  return lstat(join(root, ...parts), { bigint: true });
+  return violations;
 }
 
 function annotatedTagObject(root, tag) {

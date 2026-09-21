@@ -496,6 +496,52 @@ test('effect checkpoints retain the admitted policy rather than accepting later 
   assert.equal(effects, 0);
 });
 
+test('reviewed tool sources retain parent, inode and content custody through lazy construction', async (t) => {
+  for (const mutation of ['parent', 'file', 'contents']) {
+    await t.test(mutation, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveHostedCi(root);
+      const path = join(root, 'tools', 'run-hvigor.mjs');
+      await writeFixture(root, 'tools/run-hvigor.mjs', '// Reviewed helper.\n');
+      let effects = 0;
+      const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
+        const operations = await adapter();
+        return operations.perform();
+      });
+      await assert.rejects(run({ root }, async () => {
+        if (mutation === 'parent') {
+          const source = join(root, 'tools');
+          const original = join(root, 'original-tools');
+          await rename(source, original);
+          await cp(original, source, { recursive: true });
+        } else if (mutation === 'file') {
+          const original = join(root, 'original-helper.mjs');
+          await rename(path, original);
+          await nativeFs.promises.copyFile(original, path);
+        } else {
+          await writeFile(path, '// Replaced helper.\n');
+        }
+        return { root, perform() { effects++; } };
+      }), { code: 'RELEASE_POLICY_CHANGED' });
+      assert.equal(effects, 0);
+    });
+  }
+});
+
+test('the effect checkpoint refuses changed reviewed sources after adapter construction', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveHostedCi(root);
+  await writeFixture(root, 'tools/release-cli.mjs', '// Reviewed source.\n');
+  let effects = 0;
+  const run = defineReleaseOperation('hostedCiReady', async (operations) => {
+    await writeFile(join(root, 'tools', 'release-cli.mjs'), '// Changed source.\n');
+    await operations.verifyRoot();
+    effects++;
+  });
+  await assert.rejects(run({ root }, { root }), { code: 'RELEASE_POLICY_CHANGED' });
+  assert.equal(effects, 0);
+});
+
 test('configuration exposes only its existing report fields while retaining opaque policy custody', async (t) => {
   const root = await createBlockedFixture(t);
   await approveHostedCi(root);
@@ -506,7 +552,7 @@ test('configuration exposes only its existing report fields while retaining opaq
   await readiness.verifyPolicy();
   const path = join(root, 'docs', 'release', 'toolchain-evidence.json');
   await writeFile(path, await readFile(path, 'utf8') + '\n');
-  await assert.rejects(readiness.verifyPolicy(), /policy contents or identity changed/);
+  await assert.rejects(readiness.verifyPolicy(), /policy or reviewed source changed/);
 });
 
 test('a successful callback cannot report success after replacing the admitted repository', async (t) => {

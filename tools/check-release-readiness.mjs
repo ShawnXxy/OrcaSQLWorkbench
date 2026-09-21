@@ -331,14 +331,14 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     violations
   );
   for (const name of workflowNames) {
+    const content = await readText(
+      repositoryRoot, `.github/workflows/${name}`, name, violations, policySnapshots);
     if (BASELINE_WORKFLOWS.has(name)) {
       continue;
     }
     const planned = PLANNED_WORKFLOWS.get(name);
     if (planned !== undefined) {
       if (!capabilities[planned.readiness]) {
-        const content = await readText(
-          repositoryRoot, `.github/workflows/${name}`, name, violations);
         if (content !== null && !isDormantReleaseWorkflow(content)) {
           violations.push(`${planned.message} unless explicitly dormant ` +
             '(canonical JSON, manual trigger, no credentials/expressions, all jobs if: false)');
@@ -365,7 +365,13 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     violations
   );
   for (const path of toolPaths) {
-    if (!/\.mjs$/i.test(path) || BASELINE_TOOL_PATHS.has(path) || REVIEWED_TOOL_PATHS.has(path)) {
+    if (!/\.mjs$/i.test(path)) {
+      continue;
+    }
+    if (BASELINE_TOOL_PATHS.has(path) || REVIEWED_TOOL_PATHS.has(path)) {
+      if (!path.endsWith('.test.mjs')) {
+        await readText(repositoryRoot, `tools/${path}`, `tools/${path}`, violations, policySnapshots);
+      }
       continue;
     }
     const planned = PLANNED_RELEASE_TOOLS.get(path);
@@ -374,7 +380,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     }
     if (planned?.kind === 'guarded-source') {
       const content = await readText(
-        repositoryRoot, `tools/${path}`, `tools/${path}`, violations);
+        repositoryRoot, `tools/${path}`, `tools/${path}`, violations, policySnapshots);
       if (content !== null) {
         const violation = releaseSourceViolation(content, planned.capability);
         if (violation !== null) {
@@ -398,14 +404,12 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   }
 
   const verifyPolicy = async () => {
-    for (const { path, snapshot } of policySnapshots) {
-      await snapshot.verifyParents();
-      const current = await readFileWithin(repositoryRoot, path);
-      const named = await lstat(snapshot.path, { bigint: true });
-      if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1n ||
-        !current.bytes.equals(snapshot.bytes) || named.ino !== snapshot.identity.ino ||
-        named.dev !== snapshot.identity.dev) throw new Error('release approval policy contents or identity changed');
-      await snapshot.verifyParents();
+    for (const { snapshot } of policySnapshots) {
+      try {
+        await snapshot.verifyUnchanged();
+      } catch {
+        throw new Error('release approval policy or reviewed source changed');
+      }
     }
   };
   try {

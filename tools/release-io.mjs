@@ -70,7 +70,15 @@ export async function readFileForReplacement(root, path, maximumBytes = 1024 * 1
   await validateDirectoryChain(parents);
   return Object.defineProperties({ path: absolute, bytes, mode }, {
     identity: { value: Object.freeze(identity) },
-    verifyParents: { value: () => validateDirectoryChain(parents) }
+    verifyParents: { value: () => validateDirectoryChain(parents) },
+    verifyUnchanged: { value: async () => {
+      await validateDirectoryChain(parents);
+      const current = await readFileSnapshotWithin(root, path, maximumBytes, identity);
+      if (!current.bytes.equals(bytes) || current.mode !== mode) {
+        throw new Error('release snapshot contents or mode changed');
+      }
+      await validateDirectoryChain(parents);
+    } }
   });
 }
 

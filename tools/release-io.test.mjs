@@ -73,6 +73,22 @@ test('replacement reads retain opaque parent custody without changing the ordina
   assert.equal(await fs.readFile(join(root, 'parent', 'version'), 'utf8'), 'old');
   assert.deepEqual(await fs.readdir(join(root, 'parent')), ['version']);
 });
+
+test('immutable read checkpoints reject content and same-byte inode replacement', async (t) => {
+  const root = await fixture(t);
+  const path = join(root, 'input');
+  await fs.writeFile(path, 'original');
+  const snapshot = await readFileForReplacement(root, 'input');
+  assert.deepEqual(Object.keys(snapshot), ['path', 'bytes', 'mode']);
+  await snapshot.verifyUnchanged();
+  await fs.writeFile(path, 'modified');
+  await assert.rejects(snapshot.verifyUnchanged(), /contents or mode changed/);
+  await fs.writeFile(path, 'original');
+  await snapshot.verifyUnchanged();
+  await fs.rename(path, join(root, 'old-input'));
+  await fs.copyFile(join(root, 'old-input'), path);
+  await assert.rejects(snapshot.verifyUnchanged(), /identity changed/);
+});
 test('repository JSON rejects duplicate decoded keys at every object depth without echoing them', async (t) => {
   const root = await fixture(t);
   for (const text of [
