@@ -14,6 +14,7 @@ import {
   withDistinctInodeReads, writeReceipt
 } from './mysql-v1-campaign-fixtures.mjs';
 import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
+import { checkMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CAMPAIGN = new URL('../docs/release/mysql-v1-evidence/campaign.json', import.meta.url);
@@ -599,4 +600,83 @@ test('a passed file-only log audit cannot satisfy the missing native HiLog oblig
   }), { code: 'preflight' });
   assert.equal(audited, false);
   assert.equal(fixture.calls.length, 0);
+});
+
+test('public logging execution rejects complete and partial selections before creating any candidate', async (t) => {
+  const fixture = await createCampaignFixture(t);
+  await completeFunctionalFixture(fixture);
+  const rows = fixture.campaign.runs.filter((row) => row.releaseBlocking && row.scenarioId === 'logging-pii-audit');
+  assert.equal(rows.length, 2);
+  const path = join(fixture.evidenceRoot, 'campaign.json');
+  const before = await readFile(path);
+  const ports = fixturePorts(fixture);
+  let verifierCalls = 0;
+  ports.auditLogs = async () => {
+    verifierCalls++;
+    throw new Error('Logging verification must not be invoked before admission.');
+  };
+  for (const [name, runIds, expectedCount] of [
+    ['default complete selection', undefined, 2],
+    ['explicit complete selection', rows.map((row) => row.runId), 2],
+    ['partial selection', [rows[0].runId], 1]
+  ]) {
+    await t.test(name, async () => {
+      const assessment = await assessMysqlV1Campaign({
+        root: fixture.root, runIds, phase: 'logging', ports
+      });
+      assert.deepEqual(assessment.violations, []);
+      assert.equal(assessment.contractReady, true);
+      assert.equal(assessment.coverage.selected, expectedCount);
+      assert.equal(assessment.ready, false);
+      assert.deepEqual(assessment.implementationBlockers, ['native-hilog-contract']);
+      await assert.rejects(executeMysqlV1Campaign({
+        root: fixture.root, runIds, phase: 'logging', ports, persist: true
+      }), { code: 'preflight' });
+      assert.equal(verifierCalls, 0);
+      assert.equal(fixture.calls.length, 0);
+      assert.deepEqual(await readFile(path), before);
+      await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+      await assert.rejects(access(join(fixture.evidenceRoot, '.campaign-execution.lock')), { code: 'ENOENT' });
+      const unchanged = JSON.parse(await readFile(path, 'utf8'));
+      assert.equal(unchanged.status, 'functional-executed');
+      assert.ok(unchanged.runs.filter((row) => row.scenarioId === 'logging-pii-audit')
+        .every((row) => row.verdict === 'blocked'));
+      assert.deepEqual(mysqlV1EvidenceViolations(unchanged, fixture.evidenceRoot), []);
+      assert.deepEqual(await checkMysqlV1EvidenceProjections(unchanged, fixture.root), []);
+    });
+  }
+});
+
+test('pending or failed required functional evidence cannot be promoted by requesting logging', async (t) => {
+  for (const verdict of ['blocked', 'fail']) {
+    await t.test(verdict, async (inner) => {
+      const fixture = await createCampaignFixture(inner);
+      await completeFunctionalFixture(fixture);
+      const required = fixture.campaign.runs.find((row) =>
+        row.releaseBlocking && row.scenarioId === 'editor-retained-state');
+      required.verdict = verdict;
+      required.observed = 'Synthetic required functional evidence is not passing.';
+      if (verdict === 'blocked') {
+        required.blockedReason = 'Synthetic required evidence is pending.';
+        required.procedureResults = [];
+        required.evidence = [];
+      }
+      await saveCampaignFixture(fixture);
+      const path = join(fixture.evidenceRoot, 'campaign.json');
+      const before = await readFile(path);
+      const ports = fixturePorts(fixture);
+      const assessment = await assessMysqlV1Campaign({ root: fixture.root, phase: 'logging', ports });
+      assert.equal(assessment.contractReady, false);
+      assert.match(assessment.violations.join('\n'),
+        /functional-executed requires every non-logging release-blocking run to pass/);
+      await assert.rejects(executeMysqlV1Campaign({
+        root: fixture.root, phase: 'logging', ports, persist: true
+      }), { code: 'preflight' });
+      assert.equal(fixture.calls.length, 0);
+      assert.deepEqual(await readFile(path), before);
+      await assert.rejects(access(join(fixture.evidenceRoot, 'candidates')), { code: 'ENOENT' });
+      assert.deepEqual(await checkMysqlV1EvidenceProjections(
+        JSON.parse(before.toString('utf8')), fixture.root), []);
+    });
+  }
 });
