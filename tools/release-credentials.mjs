@@ -137,14 +137,18 @@ export function requireProviderMethods(provider, methods) {
     'RELEASE_PROVIDER_REQUIRED', 'The verified provider binding is incomplete');
 }
 
-export async function readApprovedContract(root, section, binding) {
+export async function readApprovedContract(root, section, binding, verifyRoot) {
+  await verifyRoot?.();
   let document;
+  let failure;
   try {
     document = JSON.parse(await filesystem.readFile(
       join(root, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
   } catch {
-    throw new ReleaseOperationError('RELEASE_CONTRACT_INVALID', 'Cannot read the approved release contract');
+    failure = new ReleaseOperationError('RELEASE_CONTRACT_INVALID', 'Cannot read the approved release contract');
   }
+  await verifyRoot?.();
+  if (failure !== undefined) throw failure;
   const contract = document[section];
   requireRelease(document.schemaVersion === 1 && contract?.approved === true &&
     Array.isArray(contract.references) && typeof binding?.reference === 'string' &&
@@ -335,7 +339,7 @@ export async function usingSecrets(names, readSecret, operation) {
   }
 }
 
-function validateCredentialFiles(files, approvedNames) {
+export function validateCredentialFiles(files, approvedNames) {
   validateSecretNames(approvedNames);
   requireRelease(Array.isArray(files) && files.length <= 32,
     'RELEASE_CREDENTIAL_INVALID', 'Credential file descriptors are required');
@@ -625,7 +629,9 @@ export function validateSignature(signature, artifact, expectedSigner, state) {
 }
 
 export async function verifyPublicationEvidence(adapter, identity, artifact) {
+  await adapter.verifyRoot?.();
   let campaign;
+  let failure;
   const evidenceRoot = join(adapter.root, 'docs', 'release', 'mysql-v1-evidence');
   const requirements = {
     requireExecuted: true, requireSignedSmoke: true, requireAppGalleryPublication: false,
@@ -653,8 +659,10 @@ export async function verifyPublicationEvidence(adapter, identity, artifact) {
         run.signedArtifact.sourceCommit === identity.sourceCommit),
     'RELEASE_EVIDENCE_REQUIRED', 'Executed campaign and matching signed-smoke evidence are required before publication');
   } catch (error) {
-    throw sanitizeProviderError(error, 'RELEASE_EVIDENCE_REQUIRED');
+    failure = sanitizeProviderError(error, 'RELEASE_EVIDENCE_REQUIRED');
   }
+  await adapter.verifyRoot?.();
+  if (failure !== undefined) throw failure;
 }
 
 export function inspectReleaseBindings() {
@@ -776,6 +784,7 @@ function javaArgument(value) {
 }
 
 export async function signVerifiedArtifact(adapter, contract, mechanism) {
+  await adapter.verifyRoot?.();
   const { input, provider, fs = filesystem } = adapter;
   const identity = validateIdentity(input.identity);
   const artifact = validateArtifact(input.artifact);
@@ -794,6 +803,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   await providerCall('Unsigned input inspection',
     () => provider.inspectSignature({ artifact, execute }),
     (value) => validateSignature(value, artifact, null, 'unsigned'));
+  await adapter.verifyRoot?.();
   return withCredentialFiles({
     temporaryDirectory: input.temporaryDirectory, files: input.credentials,
     approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
@@ -807,6 +817,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
       () => provider.signCommand({
         mechanism, inputPath, outputPath, credentialFiles, writePrivateFile, directory
       }), validateProcessCommand);
+    await adapter.verifyRoot?.();
     execute(command);
     await hashRegularArtifact(inputPath, artifact, fs);
     const signed = await hashRegularArtifact(outputPath, undefined, fs);
@@ -820,6 +831,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
     const outputParent = await fs.realpath(dirname(input.outputPath));
     requireRelease(relative(dirname(input.outputPath), outputParent) === '',
       'RELEASE_OUTPUT_IO', 'Output directory must not traverse a symbolic link or junction');
+    await adapter.verifyRoot?.();
     // A hard link is atomic and no-clobber; cross-volume promotion is deliberately rejected.
     await fs.link(outputPath, input.outputPath);
     return {

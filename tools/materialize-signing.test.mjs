@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './materialize-signing.mjs';
-import { ReleaseOperationError } from './release-credentials.mjs';
+import { ReleaseOperationError, signVerifiedArtifact } from './release-credentials.mjs';
 import { releaseSourceViolation } from './release-policy.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -114,6 +114,49 @@ test('approved synthetic signing stages secrets, verifies identity/signature, an
   assert.equal(fixture.effects.filter((entry) => entry === 'process').length, 1);
   assert.equal(fixture.effects.filter((entry) => entry === 'identity').length, 3);
   assert.ok(fixture.effects.indexOf('acl') < fixture.effects.indexOf('secret'));
+});
+
+test('signing root checkpoints stop staging, execution or output promotion while retaining cleanup', async (t) => {
+  for (const phase of ['staging', 'process', 'output']) {
+    await t.test(phase, async (subtest) => {
+      const fixture = await signingFixture(subtest);
+      const contract = JSON.parse(await readFile(
+        join(fixture.root, 'docs', 'release', 'release-prerequisites.json'), 'utf8')).signing;
+      let rootChanged = false;
+      let checks = 0;
+      fixture.adapter.verifyRoot = async () => {
+        checks++;
+        if (rootChanged) {
+          throw Object.assign(new Error('Release adapter root must match the admitted repository'),
+            { code: 'RELEASE_ROOT_MISMATCH' });
+        }
+      };
+      const inspect = fixture.adapter.provider.inspectSignature;
+      fixture.adapter.provider.inspectSignature = (request) => {
+        const result = inspect(request);
+        if ((phase === 'staging' && result.state === 'unsigned') ||
+          (phase === 'output' && result.state === 'signed')) rootChanged = true;
+        return result;
+      };
+      const prepare = fixture.adapter.provider.signCommand;
+      fixture.adapter.provider.signCommand = async (request) => {
+        const command = await prepare(request);
+        if (phase === 'process') rootChanged = true;
+        return command;
+      };
+      await assert.rejects(signVerifiedArtifact(fixture.adapter, contract, contract.primaryMechanism), (error) => {
+        assert.equal(error.code, 'RELEASE_ROOT_MISMATCH');
+        assert.equal(error.message, 'Release adapter root must match the admitted repository');
+        return true;
+      });
+      assert.ok(checks > 0);
+      assert.equal(fixture.effects.filter((value) => value === 'process').length, phase === 'output' ? 1 : 0);
+      if (phase === 'staging') assert.ok(!fixture.effects.includes('secret'));
+      else assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+      await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+    });
+  }
 });
 
 test('primary unavailable returns only an approved pre-signing outcome without reading secrets', async (t) => {

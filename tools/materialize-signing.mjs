@@ -7,7 +7,7 @@ export const run = defineReleaseOperation('signingReady', async (adapter) => {
   } = await import('./release-credentials.mjs');
   const operations = await resolveOperationAdapter(adapter);
   const { input, provider } = operations;
-  const contract = await readApprovedContract(operations.root, 'signing', input.binding);
+  const contract = await readApprovedContract(operations.root, 'signing', input.binding, operations.verifyRoot);
   requireRelease(input.binding.mechanism === contract.primaryMechanism,
     'RELEASE_CONTRACT_INVALID', 'Primary mechanism must match the approved signing contract');
   const identity = validateIdentity(input.identity);

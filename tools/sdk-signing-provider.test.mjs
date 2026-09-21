@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { run as primary } from './materialize-signing.mjs';
 import { run as fallback } from './run-fallback-signing.mjs';
+import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
 import { inspectBoundedProcess, ReleaseOperationError } from './release-credentials.mjs';
 import {
   assertUnsignedZipLayout, createSdkSigningAdapter, inspectSdkSignature,
@@ -31,6 +32,22 @@ test('default SDK composition is lazy and cannot inspect input or secrets before
   const adapter = new Proxy({}, { get() { assert.fail('disabled SDK construction'); } });
   await assert.rejects(primary({ root: 'nonexistent', environment: {} }, adapter), /must equal/);
   await assert.rejects(fallback({ root: 'nonexistent', environment: {} }, adapter), /must equal/);
+});
+
+test('SDK composition preserves the admitted root checkpoint without executing or weakening it', async (t) => {
+  const fixture = await sdkFixture(t);
+  let checks = 0;
+  const verifyRoot = async () => { checks++; };
+  Object.defineProperty(fixture.adapter, 'verifyRoot', { value: verifyRoot });
+  const operations = createSdkSigningAdapter(fixture.adapter);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(operations, 'verifyRoot'), {
+    value: verifyRoot, enumerable: false, writable: false, configurable: false
+  });
+  assert.equal(checks, 0);
+  await operations.verifyRoot();
+  assert.equal(checks, 1);
+  assert.deepEqual(fixture.events, []);
+  assert.deepEqual(fixture.secretReads, []);
 });
 
 test('default SDK binding drives actual command builders, identity resolution, result parsing and cleanup with low-level offline effects', async (t) => {
@@ -68,6 +85,115 @@ test('missing primary SDK emits a concrete observation and an alternative SDK fa
   await assert.rejects(fallback({ root: next.root, environment: enabled }, next.adapter),
     { code: 'RELEASE_FALLBACK_REFUSED' });
   assert.equal(next.events.filter((event) => event === 'sign').length, 1);
+});
+
+test('default SDK fallback rejects fallback-only approval before any credential or provider effects', async (t) => {
+  const fixture = await sdkFixture(t);
+  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const document = JSON.parse(await fs.readFile(path, 'utf8'));
+  const blocked = JSON.parse(await fs.readFile(
+    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8')).signing;
+  document.signing = {
+    ...blocked, approved: true, fallbackMechanism: 'fixture-fallback',
+    fallbackTrigger: SDK_MISSING_TRIGGER, references: ['offline-fixture-owner-contract']
+  };
+  await fs.writeFile(path, JSON.stringify(document));
+  const readiness = await releaseConfigurationReadiness(fixture.root);
+  assert.deepEqual(readiness.violations, []);
+  assert.equal(readiness.capabilities.fallbackReady, true);
+  assert.equal(readiness.capabilities.signingReady, false);
+  configureSdkFallback(fixture);
+  fixture.adapter.sdkEffects.fs = {
+    ...fs,
+    lstat(...args) {
+      fixture.events.push('provider-file-inspection');
+      return fs.lstat(...args);
+    }
+  };
+  assert.equal(fixture.adapter.provider, undefined, 'exercise default SDK composition, not an injected provider');
+  await assert.rejects(fallback({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_CONTRACT_INVALID' });
+  assert.deepEqual(fixture.events, []);
+  assert.deepEqual(fixture.secretReads, []);
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+});
+
+test('default SDK fallback blocks missing or unapproved credential mappings before effects', async (t) => {
+  for (const [name, change] of [
+    ['no descriptors', (f) => { f.adapter.input.credentials = []; }],
+    ['missing profile descriptor', (f) => {
+      f.adapter.input.credentials = f.adapter.input.credentials.filter(
+        (file) => file.secretName !== f.credentialNames.profile);
+    }],
+    ['missing SDK mapping', (f) => { delete f.adapter.input.sdk.credentialNames.keyPassword; }],
+    ['duplicate SDK mapping', (f) => {
+      f.adapter.input.sdk.credentialNames.keyPassword = f.credentialNames.storePassword;
+    }],
+    ['unapproved mapped secret', async (f) => {
+      const path = join(f.root, 'docs', 'release', 'release-prerequisites.json');
+      const document = JSON.parse(await fs.readFile(path, 'utf8'));
+      document.signing.secretNames = document.signing.secretNames.filter((value) => value !== f.credentialNames.profile);
+      await fs.writeFile(path, JSON.stringify(document));
+    }],
+    ['invalid descriptor', (f) => { f.adapter.input.credentials[0].fileName = '..\\outside'; }]
+  ]) {
+    await t.test(name, async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      configureSdkFallback(fixture);
+      await change(fixture);
+      const readiness = await releaseConfigurationReadiness(fixture.root);
+      assert.equal(readiness.capabilities.fallbackReady, true);
+      assert.equal(readiness.capabilities.signingReady, true);
+      assert.deepEqual(readiness.violations, []);
+      fixture.adapter.sdkEffects.fs = {
+        ...fs,
+        lstat(...args) {
+          fixture.events.push('provider-file-inspection');
+          return fs.lstat(...args);
+        }
+      };
+      await assert.rejects(fallback({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_CREDENTIAL_INVALID' });
+      assert.deepEqual(fixture.events, []);
+      assert.deepEqual(fixture.secretReads, []);
+      assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('combined signing approval does not bypass SDK fallback confirmation or source identity', async (t) => {
+  for (const outcome of ['primary restored', 'source changed', 'confirmed']) {
+    await t.test(outcome, async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      const missingPrimary = configureSdkFallback(fixture);
+      if (outcome === 'primary restored') await fs.writeFile(missingPrimary, 'synthetic-restored-tool');
+      if (outcome === 'source changed') fixture.tagObject = '9'.repeat(40);
+      let confirmations = 0;
+      fixture.adapter.sdkEffects.fs = {
+        ...fs,
+        lstat(path, options) {
+          if (path === missingPrimary) confirmations++;
+          return fs.lstat(path, options);
+        }
+      };
+      if (outcome === 'confirmed') {
+        const result = await fallback({ root: fixture.root, environment: enabled }, fixture.adapter);
+        assert.equal(result.status, 'signed');
+        assert.equal(result.mechanism, 'fixture-fallback');
+        assert.equal(result.artifact.sha256, digest(fixture.signedBytes));
+        assert.equal(fixture.events.filter((value) => value === 'sign').length, 1);
+        assert.equal(fixture.events.filter((value) => value === 'verify').length, 2);
+        assert.equal(fixture.secretReads.length, 5);
+      } else {
+        await assert.rejects(fallback({ root: fixture.root, environment: enabled }, fixture.adapter),
+          { code: outcome === 'primary restored' ? 'RELEASE_FALLBACK_REFUSED' : 'RELEASE_IDENTITY_CHANGED' });
+        assert.deepEqual(fixture.secretReads, []);
+        assert.ok(!fixture.events.includes('sign'));
+      }
+      assert.equal(confirmations, 1);
+      assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+    });
+  }
 });
 
 test('default SDK rejects unsupported identities, access errors, Java versions and unrelated fallback conditions', async (t) => {
@@ -365,6 +491,19 @@ async function sdkFixture(t) {
   };
   fixture.adapter = adapter;
   return fixture;
+}
+
+function configureSdkFallback(fixture) {
+  const { input } = fixture.adapter;
+  const missingPrimary = join(fixture.root, 'missing-primary-java.exe');
+  input.binding.mechanism = 'fixture-fallback';
+  input.binding.primaryToolPath = missingPrimary;
+  input.primaryOutcome = {
+    status: 'not-started', signingAttempted: false, trigger: SDK_MISSING_TRIGGER,
+    mechanism: 'fixture-primary', identity: { ...input.identity },
+    artifactSha256: input.artifact.sha256, observation: { kind: 'missing-file', path: missingPrimary }
+  };
+  return missingPrimary;
 }
 
 function zipFixture({ deflate = false, descriptor = false, gap = 0 } = {}) {
