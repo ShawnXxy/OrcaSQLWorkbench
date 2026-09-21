@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import test from 'node:test';
 import { run } from './release-har.mjs';
 import { sha256 } from './release-io.mjs';
@@ -278,6 +279,223 @@ test('sanitizes transport errors and handles timeout and unsuccessful writes wit
   }
 });
 
+test('HAR requests contain throwing response status and body accessors', async (t) => {
+  for (const property of ['status', 'body']) {
+    for (const shape of ['getter', 'proxy']) {
+      await t.test(`${property} ${shape}`, async (subtest) => {
+        const fixture = await releaseFixture(subtest);
+        const canary = 'SYNTHETIC_PRIVATE_HAR_RESPONSE';
+        const raw = new Error(canary, { cause: new Error(`${canary}_CAUSE`) });
+        raw.stack = `${canary}_STACK`;
+        const response = shape === 'proxy'
+          ? new Proxy(json({}), {
+            get(target, key) {
+              if (key === property) throw raw;
+              return Reflect.get(target, key, target);
+            }
+          })
+          : Object.defineProperty({ status: 200, body: json({}).body },
+            property, { get() { throw raw; } });
+        let attempts = 0;
+        let signal;
+        fixture.adapter.fetch = async (url, options) => {
+          attempts += 1;
+          assert.equal(options.method, 'GET');
+          signal = options.signal;
+          return response;
+        };
+        const failure = await fixture.run().then(() => undefined, (error) => error);
+
+        assertHarResponseFailure(failure, 'GitHub transport failed; reconcile before any repeated write', canary);
+        assert.equal(attempts, 1);
+        assert.equal(signal.aborted, true);
+        assert.deepEqual(fixture.state.releases, []);
+      });
+    }
+  }
+});
+
+test('HAR requests project each native response field once without rebinding its stream', async (t) => {
+  const fixture = await releaseFixture(t);
+  const fetch = fixture.adapter.fetch;
+  const observed = [];
+  fixture.adapter.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    const reads = { status: 0, body: 0 };
+    observed.push({ response, reads });
+    return new Proxy(response, {
+      get(target, key) {
+        if (Object.hasOwn(reads, key) && ++reads[key] > 1) {
+          throw new Error('synthetic repeated HAR response access');
+        }
+        return Reflect.get(target, key, target);
+      }
+    });
+  };
+
+  assert.equal((await fixture.run()).uploaded, true);
+  assert.equal((await fixture.run()).uploaded, false);
+  assert.ok(observed.length > 0);
+  for (const { response, reads } of observed) {
+    assert.deepEqual(reads, { status: 1, body: 1 });
+    assert.equal(response.bodyUsed, true);
+  }
+  assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 2);
+});
+
+test('HAR rejects malformed status without coercion or an eager body read', async (t) => {
+  const canary = 'SYNTHETIC_UNUSED_HAR_BODY';
+  for (const status of [undefined, null, '200', 200n, 200.5, NaN, Infinity, 99, 600,
+    { [Symbol.toPrimitive]() { throw new Error(canary); } }]) {
+    const fixture = await releaseFixture(t);
+    let statusReads = 0;
+    let bodyReads = 0;
+    let signal;
+    fixture.adapter.fetch = async (url, options) => {
+      signal = options.signal;
+      return {
+        get status() { statusReads += 1; return status; },
+        get body() { bodyReads += 1; throw new Error(canary); }
+      };
+    };
+    const failure = await fixture.run().then(() => undefined, (error) => error);
+
+    assertHarResponseFailure(failure, 'GitHub response is invalid', canary);
+    assert.equal(statusReads, 1);
+    assert.equal(bodyReads, 0);
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(fixture.state.releases, []);
+  }
+});
+
+test('HAR retries eligible GET statuses without reading their unused error bodies', async (t) => {
+  for (const status of [429, 502, 503, 504]) {
+    const fixture = await releaseFixture(t);
+    const fetch = fixture.adapter.fetch;
+    const delays = [];
+    fixture.adapter.sleep = async (ms) => { delays.push(ms); };
+    let injected = false;
+    let statusReads = 0;
+    let bodyReads = 0;
+    let signal;
+    fixture.adapter.fetch = async (url, options) => {
+      if (!injected && url.includes('/releases?')) {
+        injected = true;
+        signal = options.signal;
+        return {
+          get status() { statusReads += 1; return status; },
+          get body() { bodyReads += 1; throw new Error('SYNTHETIC_UNUSED_HTTP_ERROR_BODY'); }
+        };
+      }
+      return fetch(url, options);
+    };
+
+    assert.equal((await fixture.run()).uploaded, true);
+    assert.equal(statusReads, 1);
+    assert.equal(bodyReads, 0);
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(delays, [0]);
+    assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 2);
+  }
+});
+
+test('HAR preserves nonretryable and write failures without consuming unused response bodies', async (t) => {
+  for (const stage of ['list', 'create', 'upload']) {
+    const fixture = await releaseFixture(t);
+    const fetch = fixture.adapter.fetch;
+    const canary = 'SYNTHETIC_UNUSED_HTTP_ERROR_BODY';
+    const discarded = [];
+    let writes = 0;
+    fixture.adapter.fetch = async (url, options) => {
+      if (options.method === 'POST') writes += 1;
+      if (stage === 'list' && url.includes('/releases?') ||
+        stage === 'create' && options.method === 'POST' && url.endsWith('/releases') ||
+        stage === 'upload' && url.startsWith('https://uploads.')) {
+        const capture = { statusReads: 0, bodyReads: 0, signal: options.signal };
+        discarded.push(capture);
+        return {
+          get status() { capture.statusReads += 1; return stage === 'list' ? 404 : stage === 'create' ? 422 : 502; },
+          get body() { capture.bodyReads += 1; throw new Error(canary); }
+        };
+      }
+      return fetch(url, options);
+    };
+    const failure = await fixture.run().then(() => undefined, (error) => error);
+
+    assertHarResponseFailure(failure, stage === 'list' ? 'GitHub list response is invalid'
+      : stage === 'create' ? 'draft creation failed (HTTP 422)' : 'HAR upload failed (HTTP 502)', canary);
+    assert.equal(discarded.length, 1);
+    assert.equal(discarded[0].statusReads, 1);
+    assert.equal(discarded[0].bodyReads, 0);
+    assert.equal(discarded[0].signal.aborted, true);
+    assert.equal(writes, stage === 'list' ? 0 : stage === 'create' ? 1 : 2);
+  }
+});
+
+test('HAR reconciles successful writes whose response accessors throw without repeating POSTs', async (t) => {
+  const fixture = await releaseFixture(t);
+  const fetch = fixture.adapter.fetch;
+  const canary = new Error('SYNTHETIC_PRIVATE_WRITE_RESPONSE');
+  const signals = [];
+  fixture.adapter.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.method === 'POST') {
+      signals.push(options.signal);
+      if (url.endsWith('/releases')) return { get status() { throw canary; } };
+      return { status: 201, get body() { throw canary; } };
+    }
+    return response;
+  };
+
+  const result = await fixture.run();
+  assert.equal(result.releaseId, 1);
+  assert.equal(result.assetId, 11);
+  assert.equal(fixture.state.calls.filter((call) => call.method === 'POST').length, 2);
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every((signal) => signal.aborted));
+  assert.equal(fixture.state.releases.length, 1);
+  assert.equal(fixture.state.assets.length, 1);
+});
+
+test('HAR sanitizes projected stream iterator and byte conversion failures', async (t) => {
+  for (const stage of ['iterator-getter', 'iterator-call', 'iterator-next', 'chunk-size', 'chunk-conversion']) {
+    const fixture = await releaseFixture(t);
+    const canary = 'SYNTHETIC_PRIVATE_HAR_STREAM';
+    const raw = new Error(canary, { cause: new Error(`${canary}_CAUSE`) });
+    raw.stack = `${canary}_STACK`;
+    const body = {
+      [Symbol.asyncIterator]() {
+        assert.equal(this, body);
+        if (stage === 'iterator-call') throw raw;
+        return {
+          async next() {
+            if (stage === 'iterator-next') throw raw;
+            const chunk = stage === 'chunk-size'
+              ? { get byteLength() { throw raw; } }
+              : { byteLength: 1, get length() { throw raw; } };
+            return { done: false, value: chunk };
+          }
+        };
+      }
+    };
+    if (stage === 'iterator-getter') {
+      Object.defineProperty(body, Symbol.asyncIterator, { get() { throw raw; } });
+    }
+    let bodyReads = 0;
+    let signal;
+    fixture.adapter.fetch = async (url, options) => {
+      signal = options.signal;
+      return { status: 200, get body() { bodyReads += 1; return body; } };
+    };
+    const failure = await fixture.run().then(() => undefined, (error) => error);
+
+    assertHarResponseFailure(failure, 'GitHub response could not be read within its bounds', canary);
+    assert.equal(bodyReads, 1);
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(fixture.state.releases, []);
+  }
+});
+
 test('detects tag and asset changes during final verification rather than claiming completion', async (t) => {
   for (const kind of ['local', 'remote', 'asset']) {
     const fixture = await releaseFixture(t);
@@ -379,6 +597,13 @@ async function releaseFixture(t, manifest = { name: '@arkdb/mysql', version: '2.
   };
   return { root, input, policy, bytes, adapter, state, save,
     run: () => run({ root }, () => adapter) };
+}
+
+function assertHarResponseFailure(error, message, canary) {
+  assert.ok(error instanceof Error);
+  assert.equal(inspect(error, { depth: 10, customInspect: false }).includes(canary), false);
+  assert.equal(error.message, message);
+  assert.equal(error.cause, undefined);
 }
 
 function json(value, status = 200) {

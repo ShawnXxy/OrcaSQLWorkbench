@@ -247,9 +247,10 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
       await sleep(provider.retryDelayMs);
 
       async function readResponse() {
-        let response;
+        let status;
+        let responseBody;
         try {
-          response = await requestFetch(url, {
+          const response = await requestFetch(url, {
             method, redirect: 'error', signal: controller.signal,
             headers: {
               Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
@@ -260,15 +261,28 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
             },
             ...(body === undefined ? {} : { body: Buffer.isBuffer(body) ? body : JSON.stringify(body) })
           });
+          status = response.status;
+          if (Number.isInteger(status) && status >= 200 && status < 300) responseBody = response.body;
         } catch {
+          controller.abort();
           throw new Error('GitHub transport failed; reconcile before any repeated write');
         }
-        if (!Number.isInteger(response.status) || response.status < 100 || response.status > 599 ||
-          !response.body) throw new Error('GitHub response is invalid');
+        if (!Number.isInteger(status) || status < 100 || status > 599) {
+          controller.abort();
+          throw new Error('GitHub response is invalid');
+        }
+        if (status < 200 || status >= 300) {
+          controller.abort();
+          return { status, data: null };
+        }
+        if (!responseBody) {
+          controller.abort();
+          throw new Error('GitHub response is invalid');
+        }
         const chunks = [];
         let size = 0;
         try {
-          for await (const chunk of response.body) {
+          for await (const chunk of responseBody) {
             size += chunk.byteLength;
             if (size > provider.maximumResponseBytes) throw new Error('GitHub response size limit exceeded');
             chunks.push(Buffer.from(chunk));
@@ -277,9 +291,8 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
           controller.abort();
           throw new Error('GitHub response could not be read within its bounds');
         }
-        if (response.status < 200 || response.status >= 300) return { status: response.status, data: null };
         try {
-          return { status: response.status, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
+          return { status, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) };
         } catch {
           throw new Error('GitHub response must contain bounded JSON');
         }
