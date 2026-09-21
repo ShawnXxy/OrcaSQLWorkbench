@@ -679,11 +679,23 @@ function acquireLock(snapshot, attemptId) {
   } catch {
     throw new CampaignExecutionError('execution-lock', 'Campaign execution lock is unavailable.');
   }
-  const owned = fstatSync(fd, { bigint: true });
+  let owned;
   try {
-    writeFileSync(fd, contents);
-  } finally {
-    closeSync(fd);
+    try {
+      owned = fstatSync(fd, { bigint: true });
+      writeFileSync(fd, contents);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    if (owned !== undefined) {
+      try {
+        removeOwnedFile(snapshot.root, path, owned);
+      } catch (cleanupError) {
+        if (cleanupError.code !== 'ENOENT') throw cleanupError;
+      }
+    }
+    throw error;
   }
   return () => {
     const current = lstatSync(safePath(snapshot.root, path), { bigint: true });
