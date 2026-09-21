@@ -9,6 +9,51 @@ const COMMIT = /^(?!0{40}$)[a-f0-9]{40}$/;
 const FILE_NAME = /^(?!\.{1,2}$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const MAX_SECRET_BYTES = 1024 * 1024;
+const PROVIDER_FAILURES = new Map(Object.entries({
+  RELEASE_INPUT_INVALID: 'Release operation input is invalid',
+  RELEASE_PROVIDER_REQUIRED: 'A verified release provider adapter is required',
+  RELEASE_PROVIDER_INVALID: 'Release provider returned an invalid result',
+  RELEASE_PROVIDER_FAILED: 'Release provider operation failed; untrusted diagnostics are suppressed',
+  RELEASE_CONTRACT_INVALID: 'The approved release contract is invalid',
+  RELEASE_ROOT_MISMATCH: 'Release adapter root must match the admitted repository',
+  RELEASE_IDENTITY_INVALID: 'The release identity is invalid',
+  RELEASE_IDENTITY_CHANGED: 'The release identity differs from the requested annotated tag',
+  RELEASE_ARTIFACT_INVALID: 'Release artifact must be a nonempty regular HAP with a valid identity',
+  RELEASE_ARTIFACT_CHANGED: 'Release artifact differs from its expected identity',
+  RELEASE_ARTIFACT_IO: 'Cannot read the regular release artifact',
+  RELEASE_ARTIFACT_TOO_LARGE: 'Release artifact exceeds the approved size limit',
+  RELEASE_OUTPUT_IO: 'Cannot inspect the release output',
+  RELEASE_OUTPUT_EXISTS: 'Release output already exists; never overwrite or sign twice',
+  RELEASE_CREDENTIAL_INVALID: 'Signing credentials are invalid or unavailable',
+  RELEASE_PRIVATE_ACL_REQUIRED: 'Verified private Windows directory access is required',
+  RELEASE_PRIVATE_DIRECTORY: 'Credential workspace is not a verified private directory',
+  RELEASE_PRIVATE_FILE: 'Credential files must be exclusive private regular files',
+  RELEASE_SIGNING_FAILED: 'Signing failed; sensitive diagnostics are suppressed',
+  RELEASE_CLEANUP_FAILED: 'Private workspace cleanup failed; operator cleanup is required',
+  RELEASE_COMMAND_INVALID: 'Release process command is invalid',
+  RELEASE_PROCESS_TIMEOUT: 'Signing process exceeded its time bound',
+  RELEASE_PROCESS_OUTPUT_LIMIT: 'Signing process exceeded its output bound',
+  RELEASE_PROCESS_FAILED: 'Signing process did not complete successfully; output is suppressed',
+  RELEASE_SIGNATURE_INVALID: 'Signature verification did not match the artifact and approved signer',
+  RELEASE_EVIDENCE_REQUIRED: 'Executed campaign and matching signed-smoke evidence are required before publication',
+  RELEASE_SDK_UNSUPPORTED: 'Configured SDK tools do not match the supported signing contract',
+  RELEASE_FALLBACK_REFUSED: 'The approved pre-signing fallback condition was not confirmed',
+  RELEASE_UNSIGNED_LAYOUT_INVALID: 'Unsigned HAP does not have a valid unambiguous ZIP envelope',
+  RELEASE_PRIMARY_UNAVAILABLE: 'Primary signing is unavailable without an approved fallback trigger',
+  RELEASE_AUTH_INVALID: 'AppGallery authentication returned an invalid token or expiry',
+  RELEASE_AUTH_EXPIRED: 'AppGallery token expired; no further request was sent',
+  RELEASE_RESPONSE_INVALID: 'AppGallery provider returned an invalid response',
+  RELEASE_UPLOAD_ORIGIN: 'Upload destination is outside the approved contract',
+  RELEASE_UPLOAD_MISMATCH: 'Uploaded size or digest differs from the signed artifact',
+  RELEASE_PUBLICATION_CONFLICT: 'Publication record differs from the requested release identity',
+  RELEASE_PUBLICATION_FAILED: 'Provider reported a terminal publication failure',
+  RELEASE_PUBLICATION_UNVERIFIED: 'Independent publication verification did not confirm success',
+  RELEASE_POLL_LIMIT: 'Publication did not reach success within the poll bound',
+  RELEASE_ENDPOINT_INVALID: 'Provider endpoint must use approved HTTPS without embedded credentials',
+  RELEASE_DEADLINE: 'Publication exceeded its duration bound',
+  RELEASE_REQUEST_TIMEOUT: 'AppGallery request timed out; ambiguous mutations are not blindly retried',
+  RELEASE_REQUEST_FAILED: 'AppGallery request failed or exhausted its approved safe retry bound'
+}).map(([code, message]) => [code, Object.freeze({ code, message })]));
 export const SDK_SIGNING_PROVIDER_ID = 'harmonyos-sdk-hap-sign-tool-v1';
 const PRIVATE_ACL_SCRIPT = `
 $ErrorActionPreference = 'Stop'
@@ -60,24 +105,33 @@ export function boundedInteger(value, minimum, maximum, label) {
 }
 
 export async function resolveOperationAdapter(adapter) {
-  const value = typeof adapter === 'function'
-    ? await providerCall('Release adapter construction', adapter) : adapter;
-  requireRelease(value !== null && typeof value === 'object',
-    'RELEASE_PROVIDER_REQUIRED', 'A verified release provider adapter is required');
-  requireRelease(value.input?.schemaVersion === 1 && typeof value.root === 'string' &&
-    isAbsolute(value.root), 'RELEASE_INPUT_INVALID', 'An absolute root and version 1 input are required');
-  if (value.provider === undefined && value.input.binding?.providerId === SDK_SIGNING_PROVIDER_ID) {
-    const { createSdkSigningAdapter } = await import('./sdk-signing-provider.mjs');
-    return createSdkSigningAdapter(value);
+  try {
+    const value = typeof adapter === 'function' ? await adapter() : adapter;
+    requireRelease(value !== null && typeof value === 'object',
+      'RELEASE_PROVIDER_REQUIRED', 'A verified release provider adapter is required');
+    requireRelease(value.input?.schemaVersion === 1 && typeof value.root === 'string' &&
+      isAbsolute(value.root), 'RELEASE_INPUT_INVALID', 'An absolute root and version 1 input are required');
+    if (value.provider === undefined && value.input.binding?.providerId === SDK_SIGNING_PROVIDER_ID) {
+      const { createSdkSigningAdapter } = await import('./sdk-signing-provider.mjs');
+      return createSdkSigningAdapter(value);
+    }
+    requireRelease(value.provider !== null && typeof value.provider === 'object',
+      'RELEASE_PROVIDER_REQUIRED',
+      'A verified SDK or AppGallery provider binding is required; no default binding is configured');
+    return value;
+  } catch (error) {
+    throw sanitizeProviderError(error);
   }
-  requireRelease(value.provider !== null && typeof value.provider === 'object',
-    'RELEASE_PROVIDER_REQUIRED',
-    'A verified SDK or AppGallery provider binding is required; no default binding is configured');
-  return value;
 }
 
 export function requireProviderMethods(provider, methods) {
-  requireRelease(methods.every((method) => typeof provider[method] === 'function'),
+  let complete;
+  try {
+    complete = methods.every((method) => typeof provider[method] === 'function');
+  } catch (error) {
+    throw sanitizeProviderError(error);
+  }
+  requireRelease(complete,
     'RELEASE_PROVIDER_REQUIRED', 'The verified provider binding is incomplete');
 }
 
@@ -131,13 +185,37 @@ export function validateArtifact(artifact) {
   };
 }
 
-export async function providerCall(label, operation) {
+function providerErrorCode(error) {
+  try {
+    // Error classes and accessors are provider-controlled; only inspect an own data value.
+    if (error !== null && (typeof error === 'object' || typeof error === 'function')) {
+      const descriptor = Object.getOwnPropertyDescriptor(error, 'code');
+      if (descriptor !== undefined && Object.hasOwn(descriptor, 'value') &&
+        typeof descriptor.value === 'string') {
+        return descriptor.value;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function hasProviderErrorCode(error, code) {
+  return typeof code === 'string' && providerErrorCode(error) === code;
+}
+
+export function sanitizeProviderError(error, fallbackCode = 'RELEASE_PROVIDER_FAILED') {
+  const failure = PROVIDER_FAILURES.get(providerErrorCode(error)) ?? PROVIDER_FAILURES.get(fallbackCode) ??
+    PROVIDER_FAILURES.get('RELEASE_PROVIDER_FAILED');
+  return new ReleaseOperationError(failure.code, failure.message);
+}
+
+export async function providerCall(_label, operation) {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_PROVIDER_FAILED',
-      `${label} failed; untrusted provider diagnostics are suppressed`);
+    throw sanitizeProviderError(error);
   }
 }
 
@@ -178,8 +256,7 @@ export async function hashRegularArtifact(path, expected, fs = filesystem) {
       'RELEASE_ARTIFACT_CHANGED', 'Artifact SHA-256 differs from the expected identity');
     return { fileName: basename(path), byteLength, sha256 };
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_ARTIFACT_IO', 'Cannot read the regular release artifact');
+    throw sanitizeProviderError(error, 'RELEASE_ARTIFACT_IO');
   } finally {
     if (handle !== undefined) {
       try {
@@ -201,8 +278,8 @@ export async function requireAbsent(path, fs = filesystem) {
   try {
     await fs.lstat(path);
   } catch (error) {
-    if (error.code === 'ENOENT') return;
-    throw new ReleaseOperationError('RELEASE_OUTPUT_IO', 'Cannot inspect the release output');
+    if (hasProviderErrorCode(error, 'ENOENT')) return;
+    throw sanitizeProviderError(error, 'RELEASE_OUTPUT_IO');
   }
   throw new ReleaseOperationError('RELEASE_OUTPUT_EXISTS', 'Release output already exists; never overwrite or sign twice');
 }
@@ -357,8 +434,7 @@ export async function withCredentialFiles(options, operation) {
     });
     result = await operation({ directory, credentialFiles, writePrivateFile });
   } catch (error) {
-    failure = error instanceof ReleaseOperationError ? error :
-      new ReleaseOperationError('RELEASE_SIGNING_FAILED', 'Signing failed; sensitive diagnostics are suppressed');
+    failure = sanitizeProviderError(error, 'RELEASE_SIGNING_FAILED');
   } finally {
     if (directory !== undefined) {
       try {
@@ -407,8 +483,7 @@ export async function protectWindowsDirectory(directory, {
     'RELEASE_PRIVATE_ACL_REQUIRED', 'Private Windows ACL restriction or independent read-back verification failed');
     return { restricted: true, verified: true };
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_PRIVATE_ACL_REQUIRED', 'Cannot establish private Windows directory access');
+    throw sanitizeProviderError(error, 'RELEASE_PRIVATE_ACL_REQUIRED');
   } finally {
     for (const value of [result?.stdout, result?.stderr]) {
       if (Buffer.isBuffer(value)) value.fill(0);
@@ -461,8 +536,7 @@ export function inspectBoundedProcess(command, limits, inspect, invoke = spawnSy
     return inspect({ exitCode: result.status, stdout: result.stdout ?? Buffer.alloc(0),
       stderr: result.stderr ?? Buffer.alloc(0) });
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_PROCESS_FAILED', 'Cannot execute the bounded signing process');
+    throw sanitizeProviderError(error, 'RELEASE_PROCESS_FAILED');
   } finally {
     for (const value of [result?.stdout, result?.stderr]) {
       if (Buffer.isBuffer(value)) value.fill(0);
@@ -507,8 +581,7 @@ export async function verifyPublicationEvidence(adapter, identity, artifact) {
         run.signedArtifact.sourceCommit === identity.sourceCommit),
     'RELEASE_EVIDENCE_REQUIRED', 'Executed campaign and matching signed-smoke evidence are required before publication');
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_EVIDENCE_REQUIRED', 'Cannot validate the signed publication campaign');
+    throw sanitizeProviderError(error, 'RELEASE_EVIDENCE_REQUIRED');
   }
 }
 
@@ -586,8 +659,7 @@ export async function buildSdkSigningCommand(options) {
       'RELEASE_PRIVATE_FILE', 'Java argument file must remain in the private signing directory');
     return { file: sdk.javaPath, args: [`@${path}`], cwd: directory, environment: [] };
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_COMMAND_INVALID', 'Cannot prepare the private SDK signing command');
+    throw sanitizeProviderError(error, 'RELEASE_COMMAND_INVALID');
   } finally {
     for (const password of passwords) password.fill(0);
     if (argumentFile !== undefined) argumentFile.fill(0);

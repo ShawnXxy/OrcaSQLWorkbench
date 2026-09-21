@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './materialize-signing.mjs';
+import { ReleaseOperationError } from './release-credentials.mjs';
 import { releaseSourceViolation } from './release-policy.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -155,6 +156,61 @@ test('unrelated primary failure, missing provider, unknown trigger and invalid a
       assert.ok(!fixture.effects.includes('process'));
     });
   }
+});
+
+test('guarded signing redacts provider-created release errors without losing the stable code', async (t) => {
+  const fixture = await signingFixture(t);
+  const failure = new ReleaseOperationError('RELEASE_SIGNATURE_INVALID', 'synthetic-private-provider-payload');
+  failure.stack = 'synthetic-private-provider-stack';
+  failure.cause = new Error('synthetic-private-provider-cause');
+  failure.details = { credential: 'synthetic-private-provider-metadata' };
+  fixture.adapter.provider.checkAvailability = () => { throw failure; };
+
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.equal(error.code, 'RELEASE_SIGNATURE_INVALID');
+    assert.equal(error.message, 'Signature verification did not match the artifact and approved signer');
+    assert.notEqual(error, failure);
+    assert.equal(error.cause, undefined);
+    assert.equal(Object.hasOwn(error, 'details'), false);
+    assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-provider-/);
+    return true;
+  });
+  assert.ok(!fixture.effects.includes('secret'));
+  assert.ok(!fixture.effects.includes('process'));
+});
+
+test('guarded signing sanitizes failures while looking up a provider method', async (t) => {
+  const fixture = await signingFixture(t);
+  Object.defineProperty(fixture.adapter.provider, 'checkAvailability', {
+    get() { throw new ReleaseOperationError('RELEASE_PROCESS_TIMEOUT', 'synthetic-private-getter-payload'); }
+  });
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.equal(error.code, 'RELEASE_PROCESS_TIMEOUT');
+    assert.equal(error.message, 'Signing process exceeded its time bound');
+    assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-getter-/);
+    return true;
+  });
+  assert.ok(!fixture.effects.includes('secret'));
+  assert.ok(!fixture.effects.includes('process'));
+});
+
+test('guarded signing sanitizes process-provider failures and still completes private cleanup', async (t) => {
+  const fixture = await signingFixture(t);
+  fixture.adapter.spawnSync = () => {
+    const error = new ReleaseOperationError('RELEASE_PROCESS_TIMEOUT', 'synthetic-private-process-payload');
+    error.cause = { credential: 'synthetic-private-process-cause' };
+    throw error;
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+    assert.equal(error.code, 'RELEASE_PROCESS_TIMEOUT');
+    assert.equal(error.message, 'Signing process exceeded its time bound');
+    assert.equal(error.cause, undefined);
+    assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-process-/);
+    return true;
+  });
+  assert.deepEqual(fixture.secret, Buffer.alloc(fixture.secret.length));
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+  await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
 });
 
 test('signing fails closed on digest, signature, tag, process, and credential errors with cleanup', async (t) => {

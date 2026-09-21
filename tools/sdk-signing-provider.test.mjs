@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
 import { run as primary } from './materialize-signing.mjs';
 import { run as fallback } from './run-fallback-signing.mjs';
-import { inspectBoundedProcess } from './release-credentials.mjs';
+import { inspectBoundedProcess, ReleaseOperationError } from './release-credentials.mjs';
 import {
   assertUnsignedZipLayout, createSdkSigningAdapter, inspectSdkSignature,
   SDK_MISSING_TRIGGER, SDK_SIGNING_PROVIDER_ID
@@ -101,6 +101,65 @@ test('default SDK rejects unsupported identities, access errors, Java versions a
     previous: { observation: { kind: 'missing-file', path: join(fixture.root, 'missing') } },
     approvedTrigger: 'process-timeout'
   }), { code: 'RELEASE_FALLBACK_REFUSED' });
+});
+
+test('SDK provider boundaries sanitize exported errors and do not evaluate error-code accessors', async (t) => {
+  for (const kind of ['known code', 'unknown code', 'throwing code accessor']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      const marker = 'synthetic-private-sdk-error';
+      let getterCalls = 0;
+      const failure = new ReleaseOperationError(kind === 'known code' ? 'RELEASE_PROCESS_TIMEOUT' : marker, marker);
+      failure.cause = { credential: marker };
+      failure.details = marker;
+      if (kind === 'throwing code accessor') {
+        Object.defineProperty(failure, 'code', {
+          get() { getterCalls++; throw new ReleaseOperationError('RELEASE_SIGNATURE_INVALID', marker); }
+        });
+      }
+      fixture.adapter.sdkEffects.fs = {
+        ...fs,
+        lstat(path, options) {
+          if (path === fixture.adapter.input.sdk.javaPath) throw failure;
+          return fs.lstat(path, options);
+        }
+      };
+      await assert.rejects(primary({ root: fixture.root, environment: enabled }, fixture.adapter), (error) => {
+        assert.equal(error.code, kind === 'known code' ? 'RELEASE_PROCESS_TIMEOUT' : 'RELEASE_SDK_UNSUPPORTED');
+        assert.equal(error.message, kind === 'known code' ? 'Signing process exceeded its time bound'
+          : 'Configured SDK tools do not match the supported signing contract');
+        assert.equal(error.cause, undefined);
+        assert.equal(Object.hasOwn(error, 'details'), false);
+        assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-sdk-error/);
+        return true;
+      });
+      assert.equal(getterCalls, 0);
+      assert.deepEqual(fixture.secretReads, []);
+    });
+  }
+});
+
+test('SDK certificate-provider errors remain redacted while retaining signature failure and cleanup', async (t) => {
+  const fixture = await sdkFixture(t);
+  fixture.forceSigned = true;
+  fixture.adapter.sdkEffects.parseCertificate = () => {
+    const error = new ReleaseOperationError('RELEASE_SIGNATURE_INVALID', 'synthetic-private-certificate-error');
+    error.stack = 'synthetic-private-certificate-stack';
+    error.cause = { certificateMaterial: 'synthetic-private-certificate-cause' };
+    throw error;
+  };
+  await assert.rejects(inspectSdkSignature({
+    artifact: fixture.adapter.input.artifact, sdk: fixture.adapter.input.sdk,
+    binding: fixture.adapter.input.binding, temporaryDirectory: fixture.temporaryDirectory,
+    limits: fixture.adapter.input.limits, effects: fixture.adapter.sdkEffects
+  }), (error) => {
+    assert.equal(error.code, 'RELEASE_SIGNATURE_INVALID');
+    assert.equal(error.message, 'Signature verification did not match the artifact and approved signer');
+    assert.equal(error.cause, undefined);
+    assert.doesNotMatch(`${error.stack}\n${JSON.stringify(error)}`, /synthetic-private-certificate-/);
+    return true;
+  });
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
 });
 
 test('SDK signature classification rejects generic failures, damaged signing-block gaps and success without verified outputs', async (t) => {

@@ -3,9 +3,9 @@ import { constants } from 'node:fs';
 import * as filesystem from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import {
-  boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, hashRegularArtifact,
+  boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, hashRegularArtifact, hasProviderErrorCode,
   inspectBoundedProcess, ReleaseOperationError, requireAbsent, requireRelease,
-  SDK_SIGNING_PROVIDER_ID, validateArtifact, validateIdentity, withCredentialFiles
+  sanitizeProviderError, SDK_SIGNING_PROVIDER_ID, validateArtifact, validateIdentity, withCredentialFiles
 } from './release-credentials.mjs';
 
 export { SDK_SIGNING_PROVIDER_ID } from './release-credentials.mjs';
@@ -74,11 +74,10 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
             requireRelease(stat.isFile() && !stat.isSymbolicLink(),
               'RELEASE_SDK_UNSUPPORTED', 'SDK tools must be regular files, not links');
           } catch (error) {
-            if (error.code === 'ENOENT') return {
+            if (hasProviderErrorCode(error, 'ENOENT')) return {
               available: false, trigger: SDK_MISSING_TRIGGER, observation: { kind: 'missing-file', path }
             };
-            if (error instanceof ReleaseOperationError) throw error;
-            throw new ReleaseOperationError('RELEASE_SDK_UNSUPPORTED', 'Cannot inspect the configured SDK tools');
+            throw sanitizeProviderError(error, 'RELEASE_SDK_UNSUPPORTED');
           }
         }
         await verifySdkRuntime(sdk, input.limits, sdkEffects, root);
@@ -93,8 +92,8 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
         try {
           await fs.lstat(observation.path);
         } catch (error) {
-          if (error.code === 'ENOENT') return { confirmed: true, trigger: SDK_MISSING_TRIGGER };
-          throw new ReleaseOperationError('RELEASE_FALLBACK_REFUSED', 'Cannot recheck the primary signing tool');
+          if (hasProviderErrorCode(error, 'ENOENT')) return { confirmed: true, trigger: SDK_MISSING_TRIGGER };
+          throw sanitizeProviderError(error, 'RELEASE_FALLBACK_REFUSED');
         }
         throw new ReleaseOperationError('RELEASE_FALLBACK_REFUSED', 'The primary signing tool is no longer missing');
       },
@@ -213,8 +212,7 @@ export async function inspectSdkSignature({
         verifier: 'harmonyos-hap-sign-tool-6.1.1.125'
       };
     } catch (error) {
-      if (error instanceof ReleaseOperationError) throw error;
-      throw new ReleaseOperationError('RELEASE_SIGNATURE_INVALID', 'Cannot parse the SDK certificate verification result');
+      throw sanitizeProviderError(error, 'RELEASE_SIGNATURE_INVALID');
     } finally {
       chainBytes.fill(0);
     }
@@ -308,8 +306,7 @@ export async function assertUnsignedZipLayout(path, fs = filesystem) {
     requireRelease(next === centralOffset, 'RELEASE_UNSIGNED_LAYOUT_INVALID',
       'Unsigned HAP cannot contain a signing block, damaged signing block, or unexplained bytes before the directory');
   } catch (error) {
-    if (error instanceof ReleaseOperationError) throw error;
-    throw new ReleaseOperationError('RELEASE_UNSIGNED_LAYOUT_INVALID', 'Cannot validate the unsigned ZIP envelope');
+    throw sanitizeProviderError(error, 'RELEASE_UNSIGNED_LAYOUT_INVALID');
   } finally {
     if (handle !== undefined) await handle.close();
   }
