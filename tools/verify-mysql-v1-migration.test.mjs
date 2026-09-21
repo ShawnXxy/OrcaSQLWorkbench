@@ -16,8 +16,9 @@ const acceptance = JSON.parse(readFileSync(
 test('concrete backup/restore and device migration observations match frozen acceptance', (t) => {
   for (const purpose of ['restore-backup', 'migrate-device']) {
     const bundle = syntheticMigrationBundle(t, purpose);
-    const paths = ['manifest.json', 'observations\\source-before.json', 'observations\\destination-before.json',
-      'observations\\backup.json', 'observations\\destination-after.json'];
+    const paths = ['manifest.json', join('observations', 'source-before.json'),
+      join('observations', 'destination-before.json'), join('observations', 'backup.json'),
+      join('observations', 'destination-after.json')];
     const before = paths.map((path) => readFileSync(join(bundle.root, path)));
     const result = verifyMysqlV1Migration(bundle.options);
     assert.equal(result.passed, true, JSON.stringify(result));
