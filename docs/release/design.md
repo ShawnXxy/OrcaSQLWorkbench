@@ -269,6 +269,10 @@ operation sequence are documented in [`release-prerequisites.md`](release-prereq
 [`toolchain-evidence.md`](toolchain-evidence.md). Version updates are not a multi-file
 power-failure-atomic transaction.
 
+Every fallback provider must implement `confirmFallbackTrigger`. The operation awaits a matching
+positive confirmation before signing or credential staging; a caller-supplied primary outcome
+alone cannot authorize fallback.
+
 The SDK binding is implemented and tested without real signing. Actual credentials, profiles,
 owner approvals, signed artifacts, and physical observations remain separate. AppGallery inspection
 reports three concrete unresolved contracts: HarmonyOS HAP/package support, remote digest and
