@@ -418,6 +418,10 @@ caller-supplied tool hashes are not authority. Selector-only approved records ne
 not automatic migration. `physicalDeviceIdentityVerified` remains `false`: these checks do not
 verify current hardware, vendor signatures or SDK distribution trust, or replace native
 observations. Digests are pseudonymous commitments, not anonymization.
+Default HDC installation detaches a validated immutable request at admission and uses it for
+post-execution readmission and receipt creation. Mutating the caller's request does not change the
+recorded attempt, procedure or artifact identity, and the caller's object is not frozen. Changes to
+canonical approval or directory custody still reject the original snapshot.
 
 The compiled `CampaignRecoveryDevice.test.ets` exercises public RPC/workspace recovery through
 test-only Worker/timer ports. Those deterministic tests do not establish actual ThreadWorker death,
