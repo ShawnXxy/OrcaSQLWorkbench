@@ -88,7 +88,7 @@ const QUERY_MESSAGES = [
   /^result-set index=\d{1,16} cols=\d{1,16}$/,
   /^query ok rows=\d{1,16} cols=\d{1,16} dur=\d{1,16}(?:\.\d{1,9})?ms$/,
   /^query stream ok results=\d{1,16} rows=\d{1,16}\/\d{1,16} dur=\d{1,16}(?:\.\d{1,9})?ms$/,
-  /^query(?: stream)? failed kind=(?:network|tls|auth|protocol|server|timeout|cancelled|validation)(?: code=\d{1,16})?(?: sqlState=[A-Z0-9]{5})? dur=\d{1,16}ms error=#[a-f0-9]{4}$/
+  /^query(?: stream)? failed kind=(?:Network|Tls|Auth|Protocol|Server|Timeout|Cancelled|Validation)(?: code=\d{1,16})?(?: sqlState=[A-Z0-9]{5})? dur=\d{1,16}ms error=#[a-f0-9]{4}$/
 ];
 
 export function auditMysqlV1Logs(options) {

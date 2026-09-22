@@ -419,6 +419,13 @@ rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic 
 fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter,
 complete interval, never truncated to pass.
 
+Buffered and streamed query failures accept only the production kind spellings `Network`, `Tls`,
+`Auth`, `Protocol`, `Server`, `Timeout`, `Cancelled`, and `Validation`, with optional decimal code
+and uppercase alphanumeric five-character SQLSTATE, a non-negative integer duration, and a
+four-hex error token. Other casing, unknown kinds, and appended payloads fail the format check.
+Synthetic FileSink fixtures execute the production formatter, error model, and token functions
+instead of maintaining separate query-failure strings.
+
 The audit recognizes prohibited SQL/credential/authentication/key/identifier/value patterns and
 strictly bounds the existing authentication, packet, and query diagnostic formats. Four-hex
 `Logger.mask()`/`errorToken()` values remain permitted pseudonyms, not anonymization. Supplied
