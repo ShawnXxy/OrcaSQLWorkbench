@@ -94,6 +94,13 @@ fragmentation/coalescing, tiny deliveries, terminal cleanup, late callbacks, TLS
 consumer cancellation, and an exact 64 MiB logical packet through the production transport.
 These deterministic tests and ArkTS compilation do not substitute for device memory or live
 TCP/TLS performance measurements.
+The test socket's remote-certificate response uses the SDK's encoded-certificate type and can
+resolve, reject or remain pending. A separate test-only certificate-kit fixture supplies explicitly
+configured decoded SAN/CN/IP identities, so `VERIFY_IDENTITY` runs through the transport upgrade
+path, including mismatch, retrieval/decode failure and late completion after terminal failure.
+The synthetic certificate marker is not a valid certificate; these fixtures do not parse real
+certificates, verify a chain or prove native TLS behavior. Production SDK declarations remain the
+type source rather than being duplicated in the socket mock.
 
 ## 3. Packet framing
 

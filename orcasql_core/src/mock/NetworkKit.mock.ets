@@ -1,4 +1,5 @@
 import { BusinessError } from '@kit.BasicServicesKit';
+import { cert } from '@kit.DeviceCertificateKit';
 
 interface MessageInfo {
   message: ArrayBuffer;
@@ -8,7 +9,7 @@ type MessageListener = (info: MessageInfo) => void;
 type CloseListener = () => void;
 type ErrorListener = (error: BusinessError) => void;
 
-/** Socket event delivery only; no network, TLS engine, or payload retention. */
+/** Deterministic socket events and certificate responses; no network or TLS engine. */
 export class MockSocket {
   closeCalls: number = 0;
   connectResult: Promise<void> | null = null;
@@ -17,6 +18,9 @@ export class MockSocket {
   connectFailure: Error | null = null;
   sendFailure: Error | null = null;
   closeFailure: Error | null = null;
+  remoteCertificateCalls: number = 0;
+  remoteCertificateResult: Promise<cert.EncodingBlob> | null = null;
+  remoteCertificateFailure: Error | null = null;
   private messageListener: MessageListener | null = null;
   private closeListener: CloseListener | null = null;
   private errorListener: ErrorListener | null = null;
@@ -60,6 +64,14 @@ export class MockSocket {
     this.closeCalls += 1;
     if (this.closeFailure !== null) throw this.closeFailure;
     return this.closeResult === null ? Promise.resolve() : this.closeResult;
+  }
+
+  getRemoteCertificate(): Promise<cert.EncodingBlob> {
+    this.remoteCertificateCalls += 1;
+    if (this.remoteCertificateFailure !== null) throw this.remoteCertificateFailure;
+    return this.remoteCertificateResult === null
+      ? Promise.reject(new Error('Synthetic remote certificate is not configured'))
+      : this.remoteCertificateResult;
   }
 
   get listenerCount(): number {

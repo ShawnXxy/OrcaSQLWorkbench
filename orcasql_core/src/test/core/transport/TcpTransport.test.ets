@@ -1,11 +1,13 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { socket as platformSocket } from '@kit.NetworkKit';
+import { cert as platformCert } from '@kit.DeviceCertificateKit';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../../../main/ets/core/model/OrcaSqlError';
 import { dnsNameFromSan, dnsNameMatchesHost, ipAddressBytes, TcpByteSender,
   MAX_RECEIVE_BUFFER_BYTES, TcpTransport } from '../../../main/ets/core/transport/TcpTransport';
 import { remainingPacketWriteTimeMs } from '../../../main/ets/mysql/protocol/PacketChannel';
 import { SslConfig, SslMode } from '../../../main/ets/core/model/ConnectionConfig';
 import { MockSocket, socket } from '../../../mock/NetworkKit.mock';
+import { MockX509Cert, cert } from '../../../mock/DeviceCertificateKit.mock';
 
 class HangingSender implements TcpByteSender {
   send(data: Uint8Array): Promise<void> {
@@ -26,6 +28,23 @@ class DeferredSender implements TcpByteSender {
   complete(): void {
     if (this.finish !== null) this.finish();
     this.finish = null;
+  }
+}
+
+class DeferredCertificate {
+  private finish: ((value: platformSocket.X509CertRawData) => void) | null = null;
+
+  read(): Promise<platformSocket.X509CertRawData> {
+    return new Promise<platformSocket.X509CertRawData>(
+      (resolve: (value: platformSocket.X509CertRawData) => void): void => {
+        this.finish = resolve;
+      });
+  }
+
+  complete(): void {
+    const finish = this.finish;
+    this.finish = null;
+    if (finish !== null) finish(remoteCertificateFixture());
   }
 }
 
@@ -54,6 +73,159 @@ class OperationOutcome {
 
 export default function tcpTransportTest() {
   describe('TcpTransport', () => {
+    it('reportsAnUnconfiguredRemoteCertificateThroughTheSdkTypedSocket', 0, async () => {
+      const tcp = platformSocket.constructTCPSocketInstance();
+      const tls = platformSocket.constructTLSSocketInstance(tcp);
+      let caught: Error | null = null;
+      try {
+        try {
+          await tls.getRemoteCertificate();
+        } catch (error) {
+          caught = error as Error;
+        }
+        expect(caught !== null).assertTrue();
+        expect(caught!.message).assertEqual('Synthetic remote certificate is not configured');
+      } finally {
+        await tls.close();
+      }
+    });
+
+    it('preservesConfiguredRemoteCertificateBytesThroughTheSdkPromiseContract', 0, async () => {
+      const configured = remoteCertificateFixture();
+      const peer = new MockSocket();
+      peer.remoteCertificateResult = Promise.resolve(configured);
+      socket.nextTls = peer;
+      const tcp = platformSocket.constructTCPSocketInstance();
+      const tls = platformSocket.constructTLSSocketInstance(tcp);
+      try {
+        const received = await tls.getRemoteCertificate();
+        expect(received.encodingFormat).assertEqual(platformCert.EncodingFormat.FORMAT_DER);
+        assertBytes(received.data, [0x30, 0]);
+        expect(peer.remoteCertificateCalls).assertEqual(1);
+      } finally {
+        socket.nextTls = null;
+        await tls.close();
+      }
+    });
+
+    it('verifiesDecodedCertificateIdentitiesThroughTheTlsUpgradePath', 0, async () => {
+      for (let mode = 0; mode < 5; mode++) {
+        const transport = new TcpTransport();
+        await transport.connect('synthetic.invalid', 3306, 1000);
+        transport.prepareTlsUpgrade();
+        const peer = new MockSocket();
+        peer.remoteCertificateResult = Promise.resolve(remoteCertificateFixture());
+        socket.nextTls = peer;
+        const certificate = new MockX509Cert();
+        certificate.dnsNames = [asciiBytes('*.example.com', 0)];
+        certificate.commonNames = ['nested.db.example.com'];
+        if (mode === 2) certificate.missingSubjectAltNames = true;
+        certificate.ipNames = [new Uint8Array([0x87, 4, 127, 0, 0, 1])];
+        cert.nextCertificate = certificate;
+        cert.createCalls = 0;
+        const config = requiredTls();
+        config.mode = SslMode.VERIFY_IDENTITY;
+        const host = mode === 0 ? 'db.example.com' : mode < 3 ? 'nested.db.example.com' :
+          mode === 3 ? '127.0.0.1' : '127.0.0.2';
+        try {
+          const error = await rejection(transport.upgradeToTls(host, 3306, config, 1000));
+          expect(peer.remoteCertificateCalls).assertEqual(1);
+          expect(cert.createCalls).assertEqual(1);
+          if (mode === 1 || mode === 4) {
+            expect(error !== null).assertTrue();
+            expect(error!.kind).assertEqual(OrcaSqlErrorKind.Tls);
+            expect(error!.message).assertEqual('TLS certificate does not match host ' + host);
+            expect(peer.closeCalls).assertEqual(1);
+            expect(await rejection(transport.read(1))).assertEqual(error);
+          } else {
+            expect(error === null).assertTrue();
+            peer.emitMessage(new Uint8Array([42]));
+            expect((await transport.read(1))[0]).assertEqual(42);
+          }
+        } finally {
+          cert.nextCertificate = null;
+          socket.nextTls = null;
+          await transport.close();
+        }
+      }
+    });
+
+    it('failsClosedOnRemoteCertificateRetrievalAndDecodeFailures', 0, async () => {
+      for (let mode = 0; mode < 4; mode++) {
+        const transport = new TcpTransport();
+        await transport.connect('synthetic.invalid', 3306, 1000);
+        transport.prepareTlsUpgrade();
+        const peer = new MockSocket();
+        const failure = new Error('Synthetic certificate retrieval failure');
+        if (mode === 0) peer.remoteCertificateFailure = failure;
+        else if (mode === 1) peer.remoteCertificateResult = Promise.reject(failure);
+        else {
+          const encoded = remoteCertificateFixture();
+          if (mode === 3) encoded.data = new Uint8Array([0]);
+          peer.remoteCertificateResult = Promise.resolve(encoded);
+        }
+        cert.nextCertificate = null;
+        if (mode === 3) cert.nextCertificate = new MockX509Cert();
+        cert.createCalls = 0;
+        socket.nextTls = peer;
+        const config = requiredTls();
+        config.mode = SslMode.VERIFY_IDENTITY;
+        try {
+          const error = await rejection(transport.upgradeToTls('db.example.com', 3306, config, 1000));
+          expect(error !== null).assertTrue();
+          expect(error!.kind).assertEqual(OrcaSqlErrorKind.Tls);
+          expect(peer.remoteCertificateCalls).assertEqual(1);
+          expect(cert.createCalls).assertEqual(mode >= 2 ? 1 : 0);
+          expect(error!.message.startsWith('Could not verify TLS server identity:')).assertTrue();
+          expect(peer.closeCalls).assertEqual(1);
+          expect(peer.listenerCount).assertEqual(0);
+        } finally {
+          cert.nextCertificate = null;
+          socket.nextTls = null;
+          await transport.close();
+        }
+      }
+    });
+
+    it('retainsTerminalFailureWhileRemoteCertificateRetrievalIsPending', 0, async () => {
+      const transport = new TcpTransport();
+      await transport.connect('synthetic.invalid', 3306, 1000);
+      transport.prepareTlsUpgrade();
+      const peer = new MockSocket();
+      const deferred = new DeferredCertificate();
+      peer.remoteCertificateResult = deferred.read();
+      socket.nextTls = peer;
+      const certificate = new MockX509Cert();
+      certificate.dnsNames = [asciiBytes('db.example.com', 0)];
+      cert.nextCertificate = certificate;
+      const config = requiredTls();
+      config.mode = SslMode.VERIFY_IDENTITY;
+      const outcome = new OperationOutcome();
+      const upgrade = outcome.observe(transport.upgradeToTls('db.example.com', 3306, config, 1000));
+      try {
+        await nextTask();
+        expect(peer.remoteCertificateCalls).assertEqual(1);
+        expect(outcome.settled).assertFalse();
+        peer.emitError();
+        await upgrade;
+        expect(outcome.error !== null).assertTrue();
+        expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Tls);
+        const terminal = outcome.error;
+        deferred.complete();
+        await nextTask();
+        expect(outcome.error === terminal).assertTrue();
+        expect(await rejection(transport.read(1))).assertEqual(terminal);
+        expect(peer.closeCalls).assertEqual(1);
+        expect(peer.listenerCount).assertEqual(0);
+      } finally {
+        deferred.complete();
+        cert.nextCertificate = null;
+        socket.nextTls = null;
+        await transport.close();
+        await upgrade;
+      }
+    });
+
     it('abortsAHangingWriteAndConsumerWhenAReadDeadlineExpires', 0, async () => {
       const sender = new DeferredSender();
       const transport = new TcpTransport(sender, 8);
@@ -543,6 +715,14 @@ function asciiBytes(value: string, trailingZeroes: number): Uint8Array {
   const data = new Uint8Array(value.length + trailingZeroes);
   for (let index = 0; index < value.length; index++) data[index] = value.charCodeAt(index);
   return data;
+}
+
+function remoteCertificateFixture(): platformSocket.X509CertRawData {
+  const encoded: platformSocket.X509CertRawData = {
+    encodingFormat: platformCert.EncodingFormat.FORMAT_DER,
+    data: new Uint8Array([0x30, 0])
+  };
+  return encoded;
 }
 
 function nextTask(delayMs: number = 0): Promise<void> {
