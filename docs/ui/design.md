@@ -128,6 +128,20 @@ the dialog open with fixed error text. A final close failure clears live identit
 workspace runtime, metadata, and navigator children; it retains the saved profile and requires an
 explicit reconnect. A rejected pre-close guard leaves the live session untouched.
 
+Connection deletion holds a per-profile guard through authorization, teardown, credential
+removal, and profile persistence. The profile remains visible until both storage operations
+complete. Only then is it removed; Home navigation also requires that the user has not changed
+the selected connection or page while deletion was pending.
+
+A credential-removal rejection reports that removal could not be confirmed. A profile-write
+rejection after credential removal reports that the saved password was removed. Both retain
+the displayed profile and a **Retry Delete** action, with connect, edit, and save blocked for
+that profile until deletion completes. Other profiles remain usable. Retry repeats idempotent
+credential removal and the serialized profile write; it does not recreate the password.
+Late callbacks cannot remove a replacement profile or project deletion success onto it.
+This retry state is in memory, not a cross-store crash transaction; see
+[connection deletion recovery](../connector/design.md#connection-deletion-recovery).
+
 ### 2.1 Server identity (driver-neutral)
 
 The workspace connection band shows the connection name on the first line and the server

@@ -1,4 +1,5 @@
 import connectionProfileCodecTest from './ConnectionProfileCodec.test';
+import connectionProfileDeletionTest from './ConnectionProfileDeletion.test';
 import connectionDialogTest from './ConnectionDialog.test';
 import credentialPersistenceTest from './CredentialPersistence.test';
 import connectionFormValidationTest from './ConnectionFormValidation.test';
@@ -13,6 +14,7 @@ export default function testsuite(): void {
   credentialPersistenceTest();
   connectionFormValidationTest();
   connectionProfileCodecTest();
+  connectionProfileDeletionTest();
   connectionProfileLifecycleCoordinatorTest();
   connectionProfileMapperTest();
   connectionSearchTest();

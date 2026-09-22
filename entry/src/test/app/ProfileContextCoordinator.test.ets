@@ -3,8 +3,8 @@ import { DatabaseSessionStatus, SslMode } from '@arkdb/mysql';
 import { ProfileContextAction, ProfileContextCoordinator, ProfileContextPort, ProfileContextState } from
   '../../main/ets/app/services/ProfileContextCoordinator';
 import { ConnectionProfile, DbKind } from '../../main/ets/features/connections/model/ConnectionProfile';
-import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
-  ProfileTeardownOutcome } from
+import { ConnectionProfileDeletionPort, ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort,
+  ConnectionSaveRequest, ProfileTeardownOutcome } from
   '../../main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator';
 import { EditorTab } from '../../main/ets/features/sql-editor/model/EditorTab';
 import { WorkspaceExecutionState, WorkspaceSessionState, WorkspaceViewModel } from
@@ -31,7 +31,8 @@ class Deferred<T> {
   }
 }
 
-class ProfileContextHarness implements ConnectionProfileLifecyclePort, ProfileContextPort {
+class ProfileContextHarness implements ConnectionProfileLifecyclePort, ConnectionProfileDeletionPort,
+  ProfileContextPort {
   readonly workspace: WorkspaceViewModel = new WorkspaceViewModel();
   state: ProfileContextState = new ProfileContextState();
   onStateChanged: ((state: ProfileContextState) => void) | null = null;
@@ -50,6 +51,11 @@ class ProfileContextHarness implements ConnectionProfileLifecyclePort, ProfileCo
   lastSavedPassword: string | undefined = undefined;
   reconnectCount: number = 0;
   saved: ConnectionProfile | null = null;
+  readonly profile: ConnectionProfile = endpointProfile();
+  profiles: ConnectionProfile[] = [this.profile];
+  deletePasswordCount: number = 0;
+  deletePersistCount: number = 0;
+  deleteProjectionCount: number = 0;
   exists: boolean = true;
   forceDisconnectPending: boolean = false;
 
@@ -69,6 +75,33 @@ class ProfileContextHarness implements ConnectionProfileLifecyclePort, ProfileCo
 
   authorizeEndpointChange(profileId: string): Promise<void> {
     return this.context.request(profileId, ProfileContextAction.SaveEndpoint, this);
+  }
+
+  authorizeDeletion(profileId: string): Promise<void> {
+    return this.context.request(profileId, ProfileContextAction.Delete, this);
+  }
+
+  isCurrentProfile(profile: ConnectionProfile): boolean {
+    return this.exists && this.profiles.indexOf(profile) >= 0;
+  }
+
+  getProfiles(): ConnectionProfile[] {
+    return this.profiles;
+  }
+
+  deletePassword(profileId: string): Promise<void> {
+    this.deletePasswordCount++;
+    return Promise.resolve();
+  }
+
+  persistProfiles(profiles: ConnectionProfile[]): Promise<void> {
+    this.deletePersistCount++;
+    return Promise.resolve();
+  }
+
+  projectProfileDeleted(profile: ConnectionProfile, profiles: ConnectionProfile[]): void {
+    this.profiles = profiles;
+    this.deleteProjectionCount++;
   }
 
   isCurrent(profileId: string): boolean {
@@ -124,6 +157,67 @@ class ProfileContextHarness implements ConnectionProfileLifecyclePort, ProfileCo
 
 export default function profileContextCoordinatorTest(): void {
   describe('ProfileContextCoordinator', () => {
+    it('authorizesDeletionInExecutionCommandTransactionOrderBeforeTeardownAndStorage', 0, async () => {
+      const harness = new ProfileContextHarness();
+      harness.addTransaction('first');
+      harness.addTransaction('second');
+      harness.workspace.setCommandPending('first', true);
+      harness.workspace.setExecutionState('second', WorkspaceExecutionState.Running);
+      const executing = await harness.lifecycle.deleteProfile(harness.profile, harness).then(
+        (): string => 'deleted',
+        (error: Object): string => (error as Error).message);
+      expect(executing).assertEqual('Stop the running statement before deleting this connection.');
+      expect(harness.closeCount).assertEqual(0);
+      expect(harness.deletePasswordCount).assertEqual(0);
+
+      harness.workspace.setExecutionState('second', WorkspaceExecutionState.Idle);
+      const commandPending = await harness.lifecycle.deleteProfile(harness.profile, harness).then(
+        (): string => 'deleted',
+        (error: Object): string => (error as Error).message);
+      expect(commandPending).assertEqual('Wait for the pending session command before deleting this connection.');
+      expect(harness.closeCount).assertEqual(0);
+      expect(harness.deletePersistCount).assertEqual(0);
+
+      harness.workspace.setCommandPending('first', false);
+      const deleting = harness.lifecycle.deleteProfile(harness.profile, harness);
+      await flush();
+      expect(harness.state.action).assertEqual(ProfileContextAction.Delete);
+      expect(harness.lifecycle.deletionState().isPending('profile')).assertTrue();
+      expect(harness.closeCount).assertEqual(0);
+      expect(harness.commands.length).assertEqual(0);
+      harness.transaction.resolve(resolvedStatus());
+      await harness.context.resolve(false);
+      await deleting;
+
+      expect(harness.commands.join(',')).assertEqual('rollback:editor:profile:first,rollback:editor:profile:second');
+      expect(harness.closeCount).assertEqual(1);
+      expect(harness.deletePasswordCount).assertEqual(1);
+      expect(harness.passwordReadCount).assertEqual(0);
+      expect(harness.deletePersistCount).assertEqual(1);
+      expect(harness.deleteProjectionCount).assertEqual(1);
+      expect(harness.profiles.length).assertEqual(0);
+    });
+
+    it('cancelsHeldDeletionWithoutAccessingCredentialsOrChangingProfiles', 0, async () => {
+      const harness = new ProfileContextHarness();
+      harness.addTransaction('query');
+      const deleting = harness.lifecycle.deleteProfile(harness.profile, harness).then(
+        (): string => 'deleted',
+        (error: Object): string => (error as Error).message);
+      await flush();
+      harness.context.cancel();
+
+      expect((await deleting).indexOf('cancelled') >= 0).assertTrue();
+      expect(harness.lifecycle.deletionState().isPending('profile')).assertFalse();
+      expect(harness.lifecycle.deletionState().needsRetry('profile')).assertFalse();
+      expect(harness.closeCount).assertEqual(0);
+      expect(harness.passwordReadCount).assertEqual(0);
+      expect(harness.deletePasswordCount).assertEqual(0);
+      expect(harness.deletePersistCount).assertEqual(0);
+      expect(harness.deleteProjectionCount).assertEqual(0);
+      expect(harness.workspace.runtime('query').inTransaction).assertTrue();
+    });
+
     it('retainsEndpointSaveUntilTheExplicitTransactionChoiceCompletes', 0, async () => {
       const harness = new ProfileContextHarness();
       harness.addTransaction('query');
