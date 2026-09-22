@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { releaseRootIdentity } from './release-policy.mjs';
+import { readFileForReplacement } from './release-io.mjs';
 
 const EVIDENCE_CHECKER = fileURLToPath(new URL('./check-mysql-v1-evidence.mjs', import.meta.url));
 const DELIVERY_CAPABILITIES = [
@@ -14,10 +15,24 @@ const DELIVERY_CAPABILITIES = [
 const DELIVERY_SOURCES = [
   '.github/workflows/build.yml',
   '.github/workflows/release.yml',
+  '.github/actions/setup-harmonyos/action.yml',
+  'tools/release-cli.mjs',
+  'tools/release-policy.mjs',
+  'tools/release-io.mjs',
+  'tools/release-credentials.mjs',
+  'tools/sdk-signing-provider.mjs',
+  'tools/setup-harmonyos.mjs',
+  'tools/run-hvigor.mjs',
   'tools/set-app-version.mjs',
+  'tools/release-har.mjs',
   'tools/materialize-signing.mjs',
   'tools/run-fallback-signing.mjs',
-  'tools/agc-publish.mjs'
+  'tools/agc-publish.mjs',
+  'tools/check-release-readiness.mjs',
+  'tools/delivery-readiness.mjs',
+  'tools/source-fingerprint.mjs',
+  'tools/check-mysql-v1-evidence.mjs',
+  'tools/mysql-v1-evidence-input.mjs'
 ];
 export async function deliveryReadiness(
   root,
@@ -28,12 +43,30 @@ export async function deliveryReadiness(
   releaseTag = process.env.MYSQL_V1_TAG
 ) {
   const repositoryRoot = resolve(root);
+  const configurationReady = configurationViolations.length === 0 &&
+    DELIVERY_CAPABILITIES.every((capability) => capabilities[capability] === true);
+  let rootIdentity;
+  try {
+    rootIdentity = await releaseRootIdentity(repositoryRoot);
+  } catch {
+    return {
+      configurationReady, implementationAvailable: false, certificationComplete: false,
+      deliveryReady: false,
+      implementationBlockers: [
+        'canonical repository root: every ancestor must be a real directory without symbolic links'
+      ],
+      certificationBlockers: ['certification requires a verified canonical repository root']
+    };
+  }
   const implementationBlockers = [];
+  const sourceSnapshots = [];
   for (const path of DELIVERY_SOURCES) {
     try {
-      const metadata = await lstat(join(repositoryRoot, ...path.split('/')));
-      if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size === 0) {
-        implementationBlockers.push(`${path}: delivery source must be a non-empty regular file`);
+      const snapshot = await readFileForReplacement(repositoryRoot, path);
+      if (snapshot.bytes.length === 0) {
+        implementationBlockers.push(`${path}: delivery source must be a non-empty single-link regular file`);
+      } else {
+        sourceSnapshots.push({ path, snapshot });
       }
     } catch (error) {
       implementationBlockers.push(error.code === 'ENOENT'
@@ -43,6 +76,7 @@ export async function deliveryReadiness(
   }
   let tagObject;
   try {
+    await releaseRootIdentity(repositoryRoot, rootIdentity);
     tagObject = annotatedTagObject(repositoryRoot, releaseTag);
     const commit = gitOutput(repositoryRoot, ['rev-parse', '--verify', `${tagObject}^{commit}`]);
     const entries = gitOutput(repositoryRoot, [
@@ -67,8 +101,30 @@ export async function deliveryReadiness(
   }
   // Source availability is not behavioral correctness; executed evidence is a
   // separate mandatory gate and cannot be replaced with approvals or placeholders.
-  const certificationBlockers = await validateCertification(repositoryRoot, releaseTag, tagObject);
-  if (tagObject) {
+  let certificationBlockers;
+  try {
+    await releaseRootIdentity(repositoryRoot, rootIdentity);
+    const changedSources = await sourceCustodyViolations(sourceSnapshots);
+    if (changedSources.length > 0) {
+      implementationBlockers.push(...changedSources);
+      certificationBlockers = ['certification requires unchanged delivery source custody'];
+    }
+  } catch {
+    implementationBlockers.push('repository root changed before delivery certification');
+    certificationBlockers = ['certification requires an unchanged canonical repository root'];
+  }
+  if (certificationBlockers === undefined) {
+    certificationBlockers = await validateCertification(repositoryRoot, releaseTag, tagObject);
+  }
+  let rootUnchanged = true;
+  try {
+    await releaseRootIdentity(repositoryRoot, rootIdentity);
+  } catch {
+    rootUnchanged = false;
+    implementationBlockers.push('repository root changed during delivery certification');
+    certificationBlockers = [...certificationBlockers, 'repository root changed during delivery certification'];
+  }
+  if (tagObject && rootUnchanged) {
     try {
       if (annotatedTagObject(repositoryRoot, releaseTag) !== tagObject) {
         implementationBlockers.push('release tag changed during delivery certification');
@@ -77,9 +133,15 @@ export async function deliveryReadiness(
       implementationBlockers.push(`release tag changed during delivery certification: ${error.message}`);
     }
   }
+  if (rootUnchanged) {
+    const changedSources = await sourceCustodyViolations(sourceSnapshots);
+    if (changedSources.length > 0) {
+      implementationBlockers.push(...changedSources);
+      certificationBlockers = [...certificationBlockers,
+        'delivery source custody changed during certification'];
+    }
+  }
   const implementationAvailable = implementationBlockers.length === 0;
-  const configurationReady = configurationViolations.length === 0 &&
-    DELIVERY_CAPABILITIES.every((capability) => capabilities[capability] === true);
   const certificationComplete = certificationBlockers.length === 0;
   return {
     configurationReady,
@@ -89,6 +151,18 @@ export async function deliveryReadiness(
     implementationBlockers,
     certificationBlockers
   };
+}
+
+async function sourceCustodyViolations(snapshots) {
+  const violations = [];
+  for (const { path, snapshot } of snapshots) {
+    try {
+      await snapshot.verifyUnchanged();
+    } catch {
+      violations.push(`${path}: delivery source custody changed after admission`);
+    }
+  }
+  return violations;
 }
 
 function annotatedTagObject(root, tag) {

@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-08-26 |
+| **Last updated** | 2026-09-20 |
 
 ---
 
@@ -70,12 +70,22 @@ npm run build:entry
 
 | Command | What it does | Needs HarmonyOS toolchain? |
 |---|---|---|
-| `npm run check` | **The full local gate.** Runs the Node gate, both builds, and both Hypium suites. | Yes |
+| `npm run check` | **The full local gate.** Runs the Node gate, HAR/production-HAP/test-HAP builds, and both Hypium suites. | Yes |
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
+| `npm run check:mysql-v1-evidence` | Runs the canonical evidence/projection/fingerprint suites, validates the current campaign, and checks generated projections; included in the fast CI gate | No |
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
-| `npm run test:release-tools` | Tests the fail-closed Phase 0 release contract and rejects unsupported release, signing, fallback, or AppGallery paths | No |
+| `npm run test:release-tools` | Serial policy/delivery, setup/archive, version/HAR, SDK-signing/fallback, and publication-orchestration fixtures; no real signing or publication | No |
+| `npm run test:mysql-v1-campaign` | Campaign receipt/source/timeout tests and independently admitted HDC-install boundary tests | No |
+| `npm run test:mysql-v1-verifiers` | Bounded local evidence-input, FileSink audit, and concrete migration-comparison tests | No |
+| `npm run mysql:v1:campaign -- --list-scenarios` | Lists the 20 implemented assertion/dispatch contracts and their native support and default-runner blockers | No |
+| `npm run mysql:v1:campaign -- --preflight` | Read-only campaign admission; a blocked campaign or missing complete physical runner exits nonzero | No |
+| `npm run audit:mysql-v1-logs -- --input ROOT --manifest FILE --expected FILE` | Verifies an explicitly bound local FileSink bundle; scope-limited success does not establish native HiLog coverage | No |
+| `npm run verify:mysql-v1-migration -- --input ROOT --manifest FILE --expected FILE` | Checks concrete source/destination snapshots and absence probes against migration acceptance | No |
+| `npm run release:inspect-code` | Read-only default-provider and engineering-blocker inspection; not approval or certification | No |
 | `npm run check:release-readiness` | Validates the current non-secret release prerequisite record against the repository state | No |
+| `npm run test:mysql-v1-code-complete` | Exercises the code gate with isolated Git, process, registry, provider, and native-evidence fixtures; never runs the real toolchain | No |
+| `npm run check:mysql-v1-code-complete` | Runs fresh implementation/behavior checks, clean unsigned native builds, strict Hypium reports, and artifact-shape checks for a clean committed checkout; reports engineering and external blockers separately | Yes |
 | `npm run check:mysql-v1-delivery-ready` | Requires approved configuration, delivery entry-point availability, and strict executed/signed/publication evidence for `MYSQL_V1_TAG`; not a publishing preflight or a code-completeness proof | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
@@ -101,11 +111,45 @@ Unit suites use static `List.test.ets` registries. `npm run check:ohos-tests` fa
 suite is outside its owning area or cannot be reached from the module root registry. Test source
 is compiled only by test targets and is not part of the production HAP or HAR.
 
+The [code-completeness gate](release/design.md#code-completeness-and-local-reproducibility)
+additionally follows unconditional registry calls, binds evidence to the unchanged source, and
+rejects missing or skipped required execution. Use
+`npm run check:mysql-v1-code-complete -- --offline-only` for an explicitly incomplete,
+toolchain-free assessment; it always exits nonzero, even when its offline checks pass.
+`--output DIRECTORY` selects the report parent and `--expected-commit SHA` pins the checkout.
+The full gate uses unsigned profiles and neither restores dependencies nor supplies approvals.
+When sharing a toolchain, serialize this command with all other Hvigor/Hypium work.
+
+### Guarded operation commands
+
+`setup:hosted`, `release:set-version`, `release:har`, `release:sign`,
+`release:sign-fallback`, and `release:appgallery` dispatch through `tools/release-cli.mjs`.
+With npm, use `npm run release:har -- --input RELATIVE_JSON` (optionally adding `--root PATH`);
+npm consumes that first `--`. For direct invocation, put the input flags before the CLI separator:
+`node tools\release-cli.mjs release-har --input RELATIVE_JSON`.
+Only setup accepts bounded Hvigor arguments after the CLI's own separator, for example
+`npm run setup:hosted -- --input RELATIVE_JSON -- --mode module`.
+These are **operations**, not evidence checks.
+They require the independent approved capability and exact enablement flag where applicable,
+before input/credential materialization or adapter construction. Do not activate them merely
+because their fixture suites passed.
+
+The implemented SDK signing/fallback provider does not supply credentials or permission to sign.
+AppGallery has guarded orchestration but still reports an unavailable complete default wire
+binding. Use the exact non-secret input contracts and sequence in
+[`release/release-prerequisites.md`](release/release-prerequisites.md); the code gate does not
+invoke these operations. Verifier input roots are absolute local bundle directories, while their
+manifest/expected-binding paths are relative to that root.
+
+### Physical versus deterministic tests
+
 The `entry/src/ohosTest/ets/test/sql-editor/` registry contains target-device source for retained
 tab state, app-sandbox workspace recovery through a fresh store, stale snapshot rejection and
-runtime failure projection, and 50,000-row navigation through the ArkUI `IDataSource`. The
-test HAP compiles with `npm run build:ohos-test`. The repository does not yet define an approved
-command that installs and runs it on physical hardware. Do not substitute
+runtime failure projection, 50,000-row navigation through the ArkUI `IDataSource`, and the
+four-case campaign recovery suite using test-only Worker/timer ports. The test HAP compiles with
+`npm run build:ohos-test`; compilation is not physical execution. The reviewed HDC adapter installs
+pinned packages only after independent admission; it does not provide the missing default launch,
+scenario execution, or capture workflow. No approved complete physical run is recorded. Do not substitute
 `npm run test:ohos:entry`; that command runs `entry/src/test/`, not `entry/src/ohosTest/`.
 
 Physical SQL-editor evidence requires the approved device, OS build, production HAP revision,
@@ -123,16 +167,18 @@ API-24 devices against operator-verified isolated synthetic fixtures.
 
 `check:sql-editor` is what CI runs
 ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). It
-includes `test:release-tools` and
-`check:release-readiness`, so changes to release evidence, workflows, `AppScope/app.json5`, or
-`build-profile.json5` must preserve the distinction between dormant admission and activation.
+includes the release, campaign/HDC, verifier, and code-gate fixture suites plus
+`check:release-readiness`, so changes to release evidence, workflows, the setup action, target-test
+sources, `AppScope/app.json5`, or `build-profile.json5` preserve the distinction between dormant
+admission and activation.
 Explicitly classified offline tests, import-safe guarded source, and hard-disabled workflows may
 be added before external approval. Activating an operation still requires its approved capability
 and exact enablement flag where applicable; unknown executable paths remain rejected. See
 [release design](release/design.md#dormant-implementation-and-operation-activation).
 **CI does not compile ArkTS and does not run the Hypium tests** — that remains
 [roadmap R3–R6](roadmap.md#r3) and [L26](roadmap.md#l26). Core-only changes do trigger the fast
-Node gate. Until hosted jobs land, run `npm run check` locally before pushing.
+Node gate. Until the dormant hosted jobs are approved and exercised, run `npm run check` locally
+before pushing.
 
 > `hvigorw test` exits 0 and prints `BUILD SUCCESSFUL` even when assertions fail. That is why
 > `test:ohos` goes through [`tools/run-ohos-tests.mjs`](../tools/run-ohos-tests.mjs) and the shared

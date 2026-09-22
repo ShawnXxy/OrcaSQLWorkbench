@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { promises as mutableFs } from 'node:fs';
+import { cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { certificationViolations, deliveryReadiness } from './delivery-readiness.mjs';
+import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const releaseTag = 'delivery-fixture';
@@ -19,12 +22,17 @@ const approvedCapabilities = {
 const sources = new Map([
   ['.github/workflows/build.yml',
     'name: build\non: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n' +
-    '    steps:\n      - run: npm run build:core\n'],
+    '    steps:\n      - run: node tools/release-cli.mjs setup-harmonyos\n'],
   ['.github/workflows/release.yml',
     'name: release\non: workflow_dispatch\njobs:\n  release:\n    runs-on: ubuntu-latest\n' +
-    '    steps:\n      - run: node tools/set-app-version.mjs\n'],
+    '    steps:\n      - run: node tools/release-cli.mjs release-har\n'],
+  ['.github/actions/setup-harmonyos/action.yml',
+    'name: setup\nruns:\n  using: composite\n  steps:\n' +
+    '    - run: node tools/release-cli.mjs setup-harmonyos\n      shell: bash\n'],
   ...[
+    ['setup-harmonyos', 'hostedCiReady'],
     ['set-app-version', 'tagVersionReady'],
+    ['release-har', 'harReleaseReady'],
     ['materialize-signing', 'signingReady'],
     ['run-fallback-signing', 'fallbackReady'],
     ['agc-publish', 'appGalleryReady']
@@ -33,21 +41,36 @@ const sources = new Map([
     "import { defineReleaseOperation } from './release-policy.mjs';\n" +
     `export const run = defineReleaseOperation('${capability}',\n` +
     '  async (adapter) => adapter.execute());\n'
-  ])
+  ]),
+  ...[
+    'release-cli', 'release-policy', 'release-io', 'release-credentials',
+    'sdk-signing-provider', 'run-hvigor', 'check-release-readiness',
+    'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence', 'mysql-v1-evidence-input'
+  ].map((name) => [`tools/${name}.mjs`, '// Availability fixture, not behavioral proof.\n'])
 ]);
 
-test('the repository has missing implementation and certification, independently of approvals',
+test('repository entry points do not supply approvals, tagged availability, or executed certification',
   async () => {
-    const result = await deliveryReadiness(repoRoot, approvedCapabilities);
-    assert.equal(result.configurationReady, true);
+    const configuration = await releaseConfigurationReadiness(repoRoot);
+    const result = await deliveryReadiness(
+      repoRoot, configuration.capabilities, configuration.violations, undefined, '');
+    assert.equal(result.configurationReady, false);
     assert.equal(result.implementationAvailable, false);
     assert.equal(result.certificationComplete, false);
     assert.equal(result.deliveryReady, false);
     for (const path of sources.keys()) {
-      assert.ok(result.implementationBlockers.includes(`${path}: delivery source is missing`));
+      const metadata = await lstat(join(repoRoot, ...path.split('/')));
+      assert.equal(metadata.isFile() && !metadata.isSymbolicLink() && metadata.size > 0, true, path);
+      assert.equal(result.implementationBlockers.includes(`${path}: delivery source is missing`), false);
     }
+    assert.match(result.implementationBlockers.join('\n'), /tagged delivery sources:.*MYSQL_V1_TAG/);
     assert.match(result.certificationBlockers.join('\n'), /AppGallery publication evidence is required/);
     assert.match(result.certificationBlockers.join('\n'), /signed-HAP smoke/);
+
+    const approvalsAlone = await deliveryReadiness(repoRoot, approvedCapabilities, [], undefined, '');
+    assert.equal(approvalsAlone.configurationReady, true);
+    assert.equal(approvalsAlone.certificationComplete, false);
+    assert.equal(approvalsAlone.deliveryReady, false);
   });
 
 test('availability plus a successful certification validator permits aggregate readiness',
@@ -82,7 +105,7 @@ test('availability plus a successful certification validator permits aggregate r
     assert.match(uncertified.certificationBlockers.join('\n'), /campaign/);
   });
 
-test('each missing entry point independently blocks delivery even with certification',
+test('each missing delivery source independently blocks delivery even with certification',
   async (t) => {
     const root = await fixture(t);
     for (const path of sources.keys()) {
@@ -99,19 +122,58 @@ test('each missing entry point independently blocks delivery even with certifica
     }
   });
 
-test('checkout additions cannot supply entry points absent from the certified tag', async (t) => {
+test('a complete certified tag cannot supply a missing local delivery source', async (t) => {
   const root = await fixture(t);
   await writeSources(root);
-  await rm(join(root, 'tools', 'agc-publish.mjs'));
   await tagSources(root);
-  await write(root, 'tools/agc-publish.mjs', sources.get('tools/agc-publish.mjs'));
-  const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
-  assert.equal(result.certificationComplete, true);
-  assert.equal(result.implementationAvailable, false);
-  assert.equal(result.deliveryReady, false);
-  assert.deepEqual(result.implementationBlockers, [
-    'tools/agc-publish.mjs: delivery source is missing from the certified tag'
-  ]);
+  for (const [path, content] of sources) {
+    await rm(join(root, ...path.split('/')));
+    const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+    assert.equal(result.certificationComplete, true);
+    assert.equal(result.implementationAvailable, false);
+    assert.equal(result.deliveryReady, false);
+    assert.deepEqual(result.implementationBlockers, [`${path}: delivery source is missing`]);
+    await write(root, path, content);
+  }
+});
+
+test('a complete certified tag cannot admit a hard-linked local delivery source', async (t) => {
+  const root = await fixture(t);
+  const outside = await fixture(t);
+  const alias = join(outside, 'source-alias');
+  await writeSources(root);
+  await tagSources(root);
+  for (const path of sources.keys()) {
+    await link(join(root, ...path.split('/')), alias);
+    const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+    assert.equal(result.certificationComplete, true);
+    assert.equal(result.implementationAvailable, false, path);
+    assert.equal(result.deliveryReady, false, path);
+    assert.equal(result.implementationBlockers.length, 1);
+    assert.match(result.implementationBlockers[0], /single-link/);
+    assert.ok(result.implementationBlockers[0].startsWith(`${path}:`));
+    await rm(alias);
+  }
+  const regular = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+  assert.equal(regular.implementationAvailable, true);
+  assert.equal(regular.deliveryReady, true);
+});
+
+test('checkout additions cannot supply delivery sources absent from the certified tag', async (t) => {
+  const root = await fixture(t);
+  for (const [path, content] of sources) {
+    await writeSources(root);
+    await rm(join(root, ...path.split('/')));
+    await tagSources(root);
+    await write(root, path, content);
+    const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+    assert.equal(result.certificationComplete, true);
+    assert.equal(result.implementationAvailable, false);
+    assert.equal(result.deliveryReady, false);
+    assert.deepEqual(result.implementationBlockers, [
+      `${path}: delivery source is missing from the certified tag`
+    ]);
+  }
 });
 
 test('checkout replacements cannot hide empty or symlink blobs in the certified tag', async (t) => {
@@ -131,6 +193,175 @@ test('checkout replacements cannot hide empty or symlink blobs in the certified 
   assert.equal(result.implementationBlockers.length, 2);
   assert.ok(result.implementationBlockers.every((value) =>
     value.endsWith('certified delivery source must be a non-empty regular Git blob')));
+});
+
+test('a certified Git blob cannot mask linked on-disk delivery ancestors', async (t) => {
+  for (const path of ['.github', '.github/actions', '.github/actions/setup-harmonyos', 'tools']) {
+    await t.test(path, async (subtest) => {
+      const root = await fixture(subtest);
+      const foreign = await fixture(subtest);
+      await writeSources(root);
+      await tagSources(root);
+      const localPath = join(root, ...path.split('/'));
+      const foreignPath = join(foreign, 'tree');
+      await rename(localPath, foreignPath);
+      await symlink(foreignPath, localPath, process.platform === 'win32' ? 'junction' : 'dir');
+      const result = await deliveryReadiness(root, approvedCapabilities, [], () => [], releaseTag);
+      assert.equal(result.certificationComplete, true);
+      assert.equal(result.implementationAvailable, false);
+      assert.equal(result.deliveryReady, false);
+      assert.match(result.implementationBlockers.join('\n'), /release directory must not be a link or non-directory/);
+      assert.doesNotMatch(result.implementationBlockers.join('\n'), /certified tag|Git blob/);
+    });
+  }
+});
+
+test('a linked repository root cannot supply on-disk delivery availability', async (t) => {
+  const root = await fixture(t);
+  const parent = await fixture(t);
+  await writeSources(root);
+  await tagSources(root);
+  const alias = join(parent, 'checkout');
+  await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const result = await deliveryReadiness(alias, approvedCapabilities, [], () => [], releaseTag);
+  assert.equal(result.certificationComplete, false);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /ancestor.*real directory/);
+});
+
+test('delivery rejects a linked ancestor above its selected root before certification', async (t) => {
+  const parent = await fixture(t);
+  const container = await fixture(t);
+  const root = join(parent, 'repo');
+  await mkdir(root);
+  await writeSources(root);
+  await tagSources(root);
+  const alias = join(container, 'parent-link');
+  await symlink(parent, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  let certifications = 0;
+  const result = await deliveryReadiness(join(alias, 'repo'), approvedCapabilities, [], () => {
+    certifications++;
+    return [];
+  }, releaseTag);
+  assert.equal(certifications, 0);
+  assert.equal(result.configurationReady, true);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.certificationComplete, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /canonical repository root/);
+  assert.match(result.certificationBlockers.join('\n'), /repository root/);
+});
+
+test('delivery fails closed if the repository root becomes an alias during certification', async (t) => {
+  const parent = await fixture(t);
+  const root = join(parent, 'repo');
+  const moved = join(parent, 'moved');
+  await mkdir(root);
+  await writeSources(root);
+  await tagSources(root);
+  const result = await deliveryReadiness(root, approvedCapabilities, [], async () => {
+    await rename(root, moved);
+    await symlink(moved, root, process.platform === 'win32' ? 'junction' : 'dir');
+    return [];
+  }, releaseTag);
+  assert.equal(result.certificationComplete, false);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
+  assert.match(result.certificationBlockers.join('\n'), /repository root.*changed/);
+});
+
+test('a different directory with identical tagged files cannot replace the admitted root', async (t) => {
+  const parent = await fixture(t);
+  const root = join(parent, 'repo');
+  const moved = join(parent, 'moved');
+  await mkdir(root);
+  await writeSources(root);
+  await tagSources(root);
+  const result = await deliveryReadiness(root, approvedCapabilities, [], async () => {
+    await rename(root, moved);
+    await cp(moved, root, { recursive: true });
+    return [];
+  }, releaseTag);
+  assert.equal(result.certificationComplete, false);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.deliveryReady, false);
+  assert.match(result.implementationBlockers.join('\n'), /repository root.*changed/);
+  assert.match(result.certificationBlockers.join('\n'), /repository root.*changed/);
+});
+
+test('delivery retains source parents, leaf identities and bytes through certification', async (t) => {
+  for (const mutation of ['tools-parent', 'workflow-parent', 'same-byte-file', 'in-place-bytes']) {
+    await t.test(mutation, async (subtest) => {
+      const root = await fixture(subtest);
+      await writeSources(root);
+      await tagSources(root);
+      let validations = 0;
+      const result = await deliveryReadiness(root, approvedCapabilities, [], async () => {
+        validations++;
+        if (mutation.endsWith('parent')) {
+          const path = mutation === 'tools-parent' ? join(root, 'tools') : join(root, '.github', 'workflows');
+          const original = join(root, 'original-sources');
+          await rename(path, original);
+          await cp(original, path, { recursive: true });
+        } else {
+          const path = join(root, 'tools', 'release-cli.mjs');
+          if (mutation === 'same-byte-file') {
+            const original = join(root, 'original-cli.mjs');
+            await rename(path, original);
+            await cp(original, path);
+          } else {
+            await writeFile(path, '// Source changed during certification.\n');
+          }
+        }
+        return [];
+      }, releaseTag);
+      assert.equal(validations, 1);
+      assert.equal(result.implementationAvailable, false);
+      assert.equal(result.certificationComplete, false);
+      assert.equal(result.deliveryReady, false);
+      assert.match(result.implementationBlockers.join('\n'), /source.*changed/);
+      assert.match(result.certificationBlockers.join('\n'), /source/);
+    });
+  }
+});
+
+test('source changes during inventory capture reject before certification is invoked', async (t) => {
+  const root = await fixture(t);
+  await writeSources(root);
+  await tagSources(root);
+  const last = join(root, 'tools', 'mysql-v1-evidence-input.mjs');
+  const target = join(root, 'tools', 'release-cli.mjs');
+  const open = mutableFs.open;
+  let changed = false;
+  t.mock.method(mutableFs, 'open', async (path, ...args) => {
+    const handle = await open(path, ...args);
+    if (path !== last || changed) return handle;
+    return {
+      stat: (options) => handle.stat(options),
+      read: (...parameters) => handle.read(...parameters),
+      async close() {
+        await handle.close();
+        if (!changed) {
+          changed = true;
+          await writeFile(target, '// Changed while inventory was read.\n');
+        }
+      }
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let validations = 0;
+  const result = await deliveryReadiness(root, approvedCapabilities, [], () => {
+    validations++;
+    return [];
+  }, releaseTag);
+  assert.equal(changed, true);
+  assert.equal(validations, 0);
+  assert.equal(result.implementationAvailable, false);
+  assert.equal(result.certificationComplete, false);
+  assert.match(result.certificationBlockers.join('\n'), /unchanged delivery source custody/);
 });
 
 test('availability requires an annotated tag, not a lightweight tag or branch', async (t) => {

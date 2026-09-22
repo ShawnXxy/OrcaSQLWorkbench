@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { certificationViolations, deliveryReadiness } from './delivery-readiness.mjs';
+import { deviceSelectorApprovalFixture } from './mysql-v1-campaign-fixtures.mjs';
 import {
   artifactDownloadRequestViolations,
   artifactUploadKindViolations,
   artifactUploadResultViolations,
   manifestResolutionResultViolations,
+  mysqlV1HdcSelectorSha256,
   mysqlV1EvidenceViolations,
   storedArtifactManifestViolations
 } from './check-mysql-v1-evidence.mjs';
@@ -26,6 +28,201 @@ const acceptanceTemplate = JSON.parse(await readFile(
 ));
 const requiredCasesPath = join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json');
 const checkerPath = join(repoRoot, 'tools', 'check-mysql-v1-evidence.mjs');
+
+test('approved devices require fixture-bound reviewed selector evidence, not generic attestation text', async (t) => {
+  const fixture = await createFrozenFixture(t, 'device-selector-approval');
+  const device = fixture.campaign.devices.find((value) => value.approved);
+  const original = deviceSelectorApprovalFixture(device, 'offline-device-key');
+  assert.deepEqual(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot), []);
+  const invalid = [
+    'fixtureStatus=approved\n',
+    original.replace('status=approved', 'status=pending'),
+    original.replace(`fixtureId=${device.fixtureId}`, 'fixtureId=foreign-device'),
+    original.replace(`deviceType=${device.deviceType}`, 'deviceType=foreign'),
+    original.replace('apiLevel=24', 'apiLevel=23'),
+    original.replace(/hdcTargetSha256=[^\n]+/, `hdcTargetSha256=${'0'.repeat(64)}`),
+    original.replace(/hdcTargetSha256=[^\n]+/, 'hdcTargetSha256=invalid'),
+    original.replace(/hdcToolSha256=[^\n]+\n/, ''),
+    original.replace(/hdcToolSha256=[^\n]+/, `hdcToolSha256=${'0'.repeat(64)}`),
+    original.replace(/hdcToolSha256=[^\n]+/, 'hdcToolSha256=invalid'),
+    original.replace(/hdcToolSha256=[^\n]+/, `hdcToolSha256=${'F'.repeat(64)}`),
+    original.replace('format=mysql-v1-hdc-install-approval-v2', 'format=mysql-v1-hdc-selector-approval-v1')
+      .replace(/hdcToolSha256=[^\n]+\n/, ''),
+    original.replace('approvalSource=offline-device-review', 'approvalSource='),
+    original.replace('approvalDate=2026-08-30', 'approvalDate=2026-02-30'),
+    original + 'unreviewedField=extra\n'
+  ];
+  for (const [index, text] of invalid.entries()) {
+    device.attestation = await writeArtifact(fixture.evidenceRoot,
+      `artifacts/invalid-device-selector-${index}.txt`, text);
+    assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+      /device selector approval/i);
+  }
+});
+
+test('canonical device approvals reject outside hard-link aliases', async (t) => {
+  const fixture = await createFrozenFixture(t, 'single-link-device-approval');
+  const device = fixture.campaign.devices.find((value) => value.approved);
+  const path = join(fixture.evidenceRoot, device.attestation.path);
+  const alias = join(fixture.root, 'outside-device-approval.txt');
+  await link(path, alias);
+  const violations = mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot);
+  assert.match(violations.join('\n'), /devices\[\d+\]\.attestation:.*single-link/);
+  await rm(alias);
+  assert.deepEqual(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot), []);
+});
+
+test('canonical attestation reads enforce the campaign artifact byte bound', async (t) => {
+  const fixture = await createFrozenFixture(t, 'bounded-device-approval');
+  const device = fixture.campaign.devices.find((value) => value.approved);
+  const text = deviceSelectorApprovalFixture(device, 'offline-device-key');
+  const bytes = Buffer.from(text + ' '.repeat(4 * 1024 * 1024 - Buffer.byteLength(text) + 1));
+  device.attestation = await writeArtifact(fixture.evidenceRoot, 'artifacts/oversized-device.txt', bytes);
+  assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'),
+    /devices\[\d+\]\.attestation:.*bounded/);
+});
+
+test('canonical artifact byte custody preserves existing text decoding and the exact size boundary', async (t) => {
+  const fixture = await createFrozenFixture(t, 'artifact-byte-boundary');
+  const run = fixture.campaign.runs.find((value) => value.verdict === 'pass');
+  for (const bytes of [Buffer.alloc(0), Buffer.from('\uFEFFstatus=pass\r\n'), Buffer.alloc(4 * 1024 * 1024, 0x5a)]) {
+    run.evidence[0] = await writeArtifact(fixture.evidenceRoot, 'artifacts/byte-boundary.txt', bytes);
+    assert.deepEqual(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot), []);
+  }
+  run.evidence[0] = await writeArtifact(fixture.evidenceRoot,
+    'artifacts/byte-boundary.txt', Buffer.alloc(4 * 1024 * 1024 + 1, 0x5a));
+  assert.match(mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot).join('\n'), /bounded/);
+});
+
+test('selector digests are exact, domain-separated and fixture-scoped without returning private inputs', () => {
+  const selector = 'offline-selector-a';
+  const digest = mysqlV1HdcSelectorSha256('fixture-a', selector);
+  const expected = createHash('sha256').update(
+    'orcasql-mysql-v1-hdc-selector-v1\0fixture-a\0offline-selector-a', 'utf8').digest('hex');
+  assert.equal(digest, expected);
+  assert.match(digest, /^[a-f0-9]{64}$/);
+  assert.notEqual(digest, mysqlV1HdcSelectorSha256('fixture-b', selector));
+  assert.notEqual(digest, mysqlV1HdcSelectorSha256('fixture-a', selector.toUpperCase()));
+  for (const value of ['', 'any', 'ALL', 'not allowed', 'private\nselector']) {
+    assert.throws(() => mysqlV1HdcSelectorSha256('fixture-a', value), (error) => {
+      assert.equal(error.message, 'A canonical fixture ID and exact single-device HDC selector are required.');
+      return true;
+    });
+  }
+});
+
+test('canonical evidence and projection CLIs reject duplicate decoded campaign fields', async (t) => {
+  const fixture = await createFrozenFixture(t, 'duplicate-campaign-json');
+  await writeCliCampaign(fixture, fixture.campaign);
+  const path = join(fixture.evidenceRoot, 'campaign.json');
+  const original = await readFile(path, 'utf8');
+  assert.ok(original.includes('"schemaVersion": 1'));
+  const valid = runChecker(fixture.root, []);
+  assert.equal(valid.status, 0, valid.stderr);
+  const projectionTool = join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs');
+  for (const replacement of ['"schemaVersion": 0, "schemaVersion": 1',
+    '"schemaVersion": 0, "\\u0073chemaVersion": 1']) {
+    await writeFile(path, original.replace('"schemaVersion": 1', replacement));
+    const result = runChecker(fixture.root, []);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /duplicate JSON field/);
+    const projection = spawnSync(process.execPath, [projectionTool, '--root', fixture.root, '--dry-run'],
+      { encoding: 'utf8', windowsHide: true });
+    assert.equal(projection.status, 1);
+    assert.match(projection.stderr, /duplicate JSON field/);
+  }
+});
+
+test('canonical JSON contracts reject symbolic and hard-link aliases', async (t) => {
+  for (const [path, label] of [
+    ['docs/release/mysql-v1-acceptance.json', 'acceptance contract'],
+    ['docs/connector/evidence/required-cases.json', 'required connector cases'],
+    ['docs/release/artifact-storage.json', 'artifact storage contract'],
+    ['docs/release/release-prerequisites.json', 'release prerequisites']
+  ]) {
+    for (const kind of ['symbolic', 'hard', 'parent']) {
+      await t.test(`${label}:${kind}`, async (subtest) => {
+        const fixture = await createFrozenFixture(subtest, 'linked-json-contract');
+        const file = join(fixture.root, ...path.split('/'));
+        const outside = await mkdtemp(join(tmpdir(), 'orcasql-contract-alias-'));
+        subtest.after(() => rm(outside, { recursive: true, force: true }));
+        const alias = join(outside, 'contract.json');
+        if (kind === 'symbolic' || kind === 'parent') {
+          const target = kind === 'parent' ? dirname(file) : file;
+          await rename(target, alias);
+          await symlink(alias, target,
+            kind === 'parent' ? process.platform === 'win32' ? 'junction' : 'dir' : 'file');
+        } else {
+          await link(file, alias);
+        }
+        const result = mysqlV1EvidenceViolations(fixture.campaign, fixture.evidenceRoot, {
+          requireAppGalleryPublication: true
+        });
+        assert.ok(result.some((value) => value.startsWith(`${label}:`) &&
+          /single-link|linked|canonical/.test(value)), result.join('\n'));
+      });
+    }
+  }
+});
+
+test('canonical and projection campaign reads reject aliases before rewriting outputs', async (t) => {
+  for (const kind of ['symbolic', 'hard']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await createFrozenFixture(subtest, 'linked-campaign-input');
+      await writeCliCampaign(fixture, fixture.campaign);
+      const campaign = join(fixture.evidenceRoot, 'campaign.json');
+      const outside = await mkdtemp(join(tmpdir(), 'orcasql-campaign-alias-'));
+      subtest.after(() => rm(outside, { recursive: true, force: true }));
+      const alias = join(outside, 'campaign.json');
+      if (kind === 'symbolic') {
+        await rename(campaign, alias);
+        await symlink(alias, campaign, 'file');
+      } else {
+        await link(campaign, alias);
+      }
+      const roadmap = join(fixture.root, 'docs', 'roadmap.md');
+      const before = '# Unchanged owner notes\n';
+      await writeFile(roadmap, before);
+      const checker = runChecker(fixture.root, []);
+      const projection = spawnSync(process.execPath, [
+        join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs'), '--root', fixture.root
+      ], { encoding: 'utf8', windowsHide: true });
+      assert.equal(projection.status, 1, projection.stdout);
+      assert.match(projection.stderr, /single-link|linked|links/);
+      assert.equal(await readFile(roadmap, 'utf8'), before);
+      assert.equal(checker.status, 1, checker.stdout);
+      assert.match(checker.stderr, /single-link|linked|links/);
+    });
+  }
+});
+
+test('canonical and projection campaign reads accept the byte limit and reject overflow before output', async (t) => {
+  const fixture = await createFrozenFixture(t, 'campaign-read-bound');
+  await writeCliCampaign(fixture, fixture.campaign);
+  const path = join(fixture.evidenceRoot, 'campaign.json');
+  const original = await readFile(path);
+  const limit = 4 * 1024 * 1024;
+  const exact = Buffer.concat([original, Buffer.alloc(limit - original.length, 0x20)]);
+  await writeFile(path, exact);
+  const valid = runChecker(fixture.root, []);
+  assert.equal(valid.status, 0, valid.stderr);
+  const tool = join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs');
+  const projected = spawnSync(process.execPath, [tool, '--root', fixture.root, '--dry-run'],
+    { encoding: 'utf8', windowsHide: true });
+  assert.equal(projected.status, 0, projected.stderr);
+  await writeFile(path, Buffer.concat([exact, Buffer.from(' ')]));
+  const invalid = runChecker(fixture.root, []);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /format limit/);
+  const roadmap = join(fixture.root, 'docs', 'roadmap.md');
+  await writeFile(roadmap, '# Retained\n');
+  const refused = spawnSync(process.execPath, [tool, '--root', fixture.root],
+    { encoding: 'utf8', windowsHide: true });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /bounded/);
+  assert.equal(await readFile(roadmap, 'utf8'), '# Retained\n');
+});
+
 const expectedScenarioOutcomes = {
   'connector-tls-auth':
     'The canonical TLS and authentication case completes with its declared expected outcome.',
@@ -1141,7 +1338,7 @@ test('rejects inconsistent signed-HAP metadata across device smoke rows', async 
   secondDevice.attestation = await writeArtifact(
     fixture.evidenceRoot,
     'artifacts/2in1-attestation.txt',
-    'fixtureStatus=approved\n'
+    deviceSelectorApprovalFixture(secondDevice, 'offline-device-key')
   );
   fixture.campaign.signedRuns = [
     await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending'),
@@ -1166,7 +1363,7 @@ test('rejects signed smoke rows that disagree on release tag or source commit', 
   secondDevice.attestation = await writeArtifact(
     fixture.evidenceRoot,
     'artifacts/2in1-identity-attestation.txt',
-    'fixtureStatus=approved\n'
+    deviceSelectorApprovalFixture(secondDevice, 'offline-device-key')
   );
   fixture.campaign.signedRuns = [
     await createSignedRun(fixture, 'signed-tablet', 'tablet-api24-pending'),
@@ -1921,7 +2118,7 @@ async function createFrozenFixture(t, name) {
   device.attestation = await writeArtifact(
     temporaryEvidenceRoot,
     'artifacts/tablet-attestation.txt',
-    'fixtureStatus=approved\n'
+    deviceSelectorApprovalFixture(device, 'offline-device-key')
   );
   const server = campaign.servers.find((value) => value.fixtureId === executed.serverFixture);
   server.approved = true;
@@ -1965,7 +2162,11 @@ async function createLabReadyFixture(t, name) {
   );
   for (const device of fixture.campaign.devices) {
     device.approved = true;
-    device.attestation = attestation;
+    device.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      `artifacts/${device.fixtureId}-selector.txt`,
+      deviceSelectorApprovalFixture(device, 'offline-device-key')
+    );
   }
   for (const server of fixture.campaign.servers) {
     server.approved = true;
@@ -2003,7 +2204,11 @@ async function createExecutedFixture(t, name) {
   );
   for (const device of fixture.campaign.devices) {
     device.approved = true;
-    device.attestation = fixtureAttestation;
+    device.attestation = await writeArtifact(
+      fixture.evidenceRoot,
+      `artifacts/${device.fixtureId}-selector.txt`,
+      deviceSelectorApprovalFixture(device, 'offline-device-key')
+    );
   }
   for (const server of fixture.campaign.servers) {
     server.approved = true;
@@ -2103,8 +2308,17 @@ async function createCertifiedCliFixture(t, name) {
     await writeFile(path, 'name: fixture\non: workflow_dispatch\njobs:\n' +
       '  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run build:core\n');
   }
+  const actionPath = join(fixture.root, '.github', 'actions', 'setup-harmonyos', 'action.yml');
+  await mkdir(dirname(actionPath), { recursive: true });
+  await writeFile(actionPath, 'name: fixture\nruns:\n  using: composite\n  steps: []\n');
   await mkdir(join(fixture.root, 'tools'), { recursive: true });
-  for (const tool of ['set-app-version', 'materialize-signing', 'run-fallback-signing', 'agc-publish']) {
+  for (const tool of [
+    'release-cli', 'release-policy', 'release-io', 'release-credentials',
+    'sdk-signing-provider', 'setup-harmonyos', 'run-hvigor', 'set-app-version',
+    'release-har', 'materialize-signing', 'run-fallback-signing', 'agc-publish',
+    'check-release-readiness', 'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence',
+    'mysql-v1-evidence-input'
+  ]) {
     await writeFile(join(fixture.root, 'tools', `${tool}.mjs`),
       'export async function run(adapter) { return adapter.execute(); }\n');
   }

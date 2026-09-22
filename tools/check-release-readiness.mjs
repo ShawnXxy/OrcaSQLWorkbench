@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { readFile, readdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { lstat, readdir, realpath } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
+import { parseJsonDocument, readFileForReplacement, readFileWithin } from './release-io.mjs';
 import {
   isDormantReleaseWorkflow,
   RELEASE_ENABLEMENT,
@@ -34,6 +35,8 @@ const BASELINE_TOOL_PATHS = new Set([
   'check-connector-evidence.test.mjs',
   'check-editor-device-evidence.mjs',
   'check-editor-device-evidence.test.mjs',
+  'check-mysql-v1-code-complete.mjs',
+  'check-mysql-v1-code-complete.test.mjs',
   'check-mysql-v1-evidence.mjs',
   'check-mysql-v1-evidence.test.mjs',
   'check-ohos-test-layout.mjs',
@@ -56,6 +59,28 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/check-generated.mjs',
   'sql-editor-web/scripts/test.mjs'
 ]);
+const REVIEWED_TOOL_PATHS = new Set([
+  'audit-mysql-v1-logs.mjs',
+  'audit-mysql-v1-logs.test.mjs',
+  'mysql-v1-campaign.mjs',
+  'mysql-v1-campaign.test.mjs',
+  'mysql-v1-campaign-fixtures.mjs',
+  'mysql-v1-evidence-input.mjs',
+  'mysql-v1-evidence-input.test.mjs',
+  'mysql-v1-hdc-install.mjs',
+  'mysql-v1-hdc-install.test.mjs',
+  'mysql-v1-verifier-test-fixtures.mjs',
+  'release-cli.mjs',
+  'release-cli.test.mjs',
+  'release-credentials.mjs',
+  'release-credentials.test.mjs',
+  'release-io.mjs',
+  'release-io.test.mjs',
+  'sdk-signing-provider.mjs',
+  'sdk-signing-provider.test.mjs',
+  'verify-mysql-v1-migration.mjs',
+  'verify-mysql-v1-migration.test.mjs'
+]);
 const PLANNED_RELEASE_TOOLS = new Map([
   ['agc-publish.mjs', {
     kind: 'guarded-source',
@@ -76,6 +101,20 @@ const PLANNED_RELEASE_TOOLS = new Map([
     capability: 'fallbackReady'
   }],
   ['run-fallback-signing.test.mjs', {
+    kind: 'offline-test'
+  }],
+  ['setup-harmonyos.mjs', {
+    kind: 'guarded-source',
+    capability: 'hostedCiReady'
+  }],
+  ['setup-harmonyos.test.mjs', {
+    kind: 'offline-test'
+  }],
+  ['release-har.mjs', {
+    kind: 'guarded-source',
+    capability: 'harReleaseReady'
+  }],
+  ['release-har.test.mjs', {
     kind: 'offline-test'
   }],
   ['set-app-version.mjs', {
@@ -109,12 +148,22 @@ export async function releaseReadinessViolations(root = DEFAULT_ROOT) {
 export async function releaseReadiness(root = DEFAULT_ROOT) {
   const configuration = await releaseConfigurationReadiness(root);
   const delivery = await deliveryReadiness(root, configuration.capabilities, configuration.violations);
+  try {
+    await configuration.verifyPolicy?.();
+  } catch {
+    configuration.violations.push('release approval policy changed during readiness verification');
+    delivery.configurationReady = false;
+    delivery.deliveryReady = false;
+  }
   return { ...configuration, delivery };
 }
 
 export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
+  const policySnapshots = [];
+  const profileSnapshots = [];
+  const directorySnapshots = [];
   const blockedCapabilities = {
     hostedCiReady: false,
     harReleaseReady: false,
@@ -123,24 +172,24 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     appGalleryReady: false
   };
   const prerequisites = await readJson(
-    join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
+    repositoryRoot, 'docs/release/release-prerequisites.json',
     'release prerequisites',
-    violations
+    violations, policySnapshots
   );
   const toolchain = await readJson(
-    join(repositoryRoot, 'docs', 'release', 'toolchain-evidence.json'),
+    repositoryRoot, 'docs/release/toolchain-evidence.json',
     'toolchain evidence',
-    violations
+    violations, policySnapshots
   );
   const appProfile = await readText(
-    join(repositoryRoot, 'AppScope', 'app.json5'),
+    repositoryRoot, 'AppScope/app.json5',
     'application profile',
-    violations
+    violations, profileSnapshots
   );
   const buildProfile = await readText(
-    join(repositoryRoot, 'build-profile.json5'),
+    repositoryRoot, 'build-profile.json5',
     'build profile',
-    violations
+    violations, policySnapshots
   );
 
   if (prerequisites === null || toolchain === null ||
@@ -281,17 +330,17 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const workflowNames = await directoryFileNames(
     join(repositoryRoot, '.github', 'workflows'),
     'workflow directory',
-    violations
+    violations, directorySnapshots
   );
   for (const name of workflowNames) {
+    const content = await readText(
+      repositoryRoot, `.github/workflows/${name}`, name, violations, policySnapshots);
     if (BASELINE_WORKFLOWS.has(name)) {
       continue;
     }
     const planned = PLANNED_WORKFLOWS.get(name);
     if (planned !== undefined) {
       if (!capabilities[planned.readiness]) {
-        const content = await readText(
-          join(repositoryRoot, '.github', 'workflows', name), name, violations);
         if (content !== null && !isDormantReleaseWorkflow(content)) {
           violations.push(`${planned.message} unless explicitly dormant ` +
             '(canonical JSON, manual trigger, no credentials/expressions, all jobs if: false)');
@@ -315,10 +364,16 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const toolPaths = await recursiveFilePaths(
     join(repositoryRoot, 'tools'),
     'tools directory',
-    violations
+    violations, directorySnapshots
   );
   for (const path of toolPaths) {
-    if (!/\.mjs$/i.test(path) || BASELINE_TOOL_PATHS.has(path)) {
+    if (!/\.mjs$/i.test(path)) {
+      continue;
+    }
+    if (BASELINE_TOOL_PATHS.has(path) || REVIEWED_TOOL_PATHS.has(path)) {
+      if (!path.endsWith('.test.mjs')) {
+        await readText(repositoryRoot, `tools/${path}`, `tools/${path}`, violations, policySnapshots);
+      }
       continue;
     }
     const planned = PLANNED_RELEASE_TOOLS.get(path);
@@ -327,7 +382,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     }
     if (planned?.kind === 'guarded-source') {
       const content = await readText(
-        join(repositoryRoot, 'tools', path), `tools/${path}`, violations);
+        repositoryRoot, `tools/${path}`, `tools/${path}`, violations, policySnapshots);
       if (content !== null) {
         const violation = releaseSourceViolation(content, planned.capability);
         if (violation !== null) {
@@ -350,7 +405,52 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     }
   }
 
-  return { capabilities, tagVersionReady, violations };
+  const appProfileSnapshot = profileSnapshots[0].snapshot;
+  const verifyVersionPolicy = async () => {
+    for (const snapshot of directorySnapshots) {
+      if (snapshot.identity === null) {
+        try {
+          await lstat(snapshot.path);
+        } catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        throw new Error('release directory inventory changed');
+      }
+      const current = await lstat(snapshot.path, { bigint: true });
+      if (!current.isDirectory() || current.isSymbolicLink() ||
+        current.ino !== snapshot.identity.ino || current.dev !== snapshot.identity.dev) {
+        throw new Error('release directory inventory identity changed');
+      }
+      const entries = await inventoryEntries(snapshot.path,
+        await readdir(snapshot.path, { withFileTypes: true }), snapshot.ignoreGenerated);
+      if (entries.length !== snapshot.entries.length ||
+        entries.some((entry, index) => entry !== snapshot.entries[index])) {
+        throw new Error('release directory inventory changed');
+      }
+    }
+    for (const { snapshot } of policySnapshots) {
+      try {
+        await snapshot.verifyUnchanged();
+      } catch {
+        throw new Error('release approval policy or reviewed source changed');
+      }
+    }
+  };
+  const verifyPolicy = async () => {
+    await verifyVersionPolicy();
+    await appProfileSnapshot.verifyUnchanged();
+  };
+  try {
+    await verifyPolicy();
+  } catch {
+    violations.push('release approval policy changed during readiness verification');
+  }
+  return Object.defineProperties({ capabilities, tagVersionReady, violations }, {
+    verifyPolicy: { value: verifyPolicy },
+    verifyVersionPolicy: { value: verifyVersionPolicy },
+    appProfileSnapshot: { value: appProfileSnapshot }
+  });
 }
 
 function approvedSectionReady(section, requirements, label, violations) {
@@ -721,28 +821,84 @@ function json5LineTerminator(value) {
   return value === '\n' || value === '\r' || value === '\u2028' || value === '\u2029';
 }
 
-async function directoryFileNames(path, label, violations) {
+async function inventoryEntries(path, entries, ignoreGenerated) {
+  const inventory = [];
+  for (const entry of entries) {
+    if (ignoreGenerated && IGNORED_TOOL_DIRECTORIES.has(entry.name) &&
+      (entry.isDirectory() || entry.isSymbolicLink())) continue;
+    const metadata = await lstat(join(path, entry.name), { bigint: true });
+    const kind = metadata.isSymbolicLink() ? 'link' : metadata.isDirectory() ? 'directory' :
+      metadata.isFile() ? 'file' : 'other';
+    inventory.push(`${entry.name}\0${kind}\0${metadata.dev}\0${metadata.ino}` +
+      (metadata.isDirectory() ? '' : `\0${metadata.nlink}\0${metadata.mode}`));
+  }
+  return inventory.sort();
+}
+
+async function directoryFileNames(path, label, violations, snapshots) {
+  let directory;
   try {
-    const entries = await readdir(path, { withFileTypes: true });
-    return entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
+    directory = await lstat(path, { bigint: true });
   } catch (error) {
     if (error.code === 'ENOENT') {
+      snapshots?.push({ path, identity: null });
       return [];
     }
     violations.push(`${label}: ${error.message}`);
     return [];
   }
+  try {
+    if (!directory.isDirectory() || directory.isSymbolicLink() ||
+      relative(path, await realpath(path)) !== '') {
+      violations.push(`${label}: must be a canonical directory without linked ancestors`);
+      return [];
+    }
+    const names = [];
+    const entries = await readdir(path, { withFileTypes: true });
+    snapshots?.push({ path, identity: { ino: directory.ino, dev: directory.dev },
+      entries: await inventoryEntries(path, entries, false), ignoreGenerated: false });
+    for (const entry of entries) {
+      try {
+        const metadata = await lstat(join(path, entry.name), { bigint: true });
+        if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.nlink !== 1n) {
+          violations.push(`${label}: ${entry.name} must be a regular single-link file`);
+        } else {
+          names.push(entry.name);
+        }
+      } catch (error) {
+        violations.push(`${label}: ${entry.name}: ${error.message}`);
+      }
+    }
+    const after = await lstat(path, { bigint: true });
+    if (!after.isDirectory() || after.isSymbolicLink() ||
+      after.ino !== directory.ino || after.dev !== directory.dev) {
+      violations.push(`${label}: directory identity changed during discovery`);
+      return [];
+    }
+    return names;
+  } catch (error) {
+    violations.push(`${label}: ${error.message}`);
+    return [];
+  }
 }
 
-async function recursiveFilePaths(root, label, violations) {
+async function recursiveFilePaths(root, label, violations, snapshots) {
   const files = [];
 
   async function visit(path, prefix) {
     let entries;
     try {
+      const directory = await lstat(path, { bigint: true });
+      if (directory.isSymbolicLink() || !directory.isDirectory()) {
+        violations.push(`${label}: ${prefix || 'root'} must be a directory without symbolic links`);
+        return;
+      }
       entries = await readdir(path, { withFileTypes: true });
+      snapshots?.push({ path, identity: { ino: directory.ino, dev: directory.dev },
+        entries: await inventoryEntries(path, entries, true), ignoreGenerated: true });
     } catch (error) {
       if (error.code === 'ENOENT' && prefix.length === 0) {
+        snapshots?.push({ path, identity: null });
         return;
       }
       violations.push(`${label}: ${error.message}`);
@@ -753,12 +909,26 @@ async function recursiveFilePaths(root, label, violations) {
       const relativePath = prefix.length === 0
         ? entry.name
         : `${prefix}/${entry.name}`;
-      if (entry.isDirectory()) {
-        if (!IGNORED_TOOL_DIRECTORIES.has(entry.name)) {
-          await visit(join(path, entry.name), relativePath);
-        }
-      } else {
+      if (IGNORED_TOOL_DIRECTORIES.has(entry.name) &&
+        (entry.isDirectory() || entry.isSymbolicLink())) {
+        continue;
+      }
+      const absolutePath = join(path, entry.name);
+      let metadata;
+      try {
+        metadata = await lstat(absolutePath, { bigint: true });
+      } catch (error) {
+        violations.push(`${label}: ${relativePath}: ${error.message}`);
+        continue;
+      }
+      if (metadata.isSymbolicLink()) {
+        violations.push(`${label}: ${relativePath} must not be a symbolic link`);
+      } else if (metadata.isDirectory() && !/\.mjs$/i.test(relativePath)) {
+        await visit(absolutePath, relativePath);
+      } else if (metadata.isFile() && metadata.nlink === 1n) {
         files.push(relativePath);
+      } else {
+        violations.push(`${label}: ${relativePath} must be a single-link regular file`);
       }
     }
   }
@@ -767,22 +937,25 @@ async function recursiveFilePaths(root, label, violations) {
   return files;
 }
 
-async function readJson(path, label, violations) {
-  const content = await readText(path, label, violations);
+async function readJson(root, path, label, violations, policySnapshots) {
+  const content = await readText(root, path, label, violations, policySnapshots);
   if (content === null) {
     return null;
   }
   try {
-    return JSON.parse(content);
-  } catch {
-    violations.push(`${label}: expected valid JSON`);
+    return parseJsonDocument(content, label);
+  } catch (error) {
+    violations.push(error instanceof SyntaxError ? error.message : `${label}: expected valid JSON`);
     return null;
   }
 }
 
-async function readText(path, label, violations) {
+async function readText(root, path, label, violations, policySnapshots) {
   try {
-    return await readFile(path, 'utf8');
+    const snapshot = policySnapshots === undefined
+      ? await readFileWithin(root, path) : await readFileForReplacement(root, path);
+    if (policySnapshots !== undefined) policySnapshots.push({ path, snapshot });
+    return new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes);
   } catch (error) {
     violations.push(`${label}: ${error.message}`);
     return null;

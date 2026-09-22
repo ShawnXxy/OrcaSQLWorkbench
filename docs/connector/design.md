@@ -6,7 +6,7 @@
 | **Code** | `orcasql_core/` (HAR, UI-free), package name `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
 | **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, cancellation, and deterministic packet/auth regression suites are implemented. Upstream test provenance is pinned in [protocol-test-provenance.md](./protocol-test-provenance.md). The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
-| **Last updated** | 2026-08-30 |
+| **Last updated** | 2026-09-20 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
@@ -45,21 +45,62 @@ sibling `postgres/` tree and its own factory — nothing under `core/` would cha
 ## 2. Transport layer
 
 - `TcpTransport` wraps `socket.constructTCPSocketInstance()` and `connect({ address, port })`.
-  Its `on('message')` handler wraps each delivery into a `Uint8Array` and appends it to
-  `rxChunks: Uint8Array[]`; the framing layer drains that queue. Chunks are kept as a list
-  rather than a rolling buffer so no copy happens until a packet boundary is actually reached.
+  TCP and TLS share a **32 MiB unread receive-byte limit**, checked before retaining each
+  socket delivery, including deliveries made while no read is pending. Exactly the limit is
+  accepted; exceeding it fails the transport with `Protocol` /
+  `Transport receive buffer exceeds client limit` and starts socket cleanup. A single delivery
+  that would exceed the remaining budget also fails; data is never silently dropped and the
+  session is not reusable after failure. The internal constructor permits a smaller test limit.
+- Receive bytes are copied into owned **64 KiB blocks**, not one retained object per socket
+  fragment. This bounds queue metadata and avoids retaining a large delivery's backing buffer
+  through a tiny unread slice. Partially consumed head/tail blocks add at most **64 KiB** to
+  the default limit's allocated backing storage. Completed reads allocate their own output.
+  This is a receive-queue bound, **not** a total process/device peak-memory claim: SDK/kernel
+  buffers, the currently delivered callback buffer, returned reads, logical-packet reassembly,
+  and decoded results have separate lifetimes.
 - TCP delivers a **byte stream**, not packets — reassembling MySQL packets from arbitrary
-  chunk boundaries is the framing layer's job (§3), not the transport's.
+  chunk boundaries is the framing layer's job (§3), not the transport's. The receive budget
+  does not change the **64 MiB logical-packet limit**: the channel consumes full-size frames
+  incrementally. Impossible exact reads larger than the receive limit fail validation instead
+  of waiting for an amount of data that cannot be buffered.
 - `PacketByteTransport` is the neutral exact-read/write seam consumed by `PacketChannel`.
   `TcpTransport` is the production adapter; the HAR test target supplies an in-memory adapter for
   fragmented reads and captured writes without introducing a reverse dependency from `core/` to
-  `mysql/`.
+  `mysql/`. Its optional `runWhileOpen()` guard propagates terminal failure to an outstanding
+  asynchronous consumer; each subscription is removed on normal completion, rejection, or
+  terminal failure rather than accumulating handlers on a shared unresolved promise.
 - `TcpByteSender` is the lower-level send seam used by the sender adapter inside `TcpTransport`.
+- **Fail-and-close policy.** The API-24 socket declarations used by this repository expose no
+  receive pause/resume contract. Neither removing a `message` listener nor setting
+  `receiveBufferSize` is treated as end-to-end flow control. Awaited consumers stop protocol
+  reads, but socket callbacks may continue; the bounded failure policy is therefore deliberate.
+- Overflow, socket error/close, read/write deadline expiry, failed send/connect, and explicit
+  close preserve the first terminal error, release receive storage, reject outstanding reads
+  and guarded operations, and detach the active socket. Already queued callbacks cannot revive
+  the transport. Explicit `close()` joins the single cleanup attempt; native close failure or
+  a **1-second cleanup deadline** is logged without payloads and reported as a `Network` error
+  rather than successful cleanup. A deadline cannot prove that the platform released its native
+  resources; late completion remains ignored.
 - **TLS upgrade.** MySQL SSL behaves like STARTTLS — connect plain, read the server handshake,
   write the SSL Request, then call `socket.constructTLSSocketInstance(tcpSocket)` and complete
   TLS before sending credentials. The same chunk queue/framing layer continues over the TLS
-  socket, avoiding a second buffering stack. Certificate files are read only inside the Worker;
-  target-device validation remains [roadmap C4](../roadmap.md#c4).
+  socket, avoiding a second buffering stack. Late callbacks from the transferred plaintext
+  socket are ignored; only the TLS socket owns cleanup after transfer. Certificate files are
+  read only inside the Worker; target-device validation remains [roadmap C4](../roadmap.md#c4).
+
+The real Hypium transport, query-stream, and packet-channel suites use a test-only NetworkKit
+socket-event fixture. They cover exact/over-budget delivery, absent readers and withheld ACKs,
+fragmentation/coalescing, tiny deliveries, terminal cleanup, late callbacks, TLS transfer, deadlines,
+consumer cancellation, and an exact 64 MiB logical packet through the production transport.
+These deterministic tests and ArkTS compilation do not substitute for device memory or live
+TCP/TLS performance measurements.
+The test socket's remote-certificate response uses the SDK's encoded-certificate type and can
+resolve, reject or remain pending. A separate test-only certificate-kit fixture supplies explicitly
+configured decoded SAN/CN/IP identities, so `VERIFY_IDENTITY` runs through the transport upgrade
+path, including mismatch, retrieval/decode failure and late completion after terminal failure.
+The synthetic certificate marker is not a valid certificate; these fixtures do not parse real
+certificates, verify a chain or prove native TLS behavior. Production SDK declarations remain the
+type source rather than being duplicated in the socket mock.
 
 ## 3. Packet framing
 
@@ -313,10 +354,17 @@ export interface QueryResultSink {
 ```
 
 Every sink method returns a `Promise`, and `parseQueryStream()` **awaits it** before reading the
-next chunk. That await *is* the backpressure mechanism — a slow consumer throttles the socket
-reader rather than growing an unbounded queue. The RPC layer builds on this with chunk-ACK
-backpressure across the Worker boundary (see
-[../sql-editor/design.md](../sql-editor/design.md)).
+next chunk. This provides **parser/consumer backpressure**, not socket-level flow control. The RPC
+layer builds on it with chunk-ACK backpressure across the Worker boundary (see
+[../sql-editor/design.md](../sql-editor/design.md)); the transport independently enforces the
+[receive budget](#2-transport-layer). `PacketChannel` forwards the neutral terminal guard to every
+awaited sink callback, so overflow or disconnection rejects a query even while an ACK is withheld.
+A late ACK cannot resume that failed parser and emit a successful `resultEnd`. The existing
+connection command-failure path closes the unusable session.
+Truncation-control callback failures select bounded draining inside the transport guard. A terminal
+rejection from the guard is not converted to that fallback: it propagates unchanged without another
+packet read. The boundary, not the error kind, distinguishes them; a control callback may itself fail
+with a network or protocol error while the data transport remains usable.
 
 `QueryOptions` (`core/model/QueryStream.ets:18-40`) carries the caller's budget. Defaults:
 

@@ -31,6 +31,7 @@ export async function parseQueryStream(source: MysqlPacketSource, capabilities: 
   const started = monotonicNowMs();
   const execution = new QueryExecutionSummary();
   const streamState = new QueryStreamState();
+  const guardedSink = new TransportBoundSink(source, sink);
   let first = await source.readPacket();
   let resultIndex = 0;
   let hasMoreResults = true;
@@ -39,7 +40,7 @@ export async function parseQueryStream(source: MysqlPacketSource, capabilities: 
     if (execution.resultSetCount >= options.maxResultSets) {
       throw OrcaSqlError.protocol('Result-set count exceeds configured limit ' + options.maxResultSets);
     }
-    const result = await parseOneResult(source, first, capabilities, options, sink,
+    const result = await parseOneResult(source, first, capabilities, options, guardedSink,
       resultIndex, fallbackStatus, streamState);
     if (result === null) {
       execution.rowCountKnown = false;
@@ -96,6 +97,45 @@ class QueryStreamState {
   truncationReason: string = '';
   drainStartedAtMs: number = -1;
   drainedBytes: number = 0;
+}
+
+class TransportBoundSink implements QueryResultSink {
+  private source: MysqlPacketSource;
+  private sink: QueryResultSink;
+
+  constructor(source: MysqlPacketSource, sink: QueryResultSink) {
+    this.source = source;
+    this.sink = sink;
+  }
+
+  onResultStart(meta: QueryResultMeta): Promise<void> {
+    return this.runWhileOpen((): Promise<void> => this.sink.onResultStart(meta));
+  }
+
+  onRows(chunk: QueryRowChunk): Promise<void> {
+    return this.runWhileOpen((): Promise<void> => this.sink.onRows(chunk));
+  }
+
+  onTruncation(truncation: QueryTruncation): Promise<boolean> {
+    return this.runWhileOpen(async (): Promise<boolean> => {
+      if (this.sink.onTruncation === undefined) return false;
+      try {
+        return await this.sink.onTruncation(truncation);
+      } catch (error) {
+        Logger.w(LogTag.Query, 'truncation control failed error=' + Logger.errorToken(error));
+        return false;
+      }
+    });
+  }
+
+  onResultEnd(summary: QueryResultSummary): Promise<void> {
+    return this.runWhileOpen((): Promise<void> => this.sink.onResultEnd(summary));
+  }
+
+  private runWhileOpen<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.source.runWhileOpen !== undefined) return this.source.runWhileOpen<T>(operation);
+    return operation();
+  }
 }
 
 async function parseOneResult(source: MysqlPacketSource, first: MysqlPacket, capabilities: number,
@@ -316,13 +356,13 @@ async function requestTruncation(sink: QueryResultSink, resultIndex: number,
           if (settled) return;
           settled = true;
           clearTimeout(timeoutId);
-          resolve(false);
+          reject(error);
         }
       );
     } catch (error) {
       settled = true;
       clearTimeout(timeoutId);
-      resolve(false);
+      reject(error as Object);
     }
   });
 }

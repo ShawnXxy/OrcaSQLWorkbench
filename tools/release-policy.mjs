@@ -1,4 +1,9 @@
 import { spawnSync } from 'node:child_process';
+import { lstat, realpath } from 'node:fs/promises';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 export const RELEASE_ENABLEMENT = Object.freeze({
   signingVariable: 'RELEASE_SIGNING_ENABLED',
@@ -24,7 +29,7 @@ export function defineReleaseOperation(capability, execute) {
     throw new TypeError('release operation must be a function');
   }
 
-  return async function run({ root, environment = {} } = {}, adapter) {
+  return async function run({ root = DEFAULT_ROOT, environment = {} } = {}, adapter) {
     const variable = OPERATION_VARIABLES.get(capability);
     if (variable !== null && environment?.[variable] !== RELEASE_ENABLEMENT.enabledValue) {
       throw new Error(`${variable} must equal the exact string "true" for release activation`);
@@ -32,7 +37,22 @@ export function defineReleaseOperation(capability, execute) {
 
     // Load only non-secret repository policy, after the enablement check.
     const { releaseConfigurationReadiness } = await import('./check-release-readiness.mjs');
-    const readiness = await releaseConfigurationReadiness(root);
+    const admittedRoot = resolve(root);
+    const identity = await releaseRootIdentity(admittedRoot);
+    let verifyPolicy;
+    const verifyAdmission = async (check) => {
+      await releaseRootIdentity(admittedRoot, identity);
+      if (check !== undefined) {
+        try {
+          await check();
+        } catch {
+          throw policyChanged();
+        }
+      }
+    };
+    const verifyRoot = () => verifyAdmission(verifyPolicy);
+    const readiness = await releaseConfigurationReadiness(admittedRoot);
+    await verifyRoot();
     if (readiness.violations.length > 0) {
       throw new Error(`Release activation failed:\n${readiness.violations.join('\n')}`);
     }
@@ -42,8 +62,105 @@ export function defineReleaseOperation(capability, execute) {
     if (ready !== true) {
       throw new Error(`${capability} is required for release activation`);
     }
-    return execute(adapter);
+    if (typeof readiness.verifyPolicy !== 'function') throw policyChanged();
+    verifyPolicy = readiness.verifyPolicy;
+    const versionOperations = {};
+    if (capability === 'tagVersionReady') {
+      let profile = readiness.appProfileSnapshot;
+      verifyPolicy = async () => {
+        await readiness.verifyVersionPolicy();
+        await profile.verifyUnchanged();
+      };
+      versionOperations.readAppProfile = {
+        value: async () => {
+          await verifyRoot();
+          return {
+            path: profile.path, bytes: Buffer.from(profile.bytes), mode: profile.mode,
+            identity: profile.identity, verifyParents: profile.verifyParents
+          };
+        }
+      };
+      versionOperations.replaceVersionFiles = {
+        value: async (changes, rename) => {
+          await verifyRoot();
+          const appChange = changes.find((item) => item.path === 'AppScope/app.json5');
+          if (appChange !== undefined &&
+            (appChange.identity?.ino !== profile.identity.ino ||
+              appChange.identity?.dev !== profile.identity.dev ||
+              appChange.mode !== profile.mode || !appChange.before.equals(profile.bytes))) {
+            throw policyChanged();
+          }
+          const { replaceFiles } = await import('./release-io.mjs');
+          // The transaction owns mutable profile checks; other admitted inputs stay immutable.
+          const snapshots = await replaceFiles(admittedRoot, changes, rename,
+            () => verifyAdmission(readiness.verifyVersionPolicy));
+          const replacement = snapshots.find((item) => item.path === 'AppScope/app.json5');
+          if (replacement !== undefined) profile = replacement.snapshot;
+          await verifyRoot();
+        }
+      };
+    }
+    await verifyRoot();
+    const result = await execute(typeof adapter === 'function'
+      ? async () => {
+        await verifyRoot();
+        return bindAdapterRoot(admittedRoot, await adapter(), verifyRoot, versionOperations);
+      }
+      : await bindAdapterRoot(admittedRoot, adapter, verifyRoot, versionOperations));
+    await verifyRoot();
+    return result;
   };
+}
+
+export async function releaseRootIdentity(root, expected) {
+  try {
+    const metadata = await lstat(root, { bigint: true });
+    if (!metadata.isDirectory() || metadata.isSymbolicLink() ||
+      relative(root, await realpath(root)) !== '' ||
+      (expected && (metadata.ino !== expected.ino || metadata.dev !== expected.dev))) {
+      throw new Error('release root identity changed');
+    }
+    return Object.freeze({ ino: metadata.ino, dev: metadata.dev });
+  } catch {
+    throw rootMismatch();
+  }
+}
+
+async function bindAdapterRoot(root, adapter, verifyRoot, versionOperations) {
+  let bound;
+  try {
+    if (adapter === null || typeof adapter !== 'object' || Array.isArray(adapter)) {
+      throw new Error('invalid adapter');
+    }
+    const adapterRoot = adapter.root;
+    if (typeof adapterRoot !== 'string' || !isAbsolute(adapterRoot) ||
+      relative(root, resolve(adapterRoot)) !== '') {
+      throw new Error('different adapter root');
+    }
+    // Pin the admitted root without evaluating unrelated lazy adapter properties.
+    bound = Object.create(Object.getPrototypeOf(adapter), {
+      ...Object.getOwnPropertyDescriptors(adapter),
+      root: { value: root, enumerable: true },
+      verifyRoot: { value: verifyRoot },
+      ...versionOperations
+    });
+  } catch {
+    throw rootMismatch();
+  }
+  await verifyRoot();
+  return bound;
+}
+
+function policyChanged() {
+  const error = new Error('Release approval policy changed after admission');
+  error.code = 'RELEASE_POLICY_CHANGED';
+  return error;
+}
+
+function rootMismatch() {
+  const error = new Error('Release adapter root must match the admitted repository');
+  error.code = 'RELEASE_ROOT_MISMATCH';
+  return error;
 }
 
 export function releaseSourceViolation(content, capability) {

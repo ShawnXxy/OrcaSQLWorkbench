@@ -4,7 +4,6 @@ import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
-  readFileSync,
   realpathSync,
   statSync
 } from 'node:fs';
@@ -12,6 +11,8 @@ import { isAbsolute, join, relative, resolve, win32 } from 'node:path';
 import { TextDecoder } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { computeProductionSourceFingerprintAtCommit } from './source-fingerprint.mjs';
+import { readMysqlV1ArtifactBytes } from './mysql-v1-evidence-input.mjs';
+import { parseJsonDocument } from './release-io.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const ZERO_COMMIT = '0'.repeat(40);
@@ -27,6 +28,8 @@ const RFC3339_UTC_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
 const BINARY_CONTROL_CHARACTER = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_ARTIFACT_BYTES = 4 * 1024 * 1024;
+const MAX_APPROVAL_BYTES = 1024 * 1024;
 const SQL_STATEMENT =
   /(?:^|[\s;])(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|TRUNCATE|CALL)\s+\S|\bWITH\s+[A-Za-z_][A-Za-z0-9_]*\s+AS\s*\(/i;
 const URI_WITH_SCHEME = /(?:^|[^a-z0-9+.$-])[a-z][a-z0-9+.-]*:(?=\S)/i;
@@ -475,7 +478,8 @@ export function mysqlV1EvidenceViolations(
     ? readJsonContract(
       join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
       'release prerequisites',
-      violations
+      violations,
+      MAX_APPROVAL_BYTES
     )
     : {};
   if (acceptance === null || requiredCasesDocument === null ||
@@ -1330,7 +1334,14 @@ function validateDevices(values, evidenceRoot, violations) {
       if (value.attestation === null) {
         violations.push(`${path}.attestation: approved device requires an attestation`);
       } else {
-        validateArtifactRef(value.attestation, `${path}.attestation`, evidenceRoot, violations);
+        const text = validateArtifactRef(value.attestation, `${path}.attestation`, evidenceRoot, violations);
+        if (text !== null) {
+          try {
+            mysqlV1DeviceSelectorApproval(text, value);
+          } catch (error) {
+            violations.push(`${path}.attestation: ${error.message}`);
+          }
+        }
       }
     } else if (value.attestation !== null) {
       violations.push(`${path}.attestation: unapproved device requires null`);
@@ -1342,6 +1353,53 @@ function validateDevices(values, evidenceRoot, violations) {
     }
   }
   return devices;
+}
+
+export function mysqlV1HdcSelectorSha256(fixtureId, selector) {
+  if (typeof fixtureId !== 'string' || !ID_PATTERN.test(fixtureId) ||
+    typeof selector !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(selector) ||
+    ['any', 'all'].includes(selector.toLowerCase())) {
+    throw new Error('A canonical fixture ID and exact single-device HDC selector are required.');
+  }
+  return createHash('sha256')
+    .update('orcasql-mysql-v1-hdc-selector-v1\0', 'utf8')
+    .update(fixtureId, 'utf8').update('\0', 'utf8').update(selector, 'utf8').digest('hex');
+}
+
+export function mysqlV1DeviceSelectorApproval(text, device) {
+  if (typeof text !== 'string' || !plainObject(device) || device.approved !== true ||
+    typeof device.fixtureId !== 'string' || !ID_PATTERN.test(device.fixtureId) ||
+    !DEVICE_TYPES.has(device.deviceType) || device.apiLevel !== 24) {
+    throw new Error('Device selector approval requires an approved canonical device fixture.');
+  }
+  const normalized = text.replaceAll('\r\n', '\n');
+  const lines = (normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized).split('\n');
+  const prefix = [
+    'format=mysql-v1-hdc-install-approval-v2',
+    'status=approved',
+    `fixtureId=${device.fixtureId}`,
+    `deviceType=${device.deviceType}`,
+    `apiLevel=${device.apiLevel}`
+  ];
+  if (lines.length !== 9 || !prefix.every((line, index) => lines[index] === line) ||
+    !lines[5].startsWith('hdcTargetSha256=') || !lines[6].startsWith('hdcToolSha256=') ||
+    !lines[7].startsWith('approvalSource=') || !lines[8].startsWith('approvalDate=')) {
+    throw new Error('Device selector approval must match the nine-line reviewed selector and tool contract.');
+  }
+  const hdcTargetSha256 = lines[5].slice('hdcTargetSha256='.length);
+  const hdcToolSha256 = lines[6].slice('hdcToolSha256='.length);
+  const approvalSource = lines[7].slice('approvalSource='.length);
+  const approvalDate = lines[8].slice('approvalDate='.length);
+  if (!DIGEST_PATTERN.test(hdcTargetSha256) || hdcTargetSha256 === ZERO_DIGEST) {
+    throw new Error('Device selector approval requires a nonzero lowercase SHA-256 target digest.');
+  }
+  if (!DIGEST_PATTERN.test(hdcToolSha256) || hdcToolSha256 === ZERO_DIGEST) {
+    throw new Error('Device selector approval requires a nonzero lowercase SHA-256 HDC tool digest.');
+  }
+  if (!APPROVAL_SOURCE_PATTERN.test(approvalSource) || !validCalendarDate(approvalDate)) {
+    throw new Error('Device selector approval requires a sanitized approval source and valid calendar date.');
+  }
+  return { hdcTargetSha256, hdcToolSha256, approvalSource, approvalDate };
 }
 
 function validateServers(values, evidenceRoot, violations) {
@@ -2698,7 +2756,13 @@ function validateArtifactRef(value, path, evidenceRoot, violations) {
     violations.push(`${path}.path: canonical artifact path must stay under the canonical root`);
   }
   if (linked || escaped) return null;
-  const bytes = readFileSync(canonicalPath);
+  let bytes;
+  try {
+    bytes = readMysqlV1ArtifactBytes(resolvedPath, MAX_ARTIFACT_BYTES);
+  } catch {
+    violations.push(`${path}: artifact must be a bounded, link-free, single-link file with stable identity`);
+    return null;
+  }
   let text = null;
   try {
     text = UTF8_DECODER.decode(bytes);
@@ -2848,11 +2912,16 @@ function validateRequirements(value, path, violations) {
   }
 }
 
-function readJsonContract(path, label, violations) {
+function readRepositoryJson(path, label, maximumBytes = MAX_ARTIFACT_BYTES) {
+  return parseJsonDocument(UTF8_DECODER.decode(readMysqlV1ArtifactBytes(path, maximumBytes)), label);
+}
+
+function readJsonContract(path, label, violations, maximumBytes = MAX_ARTIFACT_BYTES) {
   try {
-    return JSON.parse(readFileSync(path, 'utf8'));
+    return readRepositoryJson(path, label, maximumBytes);
   } catch (error) {
-    violations.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    violations.push(error instanceof SyntaxError ? error.message :
+      `${label}: ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }
@@ -2985,9 +3054,10 @@ function main(args) {
   const evidenceRoot = join(resolve(options.root), 'docs', 'release', 'mysql-v1-evidence');
   let document;
   try {
-    document = JSON.parse(readFileSync(join(evidenceRoot, 'campaign.json'), 'utf8'));
+    document = readRepositoryJson(join(evidenceRoot, 'campaign.json'), 'campaign');
   } catch (error) {
-    process.stderr.write(`MySQL v1 evidence failed:\n- campaign: ${error.message}\n`);
+    const message = error instanceof SyntaxError ? error.message : `campaign: ${error.message}`;
+    process.stderr.write(`MySQL v1 evidence failed:\n- ${message}\n`);
     return 1;
   }
   if (document.status !== 'blocked') {
@@ -3040,10 +3110,9 @@ function main(args) {
       return 1;
     }
     try {
-      const prerequisites = JSON.parse(readFileSync(
+      const prerequisites = readRepositoryJson(
         join(resolve(options.root), 'docs', 'release', 'release-prerequisites.json'),
-        'utf8'
-      ));
+        'release prerequisites', MAX_APPROVAL_BYTES);
       if (prerequisites.tagVersionPolicy?.approved === true &&
         typeof prerequisites.tagVersionPolicy.tagPattern === 'string') {
         options.approvedTagPattern = new RegExp(prerequisites.tagVersionPolicy.tagPattern);
