@@ -97,6 +97,13 @@ Field edits clear only that field's stale validation message. Network, TLS, pick
 persistence failures remain in the asynchronous status banner. Passwords are stored via the Asset
 Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
 
+Saved/Home connections wait for the stored credential before opening a session. An absent
+credential permits an empty password; a read failure prevents the opening RPC and settles the
+current connection's loading state with the credential error. Late read results and failures
+cannot update a replaced, removed, or superseded connection load. The saved-connection path
+does not log credential values or read-error text, change stored credentials, or retry with an
+empty password.
+
 Save remains open while its request is pending and cannot be dismissed outside the dialog. The
 form, ordinary Cancel, and Back controls are disabled while saving. Endpoint identity edits use
 the same `ProfileContextCoordinator` as disconnect and delete: the workspace decision checks

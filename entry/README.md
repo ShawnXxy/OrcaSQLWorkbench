@@ -72,6 +72,7 @@ intentionally excluded.
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
 | `src/main/ets/app/services/ProfileContextCoordinator.ets` | Shared execution/command/transaction authorization for endpoint saves, disconnect, and delete; retains requests through explicit transaction choices and rejects stale session replies. |
 | `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
+| `src/main/ets/app/services/SavedConnectionOpener.ets` | Opens current saved connections only after a successful credential read and projects failures only onto the originating active load. |
 | `src/main/ets/app/shell/MenuBar.ets` | Desktop menu surface and callback boundary for the working v1 actions, including refresh, lifecycle-gated Query Editor, and capability-gated Server Status navigation. |
 | `src/main/ets/app/shell/NavigatorLayout.ets` | Pure helpers for responsive navigator layout, connection-page selection, refresh and Query Editor eligibility, and Server Metrics layout. |
 | `src/main/ets/app/shell/StatusBar.ets` | Bottom status surface for connection, server, transaction, and transport state. |
