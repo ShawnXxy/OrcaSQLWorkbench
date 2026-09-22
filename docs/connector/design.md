@@ -354,6 +354,10 @@ layer builds on it with chunk-ACK backpressure across the Worker boundary (see
 awaited sink callback, so overflow or disconnection rejects a query even while an ACK is withheld.
 A late ACK cannot resume that failed parser and emit a successful `resultEnd`. The existing
 connection command-failure path closes the unusable session.
+Truncation-control callback failures select bounded draining inside the transport guard. A terminal
+rejection from the guard is not converted to that fallback: it propagates unchanged without another
+packet read. The boundary, not the error kind, distinguishes them; a control callback may itself fail
+with a network or protocol error while the data transport remains usable.
 
 `QueryOptions` (`core/model/QueryStream.ets:18-40`) carries the caller's budget. Defaults:
 

@@ -130,6 +130,56 @@ class WithheldAckSink extends RecordingSink {
   }
 }
 
+class WithheldTruncationAckSink extends RecordingSink {
+  private acknowledgeTruncation: ((cancel: boolean) => void) | null = null;
+
+  onTruncation(truncation: QueryTruncation): Promise<boolean> {
+    this.truncations.push(truncation);
+    return new Promise<boolean>((resolve: (cancel: boolean) => void): void => {
+      this.acknowledgeTruncation = resolve;
+    });
+  }
+
+  acknowledge(): void {
+    const resolve = this.acknowledgeTruncation;
+    this.acknowledgeTruncation = null;
+    if (resolve !== null) resolve(false);
+  }
+}
+
+class TypedControlFailureSink extends RecordingSink {
+  private synchronous: boolean;
+
+  constructor(synchronous: boolean) {
+    super();
+    this.synchronous = synchronous;
+  }
+
+  onTruncation(truncation: QueryTruncation): Promise<boolean> {
+    this.truncations.push(truncation);
+    if (this.synchronous) throw OrcaSqlError.protocol('Synthetic control failure');
+    return Promise.reject(OrcaSqlError.network('Synthetic control connection failure'));
+  }
+}
+
+class CountingPacketSource implements MysqlPacketSource {
+  reads: number = 0;
+  private channel: PacketChannel;
+
+  constructor(channel: PacketChannel) {
+    this.channel = channel;
+  }
+
+  readPacket(timeoutMs: number = 0): Promise<MysqlPacket> {
+    this.reads += 1;
+    return this.channel.readPacket(timeoutMs);
+  }
+
+  runWhileOpen<T>(operation: () => Promise<T>): Promise<T> {
+    return this.channel.runWhileOpen<T>(operation);
+  }
+}
+
 class CancelledRowsSink extends RecordingSink {
   onRows(chunk: QueryRowChunk): Promise<void> {
     this.chunks.push(chunk);
@@ -144,6 +194,91 @@ class StreamOutcome {
 
 export default function queryStreamTest() {
   describe('queryStream', () => {
+    it('stopsBeforeDrainingWhenTransportFailsDuringTruncationAck', 0, async () => {
+      for (let mode = 0; mode < 3; mode++) {
+        const transport = new TcpTransport(null, 1024);
+        await transport.connect('synthetic.invalid', 3306, 1000);
+        let peer = socket.latestTcp!;
+        if (mode === 1) {
+          transport.prepareTlsUpgrade();
+          const ssl = new SslConfig();
+          ssl.mode = SslMode.REQUIRED;
+          await transport.upgradeToTls('synthetic.invalid', 3306, ssl, 1000);
+          peer = socket.latestTls!;
+        }
+        const source = new CountingPacketSource(new PacketChannel(transport));
+        const sink = new WithheldTruncationAckSink();
+        const options = new QueryOptions();
+        options.maxRows = 1;
+        const outcome = new StreamOutcome();
+        const query = parseQueryStream(source, Capabilities.PROTOCOL_41,
+          options, sink).then((): void => {
+          outcome.completed = true;
+        }, (error: Object): void => {
+          outcome.error = error as OrcaSqlError;
+        });
+        try {
+          const packets = [
+            packet(bytes(1)), columnPacket('value'), eofPacket(StatusFlags.AUTOCOMMIT, 0),
+            textRow('one'), textRow('two')
+          ];
+          if (mode !== 0) packets.push(eofPacket(StatusFlags.AUTOCOMMIT, 0));
+          deliverPackets(peer, packets);
+          await nextTask();
+          expect(sink.truncations.length).assertEqual(1);
+          const readsBeforeFailure = source.reads;
+          if (mode === 0) peer.emitClose();
+          else if (mode === 1) peer.emitError();
+          else peer.emitMessage(new Uint8Array(1025));
+          await query;
+          expect(outcome.error !== null).assertTrue();
+          expect(outcome.error!.kind).assertEqual(mode === 0 ? OrcaSqlErrorKind.Network :
+            mode === 1 ? OrcaSqlErrorKind.Tls : OrcaSqlErrorKind.Protocol);
+          expect(outcome.completed).assertFalse();
+          expect(sink.ends.length).assertEqual(0);
+          expect(source.reads).assertEqual(readsBeforeFailure);
+          const retained = await source.runWhileOpen((): Promise<number> => Promise.resolve(1))
+            .then((): OrcaSqlError | null => null, (error: Object): OrcaSqlError | null => error as OrcaSqlError);
+          expect(retained === outcome.error).assertTrue();
+          sink.acknowledge();
+          await nextTask();
+          expect(sink.ends.length).assertEqual(0);
+          expect(source.reads).assertEqual(readsBeforeFailure);
+        } finally {
+          sink.acknowledge();
+          await transport.close();
+          await query;
+        }
+      }
+    });
+
+    it('drainsOrdinaryTruncationControlFailuresWithoutClassifyingTheirErrorKindAsTerminal', 0, async () => {
+      for (let mode = 0; mode < 2; mode++) {
+        const transport = new TcpTransport(null, 1024);
+        await transport.connect('synthetic.invalid', 3306, 1000);
+        const sink = new TypedControlFailureSink(mode === 1);
+        const options = new QueryOptions();
+        options.maxRows = 1;
+        const query = parseQueryStream(new PacketChannel(transport),
+          Capabilities.PROTOCOL_41, options, sink);
+        try {
+          deliverPackets(socket.latestTcp!, [
+            packet(bytes(1)), columnPacket('value'), eofPacket(StatusFlags.AUTOCOMMIT, 0),
+            textRow('one'), textRow('two'), eofPacket(StatusFlags.AUTOCOMMIT, 0)
+          ]);
+          const result = await query;
+          expect(result.loadedRowCount).assertEqual(1);
+          expect(result.rowCount).assertEqual(2);
+          expect(sink.truncations.length).assertEqual(1);
+          expect(sink.ends.length).assertEqual(1);
+          expect(sink.ends[0].truncated).assertTrue();
+          expect(await transport.runWhileOpen((): Promise<number> => Promise.resolve(1))).assertEqual(1);
+        } finally {
+          await transport.close();
+        }
+      }
+    });
+
     it('failsOnReceiveOverflowBeforeAckAndNeverEmitsALateResultEnd', 0, async () => {
       const transport = new TcpTransport(null, 1024);
       await transport.connect('synthetic.invalid', 3306, 1000);

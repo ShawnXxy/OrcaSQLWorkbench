@@ -117,9 +117,14 @@ class TransportBoundSink implements QueryResultSink {
   }
 
   onTruncation(truncation: QueryTruncation): Promise<boolean> {
-    return this.runWhileOpen((): Promise<boolean> => {
-      if (this.sink.onTruncation === undefined) return Promise.resolve(false);
-      return this.sink.onTruncation(truncation);
+    return this.runWhileOpen(async (): Promise<boolean> => {
+      if (this.sink.onTruncation === undefined) return false;
+      try {
+        return await this.sink.onTruncation(truncation);
+      } catch (error) {
+        Logger.w(LogTag.Query, 'truncation control failed error=' + Logger.errorToken(error));
+        return false;
+      }
     });
   }
 
@@ -351,13 +356,13 @@ async function requestTruncation(sink: QueryResultSink, resultIndex: number,
           if (settled) return;
           settled = true;
           clearTimeout(timeoutId);
-          resolve(false);
+          reject(error);
         }
       );
     } catch (error) {
       settled = true;
       clearTimeout(timeoutId);
-      resolve(false);
+      reject(error as Object);
     }
   });
 }
