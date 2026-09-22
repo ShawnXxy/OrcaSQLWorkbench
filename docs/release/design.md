@@ -434,9 +434,19 @@ use bounded native copies and cleanup rather than calling methods supplied by th
 Publication polling and retry delays race the remaining operation deadline and dispose the timer
 on settlement. Expiry rejects and clears owned credentials/tokens without issuing subsequent
 requests; it does not claim to cancel an uncooperative injected sleep promise.
+Automatic retries are limited to the local readback operations `lookup`, `status` and
+`verifyPublication`. The caller may select a subset, including none; the validated selection is
+captured once. Authentication, upload negotiation, upload and publication cannot be opted into
+automatic replay. Approved retry statuses and counts still apply, and this local policy does not
+establish a remote service's idempotence.
 Elapsed publication deadlines use `performance.now()` or an explicitly injected `monotonicNow`;
 wall-clock `now` remains reserved for token expiry. Invalid or decreasing elapsed-clock readings
-fail closed. Upload-origin admission captures a normalized HTTPS origin set, and response checks
+fail closed. Each request captures a deadline clipped to the overall budget, installs its timer
+before invoking the provider, and rechecks elapsed time after response validation. A completion at
+or beyond that deadline is rejected before accepting its status, retry or success, even if an
+overdue timer has not run. Timeout cleanup includes already-projected authentication tokens.
+This rejects late completion; it cannot preempt synchronous provider code or undo remote effects.
+Upload-origin admission captures a normalized HTTPS origin set, and response checks
 use that same set, so host casing/default-port forms work without permitting unapproved authorities
 or configuration paths, credentials, queries or fragments.
 
