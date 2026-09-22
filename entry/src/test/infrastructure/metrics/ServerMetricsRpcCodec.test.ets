@@ -16,6 +16,19 @@ const SESSION_ID: string = 'metrics:profile';
 
 export default function serverMetricsRpcCodecTest(): void {
   describe('ServerMetricsRpcCodec', () => {
+    it('preservesTheMetricsContractWhenOpeningDeadlineFieldsArePresent', 0, () => {
+      const read = metricsRequest('readServerOverview');
+      validateMetricsRequestEnvelope(read);
+      read.openDeadlineMs = 1;
+      expectRejected((): void => { validateMetricsRequestEnvelope(read); });
+      const opening = metricsRequest('openMetricsSession');
+      opening.host = 'synthetic.invalid';
+      opening.user = 'synthetic';
+      validateMetricsRequestEnvelope(opening);
+      opening.openDeadlineMs = 1;
+      expectRejected((): void => { validateMetricsRequestEnvelope(opening); });
+    });
+
     it('roundTripsEveryCategoryWithExactUnsignedCounters', 0, () => {
       const overview = availableOverview();
       overview.data!.connectionAttempts.value = 18446744073709551615n;

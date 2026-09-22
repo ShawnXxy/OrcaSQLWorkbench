@@ -6,7 +6,7 @@
 | **Code** | `orcasql_core/` (HAR, UI-free), package name `@arkdb/mysql` |
 | **Companion docs** | [../architecture.md](../architecture.md) (system context) · [../ui/design.md](../ui/design.md) (consumer) · [../object-browser/design.md](../object-browser/design.md) (metadata consumer) · [../sql-editor/design.md](../sql-editor/design.md) (execution consumer) · [../roadmap.md](../roadmap.md#41-connector) (remaining work) |
 | **Status** | Plain TCP + strict in-handshake TLS, both auth plugins, text results, streaming, transactions, cancellation, and deterministic packet/auth regression suites are implemented. Upstream test provenance is pinned in [protocol-test-provenance.md](./protocol-test-provenance.md). The repository-side evidence contract and checker are documented in [evidence/README.md](./evidence/README.md); repeatable live-server evidence remains [C10](../roadmap.md#c10), and target-device TLS validation remains [C4](../roadmap.md#c4). |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-09-22 |
 
 The connector implements the **MySQL wire protocol in pure ArkTS** over HarmonyOS sockets + crypto, by porting the protocol layer of the MIT-licensed `mysql2`/`mysqljs`. For *why* this approach (vs Node drivers or native C), see [../architecture.md](../architecture.md#3-connecting-to-mysql-from-harmonyos). This module is **headless** — no UI imports — so it stays independently testable and reusable outside the application.
 
@@ -573,6 +573,26 @@ The UI's **`ConnectionProfile`** is the matching single display projection for a
 
 `MySqlConnection` (`mysql/MySqlConnection.ets`, created via `createMySqlConnection()`) moves
 through `Idle → Connecting → Authenticating → Ready → Querying → Closed | Error`.
+
+`connectTimeoutMs` bounds the complete opening attempt, not each packet or protocol stage.
+The deadline uses startup uptime rather than wall-clock time and includes TCP, the initial
+handshake, TLS and identity verification, authentication exchanges, and initial autocommit setup.
+The connection becomes `Ready` only after setup finishes within that budget. A timeout rejects
+pending waits with `Timeout`, detaches the transport, and joins socket cleanup; late platform or
+protocol results cannot complete the opening. Native close rejection or its 1-second deadline
+is reported as a cleanup failure while preserving the opening error kind. Cleanup timeout does
+not establish that the platform released its native resources.
+
+The application carries the same absolute uptime deadline through TLS-permission activation,
+Worker queueing, and opening. An editor's control and editor connections share that request
+budget. Test Connection also includes its `COM_PING`; its temporary connection is closed before
+the response. The RPC watchdog allows a further 5 seconds for cleanup and delivery, not additional
+connection work. Request-specific cancellation removes only that attempt's sessions and control
+reference, including when a successful Worker response arrives too late for the UI.
+
+Deterministic Hypium tests drive the production connection and registry through stalled
+handshake/auth/TLS/setup stages, delayed success, queued openings, shared-control ownership, and
+rejected or non-settling cleanup. These tests do not establish live-server or device behavior.
 
 The important rule is how failures are classified. A **`Server`-kind error** (an `ERR` packet —
 bad SQL, missing table, permission denied) leaves the connection in **`Ready`**: the protocol is

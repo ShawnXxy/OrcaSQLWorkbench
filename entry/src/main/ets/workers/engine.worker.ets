@@ -3,7 +3,7 @@ import { systemDateTime } from '@kit.BasicServicesKit';
 import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
   OrcaSqlError, Logger, LogLevel, LogTag, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
   QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef } from '@arkdb/mysql';
-import type { DbConnection, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
+import type { DbConnection, DbExecutionController, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
 import type { DriverCapabilities, ServerMetricsProvider } from '@arkdb/mysql';
 import { copyCapabilitiesToRpcResponse, RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
   '../infrastructure/rpc/RpcMessages';
@@ -14,7 +14,7 @@ import { encodeMetadataForeignKeys, encodeMetadataIndexes } from
   '../infrastructure/metadata/MetadataRpcCodec';
 import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
 import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
-import { SessionRegistry } from './SessionRegistry';
+import { SessionOpeningOptions, SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from './ActiveStatementRegistry';
 import { StatementTimingProgress, StatementTimingTracker } from './StatementTimingTracker';
@@ -176,6 +176,16 @@ workerPort.onmessage = (e: MessageEvents): void => {
   }
   if (req.op === 'chunkAck') {
     streamAcks.acknowledge(req.targetRequestId, req.sequence);
+    return;
+  }
+  if (req.op === 'cancelOpening') {
+    if (!Number.isSafeInteger(req.targetRequestId) || req.targetRequestId <= 0) {
+      Logger.w(LogTag.Worker, 'Invalid connection opening cancellation');
+      return;
+    }
+    sessions.cancelOpeningRequest(req.targetRequestId).catch((error: Object): void => {
+      Logger.w(LogTag.Worker, 'Connection opening cancellation cleanup failed');
+    });
     return;
   }
   if (isMetricsOperation(req.op) || req.op === 'shutdownWorker') {
@@ -373,20 +383,14 @@ function handleUnknownOperation(req: RpcRequest): void {
 
 async function handleTest(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
-  const factory = driverFactoryById(req.driverId);
-  const conn = factory.createConnection(buildConfig(req), req.password);
   try {
-    await conn.connect();
-    await conn.ping();
+    const factory = driverFactoryById(req.driverId);
+    const conn = factory.createConnection(buildConfig(req), req.password);
+    await sessions.testConnectionRequest(req.id, conn, req.connectTimeoutMs, req.openDeadlineMs);
     resp.ok = true;
     fillConnectionDetails(resp, conn, factory.capabilities);
   } catch (err) {
     applyError(resp, err);
-  }
-  try {
-    await conn.close();
-  } catch (e) {
-    Logger.d(LogTag.Worker, 'close after test error=' + Logger.errorToken(e as Object));
   }
   workerPort.postMessage(resp);
 }
@@ -397,13 +401,12 @@ async function handleConnect(req: RpcRequest): Promise<void> {
   let registryOwnsConnection = false;
   try {
     const profileId = profileIdFor(req);
-    const openGeneration = sessions.captureProfileOpenGeneration(profileId);
     const factory: DbDriverFactory = driverFactoryById(req.driverId);
     const conn = factory.createConnection(buildConfig(req), req.password);
     connection = conn;
     const metadata = factory.createMetadataProvider(conn);
-    const opening = sessions.openBrowser(sessionIdFor(req), profileId, conn, metadata,
-      openGeneration);
+    const opening = sessions.openBrowser(sessionIdFor(req), profileId, conn, metadata, -1,
+      new SessionOpeningOptions(req.id, req.connectTimeoutMs, req.openDeadlineMs));
     registryOwnsConnection = true;
     await opening;
     resp.ok = true;
@@ -426,22 +429,20 @@ async function handleConnect(req: RpcRequest): Promise<void> {
 async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   let conn: DbConnection | null = null;
+  let controlConnection: DbConnection | null = null;
   let editorRegistryOwnsConnection = false;
-  let controlRetained = false;
-  let openGeneration = -1;
   try {
     const profileId = profileIdFor(req);
-    openGeneration = sessions.captureProfileOpenGeneration(profileId);
     const factory: DbDriverFactory = driverFactoryById(req.driverId);
-    if (factory.capabilities.supportsGracefulCancel) {
-      const controlConnection = factory.createConnection(buildConfig(req), req.password);
-      await sessions.retainControl(profileId, controlConnection,
-        factory.createExecutionController(controlConnection), openGeneration);
-      controlRetained = true;
-    }
+    let controller: DbExecutionController | null = null;
     const candidate = factory.createConnection(buildConfig(req), req.password);
     conn = candidate;
-    const opening = sessions.openEditor(sessionIdFor(req), profileId, candidate, openGeneration);
+    if (factory.capabilities.supportsGracefulCancel) {
+      controlConnection = factory.createConnection(buildConfig(req), req.password);
+      controller = factory.createExecutionController(controlConnection);
+    }
+    const opening = sessions.openEditor(sessionIdFor(req), profileId, candidate, -1,
+      new SessionOpeningOptions(req.id, req.connectTimeoutMs, req.openDeadlineMs, controlConnection, controller));
     editorRegistryOwnsConnection = true;
     await opening;
     resp.ok = true;
@@ -450,12 +451,11 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
       ' profileId=' + profileId);
   } catch (err) {
     applyError(resp, err);
-    if (controlRetained) {
+    if (!editorRegistryOwnsConnection && controlConnection !== null) {
       try {
-        await sessions.releaseControl(profileIdFor(req), openGeneration);
-      } catch (releaseError) {
-        Logger.d(LogTag.Worker, 'release control after failed editor open error=' +
-          Logger.errorToken(releaseError as Object));
+        await controlConnection.close();
+      } catch (error) {
+        Logger.w(LogTag.Worker, 'close after failed control creation error=' + Logger.errorToken(error));
       }
     }
     if (!editorRegistryOwnsConnection && conn !== null) {

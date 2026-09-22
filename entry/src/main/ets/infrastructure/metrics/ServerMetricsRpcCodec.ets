@@ -589,7 +589,8 @@ function hasDefaultMetricsRequestFields(request: RpcRequest): boolean {
     request.sslTlsVersions.length === 0 && request.sslCipherSuites.length === 0 &&
     request.connectTimeoutMs === 10000 && request.charset === 'utf8mb4' &&
     request.autocommit && request.driverId === 'mysql';
-  const unrelatedDefaults = request.tabId.length === 0 && request.runId.length === 0 &&
+  const unrelatedDefaults = request.openDeadlineMs === 0 &&
+    request.tabId.length === 0 && request.runId.length === 0 &&
     request.statementId.length === 0 && request.resultSetId.length === 0 && request.sequence === 0 &&
     request.targetRequestId === 0 && request.sql.length === 0 && request.statementTimeoutMs === 0 &&
     request.maxRows === 1000 && request.maxChunkRows === 200 && request.maxChunkBytes === 256 * 1024 &&
@@ -616,7 +617,8 @@ function validRequestFieldTypes(request: RpcRequest): boolean {
     typeof request.sslMode === 'string' && typeof request.sslCaCertPath === 'string' &&
     typeof request.sslClientCertPath === 'string' && typeof request.sslClientKeyPath === 'string' &&
     typeof request.sslTlsVersions === 'string' && typeof request.sslCipherSuites === 'string' &&
-    Number.isSafeInteger(request.connectTimeoutMs) && typeof request.charset === 'string' &&
+    Number.isSafeInteger(request.connectTimeoutMs) && Number.isSafeInteger(request.openDeadlineMs) &&
+    typeof request.charset === 'string' &&
     typeof request.autocommit === 'boolean' && typeof request.driverId === 'string' &&
     typeof request.schema === 'string' && typeof request.objectType === 'string' &&
     typeof request.objectName === 'string' && typeof request.logDir === 'string' &&
@@ -645,7 +647,7 @@ function hasExpectedRequestFields(request: RpcRequest): boolean {
     'sql', 'statementTimeoutMs', 'maxRows', 'maxChunkRows', 'maxChunkBytes', 'maxResultBytes',
     'maxResultSets', 'maxDrainBytes', 'maxDrainTimeMs', 'metricsLimit', 'host', 'port', 'user',
     'password', 'database', 'sslMode', 'sslCaCertPath', 'sslClientCertPath', 'sslClientKeyPath',
-    'sslTlsVersions', 'sslCipherSuites', 'connectTimeoutMs', 'charset', 'autocommit', 'driverId',
+    'sslTlsVersions', 'sslCipherSuites', 'connectTimeoutMs', 'openDeadlineMs', 'charset', 'autocommit', 'driverId',
     'schema', 'objectType', 'objectName', 'logDir', 'logLevel'];
   return hasExactlyFields(request, expected);
 }

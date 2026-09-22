@@ -1,6 +1,7 @@
 import { MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { fileShare } from '@kit.CoreFileKit';
-import { ConnectionConfig, DatabaseSessionStatus, InnoDbSnapshot, QueryActivitySnapshot, QueryOptions,
+import { ConnectionConfig, ConnectionDeadline, ConnectionTimerPort, SystemConnectionTimerPort,
+  DatabaseSessionStatus, InnoDbSnapshot, QueryActivitySnapshot, QueryOptions,
   ReplicationSnapshot, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot, SslMode,
   OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
 import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
@@ -16,20 +17,9 @@ import { PendingRpcRegistry, PendingRpcRequest } from './PendingRpcRegistry';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from './RpcMessages';
 import { EngineWorkerPort, ThreadEngineWorkerPort } from './EngineWorkerPort';
 
-export interface EngineRpcTimerPort {
-  schedule(handler: () => void, timeoutMs: number): number;
-  cancel(timerId: number): void;
-}
+export interface EngineRpcTimerPort extends ConnectionTimerPort {}
 
-class SystemEngineRpcTimerPort implements EngineRpcTimerPort {
-  schedule(handler: () => void, timeoutMs: number): number {
-    return setTimeout(handler, timeoutMs);
-  }
-
-  cancel(timerId: number): void {
-    clearTimeout(timerId);
-  }
-}
+class SystemEngineRpcTimerPort extends SystemConnectionTimerPort implements EngineRpcTimerPort {}
 
 /** Result of a connect / test, surfaced to the UI (main-thread view model). */
 export class TestResult {
@@ -94,6 +84,7 @@ export class StatementExecutionHandle {
 export class EngineRpcClient implements MetadataCatalogSource {
   private w: EngineWorkerPort;
   private timers: EngineRpcTimerPort;
+  private activatePermissions: (config: ConnectionConfig) => Promise<void>;
   private pending: PendingRpcRegistry = new PendingRpcRegistry();
   private lifecycleGuards: Map<number, (error: Object) => void> = new Map();
   private nextId: number = 1;
@@ -113,10 +104,12 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   constructor(logDir: string, logLevel: number, failureListener: (message: string) => void,
     workerPort: EngineWorkerPort = new ThreadEngineWorkerPort('entry/ets/workers/engine.worker.ets'),
-    timerPort: EngineRpcTimerPort = new SystemEngineRpcTimerPort()) {
+    timerPort: EngineRpcTimerPort = new SystemEngineRpcTimerPort(),
+    activatePermissions: (config: ConnectionConfig) => Promise<void> = activateTlsPermissions) {
     this.failureListener = failureListener;
     this.w = workerPort;
     this.timers = timerPort;
+    this.activatePermissions = activatePermissions;
     this.w.setMessageHandler((e: MessageEvents): void => {
       const payload = e.data as Object;
       if (payload === null || typeof payload !== 'object') {
@@ -237,9 +230,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     const req = new RpcRequest();
     req.op = 'test';
     this.fillConn(req, cfg, password);
-    return activateTlsPermissions(cfg).then(
-      (): Promise<RpcResponse> => this.send(req, undefined, connectionDeadline(cfg))
-    ).then((r: RpcResponse): TestResult => toTestResult(r));
+    return this.sendOpening(req, cfg).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openSession(connId: string, cfg: ConnectionConfig, password: string,
@@ -251,12 +242,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionId = connId;
     req.sessionKind = 'browser';
     this.fillConn(req, cfg, password);
-    return activateTlsPermissions(cfg).then((): Promise<RpcResponse> => {
-      if (canPost !== undefined && !canPost()) {
-        return Promise.reject(new Error('Connection request superseded.'));
-      }
-      return this.send(req);
-    }).then((r: RpcResponse): TestResult => toTestResult(r));
+    return this.sendOpening(req, cfg, canPost).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openEditorSession(profileId: string, sessionId: string, tabId: string,
@@ -269,12 +255,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionKind = 'editor';
     req.tabId = tabId;
     this.fillConn(req, cfg, password);
-    return activateTlsPermissions(cfg).then((): Promise<RpcResponse> => {
-      if (canPost !== undefined && !canPost()) {
-        return Promise.reject(new Error('Connection request superseded.'));
-      }
-      return this.send(req);
-    }).then((r: RpcResponse): TestResult => toTestResult(r));
+    return this.sendOpening(req, cfg, canPost).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openMetricsSession(profileId: string, cfg: ConnectionConfig, password: string): Promise<TestResult> {
@@ -653,6 +634,48 @@ export class EngineRpcClient implements MetadataCatalogSource {
       });
   }
 
+  private async sendOpening(req: RpcRequest, config: ConnectionConfig,
+    canPost?: () => boolean): Promise<RpcResponse> {
+    const preflight = new ConnectionDeadline(req.connectTimeoutMs, this.timers);
+    req.openDeadlineMs = preflight.expiresAtMs;
+    try {
+      const snapshot = config.clone();
+      await this.guardLifecycle(preflight.wait((): Promise<void> => this.activatePermissions(snapshot)));
+      if (canPost !== undefined && !canPost()) throw new Error('Connection request superseded.');
+      const remaining = preflight.remainingMs();
+      preflight.dispose();
+      // The Worker uses the original deadline; this allowance is only for bounded cleanup and delivery.
+      const responseDeadline = new ConnectionDeadline(
+        Math.min(Number.MAX_SAFE_INTEGER, remaining + 5000), this.timers);
+      try {
+        return await responseDeadline.wait((): Promise<RpcResponse> => this.send(req));
+      } catch (error) {
+        if (error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Timeout) {
+          const pending = this.pending.take(req.id);
+          if (pending !== null) pending.reject(error);
+          this.cancelOpening(req.id);
+        }
+        throw error as Error;
+      } finally {
+        responseDeadline.dispose();
+      }
+    } finally {
+      preflight.dispose();
+    }
+  }
+
+  private cancelOpening(requestId: number): void {
+    if (this.terminated || requestId <= 0) return;
+    const cancel = new RpcRequest();
+    cancel.op = 'cancelOpening';
+    cancel.targetRequestId = requestId;
+    try {
+      this.w.postMessage(cancel);
+    } catch (error) {
+      this.failWorker(new Error('Engine Worker post failed.'), 'post', -1, error as Object);
+    }
+  }
+
   private timeoutRequest(id: number): void {
     const pending = this.pending.take(id);
     if (pending === null) return;
@@ -930,10 +953,4 @@ function rpcError(r: RpcResponse, fallback: string): OrcaSqlError {
   const code = r.errorCode !== 0 ? r.errorCode : undefined;
   const sqlState = r.errorSqlState.length > 0 ? r.errorSqlState : undefined;
   return new OrcaSqlError(kindFromString(r.errorKind), msg, code, sqlState);
-}
-
-function connectionDeadline(config: ConnectionConfig): number {
-  const requested = Number.isSafeInteger(config.connectTimeoutMs) && config.connectTimeoutMs > 0 ?
-    config.connectTimeoutMs : 10000;
-  return Math.min(120000, requested + 5000);
 }

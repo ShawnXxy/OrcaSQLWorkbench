@@ -14,6 +14,10 @@ class FakeRpcTimerPort implements EngineRpcTimerPort {
   private callbacks: Map<number, () => void> = new Map();
   scheduledTimeouts: number[] = [];
 
+  nowMs(): number {
+    return 1000;
+  }
+
   schedule(handler: () => void, timeoutMs: number): number {
     const id = this.nextId;
     this.nextId++;
