@@ -45,7 +45,8 @@ const CANARY_TAGS = Object.freeze({
   'process-detail': ['Orcas.Worker', 'Orcas.Rpc'],
   'exception-message': ['Orcas.Net', 'Orcas.App', 'Orcas.Rpc', 'Orcas.Worker', 'Orcas.Query']
 });
-const TOKEN = /^#[a-f0-9]{4}$/;
+const TOKEN_PATTERN = '#(?:[a-f0-9]{4}|empty)';
+const TOKEN = new RegExp(`^${TOKEN_PATTERN}$`);
 const SECRET_FIELDS = new Set([
   'password', 'pwd', 'passwd', 'secret', 'token', 'authorization', 'credential', 'credentials',
   'accesstoken', 'refreshtoken', 'connectionstring', 'authresponse', 'authdata', 'authpayload',
@@ -66,7 +67,7 @@ const VALUE_FIELDS = new Set([
 ]);
 const ERROR_FIELDS = new Set(['error', 'err', 'exception', 'message', 'errormessage']);
 const SQL_FIELDS = new Set(['sql', 'query', 'statement']);
-const PLUGIN = '(?:mysql_native_password|caching_sha2_password|#[a-f0-9]{4})';
+const PLUGIN = `(?:mysql_native_password|caching_sha2_password|${TOKEN_PATTERN})`;
 const AUTH_MESSAGES = [
   /^scramble plugin=mysql_native_password$/,
   /^scramble plugin=caching_sha2_password \(fast\)$/,
@@ -88,7 +89,8 @@ const QUERY_MESSAGES = [
   /^result-set index=\d{1,16} cols=\d{1,16}$/,
   /^query ok rows=\d{1,16} cols=\d{1,16} dur=\d{1,16}(?:\.\d{1,9})?ms$/,
   /^query stream ok results=\d{1,16} rows=\d{1,16}\/\d{1,16} dur=\d{1,16}(?:\.\d{1,9})?ms$/,
-  /^query(?: stream)? failed kind=(?:network|tls|auth|protocol|server|timeout|cancelled|validation)(?: code=\d{1,16})?(?: sqlState=[A-Z0-9]{5})? dur=\d{1,16}ms error=#[a-f0-9]{4}$/
+  new RegExp(String.raw`^query(?: stream)? failed kind=(?:Network|Tls|Auth|Protocol|Server|Timeout|Cancelled|Validation)` +
+    String.raw`(?: code=\d{1,16})?(?: sqlState=[A-Z0-9]{5})? dur=\d{1,16}ms error=${TOKEN_PATTERN}$`)
 ];
 
 export function auditMysqlV1Logs(options) {

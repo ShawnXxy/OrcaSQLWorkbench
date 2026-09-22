@@ -225,8 +225,9 @@ rules:
 1. **Secrets are never passed to the Logger.** Passwords (`RpcRequest.password`, `SecretStore` values), auth scrambles, RSA ciphertext, and the handshake salt **must not appear in any message**. This is absolute.
 2. **Sensitive identifiers and errors use pseudonymous tokens.** Host/IP, user,
    schema/table/object names, and **SQL text** should use `Logger.mask()`; exception and RPC error
-   text should use `Logger.errorToken()` when correlation is useful. Both return the first four hex
-   characters of an unkeyed FNV-1a hash. The token is deterministic, dictionary-guessable, and
+   text should use `Logger.errorToken()` when correlation is useful. For non-empty values, both
+   return the first four hex characters of an unkeyed FNV-1a hash; empty values return the fixed
+   `#empty` marker. The hash token is deterministic, dictionary-guessable, and
    collision-prone; it supports correlation but is not anonymization or a non-reversible privacy
    boundary.
 3. **Non-sensitive identifiers stay public.** Our generated `connId` (a UUID, not user data), op names, RPC `id`, counts, durations, booleans, `OrcaSqlErrorKind`, MySQL error `code`/`sqlState`, and `ConnectionState` are logged in the clear — they carry the troubleshooting signal.
@@ -418,6 +419,16 @@ conversion to numeric read lengths. FileSink lines must end in LF; an incomplete
 rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic sequences also
 fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter,
 complete interval, never truncated to pass.
+
+Buffered and streamed query failures accept only the production kind spellings `Network`, `Tls`,
+`Auth`, `Protocol`, `Server`, `Timeout`, `Cancelled`, and `Validation`, with optional decimal code
+and uppercase alphanumeric five-character SQLSTATE, a non-negative integer duration, and a
+four-hex error token or the exact `#empty` marker. Other casing, unknown kinds, and appended
+payloads fail the format check. Masked identifier/error fields and authentication plugin tokens
+share the same token rule; credentials, key material, and result/metric/process fields remain
+prohibited even when their value is `#empty`.
+Synthetic FileSink fixtures execute the production formatter, error model, and token functions
+instead of maintaining separate query-failure strings.
 
 The audit recognizes prohibited SQL/credential/authentication/key/identifier/value patterns and
 strictly bounds the existing authentication, packet, and query diagnostic formats. Four-hex
