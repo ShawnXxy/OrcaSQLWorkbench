@@ -94,6 +94,7 @@ class OpeningRequest {
   readonly deadline: ConnectionDeadline;
   readonly connections: DbConnection[];
   readonly retired: SessionRecord[] = [];
+  opened: SessionRecord | null = null;
   control: SessionRecord | null = null;
   completion: Promise<void> | null = null;
   cancelled: boolean = false;
@@ -212,6 +213,11 @@ export class SessionRegistry {
     try {
       await opening.deadline.wait((): Promise<void> => operation(opening));
       opening.deadline.remainingMs();
+      if (!transient && (opening.opened === null ||
+        this.records.get(opening.opened.sessionId) !== opening.opened ||
+        opening.opened.state !== 'ready')) {
+        throw OrcaSqlError.cancelled('Session closed before opening completed.');
+      }
       opening.deadline.dispose();
       if (transient) await this.cleanupOpening(opening);
       if (opening.cancelled) throw OrcaSqlError.timeout('Connection opening timed out.');
@@ -309,10 +315,6 @@ export class SessionRegistry {
             await this.retainControl(profileId, control, controller, generation, opening);
           }
           await this.openRecord(sessionId, profileId, 'editor', connection, null, generation, opening);
-          opening.deadline.remainingMs();
-          const record = this.require(sessionId);
-          record.controlReference = opening.control;
-          opening.control = null;
         });
     }
     return this.openRecord(sessionId, profileId, 'editor', connection, null,
@@ -492,7 +494,10 @@ export class SessionRegistry {
         record = new SessionRecord(sessionId, profileId, kind, connection, metadata, null, null,
           generation);
         record.state = 'opening';
-        if (request !== null) record.openRequestId = request.requestId;
+        if (request !== null) {
+          record.openRequestId = request.requestId;
+          request.opened = record;
+        }
         this.records.set(sessionId, record);
         await this.waitForOpening(request, (): Promise<void> => connection.connect());
         this.ensureCurrentOpening(profileId, generation, request);
@@ -500,6 +505,10 @@ export class SessionRegistry {
           throw OrcaSqlError.cancelled('Profile closed before session opened.');
         }
         record.connectionHandle = connection.serverInfo.connectionHandle;
+        if (kind === 'editor' && request !== null) {
+          record.controlReference = request.control;
+          request.control = null;
+        }
         record.state = 'ready';
       } catch (error) {
         if (this.records.get(sessionId) === record) {
@@ -740,18 +749,24 @@ export class SessionRegistry {
     let profileId = '';
     let openGeneration = -1;
     let controlConnection: DbConnection | null = null;
-    await this.queueFor(sessionId).run(async (): Promise<void> => {
-      const record = this.records.get(sessionId);
-      this.records.delete(sessionId);
-      if (record !== undefined) {
-        profileId = record.profileId;
-        openGeneration = record.openGeneration;
-        if (record.controlReference !== null) controlConnection = record.controlReference.connection;
-        await record.connection.close();
+    try {
+      await this.queueFor(sessionId).run(async (): Promise<void> => {
+        const record = this.records.get(sessionId);
+        this.records.delete(sessionId);
+        if (record !== undefined) {
+          profileId = record.profileId;
+          openGeneration = record.openGeneration;
+          if (record.controlReference !== null) {
+            controlConnection = record.controlReference.connection;
+            record.controlReference = null;
+          }
+          await record.connection.close();
+        }
+      });
+    } finally {
+      if (profileId.length > 0) {
+        await this.releaseControl(profileId, openGeneration, controlConnection);
       }
-    });
-    if (profileId.length > 0) {
-      await this.releaseControl(profileId, openGeneration, controlConnection);
     }
   }
 
@@ -762,11 +777,13 @@ export class SessionRegistry {
       throw OrcaSqlError.protocol('Only editor sessions can be force-disconnected.');
     }
     this.records.delete(sessionId);
+    const control = record.controlReference;
+    record.controlReference = null;
     try {
       await record.connection.close();
     } finally {
       await this.releaseControl(record.profileId, record.openGeneration,
-        record.controlReference !== null ? record.controlReference.connection : null);
+        control !== null ? control.connection : null);
     }
   }
 

@@ -524,6 +524,9 @@ An opening request has one `connectTimeoutMs` budget shared by permission activa
 control acquisition, and editor connection setup. Expired queued work cannot start a connection
 or replace an existing session. Timeout cleanup removes the originating request's records and
 releases only its control reference; other editors retain their shared control connection.
+The control reference transfers inside the serialized operation that publishes the ready editor.
+If queued close removes the editor before opening completion is committed, the opening is
+rejected. Close releases that reference even when its socket cleanup fails.
 Candidate cleanup has a 3-second bound and reports rejection or non-settlement as a cleanup
 failure. Cleanup of independent candidates runs concurrently.
 

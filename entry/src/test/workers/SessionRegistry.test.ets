@@ -422,6 +422,55 @@ export default function sessionRegistryTest() {
       expect(registry.size).assertEqual(0);
     });
 
+    it('doesNotReleaseAnotherEditorsControlWhenCloseOvertakesOpeningCompletion', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const control = new FakeConnection('shared');
+      await openEditorRequest(registry, 22, 'first', 'profile', new FakeConnection('first'),
+        control, new FakeExecutionController(), 25);
+      const candidate = new GatedConnectConnection('second');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(openEditorRequest(registry, 23, 'second', 'profile', candidate,
+        new FakeConnection('unused'), new FakeExecutionController(), 25));
+      await candidate.connectStarted.promise;
+      const closing = registry.closeEditor('second');
+      candidate.connectGate.resolve();
+      await Promise.all([opening, closing]);
+
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Cancelled);
+      expect(control.closeCount).assertEqual(0);
+      expect(registry.hasControl('profile')).assertTrue();
+      expect(registry.size).assertEqual(2);
+      await registry.withConnection('first', (connection: DbConnection): Promise<void> => connection.ping());
+      await registry.closeEditor('first');
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('releasesOnlyTheClosingOpeningsReferenceWhenItsSocketCleanupFails', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const control = new FakeConnection('shared');
+      await openEditorRequest(registry, 24, 'first', 'profile', new FakeConnection('first'),
+        control, new FakeExecutionController(), 25);
+      const candidate = new GatedConnectConnection('second');
+      candidate.failClose = true;
+      const openingOutcome = new OpeningOutcome();
+      const opening = openingOutcome.observe(openEditorRequest(registry, 25, 'second', 'profile', candidate,
+        new FakeConnection('unused'), new FakeExecutionController(), 25));
+      await candidate.connectStarted.promise;
+      const closeOutcome = new OpeningOutcome();
+      const closing = closeOutcome.observe(registry.closeEditor('second'));
+      candidate.connectGate.resolve();
+      await Promise.all([opening, closing]);
+
+      expect(openingOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Cancelled);
+      expect(closeOutcome.error !== null).assertTrue();
+      expect(control.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(2);
+      await registry.closeEditor('first');
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
     it('allowsAnIndependentOpeningAfterASharedControlCandidateExpires', 0, async () => {
       const timers = new OpeningTimers();
       const registry = new SessionRegistry(timers);
