@@ -416,6 +416,12 @@ session id of the connection being cancelled — the same mechanism MySQL Workbe
   implemented and exercised by the SQL editor, but the live cancel/reuse race tests are still
   outstanding — tracked as [roadmap C9](../roadmap.md#c9).
 
+The Worker's `SessionRegistry` binds each cancellation to its statement and editor-session
+instance. Completed or replaced work cannot receive a queued cancellation. After dispatch, that
+editor session remains unavailable for reuse until cancellation settles; an uncertain control
+failure invalidates it and waits for cleanup. These lifecycle checks do not change the driver's
+handle-based contract or establish live-server cancellation evidence.
+
 ### 8.4 Diagnostics
 
 `core/diagnostics/` is part of the HAR, not the app. `Index.ets:31-33` exports `Logger`,

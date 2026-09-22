@@ -1,4 +1,14 @@
-import { StatementInterruptKind } from './ActiveStatementRegistry';
+import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
+import { StreamAckRegistry } from './StreamAckRegistry';
+
+export function settleCancellationAcknowledgements(active: ActiveStatementRecord,
+  acknowledgements: StreamAckRegistry, succeeded: boolean): void {
+  if (active.cancellationFailure !== null) {
+    acknowledgements.rejectRequest(active.requestId, 'Editor session invalidated after uncertain cancellation.');
+  } else if (succeeded) {
+    acknowledgements.releaseRequest(active.requestId);
+  }
+}
 
 export function terminalErrorKindAfterTruncation(truncationInterrupted: boolean,
   interruptKind: StatementInterruptKind): string {

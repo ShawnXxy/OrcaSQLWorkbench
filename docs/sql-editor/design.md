@@ -229,8 +229,21 @@ The implemented toolbar exposes **Stop on error** (default) and **Continue on er
 4. Stop enters `cancelRequested`; the button becomes a non-clickable cancelling state.
 5. MySQL interruption error `1317` maps to `Cancelled` only when cancellation was requested. Timer-driven cancellation maps to `Timeout`.
 6. The execution session normally returns to Ready, and an open transaction remains open.
-7. If the statement completes before cancellation arrives, treat the late cancellation as a no-op.
+7. If the statement completes before cancellation is dispatched, no control command is sent.
 8. If graceful cancellation is unsupported or fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
+
+Stop, timeout, and truncation share the statement's in-flight cancellation. A queued cancellation
+cannot target a different statement or a replacement editor session. After dispatch, the editor
+session cannot run another statement or session command, and the execution response does not
+complete, until cancellation settles. A definitive server or validation refusal leaves the
+statement's own result and transaction status intact. An uncertain control failure instead
+invalidates the originating editor session, waits for its cleanup, rejects blocked chunk
+acknowledgements, and reports an unknown outcome; SQL is not replayed. Other editor sessions
+remain usable, and their shared control references are retained.
+
+Late timeout, truncation, cancellation-failure, and completion callbacks cannot alter a replacement
+statement. Force disconnect still closes the originating session if its statement completes first,
+but does not close a replacement session or interrupt a later command.
 
 ### 4.5 Transactions
 

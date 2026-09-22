@@ -7,6 +7,11 @@ import { CatalogInfo, ColumnInfo, ConnectionState, DatabaseContext, DatabaseSess
 import type { ConnectionTimerPort, DbConnection, DbExecutionController, MetadataProvider, QueryResultSink,
   ServerMetricsProvider } from '@arkdb/mysql';
 import { SessionOpeningOptions, SessionRegistry } from '../../main/ets/workers/SessionRegistry';
+import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from
+  '../../main/ets/workers/ActiveStatementRegistry';
+import { settleCancellationAcknowledgements, terminalErrorKindAfterTruncation } from
+  '../../main/ets/workers/StatementInterruptionPolicy';
+import { StreamAckRegistry } from '../../main/ets/workers/StreamAckRegistry';
 
 class Deferred {
   readonly promise: Promise<void>;
@@ -214,10 +219,27 @@ class FakeMetadataProvider implements MetadataProvider {
 }
 
 class FakeExecutionController implements DbExecutionController {
-  async cancel(connectionHandle: string): Promise<void> {}
+  readonly cancelledHandles: string[] = [];
+
+  async cancel(connectionHandle: string): Promise<void> {
+    this.cancelledHandles.push(connectionHandle);
+  }
 
   isInterruptionError(error: OrcaSqlError): boolean {
     return false;
+  }
+}
+
+class GatedExecutionController extends FakeExecutionController {
+  readonly started: Deferred = new Deferred();
+  readonly gate: Deferred = new Deferred();
+  failure: OrcaSqlError | null = null;
+
+  async cancel(connectionHandle: string): Promise<void> {
+    await super.cancel(connectionHandle);
+    this.started.resolve();
+    await this.gate.promise;
+    if (this.failure !== null) throw this.failure;
   }
 }
 
@@ -624,6 +646,473 @@ export default function sessionRegistryTest() {
       expect(events.indexOf('a2-dequeued') > events.indexOf('a1-end')).assertTrue();
       expect(events.indexOf('a2') > events.indexOf('a2-dequeued')).assertTrue();
       expect(events.indexOf('a2') > events.indexOf('a1-end')).assertTrue();
+    });
+
+    it('doesNotDispatchAQueuedCancellationAfterItsStatementCompletes', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new FakeExecutionController();
+      await openEditorRequest(registry, 200, 'editor', 'profile', new FakeConnection('201'),
+        new FakeConnection('control'), controller, 1000);
+      const controlGate = new Deferred();
+      const busyControl = registry.withConnection('control:profile',
+        (connection: DbConnection): Promise<void> => controlGate.promise);
+      const firstStarted = new Deferred();
+      const firstGate = new Deferred();
+      const active = new ActiveStatementRecord(201, 'profile', 'editor', 'run', 'first');
+      const first = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        firstStarted.resolve();
+        await firstGate.promise;
+      });
+      await firstStarted.promise;
+      const cancellation = registry.cancel(active);
+      firstGate.resolve();
+      await first;
+
+      const secondStarted = new Deferred();
+      const secondGate = new Deferred();
+      const next = new ActiveStatementRecord(202, 'profile', 'editor', 'run', 'second');
+      const second = registry.withStatement(next, async (connection: DbConnection): Promise<void> => {
+        secondStarted.resolve();
+        await secondGate.promise;
+      });
+      await secondStarted.promise;
+      controlGate.resolve();
+      await busyControl;
+      await cancellation;
+      secondGate.resolve();
+      await second;
+      await registry.closeEditor('editor');
+
+      expect(controller.cancelledHandles.length).assertEqual(0);
+    });
+
+    it('holdsSessionReuseUntilADispatchedCancellationSettles', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new GatedExecutionController();
+      await openEditorRequest(registry, 210, 'editor', 'profile', new FakeConnection('211'),
+        new FakeConnection('control'), controller, 1000);
+      await registry.openEditor('independent', 'profile', new FakeConnection('independent'));
+      const active = new ActiveStatementRecord(211, 'profile', 'editor', 'run', 'first');
+      const firstStarted = new Deferred();
+      const firstGate = new Deferred();
+      let firstSettled = false;
+      const first = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        firstStarted.resolve();
+        await firstGate.promise;
+      }).then((): void => { firstSettled = true; });
+      await firstStarted.promise;
+      const cancellation = active.cancellation.request(
+        (): Promise<void> => registry.cancel(active), true);
+      await controller.started.promise;
+      firstGate.resolve();
+      let secondStarted = false;
+      const next = new ActiveStatementRecord(212, 'profile', 'editor', 'run', 'second');
+      const second = registry.withStatement(next, async (connection: DbConnection): Promise<void> => {
+        secondStarted = true;
+      });
+      await registry.withConnection('independent',
+        (connection: DbConnection): Promise<void> => connection.ping());
+      await flush();
+      const completedBeforeCancellation = firstSettled;
+      const reusedBeforeCancellation = secondStarted;
+      controller.gate.resolve();
+      await Promise.all([first, second, cancellation]);
+      await registry.closeEditor('editor');
+
+      expect(completedBeforeCancellation).assertFalse();
+      expect(reusedBeforeCancellation).assertFalse();
+      expect(secondStarted).assertTrue();
+      expect(controller.cancelledHandles.length).assertEqual(1);
+    });
+
+    it('retiresOnlyTheTargetAfterAnUncertainCancellationAndWaitsForCleanup', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new GatedExecutionController();
+      controller.failure = OrcaSqlError.network('Control response was lost.');
+      const editor = new GatedCloseConnection('221');
+      const control = new FakeConnection('control');
+      await openEditorRequest(registry, 220, 'editor', 'profile', editor, control, controller, 1000);
+      await openEditorRequest(registry, 221, 'independent', 'profile', new FakeConnection('222'),
+        new FakeConnection('unused'), new FakeExecutionController(), 1000);
+      const active = new ActiveStatementRecord(222, 'profile', 'editor', 'run', 'first');
+      const firstStarted = new Deferred();
+      const firstGate = new Deferred();
+      const firstOutcome = new OpeningOutcome();
+      const first = firstOutcome.observe(registry.withStatement(active,
+        async (connection: DbConnection): Promise<void> => {
+          firstStarted.resolve();
+          await firstGate.promise;
+        }));
+      await firstStarted.promise;
+      const cancelOutcome = new OpeningOutcome();
+      const cancellation = cancelOutcome.observe(active.cancellation.request(
+        (): Promise<void> => registry.cancel(active), true));
+      await controller.started.promise;
+      firstGate.resolve();
+      let secondStarted = false;
+      const secondOutcome = new OpeningOutcome();
+      const next = new ActiveStatementRecord(223, 'profile', 'editor', 'run', 'second');
+      const second = secondOutcome.observe(registry.withStatement(next,
+        async (connection: DbConnection): Promise<void> => { secondStarted = true; }));
+      controller.gate.resolve();
+      await flush();
+      const closesBeforeCleanup = editor.closeCount;
+      const cancelledBeforeCleanup = cancelOutcome.settled;
+      editor.closeGate.resolve();
+      await Promise.all([first, second, cancellation]);
+      await registry.withConnection('independent',
+        (connection: DbConnection): Promise<void> => connection.ping());
+      const sharedClosesBeforeRelease = control.closeCount;
+      await registry.closeEditor('independent');
+
+      expect(closesBeforeCleanup).assertEqual(1);
+      expect(cancelledBeforeCleanup).assertFalse();
+      expect(firstOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(cancelOutcome.error !== null).assertTrue();
+      expect(secondOutcome.error !== null).assertTrue();
+      expect(secondStarted).assertFalse();
+      expect(editor.closeCount).assertEqual(1);
+      expect(sharedClosesBeforeRelease).assertEqual(0);
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('ignoresAnOldForceDisconnectAfterTheSessionIsReopened', 0, async () => {
+      const registry = new SessionRegistry();
+      await registry.openEditor('editor', 'profile', new FakeConnection('231'));
+      const previous = new ActiveStatementRecord(231, 'profile', 'editor', 'old-run', 'first');
+      await registry.withStatement(previous, (connection: DbConnection): Promise<void> => connection.ping());
+      await registry.closeEditor('editor');
+      const replacement = new FakeConnection('231');
+      await registry.openEditor('editor', 'profile', replacement);
+      const active = new ActiveStatementRecord(232, 'profile', 'editor', 'new-run', 'second');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const running = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+
+      await registry.forceCloseEditor(previous.sessionId, previous);
+      const replacementCloses = replacement.closeCount;
+      gate.resolve();
+      await running;
+      await registry.closeEditor('editor');
+
+      expect(replacementCloses).assertEqual(0);
+    });
+
+    it('forceDisconnectsTheOriginatingSessionWhenItsStatementCompletesFirst', 0, async () => {
+      const registry = new SessionRegistry();
+      const editor = new FakeConnection('235');
+      const control = new FakeConnection('control');
+      await openEditorRequest(registry, 234, 'editor', 'profile', editor,
+        control, new FakeExecutionController(), 1000);
+      const active = new ActiveStatementRecord(235, 'profile', 'editor', 'run', 'statement');
+      await registry.withStatement(active, (connection: DbConnection): Promise<void> => connection.ping());
+
+      const completed = registry.statementForForceDisconnect('profile', 'editor', 'statement');
+      expect(completed === active).assertTrue();
+      await registry.forceCloseEditor('editor', completed);
+      const editorCloses = editor.closeCount;
+      const remaining = registry.size;
+      await registry.closeAll();
+
+      expect(editorCloses).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+      expect(remaining).assertEqual(0);
+    });
+
+    it('doesNotForceDisconnectALaterSessionCommand', 0, async () => {
+      const registry = new SessionRegistry();
+      const editor = new FakeConnection('237');
+      await registry.openEditor('editor', 'profile', editor);
+      const previous = new ActiveStatementRecord(237, 'profile', 'editor', 'run', 'statement');
+      await registry.withStatement(previous, (connection: DbConnection): Promise<void> => connection.ping());
+      const started = new Deferred();
+      const gate = new Deferred();
+      const command = registry.withConnection('editor', async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+        await connection.commit();
+      });
+      await started.promise;
+      await registry.forceCloseEditor('editor', previous);
+      const closesDuringCommand = editor.closeCount;
+      gate.resolve();
+      await command;
+      await registry.closeEditor('editor');
+
+      expect(closesDuringCommand).assertEqual(0);
+    });
+
+    it('cancelsAQueuedStatementWithoutInterruptingTheRunningStatement', 0, async () => {
+      for (let mode = 0; mode < 2; mode++) {
+        const registry = new SessionRegistry();
+        const statements = new ActiveStatementRegistry();
+        const controller = new FakeExecutionController();
+        await openEditorRequest(registry, 240, 'editor', 'profile', new FakeConnection('241'),
+          new FakeConnection('control'), controller, 1000);
+        const active = statements.register(241, 'profile', 'editor', 'run', 'first');
+        const started = new Deferred();
+        const gate = new Deferred();
+        const first = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+          started.resolve();
+          await gate.promise;
+        });
+        await started.promise;
+        const next = statements.register(242, 'profile', 'editor', 'run', 'second');
+        let nextRan = false;
+        const outcome = new OpeningOutcome();
+        const queued = outcome.observe(registry.withStatement(next,
+          async (connection: DbConnection): Promise<void> => { nextRan = true; }));
+        if (mode === 0) statements.requestUser(next.statementId, next.profileId, next.sessionId);
+        else statements.requestTimeout(next);
+        await next.cancellation.request((): Promise<void> => registry.cancel(next), true);
+        const activeIntent = active.interruptKind;
+        gate.resolve();
+        await Promise.all([first, queued]);
+        await registry.closeEditor('editor');
+
+        expect(nextRan).assertFalse();
+        expect(activeIntent).assertEqual(StatementInterruptKind.None);
+        expect(controller.cancelledHandles.length).assertEqual(0);
+        expect(outcome.error!.kind).assertEqual(mode === 0 ?
+          OrcaSqlErrorKind.Cancelled : OrcaSqlErrorKind.Timeout);
+      }
+    });
+
+    it('coalescesTruncationPromotedToStopOrTimeoutOnTheSameStatement', 0, async () => {
+      for (let mode = 0; mode < 2; mode++) {
+        const registry = new SessionRegistry();
+        const statements = new ActiveStatementRegistry();
+        const controller = new GatedExecutionController();
+        await openEditorRequest(registry, 250, 'editor', 'profile', new FakeConnection('251'),
+          new FakeConnection('control'), controller, 1000);
+        const active = statements.register(251, 'profile', 'editor', 'run', 'statement');
+        const statement = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+          const truncation = statements.requestTruncation(active)!;
+          await truncation.cancellation.request((): Promise<void> => registry.cancel(truncation), false);
+        });
+        await controller.started.promise;
+        const promoted = mode === 0 ?
+          statements.requestUser(active.statementId, active.profileId, active.sessionId)! :
+          statements.requestTimeout(active)!;
+        const cancellation = promoted.cancellation.request((): Promise<void> => registry.cancel(promoted), true);
+        const duplicate = promoted.cancellation.request((): Promise<void> => registry.cancel(promoted), true);
+        controller.gate.resolve();
+        await Promise.all([statement, cancellation, duplicate]);
+        await active.cancellation.request((): Promise<void> => registry.cancel(active), true);
+        await registry.withConnection('editor',
+          (connection: DbConnection): Promise<void> => connection.ping());
+        await registry.closeEditor('editor');
+
+        expect(controller.cancelledHandles.length).assertEqual(1);
+        expect(terminalErrorKindAfterTruncation(true, active.interruptKind))
+          .assertEqual(mode === 0 ? 'cancelled' : 'timeout');
+      }
+    });
+
+    it('doesNotDispatchAnOldQueuedCancellationIntoAReopenedSession', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new FakeExecutionController();
+      const editor = new FakeConnection('261');
+      const control = new FakeConnection('control');
+      await openEditorRequest(registry, 260, 'editor', 'profile', editor, control, controller, 1000);
+      await openEditorRequest(registry, 261, 'independent', 'profile', new FakeConnection('262'),
+        new FakeConnection('unused'), new FakeExecutionController(), 1000);
+      const controlGate = new Deferred();
+      const busy = registry.withConnection('control:profile',
+        (connection: DbConnection): Promise<void> => controlGate.promise);
+      const active = new ActiveStatementRecord(262, 'profile', 'editor', 'run', 'first');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const first = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+      const cancellation = active.cancellation.request((): Promise<void> => registry.cancel(active), true);
+      const closing = registry.forceCloseEditor('editor', active);
+      await editor.closed.promise;
+      gate.resolve();
+      await first;
+      const replacement = new FakeConnection('261');
+      await registry.openEditor('editor', 'profile', replacement);
+      const next = new ActiveStatementRecord(263, 'profile', 'editor', 'new-run', 'second');
+      const nextStarted = new Deferred();
+      const nextGate = new Deferred();
+      const second = registry.withStatement(next, async (connection: DbConnection): Promise<void> => {
+        nextStarted.resolve();
+        await nextGate.promise;
+      });
+      await nextStarted.promise;
+      controlGate.resolve();
+      await Promise.all([busy, closing, cancellation]);
+      await registry.cancel(active);
+      const replacementCloses = replacement.closeCount;
+      const sharedCloses = control.closeCount;
+      nextGate.resolve();
+      await second;
+      await registry.closeAll();
+
+      expect(controller.cancelledHandles.length).assertEqual(0);
+      expect(replacementCloses).assertEqual(0);
+      expect(sharedCloses).assertEqual(0);
+      expect(editor.closeCount).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+    });
+
+    it('waitsForDispatchedCancellationWhenForceDisconnectAndReopenRace', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new GatedExecutionController();
+      const editor = new FakeConnection('271');
+      const control = new FakeConnection('control');
+      await openEditorRequest(registry, 270, 'editor', 'profile', editor, control, controller, 1000);
+      const active = new ActiveStatementRecord(271, 'profile', 'editor', 'run', 'first');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const first = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+      const cancellation = active.cancellation.request((): Promise<void> => registry.cancel(active), true);
+      await controller.started.promise;
+      gate.resolve();
+      await flush();
+      const closed = new OpeningOutcome();
+      const closing = closed.observe(registry.forceCloseEditor('editor', active));
+      await editor.closed.promise;
+      const replacement = new FakeConnection('272');
+      const replacementControl = new FakeConnection('replacement-control');
+      const reopening = openEditorRequest(registry, 272, 'editor', 'profile', replacement,
+        replacementControl, new FakeExecutionController(), 1000);
+      await flush();
+      const reopenedBeforeTerminal = replacement.connectCount;
+      const closedBeforeTerminal = closed.settled;
+      controller.gate.resolve();
+      await Promise.all([first, cancellation, closing, reopening]);
+      await registry.cancel(active);
+      await registry.forceCloseEditor('editor', active);
+      const replacementCloses = replacement.closeCount;
+      await registry.closeEditor('editor');
+
+      expect(reopenedBeforeTerminal).assertEqual(0);
+      expect(closedBeforeTerminal).assertFalse();
+      expect(replacementCloses).assertEqual(0);
+      expect(controller.cancelledHandles.length).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+      expect(replacementControl.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('preservesNaturalCompletionAndTransactionStateAfterADefinitiveCancelRefusal', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new GatedExecutionController();
+      controller.failure = OrcaSqlError.server('Cancellation denied.', 1227, '42000');
+      const editor = new FakeConnection('281');
+      editor.sessionStatus.autocommit = false;
+      editor.sessionStatus.inTransaction = true;
+      await openEditorRequest(registry, 280, 'editor', 'profile', editor,
+        new FakeConnection('control'), controller, 1000);
+      const active = new ActiveStatementRecord(281, 'profile', 'editor', 'run', 'first');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const first = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+      const cancelOutcome = new OpeningOutcome();
+      const cancellation = cancelOutcome.observe(active.cancellation.request(
+        (): Promise<void> => registry.cancel(active), false));
+      await controller.started.promise;
+      gate.resolve();
+      await flush();
+      controller.gate.resolve();
+      await Promise.all([first, cancellation]);
+      await registry.withConnection('editor', (connection: DbConnection): Promise<void> => connection.ping());
+      const closesAfterRefusal = editor.closeCount;
+      await registry.closeEditor('editor');
+
+      expect(cancelOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(closesAfterRefusal).assertEqual(0);
+      expect(editor.sessionStatus.autocommit).assertFalse();
+      expect(editor.sessionStatus.inTransaction).assertTrue();
+      expect(controller.cancelledHandles.length).assertEqual(1);
+    });
+
+    it('finishesAnInvalidatedStatementBlockedOnChunkAcknowledgement', 0, async () => {
+      const registry = new SessionRegistry();
+      const acknowledgements = new StreamAckRegistry();
+      const controller = new GatedExecutionController();
+      controller.failure = OrcaSqlError.timeout('Control response timed out.');
+      const editor = new FakeConnection('291');
+      await openEditorRequest(registry, 290, 'editor', 'profile', editor,
+        new FakeConnection('control'), controller, 1000);
+      const active = new ActiveStatementRecord(291, 'profile', 'editor', 'run', 'statement');
+      const started = new Deferred();
+      const outcome = new OpeningOutcome();
+      const statement = outcome.observe(registry.withStatement(active,
+        async (connection: DbConnection): Promise<void> => {
+          const acknowledged = acknowledgements.wait(active.requestId, active.sessionId, 1);
+          started.resolve();
+          await acknowledged;
+        }));
+      await started.promise;
+      const cancellation = active.cancellation.request((): Promise<void> => registry.cancel(active), true).then(
+        (): void => { settleCancellationAcknowledgements(active, acknowledgements, true); },
+        (error: Object): void => { settleCancellationAcknowledgements(active, acknowledgements, false); });
+      await controller.started.promise;
+      controller.gate.resolve();
+      await cancellation;
+      await flush();
+      const settledWithoutUiAck = outcome.settled;
+      acknowledgements.rejectRequest(active.requestId, 'Test cleanup.');
+      await statement;
+
+      expect(settledWithoutUiAck).assertTrue();
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(acknowledgements.size).assertEqual(0);
+      expect(editor.closeCount).assertEqual(1);
+      expect(controller.cancelledHandles.length).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('reportsCleanupFailureAfterUncertainCancellationWithoutReusingTheEditor', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new GatedExecutionController();
+      controller.failure = OrcaSqlError.protocol('Control response was incomplete.');
+      const editor = new FakeConnection('301');
+      editor.failClose = true;
+      const control = new FakeConnection('control');
+      await openEditorRequest(registry, 300, 'editor', 'profile', editor, control, controller, 1000);
+      const active = new ActiveStatementRecord(301, 'profile', 'editor', 'run', 'statement');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const outcome = new OpeningOutcome();
+      const statement = outcome.observe(registry.withStatement(active,
+        async (connection: DbConnection): Promise<void> => {
+          started.resolve();
+          await gate.promise;
+        }));
+      await started.promise;
+      const cancelOutcome = new OpeningOutcome();
+      const cancellation = cancelOutcome.observe(active.cancellation.request(
+        (): Promise<void> => registry.cancel(active), true));
+      await controller.started.promise;
+      gate.resolve();
+      controller.gate.resolve();
+      await Promise.all([statement, cancellation]);
+
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(cancelOutcome.error!.message.indexOf('cleanup failed') >= 0).assertTrue();
+      expect(editor.closeCount).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+      expect(controller.cancelledHandles.length).assertEqual(1);
+      expect(registry.size).assertEqual(0);
     });
 
     it('serializesMetadataOnlyOnBrowserSessions', 0, async () => {

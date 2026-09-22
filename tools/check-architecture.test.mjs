@@ -34,38 +34,44 @@ test('keeps result truncation wired to graceful control cancellation', () => {
     'class WorkerQuerySink implements QueryResultSink {}').join('\n'), /truncation cancellation/);
   assert.match(fileArchitectureViolations(path,
     'async onTruncation(truncation: QueryTruncation): Promise<boolean> { ' +
-      'return await requestStatementTruncation(this.request.statementId); }\n' +
-      'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
-      'const active = activeStatements.requestTruncation(statementId);\n' +
+      'return await requestStatementTruncation(this.active); }\n' +
+      'async function requestStatementTruncation(expected: ActiveStatementRecord): Promise<boolean> {\n' +
+      'const active = activeStatements.requestTruncation(expected);\n' +
       'await sessions.cancel(active.profileId, active.sessionId);\n}\n' +
       'active.cancellation.request(cancel, true); active.cancellation.request(cancel, true); ' +
       'active.cancellation.request(cancel, false);').join('\n'), /single-flight/);
   assert.deepEqual(fileArchitectureViolations(path,
     'async onTruncation(truncation: QueryTruncation): Promise<boolean> { ' +
-      'return await requestStatementTruncation(this.request.statementId); }\n' +
-      'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
-      'const active = activeStatements.requestTruncation(statementId);\n' +
+      'return await requestStatementTruncation(this.active); }\n' +
+      'async function requestStatementTruncation(expected: ActiveStatementRecord): Promise<boolean> {\n' +
+      'const active = activeStatements.requestTruncation(expected);\n' +
       'await active.cancellation.request((): Promise<void> => ' +
-      'sessions.cancel(active.profileId, active.sessionId), false);\n}\n' +
+      'sessions.cancel(active), false);\n}\n' +
       'active.cancellation.request((): Promise<void> => ' +
-      'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+      'sessions.cancel(active), true);\n' +
       'active.cancellation.request((): Promise<void> => ' +
-      'sessions.cancel(active.profileId, active.sessionId), true);'), []);
+      'sessions.cancel(active), true);'), []);
+  assert.match(fileArchitectureViolations(path,
+    'async onTruncation(truncation: QueryTruncation): Promise<boolean> { ' +
+      'return await requestStatementTruncation(this.request.statementId); }\n' +
+      'const active = activeStatements.requestTruncation(statementId);\n' +
+      'active.cancellation.request(cancel, true); active.cancellation.request(cancel, true); ' +
+      'active.cancellation.request(cancel, false);').join('\n'), /truncation cancellation/);
 });
 
 test('requires disconnect responses to reflect the profile-close outcome', () => {
   const path = 'entry/src/main/ets/workers/engine.worker.ets';
   const truncation = 'async onTruncation(truncation: QueryTruncation): Promise<boolean> {\n' +
-    '  return await requestStatementTruncation(this.request.statementId);\n' +
+    '  return await requestStatementTruncation(this.active);\n' +
     '}\n' +
-    'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
-    '  const active = activeStatements.requestTruncation(statementId);\n' +
+    'async function requestStatementTruncation(expected: ActiveStatementRecord): Promise<boolean> {\n' +
+    '  const active = activeStatements.requestTruncation(expected);\n' +
     '  await active.cancellation.request((): Promise<void> => ' +
-    'sessions.cancel(active.profileId, active.sessionId), false);\n' +
+    'sessions.cancel(active), false);\n' +
     '  active.cancellation.request((): Promise<void> => ' +
-    'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+    'sessions.cancel(active), true);\n' +
     '  active.cancellation.request((): Promise<void> => ' +
-    'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+    'sessions.cancel(active), true);\n' +
     '}\n';
   const setup = truncation + 'async function handleDisconnect(req: RpcRequest): Promise<void> {\n' +
     '  const resp = newResponse(req);\n';
@@ -93,16 +99,16 @@ test('requires disconnect responses to reflect the profile-close outcome', () =>
 test('transfers worker connection ownership only after registry handoff', () => {
       const path = 'entry/src/main/ets/workers/engine.worker.ets';
       const truncation = 'async onTruncation(truncation: QueryTruncation): Promise<boolean> {\n' +
-        '  return await requestStatementTruncation(this.request.statementId);\n' +
+        '  return await requestStatementTruncation(this.active);\n' +
         '}\n' +
-        'async function requestStatementTruncation(statementId: string): Promise<boolean> {\n' +
-        '  const active = activeStatements.requestTruncation(statementId);\n' +
+        'async function requestStatementTruncation(expected: ActiveStatementRecord): Promise<boolean> {\n' +
+        '  const active = activeStatements.requestTruncation(expected);\n' +
         '  await active.cancellation.request((): Promise<void> => ' +
-        'sessions.cancel(active.profileId, active.sessionId), false);\n' +
+        'sessions.cancel(active), false);\n' +
         '  active.cancellation.request((): Promise<void> => ' +
-        'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+        'sessions.cancel(active), true);\n' +
         '  active.cancellation.request((): Promise<void> => ' +
-        'sessions.cancel(active.profileId, active.sessionId), true);\n' +
+        'sessions.cancel(active), true);\n' +
         '}\n';
       const disconnect = 'async function handleDisconnect(req: RpcRequest): Promise<void> {\n' +
         '  const resp = newResponse(req);\n' +
