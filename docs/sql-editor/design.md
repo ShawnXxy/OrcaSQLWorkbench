@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-09-22 |
 | **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -520,6 +520,16 @@ A saved connection profile is not a live session.
 
 Editor sessions open lazily on first execution. Before the first cancelable editor execution for a profile, `SessionRegistry` ensures a control connection/controller exists. Each editor session holds one control reference; the reference is released when that editor session closes. The control session closes only after the last reference and in-flight control action finish. Profile disconnect resolves running-query and transaction decisions, then closes browser, editor, and control sessions. If a control session is lost, graceful Stop is unavailable until it is re-established; the UI may offer explicit force disconnect but must never route user SQL through the control connection.
 
+An opening request has one `connectTimeoutMs` budget shared by permission activation, queueing,
+control acquisition, and editor connection setup. Expired queued work cannot start a connection
+or replace an existing session. Timeout cleanup removes the originating request's records and
+releases only its control reference; other editors retain their shared control connection.
+The control reference transfers inside the serialized operation that publishes the ready editor.
+If queued close removes the editor before opening completion is committed, the opening is
+rejected. Close releases that reference even when its socket cleanup fails.
+Candidate cleanup has a 3-second bound and reports rejection or non-settlement as a cleanup
+failure. Cleanup of independent candidates runs concurrently.
+
 ### 8.4 Strict per-session serialization
 
 Two operations for the same `DbConnection` must never overlap — the MySQL wire protocol is a
@@ -736,6 +746,13 @@ re-measuring `dataJson`.
 `EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
 
 Session-open responses also carry a versioned, non-sensitive capability snapshot derived from the selected factory's `DriverCapabilities`. The UI uses that snapshot to enable streaming, multiple-result, transaction, graceful-cancel, and explain controls; it never infers runtime support from `driverId` or `SqlDialectProfile`.
+
+Browser, editor, and Test Connection requests carry `openDeadlineMs`, an absolute startup-uptime
+deadline. The Worker enforces it independently of the UI watchdog. If the response has not settled
+within the opening budget plus a 5-second cleanup/delivery allowance, the UI rejects it and sends
+`cancelOpening` with the originating request id. A late cancellation cannot close a replacement
+session with a different request id. Neither an opening timeout nor this cleanup terminates the
+Worker or disconnects an unrelated profile.
 
 ### 10.2 Event lifecycle
 

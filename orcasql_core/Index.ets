@@ -34,6 +34,9 @@ export type { ServerMetricsModel } from './src/main/ets/core/metrics/ServerMetri
 export { DbObjectKind, CatalogInfo, SchemaInfo, DbObjectInfo, ColumnInfo, IndexColumnInfo, IndexInfo,
   ForeignKeyColumnInfo, ForeignKeyInfo } from './src/main/ets/core/metadata/Metadata';
 export type { DbConnection } from './src/main/ets/core/connection/DbConnection';
+export { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError } from
+  './src/main/ets/core/connection/ConnectionDeadline';
+export type { ConnectionTimerPort } from './src/main/ets/core/connection/ConnectionDeadline';
 export type { DbDriverFactory } from './src/main/ets/core/driver/DbDriverFactory';
 export type { DbExecutionController } from './src/main/ets/core/execution/DbExecutionController';
 export type { ServerMetricsProvider } from './src/main/ets/core/metrics/ServerMetricsProvider';

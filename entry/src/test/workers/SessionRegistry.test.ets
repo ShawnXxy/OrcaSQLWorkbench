@@ -4,9 +4,9 @@ import { CatalogInfo, ColumnInfo, ConnectionState, DatabaseContext, DatabaseSess
   ServerInfo, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot, InnoDbSnapshot,
   OrcaSqlError, OrcaSqlErrorKind,
   QueryActivitySnapshot, ReplicationSnapshot } from '@arkdb/mysql';
-import type { DbConnection, DbExecutionController, MetadataProvider, QueryResultSink,
+import type { ConnectionTimerPort, DbConnection, DbExecutionController, MetadataProvider, QueryResultSink,
   ServerMetricsProvider } from '@arkdb/mysql';
-import { SessionRegistry } from '../../main/ets/workers/SessionRegistry';
+import { SessionOpeningOptions, SessionRegistry } from '../../main/ets/workers/SessionRegistry';
 
 class Deferred {
   readonly promise: Promise<void>;
@@ -105,9 +105,85 @@ class GatedCloseConnection extends FakeConnection {
   }
 }
 
+class GatedPingConnection extends FakeConnection {
+  readonly pingStarted: Deferred = new Deferred();
+  readonly pingGate: Deferred = new Deferred();
+
+  async ping(): Promise<void> {
+    this.pingStarted.resolve();
+    await this.pingGate.promise;
+  }
+}
+
+class OpeningTimerTask {
+  at: number;
+  handler: () => void;
+
+  constructor(at: number, handler: () => void) {
+    this.at = at;
+    this.handler = handler;
+  }
+}
+
+class OpeningTimers implements ConnectionTimerPort {
+  now: number = 1000;
+  private nextId: number = 1;
+  private tasks: Map<number, OpeningTimerTask> = new Map();
+
+  nowMs(): number {
+    return this.now;
+  }
+
+  schedule(handler: () => void, timeoutMs: number): number {
+    const id = this.nextId++;
+    this.tasks.set(id, new OpeningTimerTask(this.now + timeoutMs, handler));
+    return id;
+  }
+
+  cancel(timerId: number): void {
+    this.tasks.delete(timerId);
+  }
+
+  advance(ms: number): void {
+    this.now += ms;
+    const due: number[] = [];
+    this.tasks.forEach((task: OpeningTimerTask, id: number): void => {
+      if (task.at <= this.now) due.push(id);
+    });
+    for (const id of due) {
+      const task = this.tasks.get(id);
+      this.tasks.delete(id);
+      if (task !== undefined) task.handler();
+    }
+  }
+}
+
+class OpeningOutcome {
+  settled: boolean = false;
+  error: OrcaSqlError | null = null;
+
+  observe(operation: Promise<void>): Promise<void> {
+    return operation.then((): void => { this.settled = true; }, (error: Object): void => {
+      this.settled = true;
+      this.error = error as OrcaSqlError;
+    });
+  }
+}
+
 class FailingConnectConnection extends FakeConnection {
   async connect(): Promise<void> {
     throw new Error('connect failed');
+  }
+}
+
+class AssignedHandleConnection extends FakeConnection {
+  constructor() {
+    super('');
+  }
+
+  async connect(): Promise<void> {
+    await super.connect();
+    this.serverInfo.connectionHandle = 'assigned-on-connect';
   }
 }
 
@@ -187,6 +263,337 @@ class FakeServerMetricsProvider implements ServerMetricsProvider {
 
 export default function sessionRegistryTest() {
   describe('SessionRegistry', () => {
+    it('commitsTheHandleReportedByTheCompletedOpening', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      await openEditorRequest(registry, 100, 'editor', 'profile', new AssignedHandleConnection(),
+        null, null, 25);
+      expect(registry.connectionHandle('editor')).assertEqual('assigned-on-connect');
+    });
+
+    it('cleansUpCandidatesWhenControlOwnershipIsIncomplete', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const editor = new FakeConnection('editor');
+      const control = new FakeConnection('control');
+      const outcome = new OpeningOutcome();
+      await outcome.observe(openEditorRequest(registry, 101, 'editor', 'profile', editor, control, null, 25));
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Validation);
+      expect(editor.connectCount).assertEqual(0);
+      expect(control.connectCount).assertEqual(0);
+      expect(editor.closeCount).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('cleansUpAStalledTestConnectionWithoutClosingUnrelatedSessions', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const unrelated = new FakeConnection('unrelated');
+      await registry.openEditor('unrelated', 'other-profile', unrelated);
+      const candidate = new GatedConnectConnection('test');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(registry.testConnectionRequest(1, candidate, 25));
+      await candidate.connectStarted.promise;
+      timers.advance(25);
+      await opening;
+
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(candidate.closeCount).assertEqual(1);
+      expect(unrelated.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(1);
+      candidate.connectGate.resolve();
+      await flush();
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      await registry.withConnection('unrelated', (connection: DbConnection): Promise<void> => connection.ping());
+    });
+
+    it('includesTestConnectionPingInTheOriginalOpeningBudget', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const candidate = new GatedPingConnection('test-ping');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(registry.testConnectionRequest(2, candidate, 25));
+      await candidate.pingStarted.promise;
+      timers.advance(25);
+      await opening;
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(candidate.closeCount).assertEqual(1);
+      candidate.pingGate.resolve();
+      await flush();
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+    });
+
+    it('rejectsAQueuedExpiredOpeningBeforeReplacingItsExistingSession', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const existing = new FakeConnection('browser');
+      await registry.openBrowser('browser', 'profile', existing, new FakeMetadataProvider());
+      const gate = new Deferred();
+      const busy = registry.withConnection('browser',
+        (connection: DbConnection): Promise<void> => gate.promise);
+      const candidate = new FakeConnection('replacement');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(openBrowserRequest(registry, 3, 'browser', 'profile', candidate,
+        new FakeMetadataProvider(), 25));
+      await flush();
+      timers.advance(25);
+      await opening;
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(candidate.connectCount).assertEqual(0);
+      expect(candidate.closeCount).assertEqual(1);
+      expect(existing.closeCount).assertEqual(0);
+      gate.resolve();
+      await busy;
+      await flush();
+      expect(candidate.connectCount).assertEqual(0);
+      expect(existing.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(1);
+    });
+
+    it('cleansUpBothCandidatesWhenControlOpeningTimesOut', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const editor = new FakeConnection('editor');
+      const control = new GatedConnectConnection('control');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(openEditorRequest(registry, 4, 'editor', 'profile', editor,
+        control, new FakeExecutionController(), 25));
+      await control.connectStarted.promise;
+      timers.advance(25);
+      await opening;
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(editor.connectCount).assertEqual(0);
+      expect(editor.closeCount).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+      control.connectGate.resolve();
+      await flush();
+      expect(editor.connectCount).assertEqual(0);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('sharesOneDeadlineAcrossControlAndEditorOpening', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const editor = new GatedConnectConnection('editor');
+      const control = new GatedConnectConnection('control');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(openEditorRequest(registry, 5, 'editor', 'profile', editor,
+        control, new FakeExecutionController(), 25));
+      await control.connectStarted.promise;
+      timers.advance(15);
+      control.connectGate.resolve();
+      await editor.connectStarted.promise;
+      timers.advance(10);
+      await opening;
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(editor.closeCount).assertEqual(1);
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+      editor.connectGate.resolve();
+      await flush();
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('releasesOnlyTheTimedOutEditorsSharedControlReference', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const retained = new FakeConnection('control');
+      const first = new FakeConnection('editor-first');
+      await openEditorRequest(registry, 6, 'first', 'profile', first, retained,
+        new FakeExecutionController(), 25);
+      const unused = new FakeConnection('unused-control');
+      const candidate = new GatedConnectConnection('editor-second');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(openEditorRequest(registry, 7, 'second', 'profile', candidate,
+        unused, new FakeExecutionController(), 25));
+      await candidate.connectStarted.promise;
+      timers.advance(25);
+      await opening;
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(unused.closeCount).assertEqual(1);
+      expect(retained.closeCount).assertEqual(0);
+      expect(candidate.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(2);
+      expect(registry.hasControl('profile')).assertTrue();
+      await registry.withConnection('first', (connection: DbConnection): Promise<void> => connection.ping());
+      candidate.connectGate.resolve();
+      await registry.closeEditor('first');
+      expect(retained.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('doesNotReleaseAnotherEditorsControlWhenCloseOvertakesOpeningCompletion', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const control = new FakeConnection('shared');
+      await openEditorRequest(registry, 22, 'first', 'profile', new FakeConnection('first'),
+        control, new FakeExecutionController(), 25);
+      const candidate = new GatedConnectConnection('second');
+      const outcome = new OpeningOutcome();
+      const opening = outcome.observe(openEditorRequest(registry, 23, 'second', 'profile', candidate,
+        new FakeConnection('unused'), new FakeExecutionController(), 25));
+      await candidate.connectStarted.promise;
+      const closing = registry.closeEditor('second');
+      candidate.connectGate.resolve();
+      await Promise.all([opening, closing]);
+
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Cancelled);
+      expect(control.closeCount).assertEqual(0);
+      expect(registry.hasControl('profile')).assertTrue();
+      expect(registry.size).assertEqual(2);
+      await registry.withConnection('first', (connection: DbConnection): Promise<void> => connection.ping());
+      await registry.closeEditor('first');
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('releasesOnlyTheClosingOpeningsReferenceWhenItsSocketCleanupFails', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const control = new FakeConnection('shared');
+      await openEditorRequest(registry, 24, 'first', 'profile', new FakeConnection('first'),
+        control, new FakeExecutionController(), 25);
+      const candidate = new GatedConnectConnection('second');
+      candidate.failClose = true;
+      const openingOutcome = new OpeningOutcome();
+      const opening = openingOutcome.observe(openEditorRequest(registry, 25, 'second', 'profile', candidate,
+        new FakeConnection('unused'), new FakeExecutionController(), 25));
+      await candidate.connectStarted.promise;
+      const closeOutcome = new OpeningOutcome();
+      const closing = closeOutcome.observe(registry.closeEditor('second'));
+      candidate.connectGate.resolve();
+      await Promise.all([opening, closing]);
+
+      expect(openingOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Cancelled);
+      expect(closeOutcome.error !== null).assertTrue();
+      expect(control.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(2);
+      await registry.closeEditor('first');
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('allowsAnIndependentOpeningAfterASharedControlCandidateExpires', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const stalled = new GatedConnectConnection('stalled-control');
+      const failed = new OpeningOutcome();
+      const first = failed.observe(openEditorRequest(registry, 8, 'first', 'profile',
+        new FakeConnection('first'), stalled, new FakeExecutionController(), 25));
+      await stalled.connectStarted.promise;
+      const retained = new FakeConnection('replacement-control');
+      const second = openEditorRequest(registry, 9, 'second', 'profile', new FakeConnection('second'),
+        retained, new FakeExecutionController(), 100);
+      timers.advance(25);
+      await first;
+      await second;
+      expect(failed.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(stalled.closeCount).assertEqual(1);
+      expect(retained.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(2);
+      stalled.connectGate.resolve();
+      await flush();
+      await registry.closeEditor('second');
+      expect(retained.closeCount).assertEqual(1);
+    });
+
+    it('rejectsDelayedRequestsBeforeConnectingAndClosesTheirCandidates', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const candidate = new FakeConnection('delayed');
+      const outcome = new OpeningOutcome();
+      await outcome.observe(openBrowserRequest(registry, 10, 'browser', 'profile', candidate,
+        new FakeMetadataProvider(), 25, timers.now));
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(candidate.connectCount).assertEqual(0);
+      expect(candidate.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('cancelsOnlyTheMatchingCompletedOpeningWhenTheUiMissesSuccess', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const first = new FakeConnection('first');
+      await openBrowserRequest(registry, 11, 'browser', 'profile', first, new FakeMetadataProvider(), 25);
+      const replacement = new FakeConnection('second');
+      await openBrowserRequest(registry, 12, 'browser', 'profile', replacement, new FakeMetadataProvider(), 25);
+      await registry.cancelOpeningRequest(11);
+      expect(first.closeCount).assertEqual(1);
+      expect(replacement.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(1);
+      await registry.cancelOpeningRequest(12);
+      await registry.cancelOpeningRequest(12);
+      expect(replacement.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('joinsRetiredEditorCleanupAndReleasesBothReferencesWhenReplacementExpires', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const control = new FakeConnection('shared');
+      const previous = new GatedCloseConnection('previous');
+      await openEditorRequest(registry, 20, 'editor', 'profile', previous,
+        control, new FakeExecutionController(), 25);
+      const candidate = new FakeConnection('candidate');
+      const unused = new FakeConnection('unused');
+      const outcome = new OpeningOutcome();
+      const replacement = outcome.observe(openEditorRequest(registry, 21, 'editor', 'profile', candidate,
+        unused, new FakeExecutionController(), 25));
+      await previous.closeStarted.promise;
+      timers.advance(25);
+      await flush();
+      expect(candidate.connectCount).assertEqual(0);
+      expect(control.closeCount).assertEqual(1);
+      expect(outcome.settled).assertFalse();
+      timers.advance(3000);
+      await replacement;
+      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.message.indexOf('cleanup failed') >= 0).assertTrue();
+      expect(previous.closeCount).assertEqual(1);
+      expect(candidate.closeCount).assertEqual(1);
+      expect(unused.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+      previous.closeGate.resolve();
+      await flush();
+      expect(candidate.connectCount).assertEqual(0);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('cancelsACompletedEditorWithoutClosingAnotherEditorsControl', 0, async () => {
+      const registry = new SessionRegistry(new OpeningTimers());
+      const control = new FakeConnection('shared');
+      await openEditorRequest(registry, 13, 'first', 'profile', new FakeConnection('first'),
+        control, new FakeExecutionController(), 25);
+      await openEditorRequest(registry, 14, 'second', 'profile', new FakeConnection('second'),
+        new FakeConnection('unused'), new FakeExecutionController(), 25);
+      await registry.cancelOpeningRequest(13);
+      expect(control.closeCount).assertEqual(0);
+      expect(registry.size).assertEqual(2);
+      await registry.closeEditor('second');
+      expect(control.closeCount).assertEqual(1);
+      expect(registry.size).assertEqual(0);
+    });
+
+    it('reportsCleanupRejectionAndNonSettlementInsteadOfSuccessfulOpening', 0, async () => {
+      for (let mode = 0; mode < 2; mode++) {
+        const timers = new OpeningTimers();
+        const registry = new SessionRegistry(timers);
+        const candidate = new GatedCloseConnection('cleanup');
+        candidate.failClose = mode === 0;
+        const outcome = new OpeningOutcome();
+        const operation = outcome.observe(registry.testConnectionRequest(15 + mode, candidate, 25));
+        await candidate.closeStarted.promise;
+        if (mode === 0) candidate.closeGate.resolve();
+        else timers.advance(3000);
+        await operation;
+        expect(outcome.error !== null).assertTrue();
+        expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+        expect(outcome.error!.message.indexOf('cleanup') >= 0).assertTrue();
+        expect(candidate.closeCount).assertEqual(1);
+        expect(registry.size).assertEqual(0);
+        candidate.closeGate.resolve();
+        await flush();
+        expect(outcome.error !== null).assertTrue();
+      }
+    });
+
     it('serializesOneSessionAndAllowsDifferentSessionsToProgress', 0, async () => {
       const registry = new SessionRegistry();
       await registry.openEditor('editor-a', 'profile', new FakeConnection('11'));
@@ -909,4 +1316,18 @@ export default function sessionRegistryTest() {
 
 async function flush(): Promise<void> {
   for (let index = 0; index < 16; index++) await Promise.resolve();
+}
+
+function openBrowserRequest(registry: SessionRegistry, requestId: number, sessionId: string,
+  profileId: string, connection: DbConnection, metadata: MetadataProvider,
+  timeoutMs: number, expiresAtMs: number = 0): Promise<void> {
+  return registry.openBrowser(sessionId, profileId, connection, metadata, -1,
+    new SessionOpeningOptions(requestId, timeoutMs, expiresAtMs));
+}
+
+function openEditorRequest(registry: SessionRegistry, requestId: number, sessionId: string,
+  profileId: string, connection: DbConnection, control: DbConnection | null,
+  controller: DbExecutionController | null, timeoutMs: number, expiresAtMs: number = 0): Promise<void> {
+  return registry.openEditor(sessionId, profileId, connection, -1,
+    new SessionOpeningOptions(requestId, timeoutMs, expiresAtMs, control, controller));
 }

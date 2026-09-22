@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { ConnectionConfig, DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
+import { ConnectionConfig, DatabaseSessionStatus, OrcaSqlError, OrcaSqlErrorKind, QueryOptions,
+  SslMode } from '@arkdb/mysql';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
   '../../../main/ets/infrastructure/rpc/RpcMessages';
 import { EngineRpcClient, EngineRpcTimerPort, TestResult } from
@@ -7,12 +8,19 @@ import { EngineRpcClient, EngineRpcTimerPort, TestResult } from
 import { FakeEngineWorkerPort } from './FakeEngineWorkerPort';
 
 class FakeRpcTimerPort implements EngineRpcTimerPort {
+  now: number = 1000;
+  scheduledTimeouts: number[] = [];
   private nextId: number = 1;
   private callbacks: Map<number, () => void> = new Map();
+
+  nowMs(): number {
+    return this.now;
+  }
 
   schedule(handler: () => void, timeoutMs: number): number {
     const id = this.nextId;
     this.nextId++;
+    this.scheduledTimeouts.push(timeoutMs);
     this.callbacks.set(id, handler);
     return id;
   }
@@ -52,6 +60,145 @@ class MalformedRpcEvent {
 
 export default function engineRpcLifecycleTest(): void {
   describe('EngineRpcLifecycle', () => {
+    it('boundsEveryOpeningPathAndCancelsOnlyItsOriginatingWorkerRequest', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers);
+      const config = new ConnectionConfig();
+      config.connectTimeoutMs = 25;
+      config.ssl.mode = SslMode.DISABLED;
+      let timeouts = 0;
+      const test = client.testConnection(config, '').catch((error: Object): void => {
+        if ((error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout) timeouts++;
+      });
+      const browser = client.openSession('browser-profile', config, '').catch((error: Object): void => {
+        if ((error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout) timeouts++;
+      });
+      const editor = client.openEditorSession('editor-profile', 'editor-session', 'tab', config, '')
+        .catch((error: Object): void => {
+          if ((error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout) timeouts++;
+        });
+      for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+      const scheduled = timers.fireAll();
+      for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+      const timedOut = timeouts;
+      const pending = client.pendingRequestCount;
+      const terminations = worker.terminationCount();
+      expect(worker.postedCount()).assertEqual(7);
+      for (let index = 0; index < 3; index++) {
+        const request = worker.postedRequest(index + 1);
+        const cancel = worker.postedRequest(index + 4);
+        expect(cancel.op).assertEqual('cancelOpening');
+        expect(cancel.targetRequestId).assertEqual(request.id);
+        expect(request.openDeadlineMs).assertEqual(1025);
+        const late = responseFor(request);
+        late.ok = true;
+        worker.emitMessage(late);
+      }
+      const unrelated = client.listDatabases('unrelated');
+      const response = responseFor(worker.postedRequest(7));
+      response.ok = true;
+      response.dataJson = '[]';
+      worker.emitMessage(response);
+      expect((await unrelated).length).assertEqual(0);
+      client.terminate();
+      await Promise.all([test, browser, editor]);
+
+      expect(scheduled).assertEqual(3);
+      expect(timedOut).assertEqual(3);
+      expect(pending).assertEqual(0);
+      expect(terminations).assertEqual(0);
+    });
+
+    it('timesOutPermissionActivationWithoutPostingItsLateContinuation', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      let finishPermission: () => void = (): void => {};
+      const permission = new Promise<void>((resolve: () => void): void => { finishPermission = resolve; });
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers,
+        (config: ConnectionConfig): Promise<void> => permission);
+      const config = new ConnectionConfig();
+      config.connectTimeoutMs = 25;
+      const outcome = client.openSession('profile', config, '').then(
+        (): boolean => false,
+        (error: Object): boolean => (error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout);
+      timers.fireAll();
+      expect(await outcome).assertTrue();
+      expect(worker.postedCount()).assertEqual(1);
+      expect(client.pendingRequestCount).assertEqual(0);
+      finishPermission();
+      for (let turn = 0; turn < 16; turn++) await Promise.resolve();
+      expect(worker.postedCount()).assertEqual(1);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(0);
+    });
+
+    it('preservesTheOriginalMonotonicBudgetAcrossPermissionActivationAndPosting', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers,
+        (config: ConnectionConfig): Promise<void> => {
+          timers.now += 10;
+          return Promise.resolve();
+        });
+      const config = new ConnectionConfig();
+      config.connectTimeoutMs = 25;
+      const opening = client.openSession('profile', config, '');
+      for (let turn = 0; turn < 16; turn++) await Promise.resolve();
+      const request = worker.postedRequest(1);
+      expect(request.openDeadlineMs).assertEqual(1025);
+      expect(request.connectTimeoutMs).assertEqual(25);
+      expect(timers.scheduledTimeouts[0]).assertEqual(25);
+      expect(timers.scheduledTimeouts[1]).assertEqual(5015);
+      const response = responseFor(request);
+      response.ok = true;
+      worker.emitMessage(response);
+      expect((await opening).ok).assertTrue();
+      expect(timers.fireAll()).assertEqual(0);
+      expect(worker.postedCount()).assertEqual(2);
+    });
+
+    it('rejectsLatePermissionSuccessEvenBeforeItsTimerRuns', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers,
+        (config: ConnectionConfig): Promise<void> => {
+          timers.now += 25;
+          return Promise.resolve();
+        });
+      const config = new ConnectionConfig();
+      config.connectTimeoutMs = 25;
+      const timedOut = await client.testConnection(config, '').then(
+        (): boolean => false,
+        (error: Object): boolean => (error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout);
+      expect(timedOut).assertTrue();
+      expect(worker.postedCount()).assertEqual(1);
+      expect(timers.activeCount()).assertEqual(0);
+    });
+
+    it('cancelsAnOpeningWhenASuccessResponseArrivesAfterItsWatchdogBudget', 0, async () => {
+      const worker = new FakeEngineWorkerPort();
+      const timers = new FakeRpcTimerPort();
+      const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers);
+      const config = new ConnectionConfig();
+      config.connectTimeoutMs = 25;
+      const opening = client.openSession('profile', config, '').then(
+        (): boolean => false,
+        (error: Object): boolean => (error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout);
+      for (let turn = 0; turn < 16; turn++) await Promise.resolve();
+      const request = worker.postedRequest(1);
+      const response = responseFor(request);
+      response.ok = true;
+      timers.now += 5025;
+      worker.emitMessage(response);
+      expect(await opening).assertTrue();
+      expect(worker.postedRequest(2).op).assertEqual('cancelOpening');
+      expect(worker.postedRequest(2).targetRequestId).assertEqual(request.id);
+      expect(client.pendingRequestCount).assertEqual(0);
+      expect(timers.activeCount()).assertEqual(0);
+      expect(worker.terminationCount()).assertEqual(0);
+    });
+
     it('rejectsPendingRequestsAndCancelsTheirTimersWhenWorkerExits', 0, async () => {
       const worker = new FakeEngineWorkerPort();
       const timers = new FakeRpcTimerPort();

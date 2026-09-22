@@ -45,6 +45,10 @@ class FakeMetricsClock implements ServerMetricsClock {
 }
 
 class FakeMetricsTimerPort implements ServerMetricsTimerPort, EngineRpcTimerPort {
+  nowMs(): number {
+    return 1000;
+  }
+
   private nextId: number = 1;
   private once: Map<number, () => void> = new Map<number, () => void>();
   private recurring: Map<number, () => void> = new Map<number, () => void>();

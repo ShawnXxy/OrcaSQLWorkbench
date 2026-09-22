@@ -61,6 +61,10 @@ export class CampaignWorkerPort extends EngineWorkerPort {
 }
 
 export class CampaignRpcTimers implements EngineRpcTimerPort {
+  nowMs(): number {
+    return 1000;
+  }
+
   private sequence: number = 0;
   private callbacks: Map<number, () => void> = new Map<number, () => void>();
 

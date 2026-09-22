@@ -1,5 +1,7 @@
-import { Logger, LogTag, OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
+import { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError,
+  Logger, LogTag, OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
 import type { DbConnection, DbExecutionController, MetadataProvider, ServerMetricsProvider } from '@arkdb/mysql';
+import type { ConnectionTimerPort } from '@arkdb/mysql';
 
 class SessionQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -30,6 +32,8 @@ class SessionRecord {
   controlReferences: number = 0;
   state: string = 'ready';
   openGeneration: number;
+  openRequestId: number = 0;
+  controlReference: SessionRecord | null = null;
 
   constructor(sessionId: string, profileId: string, kind: string,
     connection: DbConnection, metadata: MetadataProvider | null,
@@ -85,14 +89,197 @@ class ProfileLifecycle {
   }
 }
 
+class OpeningRequest {
+  readonly requestId: number;
+  readonly deadline: ConnectionDeadline;
+  readonly connections: DbConnection[];
+  readonly retired: SessionRecord[] = [];
+  opened: SessionRecord | null = null;
+  control: SessionRecord | null = null;
+  completion: Promise<void> | null = null;
+  cancelled: boolean = false;
+  private timers: ConnectionTimerPort;
+  private closes: Map<DbConnection, Promise<void>> = new Map();
+
+  constructor(requestId: number, connections: DbConnection[], timeoutMs: number,
+    expiresAtMs: number, timers: ConnectionTimerPort) {
+    this.requestId = requestId;
+    this.connections = connections;
+    this.timers = timers;
+    this.deadline = new ConnectionDeadline(timeoutMs, timers, expiresAtMs);
+  }
+
+  close(connection: DbConnection): Promise<void> {
+    const existing = this.closes.get(connection);
+    if (existing !== undefined) return existing;
+    const deadline = new ConnectionDeadline(3000, this.timers);
+    const closing = deadline.wait((): Promise<void> => connection.close()).then(
+      (): void => { deadline.dispose(); },
+      (error: Object): void => {
+        deadline.dispose();
+        Logger.w(LogTag.Worker, 'Connection opening cleanup failed');
+        throw OrcaSqlError.network(error instanceof OrcaSqlError &&
+          error.kind === OrcaSqlErrorKind.Timeout ? 'Connection cleanup timed out.' :
+          'Connection cleanup failed.');
+      });
+    this.closes.set(connection, closing);
+    return closing;
+  }
+}
+
+export class SessionOpeningOptions {
+  requestId: number;
+  timeoutMs: number;
+  expiresAtMs: number;
+  controlConnection: DbConnection | null;
+  controller: DbExecutionController | null;
+
+  constructor(requestId: number, timeoutMs: number, expiresAtMs: number = 0,
+    controlConnection: DbConnection | null = null, controller: DbExecutionController | null = null) {
+    this.requestId = requestId;
+    this.timeoutMs = timeoutMs;
+    this.expiresAtMs = expiresAtMs;
+    this.controlConnection = controlConnection;
+    this.controller = controller;
+  }
+}
+
 export class SessionRegistry {
   private records: Map<string, SessionRecord> = new Map();
   private queues: Map<string, SessionQueue> = new Map();
   private metricsLifecycles: Map<string, MetricsLifecycle> = new Map();
   private profileLifecycles: Map<string, ProfileLifecycle> = new Map();
+  private openingRequests: Map<number, OpeningRequest> = new Map();
+  private openingTimers: ConnectionTimerPort;
+
+  constructor(openingTimers: ConnectionTimerPort = new SystemConnectionTimerPort()) {
+    this.openingTimers = openingTimers;
+  }
 
   get size(): number {
     return this.records.size;
+  }
+
+  testConnectionRequest(requestId: number, connection: DbConnection,
+    timeoutMs: number, expiresAtMs: number = 0): Promise<void> {
+    return this.runOpening(requestId, [connection], timeoutMs, expiresAtMs,
+      async (opening: OpeningRequest): Promise<void> => {
+        await opening.deadline.wait((): Promise<void> => connection.connect());
+        await opening.deadline.wait((): Promise<void> => connection.ping());
+      }, true);
+  }
+
+  async cancelOpeningRequest(requestId: number): Promise<void> {
+    const opening = this.openingRequests.get(requestId);
+    if (opening !== undefined) {
+      opening.cancelled = true;
+      opening.deadline.cancel();
+      if (opening.completion !== null) {
+        try {
+          await opening.completion;
+        } catch (error) {
+          // The original opening response reports the timeout and any cleanup failure.
+        }
+      }
+      return;
+    }
+    // A watchdog may expire after the Worker committed success but before the UI received it.
+    const records: SessionRecord[] = [];
+    this.records.forEach((record: SessionRecord): void => {
+      if (record.openRequestId === requestId && record.kind !== 'control') records.push(record);
+    });
+    for (const record of records) {
+      const cleanup = new OpeningRequest(requestId, [record.connection], 3000, 0, this.openingTimers);
+      cleanup.deadline.dispose();
+      await this.cleanupOpening(cleanup);
+    }
+  }
+
+  private async runOpening(requestId: number, connections: DbConnection[], timeoutMs: number,
+    expiresAtMs: number, operation: (opening: OpeningRequest) => Promise<void>,
+    transient: boolean = false): Promise<void> {
+    if (!Number.isSafeInteger(requestId) || requestId <= 0 || this.openingRequests.has(requestId)) {
+      throw OrcaSqlError.protocol('A unique connection opening request is required.');
+    }
+    const opening = new OpeningRequest(requestId, connections, timeoutMs, expiresAtMs, this.openingTimers);
+    this.openingRequests.set(requestId, opening);
+    const completion = this.finishOpening(opening, operation, transient);
+    opening.completion = completion;
+    return completion;
+  }
+
+  private async finishOpening(opening: OpeningRequest,
+    operation: (opening: OpeningRequest) => Promise<void>, transient: boolean): Promise<void> {
+    try {
+      await opening.deadline.wait((): Promise<void> => operation(opening));
+      opening.deadline.remainingMs();
+      if (!transient && (opening.opened === null ||
+        this.records.get(opening.opened.sessionId) !== opening.opened ||
+        opening.opened.state !== 'ready')) {
+        throw OrcaSqlError.cancelled('Session closed before opening completed.');
+      }
+      opening.deadline.dispose();
+      if (transient) await this.cleanupOpening(opening);
+      if (opening.cancelled) throw OrcaSqlError.timeout('Connection opening timed out.');
+    } catch (error) {
+      opening.deadline.cancel(error instanceof OrcaSqlError ? error :
+        OrcaSqlError.protocol('Connection opening failed.'));
+      try {
+        await this.cleanupOpening(opening);
+      } catch (cleanup) {
+        throw connectionCleanupError(error as Object);
+      }
+      throw error as Error;
+    } finally {
+      opening.deadline.dispose();
+      this.openingRequests.delete(opening.requestId);
+    }
+  }
+
+  private async cleanupOpening(opening: OpeningRequest): Promise<void> {
+    const controls: SessionRecord[] = [];
+    if (opening.control !== null) {
+      controls.push(opening.control);
+      opening.control = null;
+    }
+    const owned = opening.retired.slice();
+    this.records.forEach((record: SessionRecord): void => {
+      if (record.openRequestId === opening.requestId && record.kind !== 'control') owned.push(record);
+    });
+    for (const record of owned) {
+      if (this.records.get(record.sessionId) === record) this.records.delete(record.sessionId);
+      if (opening.connections.indexOf(record.connection) < 0) opening.connections.push(record.connection);
+      if (record.controlReference !== null) {
+        controls.push(record.controlReference);
+        record.controlReference = null;
+      }
+    }
+    for (const control of controls) this.releaseOpeningControl(opening, control);
+    const cleanupErrors: Error[] = [];
+    const closes: Promise<void>[] = [];
+    for (const connection of opening.connections) {
+      let retained = false;
+      this.records.forEach((record: SessionRecord): void => {
+        if (record.connection === connection && record.kind === 'control' &&
+          record.controlReferences > 0) retained = true;
+      });
+      if (!retained) {
+        closes.push(opening.close(connection).catch((error: Object): void => {
+          cleanupErrors.push(error as Error);
+        }));
+      }
+    }
+    await Promise.all(closes);
+    if (cleanupErrors.length > 0) throw cleanupErrors[0];
+  }
+
+  private releaseOpeningControl(opening: OpeningRequest, control: SessionRecord): DbConnection | null {
+    if (this.records.get(control.sessionId) !== control) return null;
+    control.controlReferences--;
+    if (control.controlReferences > 0) return null;
+    this.records.delete(control.sessionId);
+    if (opening.connections.indexOf(control.connection) < 0) opening.connections.push(control.connection);
+    return control.connection;
   }
 
   open(sessionId: string, connection: DbConnection, metadata: MetadataProvider): Promise<void> {
@@ -100,13 +287,36 @@ export class SessionRegistry {
   }
 
   openBrowser(sessionId: string, profileId: string,
-    connection: DbConnection, metadata: MetadataProvider, openGeneration: number = -1): Promise<void> {
+    connection: DbConnection, metadata: MetadataProvider, openGeneration: number = -1,
+    options: SessionOpeningOptions | null = null): Promise<void> {
+    if (options !== null) {
+      return this.runOpening(options.requestId, [connection], options.timeoutMs, options.expiresAtMs,
+        (opening: OpeningRequest): Promise<void> => this.openRecord(sessionId, profileId, 'browser',
+          connection, metadata, this.resolveProfileOpenGeneration(profileId, openGeneration), opening));
+    }
     return this.openRecord(sessionId, profileId, 'browser', connection, metadata,
       this.resolveProfileOpenGeneration(profileId, openGeneration));
   }
 
   openEditor(sessionId: string, profileId: string, connection: DbConnection,
-    openGeneration: number = -1): Promise<void> {
+    openGeneration: number = -1, options: SessionOpeningOptions | null = null): Promise<void> {
+    if (options !== null) {
+      const connections: DbConnection[] = [connection];
+      const control = options.controlConnection;
+      const controller = options.controller;
+      if (control !== null) connections.push(control);
+      return this.runOpening(options.requestId, connections, options.timeoutMs, options.expiresAtMs,
+        async (opening: OpeningRequest): Promise<void> => {
+          if ((control === null) !== (controller === null)) {
+            throw OrcaSqlError.validation('Control connection and controller must be supplied together.');
+          }
+          const generation = this.resolveProfileOpenGeneration(profileId, openGeneration);
+          if (control !== null && controller !== null) {
+            await this.retainControl(profileId, control, controller, generation, opening);
+          }
+          await this.openRecord(sessionId, profileId, 'editor', connection, null, generation, opening);
+        });
+    }
     return this.openRecord(sessionId, profileId, 'editor', connection, null,
       this.resolveProfileOpenGeneration(profileId, openGeneration));
   }
@@ -177,7 +387,8 @@ export class SessionRegistry {
   }
 
   retainControl(profileId: string, connection: DbConnection,
-    controller: DbExecutionController, openGeneration: number = -1): Promise<void> {
+    controller: DbExecutionController, openGeneration: number = -1,
+    request: OpeningRequest | null = null): Promise<void> {
     const sessionId = this.controlSessionId(profileId);
     const generation = this.resolveProfileOpenGeneration(profileId, openGeneration);
     const lifecycle = this.profileLifecycleFor(profileId);
@@ -186,25 +397,31 @@ export class SessionRegistry {
       let record: SessionRecord | null = null;
       let candidateCloseAttempted = false;
       try {
-        this.ensureCurrentProfileOpening(profileId, generation);
+        this.ensureCurrentOpening(profileId, generation, request);
         const existing = this.records.get(sessionId);
         if (existing !== undefined) {
           if (existing.kind !== 'control' || existing.profileId !== profileId) {
             throw OrcaSqlError.protocol('Control session identity is unavailable.');
           }
           candidateCloseAttempted = true;
-          await connection.close();
-          this.ensureCurrentProfileOpening(profileId, generation);
+          await this.waitForOpening(request, (): Promise<void> =>
+            request === null ? connection.close() : request.close(connection));
+          this.ensureCurrentOpening(profileId, generation, request);
           existing.controlReferences++;
+          if (request !== null) request.control = existing;
           return;
         }
         record = new SessionRecord(sessionId, profileId, 'control', connection, null, controller, null,
           generation);
         record.state = 'opening';
         record.controlReferences = 1;
+        if (request !== null) {
+          record.openRequestId = request.requestId;
+          request.control = record;
+        }
         this.records.set(sessionId, record);
-        await connection.connect();
-        this.ensureCurrentProfileOpening(profileId, generation);
+        await this.waitForOpening(request, (): Promise<void> => connection.connect());
+        this.ensureCurrentOpening(profileId, generation, request);
         if (this.records.get(sessionId) !== record) {
           throw OrcaSqlError.cancelled('Profile closed before session opened.');
         }
@@ -213,16 +430,18 @@ export class SessionRegistry {
         if (this.records.get(sessionId) === record) {
           this.records.delete(sessionId);
         }
-        if (!candidateCloseAttempted) {
+        if (!candidateCloseAttempted && request === null) {
           await this.closeRejectedOpenCandidate(connection, error as Error);
         }
         throw error as Error;
       }
     });
-    return this.trackProfileOpening(lifecycle, opening, operation);
+    return this.trackProfileOpening(lifecycle, opening,
+      this.waitForOpening(request, (): Promise<void> => operation));
   }
 
-  releaseControl(profileId: string, openGeneration: number = -1): Promise<void> {
+  releaseControl(profileId: string, openGeneration: number = -1,
+    expectedConnection: DbConnection | null = null): Promise<void> {
     const sessionId = this.controlSessionId(profileId);
     return this.queueFor(sessionId).run(async (): Promise<void> => {
       const record = this.records.get(sessionId);
@@ -232,6 +451,7 @@ export class SessionRegistry {
       if (openGeneration >= 0 && record.openGeneration !== openGeneration) {
         return;
       }
+      if (expectedConnection !== null && record.connection !== expectedConnection) return;
       record.controlReferences--;
       if (record.controlReferences <= 0) {
         this.records.delete(sessionId);
@@ -241,8 +461,10 @@ export class SessionRegistry {
   }
 
   private openRecord(sessionId: string, profileId: string, kind: string,
-    connection: DbConnection, metadata: MetadataProvider | null, generation: number): Promise<void> {
+    connection: DbConnection, metadata: MetadataProvider | null, generation: number,
+    request: OpeningRequest | null = null): Promise<void> {
     if (this.isMetricsSessionId(sessionId)) {
+      if (request !== null) return Promise.reject(OrcaSqlError.protocol('Metrics session identity is reserved.'));
       return this.rejectReservedMetricsIdentity(connection);
     }
     const lifecycle = this.profileLifecycleFor(profileId);
@@ -250,32 +472,54 @@ export class SessionRegistry {
     const operation = this.queueFor(sessionId).run(async (): Promise<void> => {
       let record: SessionRecord | null = null;
       try {
-        this.ensureCurrentProfileOpening(profileId, generation);
+        this.ensureCurrentOpening(profileId, generation, request);
         const existing = this.records.get(sessionId);
         if (existing !== undefined) {
           this.records.delete(sessionId);
-          await existing.connection.close();
+          if (request !== null) request.retired.push(existing);
+          await this.waitForOpening(request, (): Promise<void> =>
+            request === null ? existing.connection.close() : request.close(existing.connection));
+          const control = existing.controlReference;
+          if (control !== null) {
+            existing.controlReference = null;
+            if (request === null) {
+              await this.releaseControl(existing.profileId, existing.openGeneration, control.connection);
+            } else {
+              const released = this.releaseOpeningControl(request, control);
+              if (released !== null) await request.close(released);
+            }
+          }
         }
-        this.ensureCurrentProfileOpening(profileId, generation);
+        this.ensureCurrentOpening(profileId, generation, request);
         record = new SessionRecord(sessionId, profileId, kind, connection, metadata, null, null,
           generation);
         record.state = 'opening';
+        if (request !== null) {
+          record.openRequestId = request.requestId;
+          request.opened = record;
+        }
         this.records.set(sessionId, record);
-        await connection.connect();
-        this.ensureCurrentProfileOpening(profileId, generation);
+        await this.waitForOpening(request, (): Promise<void> => connection.connect());
+        this.ensureCurrentOpening(profileId, generation, request);
         if (this.records.get(sessionId) !== record) {
           throw OrcaSqlError.cancelled('Profile closed before session opened.');
+        }
+        record.connectionHandle = connection.serverInfo.connectionHandle;
+        if (kind === 'editor' && request !== null) {
+          record.controlReference = request.control;
+          request.control = null;
         }
         record.state = 'ready';
       } catch (error) {
         if (this.records.get(sessionId) === record) {
           this.records.delete(sessionId);
         }
-        await this.closeRejectedOpenCandidate(connection, error as Error);
+        if (request === null) await this.closeRejectedOpenCandidate(connection, error as Error);
         throw error as Error;
       }
     });
-    return this.trackProfileOpening(lifecycle, opening, operation);
+    return this.trackProfileOpening(lifecycle, opening,
+      this.waitForOpening(request, (): Promise<void> => operation));
   }
 
   withConnection<T>(sessionId: string, operation: (connection: DbConnection) => Promise<T>,
@@ -504,17 +748,25 @@ export class SessionRegistry {
     }
     let profileId = '';
     let openGeneration = -1;
-    await this.queueFor(sessionId).run(async (): Promise<void> => {
-      const record = this.records.get(sessionId);
-      this.records.delete(sessionId);
-      if (record !== undefined) {
-        profileId = record.profileId;
-        openGeneration = record.openGeneration;
-        await record.connection.close();
+    let controlConnection: DbConnection | null = null;
+    try {
+      await this.queueFor(sessionId).run(async (): Promise<void> => {
+        const record = this.records.get(sessionId);
+        this.records.delete(sessionId);
+        if (record !== undefined) {
+          profileId = record.profileId;
+          openGeneration = record.openGeneration;
+          if (record.controlReference !== null) {
+            controlConnection = record.controlReference.connection;
+            record.controlReference = null;
+          }
+          await record.connection.close();
+        }
+      });
+    } finally {
+      if (profileId.length > 0) {
+        await this.releaseControl(profileId, openGeneration, controlConnection);
       }
-    });
-    if (profileId.length > 0) {
-      await this.releaseControl(profileId, openGeneration);
     }
   }
 
@@ -525,10 +777,13 @@ export class SessionRegistry {
       throw OrcaSqlError.protocol('Only editor sessions can be force-disconnected.');
     }
     this.records.delete(sessionId);
+    const control = record.controlReference;
+    record.controlReference = null;
     try {
       await record.connection.close();
     } finally {
-      await this.releaseControl(record.profileId, record.openGeneration);
+      await this.releaseControl(record.profileId, record.openGeneration,
+        control !== null ? control.connection : null);
     }
   }
 
@@ -592,6 +847,16 @@ export class SessionRegistry {
     if (lifecycle.closingCount > 0 || lifecycle.openGeneration !== generation) {
       throw OrcaSqlError.cancelled('Profile closed before session opened.');
     }
+  }
+
+  private ensureCurrentOpening(profileId: string, generation: number,
+    opening: OpeningRequest | null): void {
+    if (opening !== null) opening.deadline.remainingMs();
+    this.ensureCurrentProfileOpening(profileId, generation);
+  }
+
+  private waitForOpening<T>(opening: OpeningRequest | null, operation: () => Promise<T>): Promise<T> {
+    return opening === null ? operation() : opening.deadline.wait(operation);
   }
 
   private async closeRejectedOpenCandidate(connection: DbConnection, primaryError: Error): Promise<void> {

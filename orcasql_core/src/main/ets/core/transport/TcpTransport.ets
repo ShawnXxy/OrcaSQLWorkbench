@@ -7,6 +7,7 @@ import { OrcaSqlError } from '../model/OrcaSqlError';
 import { SslConfig, SslMode } from '../model/ConnectionConfig';
 import { Logger } from '../diagnostics/Logger';
 import { LogTag } from '../diagnostics/LogSink';
+import { ConnectionTimerPort, SystemConnectionTimerPort } from '../connection/ConnectionDeadline';
 
 export const MAX_RECEIVE_BUFFER_BYTES: number = 32 * 1024 * 1024;
 const RECEIVE_BLOCK_BYTES: number = 64 * 1024;
@@ -48,15 +49,18 @@ export class TcpTransport implements PacketByteTransport {
   private closeTask: Promise<void> | null = null;
   private closeFailure: OrcaSqlError | null = null;
   private operationFailures: Array<(error: OrcaSqlError) => void> = [];
+  private timers: ConnectionTimerPort;
 
   constructor(sender: TcpByteSender | null = null,
-    maximumReceiveBytes: number = MAX_RECEIVE_BUFFER_BYTES) {
+    maximumReceiveBytes: number = MAX_RECEIVE_BUFFER_BYTES,
+    timers: ConnectionTimerPort = new SystemConnectionTimerPort()) {
     if (!Number.isSafeInteger(maximumReceiveBytes) ||
       maximumReceiveBytes <= 0 || maximumReceiveBytes > MAX_RECEIVE_BUFFER_BYTES) {
       throw OrcaSqlError.validation('Receive buffer limit must be an integer between 1 and 33554432');
     }
     this.sender = sender;
     this.maximumReceiveBytes = maximumReceiveBytes;
+    this.timers = timers;
   }
 
   async connect(host: string, port: number, timeoutMs: number): Promise<void> {
@@ -166,7 +170,7 @@ export class TcpTransport implements PacketByteTransport {
         const pending: PendingRead = { need: n, timeoutId: 0, resolve: resolve, reject: reject };
         this.pending = pending;
         if (timeoutMs > 0) {
-          pending.timeoutId = setTimeout((): void => {
+          pending.timeoutId = this.timers.schedule((): void => {
             if (this.pending !== pending) return;
             this.fail(OrcaSqlError.protocol(
               'Truncated result exceeded synchronization drain time budget'));
@@ -208,7 +212,7 @@ export class TcpTransport implements PacketByteTransport {
     return new Promise<void>((resolve: () => void,
       reject: (reason?: Object) => void): void => {
       let settled = false;
-      const timeoutId = setTimeout((): void => {
+      const timeoutId = this.timers.schedule((): void => {
         if (settled) return;
         const error = OrcaSqlError.protocol(
           'Truncated result exceeded synchronization drain time budget');
@@ -218,13 +222,13 @@ export class TcpTransport implements PacketByteTransport {
         (): void => {
           if (settled) return;
           settled = true;
-          clearTimeout(timeoutId);
+          this.timers.cancel(timeoutId);
           resolve();
         },
         (error: Object): void => {
           if (settled) return;
           settled = true;
-          clearTimeout(timeoutId);
+          this.timers.cancel(timeoutId);
           reject(error);
         }
       );
@@ -270,7 +274,11 @@ export class TcpTransport implements PacketByteTransport {
   }
 
   async close(): Promise<void> {
-    this.fail(OrcaSqlError.network('Connection closed'));
+    await this.abort(OrcaSqlError.network('Connection closed'));
+  }
+
+  async abort(error: OrcaSqlError): Promise<void> {
+    this.fail(error);
     await this.closeTask;
     if (this.closeFailure !== null) throw this.closeFailure;
   }
@@ -313,7 +321,7 @@ export class TcpTransport implements PacketByteTransport {
       const finish = (error: OrcaSqlError | null): void => {
         if (settled) return;
         settled = true;
-        clearTimeout(timeoutId);
+        this.timers.cancel(timeoutId);
         this.closeFailure = error;
         resolve();
       };
@@ -322,7 +330,7 @@ export class TcpTransport implements PacketByteTransport {
         Logger.w(LogTag.Net, 'socket close error=' + Logger.errorToken(error));
         finish(OrcaSqlError.network('Socket close failed'));
       };
-      timeoutId = setTimeout((): void => {
+      timeoutId = this.timers.schedule((): void => {
         if (settled) return;
         Logger.w(LogTag.Net, 'socket close timed out');
         finish(OrcaSqlError.network('Socket close timed out'));
@@ -408,7 +416,7 @@ export class TcpTransport implements PacketByteTransport {
 
   private clearPendingTimer(pending: PendingRead): void {
     if (pending.timeoutId !== 0) {
-      clearTimeout(pending.timeoutId);
+      this.timers.cancel(pending.timeoutId);
       pending.timeoutId = 0;
     }
   }

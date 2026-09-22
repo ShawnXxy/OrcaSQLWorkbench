@@ -1,5 +1,6 @@
 import authenticationTest from './auth/Authentication.test';
 import connectionDiagnosticsTest from './connection/ConnectionDiagnostics.test';
+import connectionOpeningTest from './connection/ConnectionOpening.test';
 import connectionStateTest from './connection/ConnectionState.test';
 import mySqlExecutionControllerTest from './execution/MySqlExecutionController.test';
 import mySqlServerMetricsProviderTest from './metrics/MySqlServerMetricsProvider.test';
@@ -12,6 +13,7 @@ import typeMapperTest from './value/TypeMapper.test';
 export default function testsuite(): void {
   authenticationTest();
   connectionDiagnosticsTest();
+  connectionOpeningTest();
   connectionStateTest();
   mySqlExecutionControllerTest();
   mySqlServerMetricsProviderTest();

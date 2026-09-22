@@ -5,6 +5,8 @@ import { QueryResult } from '../core/model/QueryResult';
 import { DatabaseSessionStatus, QueryExecutionSummary, QueryOptions, QueryResultSink } from '../core/model/QueryStream';
 import { OrcaSqlError, OrcaSqlErrorKind } from '../core/model/OrcaSqlError';
 import { DbConnection } from '../core/connection/DbConnection';
+import { ConnectionDeadline, ConnectionTimerPort, SystemConnectionTimerPort,
+  connectionCleanupError } from '../core/connection/ConnectionDeadline';
 import { TcpTransport } from '../core/transport/TcpTransport';
 import { PacketChannel, MysqlPacket } from './protocol/PacketChannel';
 import { PacketWriter } from './protocol/PacketWriter';
@@ -29,7 +31,10 @@ import { monotonicNowMs } from '../core/time/MonotonicClock';
 export class MySqlConnection implements DbConnection {
   private config: ConnectionConfig;
   private password: string;
-  private transport: TcpTransport = new TcpTransport();
+  private transport: TcpTransport;
+  private timers: ConnectionTimerPort;
+  private opening: ConnectionDeadline | null = null;
+  private closing: Promise<void> | null = null;
   private channel: PacketChannel | null = null;
   private clientCaps: number = 0;
   private authNonce: Uint8Array = new Uint8Array(0);
@@ -38,9 +43,12 @@ export class MySqlConnection implements DbConnection {
   private info: ServerInfo = new ServerInfo();
   private status: DatabaseSessionStatus = new DatabaseSessionStatus();
 
-  constructor(config: ConnectionConfig, password: string) {
-    this.config = config;
+  constructor(config: ConnectionConfig, password: string, transport: TcpTransport = new TcpTransport(),
+    timers: ConnectionTimerPort = new SystemConnectionTimerPort()) {
+    this.config = config.clone();
     this.password = password;
+    this.transport = transport;
+    this.timers = timers;
   }
 
   get state(): ConnectionState {
@@ -60,15 +68,20 @@ export class MySqlConnection implements DbConnection {
     if (this.connState !== ConnectionState.Idle && this.connState !== ConnectionState.Closed) {
       throw OrcaSqlError.protocol('connect() called in state ' + this.connState);
     }
+    const deadline = new ConnectionDeadline(this.config.connectTimeoutMs, this.timers);
+    this.opening = deadline;
     try {
       this.connState = ConnectionState.Connecting;
       this.tlsActive = false;
       Logger.i(LogTag.Conn, 'connecting host=' + Logger.mask(this.config.host) + ' port=' + this.config.port);
-      await this.transport.connect(this.config.host, this.config.port, this.config.connectTimeoutMs);
+      await deadline.wait((): Promise<void> =>
+        this.transport.connect(this.config.host, this.config.port, deadline.remainingMs()));
+      deadline.remainingMs();
       const channel = new PacketChannel(this.transport);
       this.channel = channel;
 
-      const handshakePkt = await channel.readPacket();
+      const handshakePkt = await deadline.wait((): Promise<MysqlPacket> => channel.readPacket());
+      deadline.remainingMs();
       if (firstByte(handshakePkt.payload) === PacketType.ERR) {
         const err = parseErr(handshakePkt.payload, 0);
         throw OrcaSqlError.server(err.message, err.code, err.sqlState);
@@ -93,30 +106,51 @@ export class MySqlConnection implements DbConnection {
       }
       if (withTls) {
         this.transport.prepareTlsUpgrade();
-        await channel.writePacket(buildSslRequest(
-          params.capabilities, params.charset, params.maxPacketSize));
-        await this.transport.upgradeToTls(
-          this.config.host, this.config.port, this.config.ssl, this.config.connectTimeoutMs);
+        await deadline.wait((): Promise<void> => channel.writePacket(buildSslRequest(
+          params.capabilities, params.charset, params.maxPacketSize)));
+        await deadline.wait((): Promise<void> => this.transport.upgradeToTls(
+          this.config.host, this.config.port, this.config.ssl, deadline.remainingMs()));
+        deadline.remainingMs();
         this.tlsActive = true;
         this.info.tlsActive = true;
       }
-      params.authResponse = await this.computeAuth(handshake.authPluginName, handshake.salt);
-      await channel.writePacket(buildHandshakeResponse(params));
+      params.authResponse = await deadline.wait((): Promise<Uint8Array> =>
+        this.computeAuth(handshake.authPluginName, handshake.salt));
+      await deadline.wait((): Promise<void> => channel.writePacket(buildHandshakeResponse(params)));
 
-      const authStatusFlags = await this.readAuthResult(channel);
+      const authStatusFlags = await this.readAuthResult(channel, deadline);
+      deadline.remainingMs();
       this.applyStatusFlags(authStatusFlags);
-      this.connState = ConnectionState.Ready;
       if (this.status.autocommit !== this.config.autocommit) {
-        await this.setAutocommit(this.config.autocommit);
+        channel.resetSequence();
+        await deadline.wait((): Promise<void> => channel.writePacket(buildComQuery(
+          this.config.autocommit ? 'SET autocommit = 1' : 'SET autocommit = 0')));
+        const setup = await deadline.wait((): Promise<QueryResult> =>
+          parseResultSet(channel, this.clientCaps));
+        deadline.remainingMs();
+        this.status.autocommit = setup.autocommit;
+        this.status.inTransaction = setup.inTransaction;
       }
+      deadline.remainingMs();
+      this.connState = ConnectionState.Ready;
       Logger.i(LogTag.Conn, 'ready host=' + Logger.mask(this.config.host) + ' user=' + Logger.mask(this.config.user));
     } catch (e) {
-      this.connState = ConnectionState.Error;
+      if (this.connState !== ConnectionState.Closed) this.connState = ConnectionState.Error;
       const oe = toOrcaError(e);
+      deadline.cancel(oe);
       Logger.e(LogTag.Conn, 'connect failed host=' + Logger.mask(this.config.host) +
         ' kind=' + String(oe.kind) + ' error=' + Logger.errorToken(oe));
-      await this.safeClose();
+      this.channel = null;
+      try {
+        await this.transport.abort(oe);
+      } catch (cleanup) {
+        Logger.w(LogTag.Conn, 'connect cleanup failed error=' + Logger.errorToken(cleanup));
+        throw connectionCleanupError(oe);
+      }
       throw oe;
+    } finally {
+      deadline.dispose();
+      if (this.opening === deadline) this.opening = null;
     }
   }
 
@@ -239,19 +273,30 @@ export class MySqlConnection implements DbConnection {
   }
 
   /** Politely COM_QUIT (best effort) then close the socket. */
-  async close(): Promise<void> {
-    if (this.channel !== null && this.connState === ConnectionState.Ready) {
+  close(): Promise<void> {
+    if (this.closing === null) this.closing = this.closeInternal();
+    return this.closing;
+  }
+
+  private async closeInternal(): Promise<void> {
+    const channel = this.channel;
+    const polite = this.opening === null && this.connState === ConnectionState.Ready;
+    this.connState = ConnectionState.Closed;
+    this.channel = null;
+    if (this.opening !== null) {
+      this.opening.cancel(OrcaSqlError.cancelled('Connection closed while opening.'));
+    }
+    if (channel !== null && polite) {
       try {
-        this.channel.resetSequence();
+        channel.resetSequence();
         const w = new PacketWriter();
         w.writeUInt8(Command.QUIT);
-        await this.channel.writePacket(w.toUint8Array());
+        await channel.writePacket(w.toUint8Array(), 1000);
       } catch (e) {
-        // ignore — closing anyway
+        Logger.w(LogTag.Conn, 'quit before close failed error=' + Logger.errorToken(e));
       }
     }
-    await this.safeClose();
-    this.connState = ConnectionState.Closed;
+    await this.transport.close();
     Logger.d(LogTag.Conn, 'closed');
   }
 
@@ -268,8 +313,9 @@ export class MySqlConnection implements DbConnection {
     throw new OrcaSqlError(OrcaSqlErrorKind.Auth, 'Unsupported authentication plugin: ' + plugin);
   }
 
-  private async readAuthResult(channel: PacketChannel): Promise<number> {
-    const pkt = await channel.readPacket();
+  private async readAuthResult(channel: PacketChannel, deadline: ConnectionDeadline): Promise<number> {
+    const pkt = await deadline.wait((): Promise<MysqlPacket> => channel.readPacket());
+    deadline.remainingMs();
     const fb = firstByte(pkt.payload);
     if (fb === PacketType.OK) {
       return parseOk(pkt.payload, this.clientCaps).statusFlags;
@@ -289,9 +335,9 @@ export class MySqlConnection implements DbConnection {
       }
       this.authNonce = newSalt;
       Logger.d(LogTag.Auth, 'auth-switch -> ' + authPluginLogValue(newPlugin));
-      const response = await this.computeAuth(newPlugin, newSalt);
-      await channel.writePacket(response);
-      return await this.readAuthResult(channel);
+      const response = await deadline.wait((): Promise<Uint8Array> => this.computeAuth(newPlugin, newSalt));
+      await deadline.wait((): Promise<void> => channel.writePacket(response));
+      return await this.readAuthResult(channel, deadline);
     }
     if (fb === 0x01) {
       // AuthMoreData — caching_sha2_password flow.
@@ -301,13 +347,13 @@ export class MySqlConnection implements DbConnection {
       if (indicator === 0x03) {
         // fast-auth success — the OK packet follows.
         Logger.d(LogTag.Auth, 'caching_sha2 fast-auth ok');
-        return await this.readAuthResult(channel);
+        return await this.readAuthResult(channel, deadline);
       }
       if (indicator === 0x04) {
         // full authentication required.
         Logger.d(LogTag.Auth, 'caching_sha2 full-auth required');
-        await this.cachingSha2FullAuth(channel);
-        return await this.readAuthResult(channel);
+        await this.cachingSha2FullAuth(channel, deadline);
+        return await this.readAuthResult(channel, deadline);
       }
       throw OrcaSqlError.protocol('Unexpected AuthMoreData indicator 0x' + (indicator & 0xff).toString(16));
     }
@@ -315,30 +361,30 @@ export class MySqlConnection implements DbConnection {
   }
 
   /** caching_sha2 full auth: cleartext over TLS, else RSA-OAEP over the plaintext channel. */
-  private async cachingSha2FullAuth(channel: PacketChannel): Promise<void> {
+  private async cachingSha2FullAuth(channel: PacketChannel, deadline: ConnectionDeadline): Promise<void> {
     if (this.tlsActive) {
       Logger.d(LogTag.Auth, 'full-auth via TLS cleartext');
       const w = new PacketWriter();
       w.writeString(this.password);
       w.writeUInt8(0x00);
-      await channel.writePacket(w.toUint8Array());
+      await deadline.wait((): Promise<void> => channel.writePacket(w.toUint8Array()));
       return;
     }
     Logger.d(LogTag.Auth, 'full-auth via RSA public key');
     // Plaintext: request the server RSA public key, then send OAEP(password XOR nonce).
     const request = new PacketWriter();
     request.writeUInt8(0x02); // request_public_key
-    await channel.writePacket(request.toUint8Array());
+    await deadline.wait((): Promise<void> => channel.writePacket(request.toUint8Array()));
 
-    const keyPkt = await channel.readPacket();
+    const keyPkt = await deadline.wait((): Promise<MysqlPacket> => channel.readPacket());
     const kr = keyPkt.reader();
     if (kr.readUInt8() !== 0x01) {
       throw OrcaSqlError.protocol('Expected AuthMoreData carrying the RSA public key');
     }
     const pem = kr.readEofString();
     const obfuscated = obfuscatePassword(this.password, this.authNonce);
-    const encrypted = await rsaOaepEncrypt(pem, obfuscated);
-    await channel.writePacket(encrypted);
+    const encrypted = await deadline.wait((): Promise<Uint8Array> => rsaOaepEncrypt(pem, obfuscated));
+    await deadline.wait((): Promise<void> => channel.writePacket(encrypted));
   }
 
   private requireReady(): PacketChannel {
@@ -417,7 +463,7 @@ export class MySqlConnection implements DbConnection {
     try {
       await this.transport.close();
     } catch (e) {
-      // ignore
+      Logger.w(LogTag.Conn, 'transport cleanup failed error=' + Logger.errorToken(e));
     }
     this.channel = null;
   }
