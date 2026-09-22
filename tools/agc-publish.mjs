@@ -284,14 +284,25 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
       await operations.verifyRoot();
       requireRelease(!authenticated || (accessToken !== undefined && expiresAtMs > now()),
         'RELEASE_AUTH_EXPIRED', 'AppGallery token expired; no further request was sent');
-      const remaining = deadline - elapsedTime();
+      const requestStartedAt = elapsedTime();
+      const remaining = deadline - requestStartedAt;
       requireRelease(remaining > 0, 'RELEASE_DEADLINE', 'Publication exceeded its duration bound');
+      const requestDeadline = Math.min(deadline, requestStartedAt + timeoutMs);
       const controller = new AbortController();
       let timer;
       let response;
       let abandoned = false;
+      const expireRequest = () => {
+        abandoned = true;
+        controller.abort();
+        return new ReleaseOperationError('RELEASE_REQUEST_TIMEOUT',
+          'AppGallery request timed out; ambiguous mutations are not blindly retried');
+      };
       try {
         response = await Promise.race([
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(expireRequest()), requestDeadline - requestStartedAt);
+          }),
           providerCall('AppGallery request', () => provider[step]({
             ...payload, ...(authenticated ? { accessToken } : {}),
             signal: controller.signal
@@ -300,16 +311,14 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
               result.value.accessToken.fill(0);
             }
             return result;
-          }),
-          new Promise((_, reject) => {
-            timer = setTimeout(() => {
-              abandoned = true;
-              controller.abort();
-              reject(new ReleaseOperationError('RELEASE_REQUEST_TIMEOUT',
-                'AppGallery request timed out; ambiguous mutations are not blindly retried'));
-            }, Math.min(timeoutMs, remaining));
           })
         ]);
+        if (elapsedTime() >= requestDeadline) throw expireRequest();
+      } catch (error) {
+        if (step === 'authenticate' && Buffer.isBuffer(response?.value?.accessToken)) {
+          response.value.accessToken.fill(0);
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
       }
