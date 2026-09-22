@@ -11,8 +11,8 @@ import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDi
 import { driverById } from '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, endpointIdentityChanged, sslModeLabel, upsertConnectionProfile } from
   '../../features/connections/model/ConnectionProfile';
-import { ConnectionProfileLifecycleCoordinator, ConnectionProfileLifecyclePort, ConnectionSaveRequest,
-  ProfileLifecycleError, ProfileTeardownOutcome } from
+import { ConnectionProfileDeletionPort, ConnectionProfileDeletionState, ConnectionProfileLifecycleCoordinator,
+  ConnectionProfileLifecyclePort, ConnectionSaveRequest, ProfileLifecycleError, ProfileTeardownOutcome } from
   '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
 import { connectionMatchesSearch } from '../../features/connections/services/ConnectionSearch';
 import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
@@ -187,6 +187,65 @@ class IndexConnectionProfileLifecyclePort implements ConnectionProfileLifecycleP
   }
 }
 
+class IndexConnectionProfileDeletionPort implements ConnectionProfileDeletionPort {
+  private lifecycle: ConnectionProfileLifecyclePort;
+  private authorizeDeletionAction: (profileId: string) => Promise<void>;
+  private isCurrentProfileAction: (profile: ConnectionProfile) => boolean;
+  private getProfilesAction: () => ConnectionProfile[];
+  private persistProfilesAction: (profiles: ConnectionProfile[]) => Promise<void>;
+  private projectDeletedAction: (profile: ConnectionProfile, profiles: ConnectionProfile[]) => void;
+
+  constructor(lifecycle: ConnectionProfileLifecyclePort,
+    authorizeDeletionAction: (profileId: string) => Promise<void>,
+    isCurrentProfileAction: (profile: ConnectionProfile) => boolean,
+    getProfilesAction: () => ConnectionProfile[],
+    persistProfilesAction: (profiles: ConnectionProfile[]) => Promise<void>,
+    projectDeletedAction: (profile: ConnectionProfile, profiles: ConnectionProfile[]) => void) {
+    this.lifecycle = lifecycle;
+    this.authorizeDeletionAction = authorizeDeletionAction;
+    this.isCurrentProfileAction = isCurrentProfileAction;
+    this.getProfilesAction = getProfilesAction;
+    this.persistProfilesAction = persistProfilesAction;
+    this.projectDeletedAction = projectDeletedAction;
+  }
+
+  beginProfileTeardown(profileId: string): void {
+    this.lifecycle.beginProfileTeardown(profileId);
+  }
+
+  authorizeDeletion(profileId: string): Promise<void> {
+    return this.authorizeDeletionAction(profileId);
+  }
+
+  isCurrentProfile(profile: ConnectionProfile): boolean {
+    return this.isCurrentProfileAction(profile);
+  }
+
+  closeProfile(profileId: string): Promise<void> {
+    return this.lifecycle.closeProfile(profileId);
+  }
+
+  projectProfileDisconnected(profileId: string, outcome: ProfileTeardownOutcome): void {
+    this.lifecycle.projectProfileDisconnected(profileId, outcome);
+  }
+
+  getProfiles(): ConnectionProfile[] {
+    return this.getProfilesAction();
+  }
+
+  persistProfiles(profiles: ConnectionProfile[]): Promise<void> {
+    return this.persistProfilesAction(profiles);
+  }
+
+  deletePassword(profileId: string): Promise<void> {
+    return SecretStore.deletePassword(profileId);
+  }
+
+  projectProfileDeleted(profile: ConnectionProfile, profiles: ConnectionProfile[]): void {
+    this.projectDeletedAction(profile, profiles);
+  }
+}
+
 class IndexProfileContextPort implements ProfileContextPort {
   private isCurrentAction: (profileId: string) => boolean;
   private forceDisconnectPendingAction: (profileId: string) => boolean;
@@ -247,6 +306,7 @@ struct Index {
   @State private connections: ConnectionProfile[] = [];
   @State private connectionProfilesReady: boolean = false;
   @State private connectionRecoveryError: string = '';
+  @State private profileDeletionState: ConnectionProfileDeletionState = new ConnectionProfileDeletionState();
   @State private selectedId: string = '';
   @State private selectedKey: string = '';
   @State private selectedConnState: string = 'disconnected';
@@ -297,7 +357,9 @@ struct Index {
   private browserMetricsCapability: Map<string, boolean> = new Map<string, boolean>();
   private metricsController: ServerMetricsPageController | null = null;
   private connectionLifecycle: ConnectionProfileLifecycleCoordinator =
-    new ConnectionProfileLifecycleCoordinator();
+    new ConnectionProfileLifecycleCoordinator((state: ConnectionProfileDeletionState): void => {
+      this.profileDeletionState = state;
+    });
   private profileContextCoordinator: ProfileContextCoordinator = new ProfileContextCoordinator(
     this.workspaceModel, (state: ProfileContextState): void => {
       this.profileContextAction = state.action;
@@ -495,9 +557,14 @@ struct Index {
   }
 
   private profileLifecycleOperationActive(profileId: string): boolean {
+    return this.profileDeleteOperationActive(profileId) || this.profileDeletionState.needsRetry(profileId);
+  }
+
+  private profileDeleteOperationActive(profileId: string): boolean {
     return this.profileContextAction !== ProfileContextAction.None ||
       this.connectionLifecycle.isProfileTeardownPending(profileId) ||
       this.connectionLifecycle.isProfileSavePending(profileId) ||
+      this.profileDeletionState.isPending(profileId) ||
       this.executionRegistry.hasPendingForceDisconnectForProfile(profileId);
   }
 
@@ -1105,17 +1172,13 @@ struct Index {
   }
 
   private requestProfileContextAction(p: ConnectionProfile, action: ProfileContextAction): boolean {
-    if (this.profileContextAction !== ProfileContextAction.None ||
-      this.connectionLifecycle.isProfileSavePending(p.id) ||
-      this.connectionLifecycle.isProfileTeardownPending(p.id)) return false;
+    if (this.profileLifecycleOperationActive(p.id)) return false;
     const port = this.profileContextPort(p.id);
     this.profileContextCoordinator.request(p.id, action, port).then(
       (): void => {
         this.profileContextCoordinator.assertReady(p.id, port);
         if (action === ProfileContextAction.Disconnect) {
           this.performDisconnectProfile(p);
-        } else if (action === ProfileContextAction.Delete) {
-          this.performDeleteConn(p);
         }
       }).catch((error: Object): void => {
         this.navigatorActionStatus = error instanceof ProfileLifecycleError ?
@@ -1466,7 +1529,7 @@ struct Index {
 
   // Confirm before deleting (destructive: also removes the saved password).
   private confirmDelete(p: ConnectionProfile): void {
-    if (!this.admitConnectionMutation()) return;
+    if (!this.admitConnectionMutation() || this.profileDeleteOperationActive(p.id)) return;
     AlertDialog.show({
       title: 'Delete connection',
       message: 'Remove "' + p.name + '"? Its saved password will also be deleted.',
@@ -1485,38 +1548,40 @@ struct Index {
   }
 
   private deleteConn(p: ConnectionProfile): void {
-    this.requestProfileContextAction(p, ProfileContextAction.Delete);
-  }
-
-  private performDeleteConn(p: ConnectionProfile): void {
     if (!this.admitConnectionMutation()) return;
+    if (this.profileDeleteOperationActive(p.id)) {
+      this.navigatorActionStatus = 'Finish the pending connection change first.';
+      return;
+    }
+    const contextPort = this.profileContextPort(p.id);
     const deletingMetricsProfile = this.metricsRenderModel.profileId === p.id;
-    const returnHome = this.selectedId === p.id || this.activeConnId === p.id;
-    if (deletingMetricsProfile) this.shellPage = ShellPage.Home;
-    this.connectionLifecycle.teardownProfile(p.id, this.connectionLifecyclePort(p.id,
-      (profile: ConnectionProfile): Promise<void> => Promise.resolve())).then(
-      (): void => {
-        this.connectionLifecycle.enqueueProfileStoreMutation(
-          (): Promise<void> => this.finishDeleteConn(p, returnHome)).catch(
-          (): void => { Logger.w(LogTag.Store, 'Connection delete persistence failed'); });
+    const selectedAtStart = this.selectedId;
+    const activeAtStart = this.activeConnId;
+    const pageAtStart = this.shellPage;
+    const returnHome = this.selectedId === p.id || this.activeConnId === p.id || deletingMetricsProfile;
+    const port = new IndexConnectionProfileDeletionPort(this.connectionLifecyclePort(p.id,
+      (profile: ConnectionProfile): Promise<void> => Promise.resolve()),
+      (id: string): Promise<void> => this.profileContextCoordinator.request(
+        id, ProfileContextAction.Delete, contextPort),
+      (profile: ConnectionProfile): boolean => this.profileById(profile.id) === profile &&
+        contextPort.isCurrent(profile.id),
+      (): ConnectionProfile[] => this.connections,
+      (profiles: ConnectionProfile[]): Promise<void> => {
+        if (!this.admitConnectionMutation()) return Promise.reject(new Error(CONNECTION_RECOVERY_ERROR));
+        return ConnectionStore.saveAll(getContext(this) as common.Context, profiles);
       },
-      (error: Object): void => this.reportProfileChangeFailure(error));
-  }
-
-  private async finishDeleteConn(p: ConnectionProfile, returnHome: boolean): Promise<void> {
-    if (!this.admitConnectionMutation()) throw new Error(CONNECTION_RECOVERY_ERROR);
-    const ctx = getContext(this) as common.Context;
-    const next = this.connections.filter((c: ConnectionProfile): boolean => c.id !== p.id);
-    const node = findNode(this.forest, p.id);
-    if (node !== null) cancelConnectionLoad(node);
-    await ConnectionStore.saveAll(ctx, next);
-    this.connections = next;
-    this.rebuildForest();
-    SecretStore.deletePassword(p.id).catch((e: Object): void => {
-      Logger.e(LogTag.Store, 'deletePassword failed conn=' + p.id +
-        ' error=' + Logger.errorToken(e));
-    });
-    if (returnHome) this.showHome();
+      (profile: ConnectionProfile, profiles: ConnectionProfile[]): void => {
+        this.connections = profiles;
+        this.rebuildForest();
+        const activeUnchanged = this.activeConnId === activeAtStart ||
+          (activeAtStart === profile.id && this.activeConnId.length === 0);
+        if (returnHome && activeUnchanged && this.selectedId === selectedAtStart &&
+          this.shellPage === pageAtStart) this.showHome();
+      });
+    this.connectionLifecycle.deleteProfile(p, port).catch(
+      (error: Object): void => {
+        if (this.profileById(p.id) === p) this.reportProfileChangeFailure(error);
+      });
   }
 
   private dialogController: CustomDialogController = new CustomDialogController({
@@ -1569,7 +1634,7 @@ struct Index {
 
   // Edit -> load the saved password, then open the pre-filled settings form.
   private openEditDialog(p: ConnectionProfile): void {
-    if (!this.admitConnectionMutation()) return;
+    if (!this.admitConnectionMutation() || this.profileLifecycleOperationActive(p.id)) return;
     this.editDialogEpoch++;
     const editEpoch = this.editDialogEpoch;
     if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
@@ -1598,7 +1663,8 @@ struct Index {
 
   private editDialogRequestCurrent(editEpoch: number, profileId: string): boolean {
     return editEpoch === this.editDialogEpoch && this.dialogEditTarget !== null &&
-      this.dialogEditTarget.id === profileId && this.profileById(profileId) !== null;
+      this.dialogEditTarget.id === profileId && this.profileById(profileId) === this.dialogEditTarget &&
+      !this.profileLifecycleOperationActive(profileId);
   }
 
   private currentProfile(): ConnectionProfile | null {
@@ -1715,10 +1781,10 @@ struct Index {
             .border({ width: 1, color: AppColors.border })
             .enabled(!this.profileLifecycleOperationActive(p.id))
             .onClick((): void => { this.openEditDialog(p); })
-          Button('Delete')
+          Button(this.profileDeletionState.isPending(p.id) ? 'Deleting…' : 'Delete')
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.warn)
             .border({ width: 1, color: AppColors.border })
-            .enabled(!this.profileLifecycleOperationActive(p.id))
+            .enabled(!this.profileDeleteOperationActive(p.id))
             .onClick((): void => { this.confirmDelete(p); })
         }
         .width('100%')
@@ -1749,6 +1815,31 @@ struct Index {
     .align(Alignment.Top)
     .width('100%')
     .backgroundColor(AppColors.bg)
+  }
+
+  @Builder
+  connectionDeletionRecoveryBand() {
+    ForEach(this.connections.filter((profile: ConnectionProfile): boolean =>
+      this.profileDeletionState.needsRetry(profile.id)), (profile: ConnectionProfile) => {
+      Row({ space: 10 }) {
+        Text(profile.name + ': ' + this.profileDeletionState.message(profile.id) +
+          ' Connecting and editing are unavailable until deletion completes.')
+          .fontSize(AppFonts.sm)
+          .fontColor(AppColors.err)
+          .layoutWeight(1)
+        Button('Retry Delete')
+          .height(30)
+          .fontSize(AppFonts.sm)
+          .backgroundColor(AppColors.err)
+          .fontColor(AppColors.panel)
+          .enabled(!this.profileDeleteOperationActive(profile.id))
+          .accessibilityText('Retry deleting connection ' + profile.name)
+          .onClick((): void => this.confirmDelete(profile))
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .backgroundColor(AppColors.errBg)
+    }, (profile: ConnectionProfile): string => profile.id)
   }
 
   @Builder
@@ -2097,6 +2188,7 @@ struct Index {
       if (this.connectionRecoveryError.length > 0) {
         this.connectionRecoveryBand()
       }
+      this.connectionDeletionRecoveryBand()
       if (this.engineFailureVisible) {
         this.engineFailureBand()
       }

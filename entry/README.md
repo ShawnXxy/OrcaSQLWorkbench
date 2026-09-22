@@ -94,7 +94,7 @@ intentionally excluded.
 | `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
 | `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
 | `src/main/ets/features/connections/services/ConnectionSearch.ets` | Pure allow-listed matching for the Home connection-card search. |
-| `src/main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator.ets` | Awaits endpoint-change authorization, then sequences profile teardown, password storage, profile persistence, and optional reconnect with per-profile pending state. |
+| `src/main/ets/features/connections/services/ConnectionProfileLifecycleCoordinator.ets` | Serializes saves and deletion with authorization and teardown; awaits credential/profile storage, retains explicit deletion retry state, and guards each affected profile. |
 
 ### Object browser
 

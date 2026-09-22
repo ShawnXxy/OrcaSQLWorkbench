@@ -573,6 +573,34 @@ be represented as a successful rollback. Fake-store unit tests inject rejection 
 and after secret mutation, partial profile writes, and failed compensation. Platform
 durability across process/device failure is not claimed by those tests.
 
+### Connection deletion recovery
+
+`ConnectionProfileLifecycleCoordinator` serializes deletion with saves. Deletion follows the
+existing execution, pending-command, and transaction authorization before profile teardown.
+It then awaits `SecretStore.deletePassword()` and the non-secret profile-list write, including
+its flush, before removing the displayed profile. The pending guard covers queued work and
+both storage operations. The originating profile is checked again after asynchronous steps;
+a stale callback cannot remove a replacement from the displayed list or start the next
+storage operation. Context-change errors are not treated as profile-write failures. If the
+originating profile was replaced or removed, its pending attempt discards its retry state
+rather than offering deletion of the replacement. A live-context change with the original
+profile still present retains recovery for any credential removal already completed.
+
+Deletion does not read or restore passwords. An absent credential is deletable. If credential
+removal rejects, the profile list is not written, and the fixed error text leaves the credential
+state unconfirmed: the removal may already have taken effect. If the profile write rejects
+after credential removal, the error reports that the password was removed, even when the
+profile write took effect before rejecting. The displayed profile and **Retry Delete** remain
+available, while connect, edit, and save for that profile stay blocked. A retry repeats removal
+and persistence; unrelated profile saves remain serialized and retain the retry profile.
+No backend error text or password is included in deletion diagnostics or retry state.
+
+The retry state is in memory. After restart, recovery uses the stored profile list; a retained
+profile may have no saved password. Deletion does not promise cross-store crash atomicity,
+recreate a removed credential, or persist a password recovery journal. Registered native tests
+use local credential/profile ports, including rejection before and after mutation. They do not
+establish Asset Store or Preferences durability across process/device failure.
+
 The UI's **`ConnectionProfile`** is the matching single display projection for all engines — derived from a `ConnectionConfig` plus its `DbDriver` (glyph / engine name) and runtime `ServerInfo` (server version), not stored per engine. See [../ui/design.md](../ui/design.md#2-connection-manager--dialog).
 
 ## 10. Connection lifecycle
