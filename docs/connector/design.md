@@ -581,7 +581,10 @@ It then awaits `SecretStore.deletePassword()` and the non-secret profile-list wr
 its flush, before removing the displayed profile. The pending guard covers queued work and
 both storage operations. The originating profile is checked again after asynchronous steps;
 a stale callback cannot remove a replacement from the displayed list or start the next
-storage operation.
+storage operation. Context-change errors are not treated as profile-write failures. If the
+originating profile was replaced or removed, its pending attempt discards its retry state
+rather than offering deletion of the replacement. A live-context change with the original
+profile still present retains recovery for any credential removal already completed.
 
 Deletion does not read or restore passwords. An absent credential is deletable. If credential
 removal rejects, the profile list is not written, and the fixed error text leaves the credential

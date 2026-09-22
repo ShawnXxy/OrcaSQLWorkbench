@@ -138,7 +138,9 @@ rejection after credential removal reports that the saved password was removed. 
 the displayed profile and a **Retry Delete** action, with connect, edit, and save blocked for
 that profile until deletion completes. Other profiles remain usable. Retry repeats idempotent
 credential removal and the serialized profile write; it does not recreate the password.
-Late callbacks cannot remove a replacement profile or project deletion success onto it.
+Late callbacks cannot remove a replacement profile, project deletion success onto it, or
+attach the original request's retry state to it. A live-context change after credential removal
+still retains recovery for the original profile if it remains in the displayed list.
 This retry state is in memory, not a cross-store crash transaction; see
 [connection deletion recovery](../connector/design.md#connection-deletion-recovery).
 

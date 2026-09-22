@@ -166,6 +166,7 @@ export class ConnectionProfileLifecycleCoordinator {
   }
 
   private async deleteInternal(profile: ConnectionProfile, port: ConnectionProfileDeletionPort): Promise<void> {
+    let credentialRemoved = false;
     try {
       this.requireCurrentDeletion(profile, port);
       await port.authorizeDeletion(profile.id);
@@ -174,22 +175,30 @@ export class ConnectionProfileLifecycleCoordinator {
       this.requireCurrentDeletion(profile, port);
       try {
         await port.deletePassword(profile.id);
+        credentialRemoved = true;
       } catch (error) {
         throw new ProfileDeletionError(false);
       }
-      let next: ConnectionProfile[];
+      this.requireCurrentDeletion(profile, port);
+      const next = port.getProfiles().filter((candidate: ConnectionProfile): boolean => candidate.id !== profile.id);
       try {
-        this.requireCurrentDeletion(profile, port);
-        next = port.getProfiles().filter((candidate: ConnectionProfile): boolean => candidate.id !== profile.id);
         await port.persistProfiles(next);
-        this.requireCurrentDeletion(profile, port);
       } catch (error) {
         throw new ProfileDeletionError(true);
       }
+      this.requireCurrentDeletion(profile, port);
       port.projectProfileDeleted(profile, next);
       this.profileDeleteErrors.delete(profile.id);
     } catch (error) {
-      if (error instanceof ProfileDeletionError) this.profileDeleteErrors.set(profile.id, error.message);
+      if (port.getProfiles().indexOf(profile) < 0) {
+        this.profileDeleteErrors.delete(profile.id);
+        throw new ProfileLifecycleError('The connection context changed. Retry the connection change.');
+      }
+      if (error instanceof ProfileDeletionError) {
+        this.profileDeleteErrors.set(profile.id, error.message);
+      } else if (credentialRemoved) {
+        this.profileDeleteErrors.set(profile.id, new ProfileDeletionError(true).message);
+      }
       throw error instanceof ProfileLifecycleError ? error :
         new ProfileLifecycleError('The connection could not be closed. Retry Delete.');
     } finally {

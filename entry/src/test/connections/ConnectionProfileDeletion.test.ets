@@ -293,6 +293,8 @@ export default function connectionProfileDeletionTest(): void {
         expect(port.deletionProjections).assertEqual(0);
         expect(port.homeShown).assertFalse();
         expect(coordinator.deletionState().isPending(port.target.id)).assertFalse();
+        expect(coordinator.deletionState().needsRetry(port.target.id)).assertFalse();
+        expect(coordinator.deletionState().message(port.target.id)).assertEqual('');
         expect(port.passwords.get(port.other.id)).assertEqual('synthetic-other-secret');
         if (stage === 'authorization' || stage === 'close') {
           expect(port.disconnectionProjections).assertEqual(0);
@@ -301,6 +303,108 @@ export default function connectionProfileDeletionTest(): void {
         }
         if (stage === 'credential') expect(port.operations.indexOf('persist')).assertEqual(-1);
       }
+    });
+
+    it('doesNotAttachRetryStateWhenLateStorageRejectionsBelongToAReplacedProfile', 0, async () => {
+      for (const stage of ['credential', 'persistence']) {
+        let visibleState = new ConnectionProfileDeletionState();
+        const coordinator = new ConnectionProfileLifecycleCoordinator(
+          (state: ConnectionProfileDeletionState): void => { visibleState = state; });
+        const port = new FakeDeletionPort();
+        const pending = new Deferred<void>();
+        if (stage === 'credential') port.deletionResult = pending.promise;
+        else port.persistenceResult = pending.promise;
+        const deleting = failure(coordinator.deleteProfile(port.target, port));
+        await flush();
+        const replacement = profile(port.target.id, 'replacement');
+        port.profiles = [replacement, port.other];
+        pending.reject(new Error('synthetic-secret-in-late-error'));
+        const error = await deleting;
+
+        expect(error.message.indexOf('context changed') >= 0).assertTrue();
+        expect(error.message.indexOf('synthetic')).assertEqual(-1);
+        expect(visibleState.isPending(replacement.id)).assertFalse();
+        expect(visibleState.needsRetry(replacement.id)).assertFalse();
+        expect(visibleState.message(replacement.id)).assertEqual('');
+        expect(port.profiles[0] === replacement).assertTrue();
+        expect(port.deletionProjections).assertEqual(0);
+        expect(port.homeShown).assertFalse();
+
+        port.deletionResult = Promise.resolve();
+        port.persistenceResult = Promise.resolve();
+        await coordinator.save(new ConnectionSaveRequest('', replacement, undefined, false), port);
+        expect(port.storedProfiles[0] === replacement).assertTrue();
+        expect(port.passwords.get(port.other.id)).assertEqual('synthetic-other-secret');
+      }
+    });
+
+    it('discardsTheOriginalRetryStateWhenAPendingRetryLosesItsProfile', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeDeletionPort();
+      port.deletionResult = Promise.reject(new Error('synthetic-target-secret'));
+      await failure(coordinator.deleteProfile(port.target, port));
+      expect(coordinator.deletionState().needsRetry(port.target.id)).assertTrue();
+
+      const closing = new Deferred<void>();
+      port.closeResult = closing.promise;
+      port.deletionResult = Promise.resolve();
+      const retrying = failure(coordinator.deleteProfile(port.target, port));
+      await flush();
+      const replacement = profile(port.target.id, 'replacement');
+      port.profiles = [replacement, port.other];
+      closing.resolve();
+      const error = await retrying;
+
+      expect(error.message.indexOf('context changed') >= 0).assertTrue();
+      expect(coordinator.deletionState().needsRetry(replacement.id)).assertFalse();
+      expect(coordinator.deletionState().message(replacement.id)).assertEqual('');
+      expect(port.profiles[0] === replacement).assertTrue();
+      expect(port.deletionProjections).assertEqual(0);
+      expect(port.passwords.get(port.target.id)).assertEqual('synthetic-target-secret');
+    });
+
+    it('retainsPartialCleanupRecoveryWhenOnlyTheLiveContextChanges', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeDeletionPort();
+      const credential = new Deferred<void>();
+      port.deletionResult = credential.promise;
+      const deleting = failure(coordinator.deleteProfile(port.target, port));
+      await flush();
+      port.current = false;
+      credential.resolve();
+      await deleting;
+
+      expect(port.profiles[0] === port.target).assertTrue();
+      expect(port.passwords.has(port.target.id)).assertFalse();
+      expect(coordinator.deletionState().needsRetry(port.target.id)).assertTrue();
+      expect(coordinator.deletionState().message(port.target.id).indexOf('saved password was removed') >= 0)
+        .assertTrue();
+      expect(port.operations.indexOf('persist')).assertEqual(-1);
+      expect(port.homeShown).assertFalse();
+      port.current = true;
+      await coordinator.deleteProfile(port.target, port);
+      expect(coordinator.deletionState().needsRetry(port.target.id)).assertFalse();
+      expect(port.deletionProjections).assertEqual(1);
+    });
+
+    it('retainsUnconfirmedCleanupRecoveryWhenARejectionFollowsLiveContextInvalidation', 0, async () => {
+      const coordinator = new ConnectionProfileLifecycleCoordinator();
+      const port = new FakeDeletionPort();
+      const credential = new Deferred<void>();
+      port.deletionResult = credential.promise;
+      const deleting = failure(coordinator.deleteProfile(port.target, port));
+      await flush();
+      port.current = false;
+      credential.reject(new Error('synthetic-target-secret'));
+      const error = await deleting;
+
+      expect(error.message.indexOf('synthetic')).assertEqual(-1);
+      expect(coordinator.deletionState().needsRetry(port.target.id)).assertTrue();
+      expect(coordinator.deletionState().message(port.target.id).indexOf('could not be confirmed') >= 0)
+        .assertTrue();
+      expect(port.profiles[0] === port.target).assertTrue();
+      expect(port.passwords.get(port.target.id)).assertEqual('synthetic-target-secret');
+      expect(port.homeShown).assertFalse();
     });
 
     it('waitsForCloseCredentialRemovalAndProfileFlushBeforeOneSuccessProjection', 0, async () => {
