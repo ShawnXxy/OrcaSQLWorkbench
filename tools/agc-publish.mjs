@@ -30,12 +30,20 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
   requireRelease(artifact.byteLength <= contract.artifactSizeLimitBytes,
     'RELEASE_ARTIFACT_TOO_LARGE', 'Signed artifact exceeds the approved AppGallery size limit');
   const maximumRetries = boundedInteger(contract.maximumRetries, 1, 10, 'Retry count');
+  const replayableReadbacks = new Set(['lookup', 'status', 'verifyPublication']);
+  const selectedRetrySteps = binding.retrySafeSteps;
+  requireRelease(Array.isArray(selectedRetrySteps),
+    'RELEASE_CONTRACT_INVALID', 'Publication retry selection must be an explicit readback subset');
+  const retrySafeSteps = new Set();
+  for (const step of selectedRetrySteps) {
+    requireRelease(replayableReadbacks.has(step),
+      'RELEASE_CONTRACT_INVALID', 'Automatic publication retries are limited to readback steps');
+    retrySafeSteps.add(step);
+  }
   requireRelease(Array.isArray(contract.retryableStatuses) && contract.retryableStatuses.length > 0 &&
     contract.retryableStatuses.every((status) => Number.isInteger(status) && status >= 400 && status <= 599 &&
       status !== 401 && status !== 403) &&
     new Set(contract.retryableStatuses).size === contract.retryableStatuses.length &&
-    Array.isArray(binding.retrySafeSteps) &&
-    binding.retrySafeSteps.every((step) => steps.includes(step)) &&
     Array.isArray(binding.pendingStatuses) && binding.pendingStatuses.length > 0 &&
     Array.isArray(binding.failureStatuses) && binding.failureStatuses.length > 0 &&
     [...binding.pendingStatuses, ...binding.failureStatuses, contract.successStatus].every(
@@ -210,7 +218,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
       return { httpStatus, value: validatePublication(value, payload.resultIdentifier) };
     }
     if (attempt >= maximumRetries || !contract.retryableStatuses.includes(httpStatus) ||
-      !binding.retrySafeSteps.includes(step)) return { httpStatus };
+      !retrySafeSteps.has(step)) return { httpStatus };
     const retryAfterMs = response.retryAfterMs;
     if (retryAfterMs !== undefined) boundedInteger(retryAfterMs, 1, maximumDelayMs, 'Provider retry delay');
     return { httpStatus, retryAfterMs };
@@ -308,7 +316,7 @@ export const run = defineReleaseOperation('appGalleryReady', async (adapter) => 
       if (response.httpStatus >= 200 && response.httpStatus < 300) return response.value;
       requireRelease(attempt < maximumRetries &&
         contract.retryableStatuses.includes(response.httpStatus) &&
-        binding.retrySafeSteps.includes(step),
+        retrySafeSteps.has(step),
       'RELEASE_REQUEST_FAILED', 'AppGallery request failed or exhausted its approved safe retry bound');
       const retryDelay = response.retryAfterMs === undefined
         ? Math.min(delayMs * (2 ** attempt), maximumDelayMs) : response.retryAfterMs;

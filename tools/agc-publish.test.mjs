@@ -484,14 +484,38 @@ test('same application/destination/tag with a different signed artifact is an id
   assert.ok(!fixture.steps.includes('publish'));
 });
 
+test('callers cannot opt mutation steps into automatic replay through retrySafeSteps', async (t) => {
+  for (const step of ['authenticate', 'createUpload', 'upload', 'publish']) {
+    await t.test(step, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.input.binding.retrySafeSteps = ['lookup', 'status', 'verifyPublication', step];
+      const operation = fixture.adapter.provider[step];
+      let attempts = 0;
+      fixture.adapter.provider[step] = function (request) {
+        assert.equal(this, fixture.adapter.provider);
+        if (++attempts === 1) return { httpStatus: 429 };
+        return operation.call(this, request);
+      };
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_CONTRACT_INVALID' });
+      assert.equal(attempts, 0);
+      assert.equal(fixture.credentialReads(), 0);
+      assert.deepEqual(fixture.steps, []);
+      assert.deepEqual(fixture.delays, []);
+    });
+  }
+});
+
 test('only approved safe retry steps/statuses retry with bounded exponential and provider-directed delays', async (t) => {
   const fixture = await publicationFixture(t);
   let calls = 0;
-  fixture.adapter.provider.createUpload = () => {
+  const lookup = fixture.adapter.provider.lookup;
+  fixture.adapter.provider.lookup = function (request) {
+    assert.equal(request.idempotencyKey, fixture.key);
     calls++;
     if (calls === 1) return { httpStatus: 503 };
     if (calls === 2) return { httpStatus: 429, retryAfterMs: 30 };
-    return response({ uploadIdentifier: 'upload-1', url: 'https://publisher.invalid/upload' });
+    return lookup.call(this, request);
   };
   const result = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
   assert.equal(result.status, 'published');
@@ -499,19 +523,103 @@ test('only approved safe retry steps/statuses retry with bounded exponential and
   assert.deepEqual(fixture.delays, [10, 30, 10]);
 });
 
-test('HTTP failures never exceed the approved retry count and unsafe mutations are not retried', async (t) => {
+test('readback HTTP failures honor the approved status/count and caller retry subset', async (t) => {
   for (const [statuses, safe, expectedCalls] of [
     [[503], true, 3], [[500], true, 1], [[503], false, 1], [[401], true, 1]
   ]) {
     await t.test(`${statuses[0]}-${safe}`, async (subtest) => {
       const fixture = await publicationFixture(subtest);
-      if (!safe) fixture.adapter.input.binding.retrySafeSteps = ['lookup'];
+      if (!safe) fixture.adapter.input.binding.retrySafeSteps = [];
       let calls = 0;
-      fixture.adapter.provider.publish = () => { calls++; return { httpStatus: statuses[0] }; };
+      fixture.adapter.provider.lookup = () => { calls++; return { httpStatus: statuses[0] }; };
       await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
         { code: 'RELEASE_REQUEST_FAILED' });
       assert.equal(calls, expectedCalls);
       assert.ok(!fixture.steps.includes('verifyPublication'));
+    });
+  }
+});
+
+test('authentication, upload negotiation, upload and publication are never automatically replayed after HTTP failure', async (t) => {
+  for (const step of ['authenticate', 'createUpload', 'upload', 'publish']) {
+    for (const httpStatus of [429, 500, 503]) {
+      await t.test(`${step} ${httpStatus}`, async (subtest) => {
+        const fixture = await publicationFixture(subtest);
+        let attempts = 0;
+        fixture.adapter.provider[step] = (request) => {
+          attempts++;
+          if (step === 'authenticate') {
+            fixture.ownedBuffers.push(request.credentials.get('FIXTURE_AGC_CREDENTIAL'));
+          } else {
+            fixture.ownedBuffers.push(request.accessToken);
+            assert.equal(request.idempotencyKey, fixture.key);
+          }
+          return { httpStatus };
+        };
+        await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+          { code: 'RELEASE_REQUEST_FAILED' });
+        assert.equal(attempts, 1);
+        assert.deepEqual(fixture.delays, []);
+        assert.ok(!fixture.steps.includes('verifyPublication'));
+        for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+      });
+    }
+  }
+});
+
+test('each supported readback can retry an approved status with the same release identity', async (t) => {
+  for (const step of ['lookup', 'status', 'verifyPublication']) {
+    await t.test(step, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      fixture.adapter.input.binding.retrySafeSteps = [step];
+      const original = fixture.adapter.provider[step];
+      const keys = [];
+      fixture.adapter.provider[step] = function (request) {
+        assert.equal(this, fixture.adapter.provider);
+        keys.push(request.idempotencyKey);
+        return keys.length === 1 ? { httpStatus: 429, retryAfterMs: 12 } : original.call(this, request);
+      };
+      assert.equal((await run({ root: fixture.root, environment: enabled }, fixture.adapter)).status, 'published');
+      assert.deepEqual(keys, [fixture.key, fixture.key]);
+      assert.deepEqual(fixture.delays, step === 'lookup' ? [12, 10] : [10, 12]);
+      assert.equal(fixture.steps.filter((value) => value === 'upload').length, 1);
+      assert.equal(fixture.steps.filter((value) => value === 'publish').length, 1);
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
+    });
+  }
+});
+
+test('retry selection is captured once and later provider mutation cannot enable additional replay', async (t) => {
+  for (const scenario of ['retain readback', 'enable omitted readback', 'enable mutation']) {
+    await t.test(scenario, async (subtest) => {
+      const fixture = await publicationFixture(subtest);
+      const selected = scenario === 'retain readback' ? ['lookup'] : [];
+      let reads = 0;
+      Object.defineProperty(fixture.adapter.input.binding, 'retrySafeSteps', {
+        get() { assert.equal(++reads, 1); return selected; }
+      });
+      const step = scenario === 'enable mutation' ? 'upload' : 'lookup';
+      const original = fixture.adapter.provider[step];
+      let attempts = 0;
+      fixture.adapter.provider[step] = function (request) {
+        attempts++;
+        if (attempts === 1) {
+          selected.splice(0, selected.length, step === 'lookup' && scenario === 'retain readback' ? 'publish' : step);
+          return { httpStatus: 429 };
+        }
+        return original.call(this, request);
+      };
+      const operation = run({ root: fixture.root, environment: enabled }, fixture.adapter);
+      if (scenario === 'retain readback') {
+        assert.equal((await operation).status, 'published');
+        assert.equal(attempts, 2);
+      } else {
+        await assert.rejects(operation, { code: 'RELEASE_REQUEST_FAILED' });
+        assert.equal(attempts, 1);
+        assert.deepEqual(fixture.delays, []);
+      }
+      assert.equal(reads, 1);
+      for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
     });
   }
 });
@@ -791,23 +899,23 @@ test('invalid or backward injected monotonic clocks fail closed without extendin
 });
 
 test('a never-settling publication delay expires at the remaining operation deadline', async (t) => {
-  for (const phase of ['poll', 'retry', 'authentication retry']) {
+  for (const phase of ['poll', 'retry', 'verification retry']) {
     await t.test(phase, async (subtest) => {
       const fixture = await publicationFixture(subtest);
       const start = fixture.monotonicNow();
       let clock = start;
       fixture.adapter.monotonicNow = () => clock;
       const deadline = start + fixture.adapter.input.limits.maximumElapsedMs;
-      const method = phase === 'poll' ? 'publish' : phase === 'retry' ? 'lookup' : 'authenticate';
+      const method = phase === 'poll' ? 'publish' : phase === 'retry' ? 'lookup' : 'verifyPublication';
+      if (phase === 'verification retry') {
+        fixture.adapter.provider.publish = () => {
+          fixture.steps.push('publish');
+          return response(fixture.publication('published'));
+        };
+      }
       const original = fixture.adapter.provider[method];
       fixture.adapter.provider[method] = function (request) {
-        let result;
-        if (phase === 'authentication retry') {
-          fixture.steps.push('authenticate');
-          fixture.ownedBuffers.push(request.credentials.get('FIXTURE_AGC_CREDENTIAL'));
-        } else {
-          result = original.call(this, request);
-        }
+        const result = original.call(this, request);
         clock += 250;
         return phase === 'poll' ? result : { httpStatus: 503 };
       };
@@ -840,7 +948,8 @@ test('a never-settling publication delay expires at the remaining operation dead
       await completed;
       assert.deepEqual(fixture.steps, stepsBeforeExpiry);
       assert.ok(!fixture.steps.includes('status'));
-      assert.ok(!fixture.steps.includes('verifyPublication'));
+      assert.equal(fixture.steps.filter((step) => step === 'verifyPublication').length,
+        phase === 'verification retry' ? 1 : 0);
       for (const value of fixture.ownedBuffers) assert.deepEqual(value, Buffer.alloc(value.length));
     });
   }
@@ -1099,7 +1208,7 @@ async function publicationFixture(t, { realTimers = false } = {}) {
         authenticationProcedure: contract.authenticationProcedure,
         successVerification: contract.successVerification, idempotencyRule: contract.idempotencyRule,
         idempotencyScope: 'application-destination-tag', atomicIdempotency: true,
-        retrySafeSteps: ['authenticate', 'lookup', 'createUpload', 'upload', 'publish', 'status', 'verifyPublication'],
+        retrySafeSteps: ['lookup', 'status', 'verifyPublication'],
         pendingStatuses: ['processing'], failureStatuses: ['failed'],
         uploadOrigins: ['https://publisher.invalid'], expectedSignerSha256: 'd'.repeat(64)
       },
