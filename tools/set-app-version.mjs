@@ -2,7 +2,7 @@ import { defineReleaseOperation } from './release-policy.mjs';
 
 export const run = defineReleaseOperation('tagVersionReady', async (adapter) => {
   const operations = typeof adapter === 'function' ? await adapter() : adapter;
-  const { integer, object, parseJsonDocument, readJsonWithin, readFileForReplacement, replaceFiles } =
+  const { integer, object, parseJsonDocument, readJsonWithin, readFileForReplacement } =
     await import('./release-io.mjs');
   const { parseJson5Document } = await import('./check-release-readiness.mjs');
   const { Worker } = await import('node:worker_threads');
@@ -48,7 +48,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     throw new Error('checkOnly must be boolean');
   }
 
-  const app = await readFileForReplacement(root, 'AppScope/app.json5');
+  const app = await operations.readAppProfile();
   const appText = decode(app.bytes);
   const appDocument = parseJson5Document(appText);
   object(appDocument.app, 'app manifest');
@@ -69,7 +69,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     }
     stage('orcasql_core/oh-package.json5', core, coreText, [[['version'], versionName]]);
   }
-  await replaceFiles(root, changes, operations.rename, operations.verifyRoot);
+  await operations.replaceVersionFiles(changes, operations.rename);
   return { ...result, changed: changes.map((change) => change.path) };
 
   function decode(bytes) {

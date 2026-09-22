@@ -40,16 +40,17 @@ export function defineReleaseOperation(capability, execute) {
     const admittedRoot = resolve(root);
     const identity = await releaseRootIdentity(admittedRoot);
     let verifyPolicy;
-    const verifyRoot = async () => {
+    const verifyAdmission = async (check) => {
       await releaseRootIdentity(admittedRoot, identity);
-      if (verifyPolicy !== undefined) {
+      if (check !== undefined) {
         try {
-          await verifyPolicy();
+          await check();
         } catch {
           throw policyChanged();
         }
       }
     };
+    const verifyRoot = () => verifyAdmission(verifyPolicy);
     const readiness = await releaseConfigurationReadiness(admittedRoot);
     await verifyRoot();
     if (readiness.violations.length > 0) {
@@ -63,13 +64,49 @@ export function defineReleaseOperation(capability, execute) {
     }
     if (typeof readiness.verifyPolicy !== 'function') throw policyChanged();
     verifyPolicy = readiness.verifyPolicy;
+    const versionOperations = {};
+    if (capability === 'tagVersionReady') {
+      let profile = readiness.appProfileSnapshot;
+      verifyPolicy = async () => {
+        await readiness.verifyVersionPolicy();
+        await profile.verifyUnchanged();
+      };
+      versionOperations.readAppProfile = {
+        value: async () => {
+          await verifyRoot();
+          return {
+            path: profile.path, bytes: Buffer.from(profile.bytes), mode: profile.mode,
+            identity: profile.identity, verifyParents: profile.verifyParents
+          };
+        }
+      };
+      versionOperations.replaceVersionFiles = {
+        value: async (changes, rename) => {
+          await verifyRoot();
+          const appChange = changes.find((item) => item.path === 'AppScope/app.json5');
+          if (appChange !== undefined &&
+            (appChange.identity?.ino !== profile.identity.ino ||
+              appChange.identity?.dev !== profile.identity.dev ||
+              appChange.mode !== profile.mode || !appChange.before.equals(profile.bytes))) {
+            throw policyChanged();
+          }
+          const { replaceFiles } = await import('./release-io.mjs');
+          // The transaction owns mutable profile checks; other admitted inputs stay immutable.
+          const snapshots = await replaceFiles(admittedRoot, changes, rename,
+            () => verifyAdmission(readiness.verifyVersionPolicy));
+          const replacement = snapshots.find((item) => item.path === 'AppScope/app.json5');
+          if (replacement !== undefined) profile = replacement.snapshot;
+          await verifyRoot();
+        }
+      };
+    }
     await verifyRoot();
     const result = await execute(typeof adapter === 'function'
       ? async () => {
         await verifyRoot();
-        return bindAdapterRoot(admittedRoot, await adapter(), verifyRoot);
+        return bindAdapterRoot(admittedRoot, await adapter(), verifyRoot, versionOperations);
       }
-      : await bindAdapterRoot(admittedRoot, adapter, verifyRoot));
+      : await bindAdapterRoot(admittedRoot, adapter, verifyRoot, versionOperations));
     await verifyRoot();
     return result;
   };
@@ -89,7 +126,7 @@ export async function releaseRootIdentity(root, expected) {
   }
 }
 
-async function bindAdapterRoot(root, adapter, verifyRoot) {
+async function bindAdapterRoot(root, adapter, verifyRoot, versionOperations) {
   let bound;
   try {
     if (adapter === null || typeof adapter !== 'object' || Array.isArray(adapter)) {
@@ -104,7 +141,8 @@ async function bindAdapterRoot(root, adapter, verifyRoot) {
     bound = Object.create(Object.getPrototypeOf(adapter), {
       ...Object.getOwnPropertyDescriptors(adapter),
       root: { value: root, enumerable: true },
-      verifyRoot: { value: verifyRoot }
+      verifyRoot: { value: verifyRoot },
+      ...versionOperations
     });
   } catch {
     throw rootMismatch();

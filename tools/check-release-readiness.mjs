@@ -162,6 +162,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const repositoryRoot = resolve(root);
   const violations = [];
   const policySnapshots = [];
+  const profileSnapshots = [];
   const directorySnapshots = [];
   const blockedCapabilities = {
     hostedCiReady: false,
@@ -183,12 +184,12 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const appProfile = await readText(
     repositoryRoot, 'AppScope/app.json5',
     'application profile',
-    violations
+    violations, profileSnapshots
   );
   const buildProfile = await readText(
     repositoryRoot, 'build-profile.json5',
     'build profile',
-    violations
+    violations, policySnapshots
   );
 
   if (prerequisites === null || toolchain === null ||
@@ -404,7 +405,8 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     }
   }
 
-  const verifyPolicy = async () => {
+  const appProfileSnapshot = profileSnapshots[0].snapshot;
+  const verifyVersionPolicy = async () => {
     for (const snapshot of directorySnapshots) {
       if (snapshot.identity === null) {
         try {
@@ -435,13 +437,19 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
       }
     }
   };
+  const verifyPolicy = async () => {
+    await verifyVersionPolicy();
+    await appProfileSnapshot.verifyUnchanged();
+  };
   try {
     await verifyPolicy();
   } catch {
     violations.push('release approval policy changed during readiness verification');
   }
-  return Object.defineProperty({ capabilities, tagVersionReady, violations }, 'verifyPolicy', {
-    value: verifyPolicy
+  return Object.defineProperties({ capabilities, tagVersionReady, violations }, {
+    verifyPolicy: { value: verifyPolicy },
+    verifyVersionPolicy: { value: verifyVersionPolicy },
+    appProfileSnapshot: { value: appProfileSnapshot }
   });
 }
 

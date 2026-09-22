@@ -734,7 +734,9 @@ test('HAR manifest decoding rejects malformed UTF-8 after admission before crede
       Object.defineProperty(fixture.adapter.environment, 'SYNTHETIC_GITHUB_TOKEN', {
         get() { credentials++; return 'synthetic-token'; }
       });
-      await assert.rejects(fixture.run(), { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
+      await assert.rejects(fixture.run(), {
+        code: path === 'AppScope/app.json5' ? 'RELEASE_POLICY_CHANGED' : 'ERR_ENCODING_INVALID_ENCODED_DATA'
+      });
       assert.equal(mutated, true);
       assert.equal(credentials, 0);
       assert.deepEqual(fixture.state.calls, []);

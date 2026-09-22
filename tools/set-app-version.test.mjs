@@ -38,6 +38,57 @@ test('applies explicit captures to both manifests, preserves JSON5 text, and is 
   assert.equal((await fs.readdir(root)).some((name) => name.includes('release-version')), false);
 });
 
+test('versioning retains the app profile admitted before lazy adapter construction', async (t) => {
+  for (const mutation of ['parent', 'same-byte-file', 'vendor']) {
+    await t.test(mutation, async (subtest) => {
+      const root = await fixture(subtest);
+      const path = join(root, 'AppScope', 'app.json5');
+      let inputReads = 0;
+      let replacements = 0;
+      let foreignBytes;
+      await assert.rejects(run({ root }, async () => {
+        if (mutation === 'parent') {
+          await fs.rename(join(root, 'AppScope'), join(root, 'original-app'));
+          await fs.cp(join(root, 'original-app'), join(root, 'AppScope'), { recursive: true });
+        } else if (mutation === 'same-byte-file') {
+          await fs.rename(path, join(root, 'original-app.json5'));
+          await fs.copyFile(join(root, 'original-app.json5'), path);
+        } else {
+          const app = JSON.parse(await fs.readFile(path, 'utf8'));
+          app.app.vendor = 'changed-after-admission';
+          await fs.writeFile(path, JSON.stringify(app));
+        }
+        foreignBytes = await fs.readFile(path);
+        return {
+          root,
+          get input() { inputReads++; return { schemaVersion: 1, tag: 'v2.3.4-23' }; },
+          rename: async (...args) => { replacements++; return fs.rename(...args); }
+        };
+      }), { code: 'RELEASE_POLICY_CHANGED' });
+      assert.equal(inputReads, 0);
+      assert.equal(replacements, 0);
+      assert.deepEqual(await fs.readFile(path), foreignBytes);
+      await assert.rejects(fs.lstat(join(root, '.release-version.lock')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('version admission owns the profile snapshot and replacement operation rather than caller hooks', async (t) => {
+  const root = await fixture(t);
+  const caller = {
+    root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
+    readAppProfile() { assert.fail('caller profile hook must not run'); },
+    replaceVersionFiles() { assert.fail('caller replacement hook must not run'); }
+  };
+  const hooks = [caller.readAppProfile, caller.replaceVersionFiles];
+  const result = await run({ root }, caller);
+  assert.equal(result.versionCode, 23);
+  assert.deepEqual([caller.readAppProfile, caller.replaceVersionFiles], hooks);
+  assert.equal(Object.isFrozen(caller), false);
+  assert.equal(parseJson5Document(await fs.readFile(join(root, 'AppScope', 'app.json5'), 'utf8'))
+    .app.vendor, 'example');
+});
+
 test('resolves owner table mappings without writes or inferred arithmetic', async (t) => {
   const root = await fixture(t, { tagPattern: '^release-qa$',
     versionNameMapping: JSON.stringify({ values: { 'release-qa': '2.0.0-rc.1' } }),
@@ -172,7 +223,7 @@ test('initial manifest parent custody survives later manifest reads before the t
   await assert.rejects(run({ root }, {
     root, input: { schemaVersion: 1, tag: 'v2.3.4-23' },
     rename: async (...args) => { renames++; return fs.rename(...args); }
-  }), /directory identity changed/);
+  }), { code: 'RELEASE_POLICY_CHANGED' });
   assert.equal(replaced, true);
   assert.equal(renames, 0);
   assert.deepEqual(await fs.readFile(join(appDirectory, 'app.json5')), app);

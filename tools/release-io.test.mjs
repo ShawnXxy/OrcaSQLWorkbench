@@ -681,6 +681,50 @@ test('does not overwrite a concurrent edit during transaction rollback', async (
   assert.equal(await fs.readFile(join(root, 'b'), 'utf8'), 'b');
 });
 
+test('completed replacement snapshots retain the owned post-image identity', async (t) => {
+  const root = await fixture(t);
+  const path = join(root, 'version');
+  await fs.writeFile(path, 'old');
+  const original = await fs.lstat(path, { bigint: true });
+  const [result] = await replaceFiles(root, [{
+    path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+  }]);
+  assert.equal(result.path, 'version');
+  assert.deepEqual(result.snapshot.bytes, Buffer.from('new'));
+  assert.notEqual(result.snapshot.identity.ino, original.ino);
+  await result.snapshot.verifyUnchanged();
+  await fs.rename(path, join(root, 'owned-version'));
+  await fs.copyFile(join(root, 'owned-version'), path);
+  await assert.rejects(result.snapshot.verifyUnchanged(), /identity changed/);
+});
+
+test('replacement cannot adopt a same-byte post-image substituted during final cleanup', async (t) => {
+  const root = await fixture(t);
+  const path = join(root, 'version');
+  await fs.writeFile(path, 'old');
+  let replaced = false;
+  interceptFilesystem(t, 'open', async (open, file, ...args) => {
+    const handle = await open(file, ...args);
+    if (file !== join(root, '.release-version.lock')) return handle;
+    const close = handle.close.bind(handle);
+    t.mock.method(handle, 'close', async () => {
+      await close();
+      if (!replaced) {
+        replaced = true;
+        await fs.rename(path, join(root, 'owned-version'));
+        await fs.copyFile(join(root, 'owned-version'), path);
+      }
+    });
+    return handle;
+  });
+  await assert.rejects(replaceFiles(root, [{
+    path: 'version', before: Buffer.from('old'), after: Buffer.from('new')
+  }]), /identity changed/);
+  assert.equal(replaced, true);
+  assert.equal(await fs.readFile(path, 'utf8'), 'new');
+  assert.equal(await fs.readFile(join(root, 'owned-version'), 'utf8'), 'new');
+});
+
 test('unverified lock initialization closes the handle without unlinking an unknown lock', async (t) => {
   const root = await fixture(t);
   await fs.writeFile(join(root, 'version'), 'old');

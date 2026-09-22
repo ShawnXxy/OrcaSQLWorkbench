@@ -52,6 +52,33 @@ test('duplicate toolchain approval fields introduced after preflight fail before
   }
 });
 
+test('setup rejects signing profile changes after admission before extraction or build', async (t) => {
+  for (const mutation of ['contents', 'same-byte-file']) {
+    await t.test(mutation, async (subtest) => {
+      const fixture = await setupFixture(subtest);
+      const path = join(fixture.root, 'build-profile.json5');
+      let builds = 0;
+      await assert.rejects(run({ root: fixture.root }, async () => {
+        if (mutation === 'same-byte-file') {
+          const original = join(fixture.root, 'original-build-profile.json5');
+          await fs.rename(path, original);
+          await fs.copyFile(original, path);
+        } else {
+          await fs.writeFile(path, '{"app":{"signingConfigs":[{"name":"unadmitted"}]}}');
+        }
+        return {
+          root: fixture.root, input: {
+            ...fixture.input, hvigorArgs: ['assembleHar'], commandTimeoutMs: 5000, maximumOutputBytes: 65536
+          },
+          spawnSync() { builds++; return { status: 0, stdout: '', stderr: '' }; }
+        };
+      }), { code: 'RELEASE_POLICY_CHANGED' });
+      assert.equal(builds, 0);
+      await assert.rejects(fs.lstat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    });
+  }
+});
+
 test('verifies and installs an approved preprovisioned archive without executing commands', async (t) => {
   const fixture = await setupFixture(t);
   const result = await fixture.run({ get spawnSync() { throw new Error('unexpected command lookup'); } });

@@ -66,6 +66,17 @@ test('AppGallery rejects linked approval records introduced after admission befo
   }
 });
 
+test('publication rejects an app profile changed after vendor admission before credentials', async (t) => {
+  const fixture = await publicationFixture(t);
+  const path = join(fixture.root, 'AppScope', 'app.json5');
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
+    await writeFile(path, '{app:{vendor:"unadmitted-owner"}}');
+    return fixture.adapter;
+  }), { code: 'RELEASE_POLICY_CHANGED' });
+  assert.equal(fixture.credentialReads(), 0);
+  assert.deepEqual(fixture.steps, []);
+});
+
 test('approved synthetic publication validates signed evidence, uploads exact bytes, polls and independently verifies success', async (t) => {
   const fixture = await publicationFixture(t);
   const result = await run({ root: fixture.root, environment: enabled }, async () => fixture.adapter);

@@ -64,9 +64,10 @@ export async function readFileWithin(root, path, maximumBytes = 1024 * 1024) {
   return { path: absolute, bytes, mode };
 }
 
-export async function readFileForReplacement(root, path, maximumBytes = 1024 * 1024) {
+export async function readFileForReplacement(root, path, maximumBytes = 1024 * 1024, expectedIdentity) {
   const parents = await captureParentChain(root, path);
-  const { path: absolute, bytes, mode, identity } = await readFileSnapshotWithin(root, path, maximumBytes);
+  const { path: absolute, bytes, mode, identity } =
+    await readFileSnapshotWithin(root, path, maximumBytes, expectedIdentity);
   await validateDirectoryChain(parents);
   return Object.defineProperties({ path: absolute, bytes, mode }, {
     identity: { value: Object.freeze(identity) },
@@ -629,7 +630,7 @@ async function removeCreatedDirectories(directories) {
 }
 
 export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot) {
-  if (changes.length === 0) return;
+  if (changes.length === 0) return [];
   await verifyRoot?.();
   const parents = [{ path: resolve(root), identity: await directoryIdentity(resolve(root)), verifyRoot }];
   const lockPath = await pathWithin(root, '.release-version.lock', true);
@@ -732,6 +733,19 @@ export async function replaceFiles(root, changes, rename = fs.rename, verifyRoot
     }
   }
   if (failed) throw failure;
+  const snapshots = [];
+  for (const item of committed) {
+    await item.verifyParents?.();
+    await validateDirectoryChain(item.parents);
+    const snapshot = await readFileForReplacement(root, item.path,
+      Math.max(1, item.after.length), item.committedIdentity);
+    if (!snapshot.bytes.equals(item.after) || snapshot.mode !== item.mode) {
+      throw new Error('version output changed after replacement');
+    }
+    await validateDirectoryChain(item.parents);
+    snapshots.push({ path: item.path, snapshot });
+  }
+  return snapshots;
 
   async function writeTemporary(item, bytes) {
     await validateChange(item);

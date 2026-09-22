@@ -272,6 +272,11 @@ toolchain approval records. A non-enumerable verifier is composed into the same 
 so adapter construction cannot substitute another approved policy tree or change its contents.
 `RELEASE_POLICY_CHANGED` rejects that drift without exposing private diagnostics. Legitimate
 version-manifest mutations remain separate from these immutable authority documents.
+Application and build profiles are captured during readiness too. The build profile remains
+immutable, and every lane rejects app-profile replacement or vendor drift during adapter admission.
+Only the version capability receives guard-owned profile-read and replacement operations. They use
+the originally admitted app snapshot and advance its checkpoint only to the transaction's verified
+owned post-image, so an authorized version edit is not mistaken for policy drift.
 Reviewed production tool sources and workflow bytes consulted by readiness join that same immutable
 admission snapshot. Their original parent, file identity and contents are revalidated before later
 effects rather than trusting a fresh replacement directory. Content snapshots exclude standalone
@@ -358,6 +363,10 @@ The original file's exact identity is retained too: same-byte replacement inodes
 Staging captures identity from the creation descriptor; commit verifies the original and staged
 files, rollback verifies the owned committed inode, and cleanup removes only a matching staged inode.
 Unknown creation/close outcomes and foreign copies remain explicit failures rather than unsafe deletion.
+Completed transactions return identity-bound post-image snapshots after cleanup. An equal-content
+replacement during cleanup cannot become the next app-profile baseline. Immutable admission inputs
+remain checked during version changes; per-target custody still governs rollback, allowing an
+independently owned root lock to be released when an app directory is displaced.
 
 Nested extraction destinations create and revalidate missing parents one component at a time.
 Setup retains the extraction helper's identity-bound cleanup handle for later validation or build
