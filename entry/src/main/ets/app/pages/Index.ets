@@ -56,6 +56,7 @@ import { InnoDbSnapshot, QueryActivitySnapshot, ReplicationSnapshot, ServerMetri
 import { RootShutdownCoordinator, RootShutdownPort } from '../services/RootShutdownCoordinator';
 import { ProfileContextAction, ProfileContextCoordinator, ProfileContextPort, ProfileContextState,
   profileContextBlockedMessage } from '../services/ProfileContextCoordinator';
+import { applySavedConnectionFailure, openSavedConnection } from '../services/SavedConnectionOpener';
 
 class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   private clientProvider: () => EngineRpcClient | null;
@@ -929,28 +930,21 @@ struct Index {
     node.error = '';
     this.selectedId = node.connId;
     this.refreshRows();
-    const pwdPromise: Promise<string> = SecretStore.getPassword(profile.id)
-      .then((pwd: string): string => pwd)
-      .catch((e: Object): string => {
-        Logger.w(LogTag.App, 'password fetch failed conn=' + profile.id +
-          ' error=' + Logger.errorToken(e));
-        return '';
+    const connection = openSavedConnection(
+      (): Promise<string | null> => SecretStore.readPassword(profile.id),
+      (): boolean => isCurrentConnectionLoad(this.forest, node, connectionVersion),
+      (pwd: string): Promise<TestResult> => {
+        if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
+          cancelConnectionLoad(node);
+          node.error = 'Wait for the pending force disconnect before connecting.';
+          this.refreshRows();
+          throw new Error(node.error);
+        }
+        return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
+          return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
+            !this.profileLifecycleOperationActive(profile.id);
+        });
       });
-    const connection = pwdPromise.then((pwd: string): Promise<TestResult> => {
-      if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) {
-        throw new Error('Connection request superseded.');
-      }
-      if (this.executionRegistry.hasPendingForceDisconnectForProfile(profile.id)) {
-        cancelConnectionLoad(node);
-        node.error = 'Wait for the pending force disconnect before connecting.';
-        this.refreshRows();
-        throw new Error(node.error);
-      }
-      return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
-        return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
-          !this.profileLifecycleOperationActive(profile.id);
-      });
-    });
     client.guardLifecycle(connection)
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
@@ -980,12 +974,9 @@ struct Index {
         }
       })
       .catch((e: Object): void => {
-        if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
+        if (!applySavedConnectionFailure(this.forest, node, connectionVersion, e)) return;
         this.browserIdentity.delete(node.connId);
         this.browserMetricsCapability.delete(node.connId);
-        node.loading = false;
-        node.connState = 'error';
-        node.error = (e as Error).message;
         this.refreshRows();
       });
   }
