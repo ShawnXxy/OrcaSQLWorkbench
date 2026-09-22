@@ -14,7 +14,8 @@ export function productionQueryDiagnostics() {
   const connection = readFileSync(new URL('mysql/MySqlConnection.ets', core), 'utf8');
   const logger = readFileSync(new URL('core/diagnostics/Logger.ets', core), 'utf8');
   const functions = [
-    'queryFailureDiagnostic', 'diagnosticDurationMs', 'isSafeSqlState', 'errorKindLogValue'
+    'queryFailureDiagnostic', 'diagnosticDurationMs', 'isSafeSqlState', 'errorKindLogValue',
+    'authPluginLogValue'
   ].map((name) => {
     const match = connection.match(new RegExp(`^(?:export )?function ${name}\\([\\s\\S]*?^\\}`, 'm'));
     assert.ok(match, `missing production diagnostic function: ${name}`);

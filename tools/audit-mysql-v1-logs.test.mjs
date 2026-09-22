@@ -14,6 +14,10 @@ import {
 
 const script = fileURLToPath(new URL('audit-mysql-v1-logs.mjs', import.meta.url));
 const makeBundle = (t) => syntheticLogBundle(t, MYSQL_V1_LOG_CANARY_CATEGORIES);
+const invalidLogTokens = [
+  '#abc', '#abcde', '#ABCD', '#zzzz', 'abcd', '#1234-private', 'raw-server-message',
+  '#empt', '#empty0', '#empty-private', '#EMPTY', '#Empty', 'empty', '#empty#abcd'
+];
 
 function appendMessage(bundle, message, stream = 'main', rotation = 0, tag = 'Orcas.App') {
   const file = bundle.manifest.files.find((item) => item.stream === stream && item.rotation === rotation);
@@ -66,6 +70,59 @@ test('production query failure diagnostics pass the complete FileSink audit', as
       assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
       assert.equal(result.observation, null);
     });
+  }
+});
+
+test('production empty-message query failures pass the complete FileSink audit', async (t) => {
+  const { OrcaSqlError, queryFailureDiagnostic } = productionQueryDiagnostics();
+  for (const operation of ['query', 'query stream']) {
+    await t.test(operation, (t) => {
+      const bundle = makeBundle(t);
+      const diagnostic = queryFailureDiagnostic(OrcaSqlError.server('', 1064, '42000'), 25);
+      assert.equal(diagnostic, 'kind=Server code=1064 sqlState=42000 dur=25ms error=#empty');
+      appendMessage(bundle, `${operation} failed ${diagnostic}`, 'engine', 0, 'Orcas.Query');
+      const networkDiagnostic = queryFailureDiagnostic(OrcaSqlError.network(''), 0);
+      assert.equal(networkDiagnostic, 'kind=Network dur=0ms error=#empty');
+      appendMessage(bundle, `${operation} failed ${networkDiagnostic}`, 'engine', 0, 'Orcas.Query');
+      const result = auditMysqlV1Logs(bundle.options);
+      assert.equal(result.passed, true, JSON.stringify(result));
+      assert.deepEqual(result.violations, []);
+      assert.equal(result.summary.completeWithinScope, true);
+      assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
+      assert.equal(result.observation, null);
+    });
+  }
+});
+
+test('production empty-value tokens are accepted for masked fields and authentication plugins', (t) => {
+  const { authPluginLogValue } = productionQueryDiagnostics();
+  const token = authPluginLogValue('');
+  assert.equal(token, '#empty');
+  const bundle = makeBundle(t);
+  appendMessage(bundle,
+    ['host', 'user', 'schema', 'table', 'object', 'sql', 'error'].map((field) => `${field}=${token}`).join(' '));
+  appendMessage(bundle, `unsupported auth plugin=${token}`, 'engine', 0, 'Orcas.Auth');
+  appendMessage(bundle, `auth-switch -> ${token}`, 'engine', 0, 'Orcas.Auth');
+  const result = auditMysqlV1Logs(bundle.options);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(result.violations, []);
+  assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
+});
+
+test('masked fields and authentication plugins reject malformed or extended tokens', (t) => {
+  for (const token of invalidLogTokens) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, `host=${token} sql=${token} error=${token}`);
+    appendMessage(bundle, `unsupported auth plugin=${token}`, 'engine', 0, 'Orcas.Auth');
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false, token);
+    for (const category of ['raw-identifier', 'sql-text', 'raw-error-text', 'unmasked-auth-plugin']) {
+      assert.ok(result.violations.some((violation) => violation.includes(`prohibited ${category}`)), token);
+    }
+    assert.match(result.violations.join(' '), /unsafe authentication\/protocol\/query format/);
+    assert.equal(result.summary, null);
+    assert.equal(result.observation, null);
+    assert.equal(JSON.stringify(result).includes(token), false);
   }
 });
 
@@ -144,7 +201,7 @@ test('query failure formats reject case-mutated or unknown kinds and unsafe payl
       diagnostic.replace(/sqlState=\S+/, `sqlState=${sqlState}`)),
     ...['-1', '+25', '0.5', '1e3', 'NaN', 'Infinity', '12345678901234567', ''].map((duration) =>
       diagnostic.replace(/dur=\S+/, `dur=${duration}ms`)),
-    ...['#abc', '#abcde', '#ABCD', '#zzzz', 'abcd', '#1234-private', 'raw-server-message'].map((token) =>
+    ...invalidLogTokens.map((token) =>
       diagnostic.replace(/error=\S+/, `error=${token}`)),
     diagnostic.replace('code=1064 sqlState=42000', 'sqlState=42000 code=1064'),
     diagnostic.replace('code=1064', 'code=1064 code=1064'),
@@ -174,6 +231,14 @@ test('privacy auditing rejects each forbidden category without echoing sensitive
     ['rsa_ciphertext=0123456789abcdef', 'key-material'],
     ['private_key=synthetic-private-key', 'key-material'],
     ['credential=#abcd', 'credential-or-auth-material'],
+    ['password=#empty', 'credential-or-auth-material'],
+    ['credential=#empty', 'credential-or-auth-material'],
+    ['auth_response=#empty', 'credential-or-auth-material'],
+    ['rsa_ciphertext=#empty', 'key-material'],
+    ['private_key=#empty', 'key-material'],
+    ['result_value=#empty', 'result-metric-or-process-detail'],
+    ['metric_value=#empty', 'result-metric-or-process-detail'],
+    ['process_detail=#empty', 'result-metric-or-process-detail'],
     ['host=synthetic-private-host', 'raw-identifier'],
     ['user=synthetic-private-user', 'raw-identifier'],
     ['schema=synthetic-private-schema', 'raw-identifier'],
