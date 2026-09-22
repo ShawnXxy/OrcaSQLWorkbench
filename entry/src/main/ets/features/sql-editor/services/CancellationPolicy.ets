@@ -23,6 +23,8 @@ export function recoverFailedStatementCancellation(context: WorkspaceExecutionCo
 
 export async function requestStatementCancellation(context: WorkspaceExecutionContext,
   statementId: string, cancel: () => Promise<void>): Promise<StatementCancellationOutcome> {
+  const sessionGeneration = context.sessionGeneration;
+  const runId = context.coordinator.runId;
   if (!beginStatementCancellation(context, statementId)) {
     throw new Error('A matching running statement is required for cancellation.');
   }
@@ -30,11 +32,13 @@ export async function requestStatementCancellation(context: WorkspaceExecutionCo
     await cancel();
     return StatementCancellationOutcome.Requested;
   } catch (error) {
-    if (!recoverFailedStatementCancellation(context, statementId) &&
+    if (context.sessionGeneration !== sessionGeneration || context.coordinator.runId !== runId ||
       context.coordinator.activeStatementId !== statementId) {
-      context.cancelling = false;
+      if (context.sessionGeneration === sessionGeneration &&
+        !context.coordinator.isActive && !context.forceDisconnectPending) context.cancelling = false;
       return StatementCancellationOutcome.CompletionWon;
     }
+    recoverFailedStatementCancellation(context, statementId);
     throw error as Error;
   }
 }

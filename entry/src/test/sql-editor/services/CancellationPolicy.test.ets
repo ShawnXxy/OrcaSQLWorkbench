@@ -67,11 +67,31 @@ export default function cancellationPolicyTest() {
       expect(context.cancelling).assertFalse();
       expect(context.coordinator.isActive).assertFalse();
     });
+
+    it('keepsANewerStatementsCancellationStateWhenAnOldRequestRejects', 0, async () => {
+      const context = executionContext();
+      const previous = context.coordinator.activeStatementId;
+      let rejectCancellation: (error: Object) => void = (error: Object): void => {};
+      const deferred = new Promise<void>((resolve: () => void,
+        reject: (error: Object) => void): void => { rejectCancellation = reject; });
+      const request = requestStatementCancellation(context, previous, (): Promise<void> => deferred);
+      context.coordinator.completeSuccess(previous);
+      const next = context.coordinator.start([statement(0, 'SELECT 3')]);
+      expect(beginStatementCancellation(context, next.statementId, true)).assertTrue();
+
+      rejectCancellation(new Error('old cancellation failed'));
+      const outcome = await request;
+
+      expect(outcome).assertEqual(StatementCancellationOutcome.CompletionWon);
+      expect(context.cancelling).assertTrue();
+      expect(context.timeoutStopRequested).assertTrue();
+      expect(context.coordinator.activeStatementId).assertEqual(next.statementId);
+    });
   });
 }
 
 function executionContext(): WorkspaceExecutionContext {
-  const ids = new TestIds(['run', 'statement-1', 'statement-2']);
+  const ids = new TestIds(['run', 'statement-1', 'statement-2', 'next-run', 'statement-3']);
   const context = new WorkspaceExecutionContext('tab', 'profile',
     (): string => ids.next(), (): number => 10);
   context.coordinator.start([statement(0, 'SELECT 1'), statement(1, 'SELECT 2')]);

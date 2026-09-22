@@ -1247,8 +1247,8 @@ export function fileArchitectureViolations(relativePath, source) {
   }
   if (path === ENGINE_WORKER &&
     (!source.includes('async onTruncation(truncation: QueryTruncation): Promise<boolean>') ||
-      !source.includes('requestStatementTruncation(this.request.statementId)') ||
-      !source.includes('activeStatements.requestTruncation(statementId)') ||
+      !source.includes('requestStatementTruncation(this.active)') ||
+      !source.includes('activeStatements.requestTruncation(expected)') ||
       (source.match(/active\.cancellation\.request\(/g) ?? []).length < 3 ||
       /await\s+sessions\.cancel\(/.test(source))) {
     violations.push(path + ': result truncation cancellation must use the single-flight graceful control session');

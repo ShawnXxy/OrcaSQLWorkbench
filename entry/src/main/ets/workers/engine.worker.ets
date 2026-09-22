@@ -18,7 +18,7 @@ import { SessionOpeningOptions, SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from './ActiveStatementRegistry';
 import { StatementTimingProgress, StatementTimingTracker } from './StatementTimingTracker';
-import { terminalErrorKindAfterTruncation } from './StatementInterruptionPolicy';
+import { settleCancellationAcknowledgements, terminalErrorKindAfterTruncation } from './StatementInterruptionPolicy';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -78,13 +78,15 @@ class WorkerQuerySink implements QueryResultSink {
   private request: RpcRequest;
   private acknowledgements: StreamAckRegistry;
   private timing: StatementTimingTracker | null;
+  private active: ActiveStatementRecord;
   private nextSequence: number = 1;
 
   constructor(request: RpcRequest, acknowledgements: StreamAckRegistry,
-    timing: StatementTimingTracker | null) {
+    timing: StatementTimingTracker | null, active: ActiveStatementRecord) {
     this.request = request;
     this.acknowledgements = acknowledgements;
     this.timing = timing;
+    this.active = active;
   }
 
   async onResultStart(meta: QueryResultMeta): Promise<void> {
@@ -118,7 +120,7 @@ class WorkerQuerySink implements QueryResultSink {
   }
 
   async onTruncation(truncation: QueryTruncation): Promise<boolean> {
-    return await requestStatementTruncation(this.request.statementId);
+    return await requestStatementTruncation(this.active);
   }
 
   async onResultEnd(summary: QueryResultSummary): Promise<void> {
@@ -536,7 +538,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   }
   let timeoutId = 0;
   if (req.statementTimeoutMs > 0) {
-    timeoutId = setTimeout((): void => { requestStatementTimeout(req.statementId); }, req.statementTimeoutMs);
+    timeoutId = setTimeout((): void => { requestStatementTimeout(active); }, req.statementTimeoutMs);
   }
   const options = new QueryOptions();
   options.maxRows = req.maxRows;
@@ -547,11 +549,11 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   options.maxDrainBytes = req.maxDrainBytes;
   options.maxDrainTimeMs = req.maxDrainTimeMs;
   try {
-    const summary = await sessions.withConnection(sessionIdFor(req),
+    const summary = await sessions.withStatement(active,
       async (connection: DbConnection): Promise<QueryExecutionSummary> => {
         try {
           return await connection.queryStream(req.sql, options,
-            new WorkerQuerySink(req, streamAcks, timing));
+            new WorkerQuerySink(req, streamAcks, timing, active));
         } finally {
           resp.autocommit = connection.sessionStatus.autocommit;
           resp.inTransaction = connection.sessionStatus.inTransaction;
@@ -602,7 +604,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
       }
     }
     if (timeoutId !== 0) clearTimeout(timeoutId);
-    activeStatements.complete(req.statementId);
+    activeStatements.complete(active);
     streamAcks.rejectRequest(req.id, 'Statement completed before chunk acknowledgement.');
   }
   workerPort.postMessage(resp);
@@ -793,9 +795,14 @@ function postMetricsResponse(resp: RpcResponse): void {
 async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
-    activeStatements.forceAndRemove(profileIdFor(req), sessionIdFor(req), req.statementId);
-    streamAcks.rejectSession(sessionIdFor(req), 'Editor session force-disconnected.');
-    await sessions.forceCloseEditor(sessionIdFor(req));
+    const active = activeStatements.get(req.statementId) ??
+      sessions.statementForForceDisconnect(profileIdFor(req), sessionIdFor(req), req.statementId);
+    if (active !== null && active.profileId === profileIdFor(req) && active.sessionId === sessionIdFor(req)) {
+      active.interruptKind = StatementInterruptKind.Force;
+      activeStatements.complete(active);
+      streamAcks.rejectRequest(active.requestId, 'Editor session force-disconnected.');
+      await sessions.forceCloseEditor(active.sessionId, active);
+    }
     resp.ok = true;
   } catch (err) {
     applyError(resp, err);
@@ -813,43 +820,47 @@ async function handleCancelStatement(req: RpcRequest): Promise<void> {
   }
   try {
     await active.cancellation.request(
-      (): Promise<void> => sessions.cancel(active.profileId, active.sessionId), true);
-    streamAcks.releaseRequest(active.requestId);
+      (): Promise<void> => sessions.cancel(active), true);
+    settleCancellationAcknowledgements(active, streamAcks, true);
     resp.ok = true;
   } catch (err) {
-    activeStatements.clearInterrupt(req.statementId, StatementInterruptKind.User);
+    settleCancellationAcknowledgements(active, streamAcks, false);
+    activeStatements.clearInterrupt(active, StatementInterruptKind.User);
     applyError(resp, err);
   }
   workerPort.postMessage(resp);
 }
 
-function requestStatementTimeout(statementId: string): void {
-  const active = activeStatements.requestTimeout(statementId);
+function requestStatementTimeout(expected: ActiveStatementRecord): void {
+  const active = activeStatements.requestTimeout(expected);
   if (active === null) return;
   postStatementProgress(active, 'timeoutRequested');
   active.cancellation.request(
-    (): Promise<void> => sessions.cancel(active.profileId, active.sessionId), true).then(
+    (): Promise<void> => sessions.cancel(active), true).then(
     (): void => {
-      streamAcks.releaseRequest(active.requestId);
+      settleCancellationAcknowledgements(active, streamAcks, true);
     },
     (error: Object): void => {
-      activeStatements.clearInterrupt(statementId, StatementInterruptKind.Timeout);
+      settleCancellationAcknowledgements(active, streamAcks, false);
+      activeStatements.clearInterrupt(active, StatementInterruptKind.Timeout);
       postStatementProgress(active, 'timeoutCancelFailed');
-      Logger.w(LogTag.Worker, 'statement timeout cancellation failed statementId=' + statementId);
+      Logger.w(LogTag.Worker, 'statement timeout cancellation failed statementId=' + active.statementId);
     }
   );
 }
 
-async function requestStatementTruncation(statementId: string): Promise<boolean> {
-  const active = activeStatements.requestTruncation(statementId);
+async function requestStatementTruncation(expected: ActiveStatementRecord): Promise<boolean> {
+  const active = activeStatements.requestTruncation(expected);
   if (active === null) return false;
   try {
     await active.cancellation.request(
-      (): Promise<void> => sessions.cancel(active.profileId, active.sessionId), false);
+      (): Promise<void> => sessions.cancel(active), false);
+    settleCancellationAcknowledgements(active, streamAcks, true);
     return true;
   } catch (error) {
-    activeStatements.clearInterrupt(statementId, StatementInterruptKind.Truncation);
-    Logger.w(LogTag.Worker, 'statement truncation cancellation unavailable statementId=' + statementId);
+    settleCancellationAcknowledgements(active, streamAcks, false);
+    activeStatements.clearInterrupt(active, StatementInterruptKind.Truncation);
+    Logger.w(LogTag.Worker, 'statement truncation cancellation unavailable statementId=' + active.statementId);
     return false;
   }
 }

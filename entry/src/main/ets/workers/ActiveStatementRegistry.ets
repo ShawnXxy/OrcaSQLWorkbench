@@ -1,3 +1,4 @@
+import { OrcaSqlError } from '@arkdb/mysql';
 import { StatementCancellationFlight } from './StatementCancellationFlight';
 
 export enum StatementInterruptKind {
@@ -14,8 +15,10 @@ export class ActiveStatementRecord {
   sessionId: string;
   runId: string;
   statementId: string;
+  executionFinished: boolean = false;
   interruptKind: StatementInterruptKind = StatementInterruptKind.None;
   cancellation: StatementCancellationFlight = new StatementCancellationFlight();
+  cancellationFailure: OrcaSqlError | null = null;
 
   constructor(requestId: number, profileId: string, sessionId: string, runId: string, statementId: string) {
     this.requestId = requestId;
@@ -54,17 +57,17 @@ export class ActiveStatementRegistry {
     return this.request(statementId, profileId, sessionId, StatementInterruptKind.User);
   }
 
-  requestTimeout(statementId: string): ActiveStatementRecord | null {
-    const record = this.get(statementId);
-    if (record === null || (record.interruptKind !== StatementInterruptKind.None &&
+  requestTimeout(record: ActiveStatementRecord): ActiveStatementRecord | null {
+    if (this.get(record.statementId) !== record || record.executionFinished ||
+      (record.interruptKind !== StatementInterruptKind.None &&
       record.interruptKind !== StatementInterruptKind.Truncation)) return null;
     record.interruptKind = StatementInterruptKind.Timeout;
     return record;
   }
 
-  requestTruncation(statementId: string): ActiveStatementRecord | null {
-    const record = this.get(statementId);
-    if (record === null || record.interruptKind !== StatementInterruptKind.None) return null;
+  requestTruncation(record: ActiveStatementRecord): ActiveStatementRecord | null {
+    if (this.get(record.statementId) !== record || record.executionFinished ||
+      record.interruptKind !== StatementInterruptKind.None) return null;
     record.interruptKind = StatementInterruptKind.Truncation;
     return record;
   }
@@ -82,23 +85,24 @@ export class ActiveStatementRegistry {
     return marked;
   }
 
-  clearInterrupt(statementId: string, expected: StatementInterruptKind): boolean {
-    const record = this.get(statementId);
-    if (record === null || record.interruptKind !== expected) return false;
+  clearInterrupt(record: ActiveStatementRecord, expected: StatementInterruptKind): boolean {
+    if (this.get(record.statementId) !== record || record.interruptKind !== expected) return false;
     record.interruptKind = StatementInterruptKind.None;
     return true;
   }
 
-  complete(statementId: string): ActiveStatementRecord | null {
-    const record = this.get(statementId);
-    if (record !== null) this.records.delete(statementId);
+  complete(record: ActiveStatementRecord): ActiveStatementRecord | null {
+    record.executionFinished = true;
+    if (this.get(record.statementId) !== record) return null;
+    this.records.delete(record.statementId);
     return record;
   }
 
   private request(statementId: string, profileId: string, sessionId: string,
     kind: StatementInterruptKind): ActiveStatementRecord | null {
     const record = this.get(statementId);
-    if (record === null || record.profileId !== profileId || record.sessionId !== sessionId ||
+    if (record === null || record.executionFinished ||
+      record.profileId !== profileId || record.sessionId !== sessionId ||
       (record.interruptKind !== StatementInterruptKind.None &&
         record.interruptKind !== StatementInterruptKind.Truncation)) {
       return null;

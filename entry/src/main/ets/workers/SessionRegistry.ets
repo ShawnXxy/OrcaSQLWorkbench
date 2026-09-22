@@ -2,6 +2,8 @@ import { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError,
   Logger, LogTag, OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
 import type { DbConnection, DbExecutionController, MetadataProvider, ServerMetricsProvider } from '@arkdb/mysql';
 import type { ConnectionTimerPort } from '@arkdb/mysql';
+import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
+import { isDefinitiveCancellationError } from './StatementInterruptionPolicy';
 
 class SessionQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -34,6 +36,9 @@ class SessionRecord {
   openGeneration: number;
   openRequestId: number = 0;
   controlReference: SessionRecord | null = null;
+  latestStatement: ActiveStatementRecord | null = null;
+  dispatchedCancellation: Promise<void> | null = null;
+  closePromise: Promise<void> | null = null;
 
   constructor(sessionId: string, profileId: string, kind: string,
     connection: DbConnection, metadata: MetadataProvider | null,
@@ -534,8 +539,46 @@ export class SessionRegistry {
         } catch (error) {
         }
       }
-      return await operation(this.require(sessionId).connection);
+      const record = this.require(sessionId);
+      record.latestStatement = null;
+      return await operation(record.connection);
     });
+  }
+
+  async withStatement<T>(active: ActiveStatementRecord,
+    operation: (connection: DbConnection) => Promise<T>, onDequeued?: () => void): Promise<T> {
+    const record = this.require(active.sessionId);
+    if (record.kind !== 'editor' || record.profileId !== active.profileId) {
+      throw OrcaSqlError.protocol('Statement does not belong to this editor session.');
+    }
+    return await this.withConnection(active.sessionId, async (connection: DbConnection): Promise<T> => {
+      if (this.records.get(active.sessionId) !== record) {
+        throw OrcaSqlError.cancelled('Editor session changed before statement execution.');
+      }
+      if (active.interruptKind === StatementInterruptKind.Timeout) {
+        throw OrcaSqlError.timeout('Statement timed out before execution.');
+      }
+      if (active.interruptKind === StatementInterruptKind.User ||
+        active.interruptKind === StatementInterruptKind.Force) {
+        throw OrcaSqlError.cancelled('Statement cancelled before execution.');
+      }
+      record.latestStatement = active;
+      try {
+        return await operation(connection);
+      } finally {
+        active.executionFinished = true;
+        const cancellation = record.dispatchedCancellation;
+        record.dispatchedCancellation = null;
+        if (cancellation !== null) {
+          try {
+            await cancellation;
+          } catch (error) {
+            // A definitive refusal belongs to the cancellation response, not the statement result.
+            if (!isDefinitiveCancellationError(error as Object)) throw error as Error;
+          }
+        }
+      }
+    }, onDequeued);
   }
 
   withMetadata<T>(sessionId: string, operation: (metadata: MetadataProvider) => Promise<T>): Promise<T> {
@@ -570,16 +613,56 @@ export class SessionRegistry {
     });
   }
 
-  cancel(profileId: string, editorSessionId: string): Promise<void> {
-    const targetHandle = this.connectionHandle(editorSessionId);
-    const controlSessionId = this.controlSessionId(profileId);
-    return this.queueFor(controlSessionId).run(async (): Promise<void> => {
+  async cancel(active: ActiveStatementRecord): Promise<void> {
+    if (active.cancellationFailure !== null &&
+      !isDefinitiveCancellationError(active.cancellationFailure)) throw active.cancellationFailure;
+    const target = this.records.get(active.sessionId);
+    if (target === undefined || !this.isCurrentStatement(target, active)) {
+      if (active.cancellationFailure !== null) throw active.cancellationFailure;
+      return;
+    }
+    const targetHandle = this.connectionHandle(active.sessionId);
+    const controlSessionId = this.controlSessionId(active.profileId);
+    const control = this.require(controlSessionId);
+    let dispatched = false;
+    const cancellation: Promise<void> = this.queueFor(controlSessionId).run(async (): Promise<void> => {
+      if (!this.isCurrentStatement(target, active)) {
+        if (active.cancellationFailure !== null) throw active.cancellationFailure;
+        return;
+      }
       const record = this.require(controlSessionId);
-      if (record.controller === null) {
+      if (record !== control || record.controller === null) {
         throw OrcaSqlError.protocol('Control session is unavailable.');
       }
+      dispatched = true;
+      target.dispatchedCancellation = cancellation;
       await record.controller.cancel(targetHandle);
+      active.cancellationFailure = null;
+    }).catch(async (error: Object): Promise<void> => {
+      if (!dispatched) throw error as Error;
+      if (error instanceof OrcaSqlError && isDefinitiveCancellationError(error)) {
+        active.cancellationFailure = error;
+        throw error;
+      }
+      active.cancellationFailure = OrcaSqlError.network(
+        'Cancellation outcome is unknown; editor session was disconnected.');
+      try {
+        await this.retireEditor(target);
+      } catch (cleanup) {
+        Logger.w(LogTag.Worker, 'Uncertain cancellation cleanup failed');
+        active.cancellationFailure = OrcaSqlError.network(
+          'Cancellation outcome is unknown; editor session cleanup failed.');
+      }
+      throw active.cancellationFailure;
     });
+    return cancellation;
+  }
+
+  private isCurrentStatement(record: SessionRecord, active: ActiveStatementRecord): boolean {
+    return this.records.get(active.sessionId) === record && record.kind === 'editor' &&
+      record.profileId === active.profileId && record.state === 'ready' &&
+      record.latestStatement === active && !active.executionFinished &&
+      active.interruptKind !== StatementInterruptKind.Force;
   }
 
   hasControl(profileId: string): boolean {
@@ -770,15 +853,38 @@ export class SessionRegistry {
     }
   }
 
-  async forceCloseEditor(sessionId: string): Promise<void> {
+  async forceCloseEditor(sessionId: string, expected: ActiveStatementRecord | null = null): Promise<void> {
     const record = this.records.get(sessionId);
     if (record === undefined) return;
     if (record.kind !== 'editor') {
       throw OrcaSqlError.protocol('Only editor sessions can be force-disconnected.');
     }
-    this.records.delete(sessionId);
+    if (expected !== null && (record.profileId !== expected.profileId ||
+      record.latestStatement !== expected)) return;
+    await this.retireEditor(record);
+  }
+
+  statementForForceDisconnect(profileId: string, sessionId: string,
+    statementId: string): ActiveStatementRecord | null {
+    const record = this.records.get(sessionId);
+    if (record === undefined || record.profileId !== profileId || record.kind !== 'editor' ||
+      record.latestStatement === null || record.latestStatement.statementId !== statementId) return null;
+    return record.latestStatement;
+  }
+
+  private retireEditor(record: SessionRecord): Promise<void> {
+    if (record.closePromise !== null) return record.closePromise;
+    if (this.records.get(record.sessionId) !== record) return Promise.resolve();
+    this.records.delete(record.sessionId);
+    record.state = 'closing';
     const control = record.controlReference;
     record.controlReference = null;
+    const closing = this.finishEditorRetirement(record, control);
+    record.closePromise = closing;
+    return closing;
+  }
+
+  private async finishEditorRetirement(record: SessionRecord, control: SessionRecord | null): Promise<void> {
     try {
       await record.connection.close();
     } finally {
