@@ -3,6 +3,7 @@ import { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError,
 import type { DbConnection, DbExecutionController, MetadataProvider, ServerMetricsProvider } from '@arkdb/mysql';
 import type { ConnectionTimerPort } from '@arkdb/mysql';
 import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
+import { isDefinitiveCancellationError } from './StatementInterruptionPolicy';
 
 class SessionQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -573,7 +574,7 @@ export class SessionRegistry {
             await cancellation;
           } catch (error) {
             // A definitive refusal belongs to the cancellation response, not the statement result.
-            if (!this.isDefinitiveCancellationError(error as Object)) throw error as Error;
+            if (!isDefinitiveCancellationError(error as Object)) throw error as Error;
           }
         }
       }
@@ -613,15 +614,22 @@ export class SessionRegistry {
   }
 
   async cancel(active: ActiveStatementRecord): Promise<void> {
-    if (active.cancellationFailure !== null) throw active.cancellationFailure;
+    if (active.cancellationFailure !== null &&
+      !isDefinitiveCancellationError(active.cancellationFailure)) throw active.cancellationFailure;
     const target = this.records.get(active.sessionId);
-    if (target === undefined || !this.isCurrentStatement(target, active)) return;
+    if (target === undefined || !this.isCurrentStatement(target, active)) {
+      if (active.cancellationFailure !== null) throw active.cancellationFailure;
+      return;
+    }
     const targetHandle = this.connectionHandle(active.sessionId);
     const controlSessionId = this.controlSessionId(active.profileId);
     const control = this.require(controlSessionId);
     let dispatched = false;
     const cancellation: Promise<void> = this.queueFor(controlSessionId).run(async (): Promise<void> => {
-      if (!this.isCurrentStatement(target, active)) return;
+      if (!this.isCurrentStatement(target, active)) {
+        if (active.cancellationFailure !== null) throw active.cancellationFailure;
+        return;
+      }
       const record = this.require(controlSessionId);
       if (record !== control || record.controller === null) {
         throw OrcaSqlError.protocol('Control session is unavailable.');
@@ -629,8 +637,13 @@ export class SessionRegistry {
       dispatched = true;
       target.dispatchedCancellation = cancellation;
       await record.controller.cancel(targetHandle);
+      active.cancellationFailure = null;
     }).catch(async (error: Object): Promise<void> => {
-      if (!dispatched || this.isDefinitiveCancellationError(error)) throw error as Error;
+      if (!dispatched) throw error as Error;
+      if (error instanceof OrcaSqlError && isDefinitiveCancellationError(error)) {
+        active.cancellationFailure = error;
+        throw error;
+      }
       active.cancellationFailure = OrcaSqlError.network(
         'Cancellation outcome is unknown; editor session was disconnected.');
       try {
@@ -650,11 +663,6 @@ export class SessionRegistry {
       record.profileId === active.profileId && record.state === 'ready' &&
       record.latestStatement === active && !active.executionFinished &&
       active.interruptKind !== StatementInterruptKind.Force;
-  }
-
-  private isDefinitiveCancellationError(error: Object): boolean {
-    return error instanceof OrcaSqlError &&
-      (error.kind === OrcaSqlErrorKind.Server || error.kind === OrcaSqlErrorKind.Validation);
   }
 
   hasControl(profileId: string): boolean {

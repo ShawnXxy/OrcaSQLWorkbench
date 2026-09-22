@@ -1027,7 +1027,7 @@ export default function sessionRegistryTest() {
       await started.promise;
       const cancelOutcome = new OpeningOutcome();
       const cancellation = cancelOutcome.observe(active.cancellation.request(
-        (): Promise<void> => registry.cancel(active), false));
+        (): Promise<void> => registry.cancel(active), true));
       await controller.started.promise;
       gate.resolve();
       await flush();
@@ -1037,11 +1037,98 @@ export default function sessionRegistryTest() {
       const closesAfterRefusal = editor.closeCount;
       await registry.closeEditor('editor');
 
+      expect(cancelOutcome.error !== null).assertTrue();
       expect(cancelOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Server);
       expect(closesAfterRefusal).assertEqual(0);
       expect(editor.sessionStatus.autocommit).assertFalse();
       expect(editor.sessionStatus.inTransaction).assertTrue();
       expect(controller.cancelledHandles.length).assertEqual(1);
+    });
+
+    it('preservesDefinitiveFailureWhenTheStatementFinishesWithItsRetryQueued', 0, async () => {
+      for (let mode = 0; mode < 2; mode++) {
+        const registry = new SessionRegistry();
+        const statements = new ActiveStatementRegistry();
+        const controller = new GatedExecutionController();
+        controller.failure = mode === 0 ? OrcaSqlError.server('Cancellation denied.', 1227, '42000') :
+          OrcaSqlError.validation('Control handle rejected.');
+        const editor = new FakeConnection('285');
+        await openEditorRequest(registry, 284, 'editor', 'profile', editor,
+          new FakeConnection('control'), controller, 1000);
+        const active = statements.register(285, 'profile', 'editor', 'run', 'statement');
+        const started = new Deferred();
+        const gate = new Deferred();
+        const statement = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+          started.resolve();
+          await gate.promise;
+        });
+        await started.promise;
+        if (mode === 0) statements.requestUser(active.statementId, active.profileId, active.sessionId);
+        else statements.requestTimeout(active);
+        const outcome = new OpeningOutcome();
+        const cancellation = outcome.observe(active.cancellation.request(
+          (): Promise<void> => registry.cancel(active), true));
+        await controller.started.promise;
+        const controlStarted = new Deferred();
+        const controlGate = new Deferred();
+        const busy = registry.withConnection('control:profile', async (connection: DbConnection): Promise<void> => {
+          controlStarted.resolve();
+          await controlGate.promise;
+        });
+        controller.gate.resolve();
+        await controlStarted.promise;
+        await flush();
+        gate.resolve();
+        await statement;
+        controlGate.resolve();
+        await Promise.all([busy, cancellation]);
+        const editorCloses = editor.closeCount;
+        await registry.closeEditor('editor');
+
+        expect(outcome.error !== null).assertTrue();
+        expect(outcome.error!.kind).assertEqual(mode === 0 ?
+          OrcaSqlErrorKind.Server : OrcaSqlErrorKind.Validation);
+        expect(editorCloses).assertEqual(0);
+        expect(controller.cancelledHandles.length).assertEqual(1);
+      }
+    });
+
+    it('clearsADefinitiveFailureOnlyAfterAnActuallyDispatchedRetrySucceeds', 0, async () => {
+      const registry = new SessionRegistry();
+      const controller = new GatedExecutionController();
+      controller.failure = OrcaSqlError.server('Cancellation refused.', 1227, '42000');
+      await openEditorRequest(registry, 286, 'editor', 'profile', new FakeConnection('287'),
+        new FakeConnection('control'), controller, 1000);
+      const active = new ActiveStatementRecord(287, 'profile', 'editor', 'run', 'statement');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const statement = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+      const cancellation = active.cancellation.request((): Promise<void> => registry.cancel(active), true);
+      await controller.started.promise;
+      const controlStarted = new Deferred();
+      const controlGate = new Deferred();
+      const busy = registry.withConnection('control:profile', async (connection: DbConnection): Promise<void> => {
+        controlStarted.resolve();
+        await controlGate.promise;
+      });
+      controller.gate.resolve();
+      await controlStarted.promise;
+      await flush();
+      expect(active.cancellationFailure!.kind).assertEqual(OrcaSqlErrorKind.Server);
+      controller.failure = null;
+      controlGate.resolve();
+      await Promise.all([busy, cancellation]);
+      gate.resolve();
+      await statement;
+      await registry.closeEditor('editor');
+
+      expect(active.cancellationFailure === null).assertTrue();
+      expect(active.cancellation.succeeded).assertTrue();
+      expect(controller.cancelledHandles.length).assertEqual(2);
     });
 
     it('finishesAnInvalidatedStatementBlockedOnChunkAcknowledgement', 0, async () => {

@@ -236,7 +236,8 @@ Stop, timeout, and truncation share the statement's in-flight cancellation. A qu
 cannot target a different statement or a replacement editor session. After dispatch, the editor
 session cannot run another statement or session command, and the execution response does not
 complete, until cancellation settles. A definitive server or validation refusal leaves the
-statement's own result and transaction status intact. An uncertain control failure instead
+statement's own result and transaction status intact, and a late no-op retry cannot turn that
+refusal into cancellation success. An uncertain control failure instead
 invalidates the originating editor session, waits for its cleanup, rejects blocked chunk
 acknowledgements, and reports an unknown outcome; SQL is not replayed. Other editor sessions
 remain usable, and their shared control references are retained.

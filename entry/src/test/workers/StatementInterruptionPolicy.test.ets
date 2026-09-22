@@ -41,6 +41,7 @@ export default function statementInterruptionPolicyTest() {
       const acknowledgements = new StreamAckRegistry();
       const active = new ActiveStatementRecord(3, 'profile', 'editor', 'run', 'statement');
       const waiting = acknowledgements.wait(3, 'editor', 1);
+      active.cancellationFailure = OrcaSqlError.server('Cancellation denied.', 1227, '42000');
 
       settleCancellationAcknowledgements(active, acknowledgements, false);
       expect(acknowledgements.size).assertEqual(1);
