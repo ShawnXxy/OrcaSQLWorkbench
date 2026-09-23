@@ -767,6 +767,125 @@ test('ordinary behavioral execution is mandatory before the separate coverage pa
   assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
 });
 
+test('HDC ordinary and coverage deadlines cover the observed runtime without raising other suites',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    const commands = [];
+    await checkMysqlV1CodeComplete({
+      root, offlineOnly: true,
+      runCommand(check) {
+        commands.push(check);
+        return successfulCommand(check);
+      }
+    });
+    const ordinary = commands.find((check) => check.id === 'mysql-v1-hdc-install');
+    const coverage = commands.find((check) => check.id === 'coverage-mysql-v1-hdc-install');
+    for (const check of [ordinary, coverage]) {
+      assert.ok(Number.isSafeInteger(check.timeout));
+      assert.equal(check.timeout, 600_000, check.id);
+      assert.ok(check.timeout > 370_156.5612, `${check.id}: ${check.timeout}ms deadline`);
+    }
+    assert.equal(ordinary.args.includes('--experimental-test-coverage'), false);
+    assert.equal(coverage.args.includes('--experimental-test-coverage'), true);
+    assert.deepEqual(ordinary.sources, []);
+    assert.deepEqual(coverage.sources, ['tools/mysql-v1-hdc-install.mjs']);
+    assert.ok(commands.indexOf(ordinary) < commands.indexOf(coverage));
+    for (const check of commands.filter((check) =>
+      check.kind === 'node-test' && !check.id.includes('mysql-v1-hdc-install'))) {
+      assert.equal(check.timeout, 300_000, check.id);
+    }
+  });
+
+test('HDC deadlines still record and halt on real timeouts, nonzero exits, and incomplete TAP',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    for (const id of ['mysql-v1-hdc-install', 'coverage-mysql-v1-hdc-install']) {
+      for (const failure of ['timeout', 'nonzero', 'incomplete-tap']) {
+        await t.test(`${id}: ${failure}`, async () => {
+          const executed = [];
+          let processResult;
+          const result = await checkMysqlV1CodeComplete({
+            root,
+            async runCommand(check) {
+              executed.push(check.id);
+              const output = await successfulCommand(check);
+              if (check.id !== id) return output;
+              const stdout = failure === 'incomplete-tap'
+                ? 'TAP version 13\nok 1 - unfinished report\n'
+                : output.stdout;
+              processResult = spawnSync(process.execPath, ['-e',
+                `process.stdout.write(${JSON.stringify(stdout)});` +
+                (failure === 'timeout' ? 'setInterval(() => {}, 1000);' :
+                  failure === 'nonzero' ? 'process.exitCode = 7;' : '')
+              ], { encoding: 'utf8', windowsHide: true, timeout: failure === 'timeout' ? 250 : 10_000 });
+              return processResult;
+            }
+          });
+          const failedIndex = result.checks.findIndex((check) => check.id === id);
+          const failed = result.checks[failedIndex];
+          assert.equal(failed.status, 'failed');
+          assert.equal(failed.exitCode, failure === 'timeout' ? null : failure === 'nonzero' ? 7 : 0);
+          assert.equal(result.codeComplete, false);
+          assert.equal(executed.at(-1), id);
+          assert.ok(result.checks.slice(failedIndex + 1).every((check) => check.status === 'not-run'));
+          if (failure === 'timeout') assert.equal(processResult.error?.code, 'ETIMEDOUT');
+          assert.match(failed.violations.join('\n'), failure === 'timeout' ? /could not complete.*ETIMEDOUT/ :
+            failure === 'nonzero' ? /command failed \(exit 7/ : /missing an unambiguous tests count/);
+          assert.equal(await readFile(failed.log.path, 'utf8'),
+            `${processResult.stdout ?? ''}${processResult.stderr ?? ''}`);
+          const persisted = JSON.parse(await readFile(result.reportPath, 'utf8'));
+          assert.deepEqual(persisted.checks, result.checks);
+          assert.equal(persisted.codeComplete, false);
+        });
+      }
+    }
+  });
+
+test('HDC coverage still requires its source, 80% lines, 60% branches, and executed functions',
+  async (t) => {
+    const root = await createRunnableFixture(t);
+    for (const [name, source, lines, branches, functions, expected] of [
+      ['missing report', null, 100, 100, 2, /fresh coverage report is missing/],
+      ['missing source', 'tools/not-the-install.mjs', 100, 100, 2, /required implementation was not covered/],
+      ['line floor', 'tools/mysql-v1-hdc-install.mjs', 79, 100, 2, /below 80% lines \/ 60% branches/],
+      ['branch floor', 'tools/mysql-v1-hdc-install.mjs', 100, 59, 2, /below 80% lines \/ 60% branches/],
+      ['no functions', 'tools/mysql-v1-hdc-install.mjs', 100, 100, 0, /no functions executed/],
+      ['exact floors', 'tools/mysql-v1-hdc-install.mjs', 80, 60, 1, null]
+    ]) {
+      await t.test(name, async () => {
+        const result = await checkMysqlV1CodeComplete({
+          root,
+          async runCommand(check) {
+            const output = await successfulCommand(check);
+            if (check.id === 'coverage-mysql-v1-hdc-install') {
+              if (source === null) {
+                await rm(check.coveragePath);
+              } else {
+                await writeFile(check.coveragePath,
+                  `SF:${source}\nFNF:2\nFNH:${functions}\nLF:100\nLH:${lines}\n` +
+                  `BRF:100\nBRH:${branches}\nend_of_record\n`);
+              }
+            }
+            return output;
+          }
+        });
+        assert.equal(result.checks.find((check) => check.id === 'mysql-v1-hdc-install').status, 'passed');
+        const index = result.checks.findIndex((check) => check.id === 'coverage-mysql-v1-hdc-install');
+        const coverage = result.checks[index];
+        assert.equal(coverage.status, expected === null ? 'passed' : 'failed');
+        assert.equal(result.codeComplete, expected === null);
+        if (expected !== null) {
+          assert.match(coverage.violations.join('\n'), expected);
+          assert.ok(result.checks.slice(index + 1).every((check) => check.status === 'not-run'));
+        } else {
+          assert.deepEqual(coverage.coverage, [{
+            path: source, lines: 80, branches: 60, functionsHit: 1
+          }]);
+        }
+      });
+    }
+  });
+
 test('release policy is required implementation with its own behavioral coverage mapping', () => {
   assert.ok(CODE_COMPLETENESS_CONTRACT.implementations.includes('tools/release-policy.mjs'));
   assert.deepEqual(CODE_COMPLETENESS_CONTRACT.nodeSuites.find(
