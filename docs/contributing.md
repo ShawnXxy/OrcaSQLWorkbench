@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-09-23 |
 
 ---
 
@@ -119,6 +119,9 @@ toolchain-free assessment; it always exits nonzero, even when its offline checks
 `--output DIRECTORY` selects the report parent and `--expected-commit SHA` pins the checkout.
 The full gate uses unsigned profiles and neither restores dependencies nor supplies approvals.
 When sharing a toolchain, serialize this command with all other Hvigor/Hypium work.
+Its [Node suite deadlines](release/design.md#code-completeness-and-local-reproducibility)
+allow the HDC fixture suite 600,000 ms in each ordinary and coverage pass; other registered
+Node suites retain 300,000 ms. These are process limits, not expected completion times.
 
 ### Guarded operation commands
 

@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-09-21 |
+| **Last updated** | 2026-09-23 |
 | **Status** | Local checks, dormant hosted templates, guarded version/HAR/SDK-signing operations, and separate code/delivery gates exist; hosted execution, physical certification, and publication are not established |
 
 This document describes the implemented automation and its current guards. Remaining engineering
@@ -112,6 +112,22 @@ not excused by a high aggregate percentage.
 The shared `release-policy.mjs` guard is a required implementation and has a separate coverage
 pass mapped to `release-workflow.test.mjs`; passing ordinary tests cannot replace missing or
 below-floor policy coverage.
+
+Registered Node suites have a 300,000 ms process deadline, except
+`mysql-v1-hdc-install.test.mjs`, which has 600,000 ms for each ordinary and coverage pass.
+The suite-specific budget applies to both executions without changing their commands or assertions.
+A timeout, nonzero exit, incomplete TAP report, or insufficient coverage still fails the check
+and stops later execution. There is no command-line deadline override.
+
+On Windows with Node.js `v22.19.0`, the unchanged HDC suite measured 310,949.3102 ms ordinarily
+and 289,005.379 ms with coverage on 2026-09-23; both executed all 121 tests without failures,
+skips, cancellations, or todos. The earlier assessment stopped this suite after 300,012 ms;
+a separate run of that unchanged suite completed in 370,156.5612 ms. The 600,000 ms budget
+leaves headroom above these observations; it is not a timing guarantee on other machines.
+The adjacent campaign suite measured 164,383.2614 ms ordinarily and 167,092.1059 ms with coverage,
+so its 300,000 ms budget is unchanged. A separate HDC profile recorded 85 isolated Git fixture
+setups and repeated production-source validation. Fixture setup and validation remain uncached;
+the HDC operation's 120-second deadline and 5-second termination grace are unchanged.
 
 Independent checks preserve repository architecture and evidence consistency, compare campaign
 scenario/assertion coverage with the acceptance contract, follow actual unconditional native

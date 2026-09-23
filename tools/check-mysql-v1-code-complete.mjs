@@ -49,7 +49,11 @@ const NODE_SUITES = [
   { path: 'tools/project-mysql-v1-evidence.test.mjs', sources: [] },
   { path: 'tools/source-fingerprint.test.mjs', sources: [] },
   { path: 'tools/mysql-v1-campaign.test.mjs', sources: ['tools/mysql-v1-campaign.mjs'] },
-  { path: 'tools/mysql-v1-hdc-install.test.mjs', sources: ['tools/mysql-v1-hdc-install.mjs'] },
+  {
+    path: 'tools/mysql-v1-hdc-install.test.mjs',
+    sources: ['tools/mysql-v1-hdc-install.mjs'],
+    timeout: 600_000
+  },
   { path: 'tools/mysql-v1-evidence-input.test.mjs', sources: ['tools/mysql-v1-evidence-input.mjs'] },
   { path: 'tools/audit-mysql-v1-logs.test.mjs', sources: ['tools/audit-mysql-v1-logs.mjs'] },
   { path: 'tools/verify-mysql-v1-migration.test.mjs', sources: ['tools/verify-mysql-v1-migration.mjs'] },
@@ -325,7 +329,7 @@ export async function checkMysqlV1CodeComplete({
       cwd: repositoryRoot,
       coveragePath,
       sources: suite.sources,
-      timeout: 300_000
+      timeout: suite.timeout ?? 300_000
     };
   });
   plan.push({
