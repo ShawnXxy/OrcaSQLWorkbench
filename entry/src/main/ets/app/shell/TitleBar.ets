@@ -12,19 +12,24 @@ export struct TitleBar {
       }
 
       Text() {
-        Span('OrcaSQL  ')
-        Span('— HarmonyOS Database Client')
+        Span($r('app.string.app_name'))
+        Span('  — HarmonyOS Database Client')
           .fontColor(AppColors.titleMuted)
           .fontSize(AppFonts.sm)
       }
       .margin({ left: 14 })
+      .layoutWeight(1)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor(AppColors.titleText)
       .fontSize(AppFonts.md)
       .fontWeight(FontWeight.Medium)
 
-      Blank()
-
-      Text('🐳').fontSize(16)
+      Image($r('app.media.foreground'))
+        .width(32)
+        .height(32)
+        .objectFit(ImageFit.Contain)
+        .accessibilityLevel('no')
     }
     .width('100%')
     .height(AppDimens.titleBarH)

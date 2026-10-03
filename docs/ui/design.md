@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-10-03 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -19,7 +19,7 @@ A classic three-pane desktop layout, implemented with ArkUI. The **object browse
 
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
-│  TitleBar: 🐳 OrcaSQL — HarmonyOS Database Client                     │
+│  TitleBar: OrcaSQL Workbench — HarmonyOS Database Client       [icon] │
 ├───────────────────────────────────────────────────────────────────────┤
 │  MenuBar: File · Edit · View · Tools                                   │
 ├───────────────────────────────────────────────────────────────────────┤
@@ -74,6 +74,20 @@ Tablet and narrow-window adaptation is a single predicate rather than a breakpoi
 `Embed` to `Overlay`, so the navigator becomes a drawer without rebuilding the tree.
 `onAreaChange` on the root `Column` re-evaluates it on every resize. There is no
 `GridRow`/`GridCol` usage anywhere in the app.
+
+### 1.1 Application identity
+
+The application and launcher labels are **OrcaSQL Workbench**. The title bar, idle status,
+and connection-dialog caption share the `app_name` resource. The embedded editor and UI mockup
+use the same public name; bundle identifiers, package names, and saved connection names remain
+separate.
+
+The desktop icon, startup icon, and title-bar mark use the
+[orca/database artwork](assets/orcasql-workbench.svg). Keep the AppScope and entry
+`foreground.png`/`background.png` pairs identical: a transparent foreground over an opaque,
+solid `#103A5C` background. Their existing `layered_image.json` references are unchanged.
+`startIcon.png` is a flattened 144 × 144 export, while the title bar uses the transparent
+foreground. Store artwork should match the composed application icon.
 
 ## 2. Connection manager + dialog
 

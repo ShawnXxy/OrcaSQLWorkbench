@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>OrcaSQL Workbench</title>
+  <rect width="1024" height="1024" fill="#103A5C"/>
+  <path d="M 318 562 L 318 702 C 318 742 405 772 512 772 C 619 772 706 742 706 702 L 706 562"
+        fill="none" stroke="#DCEFF5" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="512" cy="562" rx="194" ry="58"
+           fill="none" stroke="#DCEFF5" stroke-width="30"/>
+  <path d="M 318 637 C 318 677 405 707 512 707 C 619 707 706 677 706 637"
+        fill="none" stroke="#DCEFF5" stroke-width="28" stroke-linecap="round"/>
+  <path d="M 299 475
+           C 356 413 417 383 471 377
+           C 465 335 487 287 529 263
+           C 521 314 538 362 564 389
+           C 638 386 701 417 753 453
+           C 781 473 804 497 814 519
+           C 819 531 811 544 797 548
+           C 753 561 709 565 659 564
+           C 614 601 556 621 494 622
+           C 409 624 350 596 302 550
+           C 273 565 240 573 207 568
+           C 224 542 245 517 268 503
+           C 237 482 218 454 212 422
+           C 247 430 279 448 299 475 Z"
+        fill="#32B5C7" stroke="#103A5C" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M 797 548
+           C 753 561 709 565 659 564
+           C 614 601 556 621 494 622
+           C 433 623 381 606 338 579
+           C 384 594 438 593 484 574
+           C 558 543 639 533 708 537
+           C 746 539 776 543 797 548 Z"
+        fill="#F5FBFD"/>
+  <path d="M 574 550
+           C 600 558 619 578 624 601
+           C 603 618 581 632 556 638
+           C 564 608 571 581 574 550 Z"
+        fill="#32B5C7"/>
+  <path d="M 656 459
+           C 661 443 681 434 700 443
+           C 697 461 681 473 663 471
+           C 657 471 654 466 656 459 Z"
+        fill="#F5FBFD"/>
+</svg>

@@ -67,7 +67,12 @@ export struct StatusBar {
             .fontColor(this.sslColor())
         }
       } else {
-        Text('OrcaSQL · ready').fontSize(AppFonts.sm).fontColor(AppColors.muted)
+        Text() {
+          Span($r('app.string.app_name'))
+          Span(' · ready')
+        }
+        .fontSize(AppFonts.sm)
+        .fontColor(AppColors.muted)
       }
     }
     .width('100%')
