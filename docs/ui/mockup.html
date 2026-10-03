@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>OrcaSQL — UI Mockup</title>
+<title>OrcaSQL Workbench — UI Mockup</title>
 <style>
   :root {
     --ocean: #103a5c;
@@ -48,6 +48,7 @@
     color: var(--ocean);
     letter-spacing: .2px;
   }
+  .brand-icon { width: 28px; height: 28px; vertical-align: middle; margin-right: 6px; }
   .brand span { color: var(--muted); font-weight: 500; font-size: 13px; }
   .screen-switch { display: flex; gap: 6px; max-width: 100%; overflow-x: auto; background: #fff; padding: 4px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
   .screen-switch::-webkit-scrollbar { display: none; }
@@ -74,8 +75,9 @@
   .winbtns { display: flex; gap: 8px; }
   .winbtns i { width: 12px; height: 12px; border-radius: 50%; display: block; }
   .winbtns .r { background: #ff5f57; } .winbtns .y { background: #febc2e; } .winbtns .g { background: #28c840; }
-  .titlebar .t { font-size: 13px; font-weight: 600; color: #eaf2f9; }
+  .titlebar .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: #eaf2f9; }
   .titlebar .t small { color: #9db8cd; font-weight: 400; }
+  .titlebar .app-icon { width: 32px; height: 32px; flex: none; }
 
   /* ---- screens ---- */
   .screen { display: none; flex: 1; min-height: 0; }
@@ -461,7 +463,7 @@
 </head>
 <body>
   <div class="mock-bar">
-    <div class="brand">🐳 OrcaSQL <span>· UI Mockup</span></div>
+    <div class="brand"><img class="brand-icon" src="assets/orcasql-workbench.svg" alt="">OrcaSQL Workbench <span>· UI Mockup</span></div>
     <nav class="screen-switch">
       <button data-screen="connections" class="active">Connections</button>
       <button data-screen="browser">SQL Workspace</button>
@@ -499,7 +501,8 @@
   <div class="app-window">
     <div class="titlebar">
       <div class="winbtns"><i class="r"></i><i class="y"></i><i class="g"></i></div>
-      <div class="t">OrcaSQL <small>— HarmonyOS Database Client</small></div>
+      <div class="t">OrcaSQL Workbench <small>— HarmonyOS Database Client</small></div>
+      <img class="app-icon" src="../../AppScope/resources/base/media/foreground.png" alt="">
     </div>
 
     <!-- ============ SCREEN 1: CONNECTIONS ============ -->
@@ -965,7 +968,7 @@
                 <span class="hglyph" id="dlgGlyph">🐬</span>
                 <div>
                   <h2 id="dlgTitle">New MySQL Connection</h2>
-                  <p>Configure how OrcaSQL connects to the server</p>
+                  <p>Configure how OrcaSQL Workbench connects to the server</p>
                 </div>
               </div>
             </header>
@@ -1320,7 +1323,7 @@
         showResultState('!', 'Statement failed', 'MySQL 1146 / 42S02 · Table “missing_table” does not exist. The editor session is ready.', [{ label: 'View message', action: () => activateWorkspacePane('messagesPane') }]);
         document.getElementById('queryStatus').textContent = 'Failed · session ready';
       } else if (state === 'disconnected') {
-        showResultState('⚠', 'Connection lost · outcome unknown', 'The socket closed after the statement was sent. OrcaSQL will not replay it automatically.', [{ label: 'Reconnect explicitly', primary: true }]);
+        showResultState('⚠', 'Connection lost · outcome unknown', 'The socket closed after the statement was sent. OrcaSQL Workbench will not replay it automatically.', [{ label: 'Reconnect explicitly', primary: true }]);
         document.getElementById('queryStatus').textContent = 'Disconnected · outcome unknown';
       } else if (state === 'memory') {
         showResultState('▣', 'Workspace result budget reached', 'Pinned results use the 64 MiB workspace budget. Close or unpin an older result, discard this result, or cancel execution.', [{ label: 'Manage pinned results' }, { label: 'Discard incoming result' }]);

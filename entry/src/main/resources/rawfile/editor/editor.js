@@ -46659,7 +46659,7 @@ ${JSON.stringify(results, void 0, 2)}`);
   ];
   var store = new TabStateStore(extensions);
   var firstState = EditorState.create({
-    doc: "-- OrcaSQL SQL editor\nSELECT 1;",
+    doc: "-- OrcaSQL Workbench SQL editor\nSELECT 1;",
     extensions
   });
   view = new EditorView({ state: firstState, parent: root });

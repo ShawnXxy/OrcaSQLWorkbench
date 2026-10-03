@@ -759,8 +759,12 @@ export struct ConnectionDialog {
         Column() {
           Text((this.editingId.length > 0 ? 'Edit ' : 'New ') + this.currentDriver().name + ' Connection')
             .fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
-          Text('Configure how OrcaSQL connects to the server')
-            .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+          Text() {
+            Span('Configure how ')
+            Span($r('app.string.app_name'))
+            Span(' connects to the server')
+          }
+          .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)

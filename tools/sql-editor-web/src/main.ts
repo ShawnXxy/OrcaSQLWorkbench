@@ -91,7 +91,7 @@ const extensions: Extension[] = [
 
 const store = new TabStateStore(extensions);
 const firstState = EditorState.create({
-  doc: '-- OrcaSQL SQL editor\nSELECT 1;',
+  doc: '-- OrcaSQL Workbench SQL editor\nSELECT 1;',
   extensions
 });
 view = new EditorView({ state: firstState, parent: root });

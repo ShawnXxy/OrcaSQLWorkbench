@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "OrcaSQL database client entry module"
+      "value": "OrcaSQL Workbench database client entry module"
     },
     {
       "name": "EntryAbility_desc",
@@ -10,7 +10,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "OrcaSQL"
+      "value": "OrcaSQL Workbench"
     }
   ]
 }

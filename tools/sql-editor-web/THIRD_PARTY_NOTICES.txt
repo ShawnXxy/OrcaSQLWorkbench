@@ -1,4 +1,4 @@
-OrcaSQL SQL Editor Web Bundle - Third-Party Notices
+OrcaSQL Workbench SQL Editor Web Bundle - Third-Party Notices
 
 The generated editor bundle includes the following MIT-licensed packages:
 

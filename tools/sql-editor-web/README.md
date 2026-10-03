@@ -1,4 +1,4 @@
-# OrcaSQL SQL Editor Web Bundle
+# OrcaSQL Workbench SQL Editor Web Bundle
 
 This private tool package builds the local CodeMirror editor loaded by the HarmonyOS `Web` component.
 
