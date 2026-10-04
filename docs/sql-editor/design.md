@@ -1308,6 +1308,9 @@ Query-tab accessible names resolve runtime and last-outcome descriptions in the 
 language, alongside transaction and unsaved-change text. Compact status markers and their colors
 remain unchanged, and tab titles and profile names remain verbatim. Idle tabs with no reported
 outcome omit the status description.
+Narrow primary-pane buttons also localize their selected/action descriptions, and query-tab
+activation has a localized description. These descriptions do not change the selected pane,
+result availability, or tab activation behavior.
 
 ### 17.1 Default shortcuts
 

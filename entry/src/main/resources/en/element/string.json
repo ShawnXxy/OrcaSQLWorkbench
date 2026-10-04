@@ -901,6 +901,18 @@
       "value": "Selected lower pane"
     },
     {
+      "name": "selected_pane",
+      "value": "Selected pane"
+    },
+    {
+      "name": "show_editor_pane",
+      "value": "Show editor pane"
+    },
+    {
+      "name": "activate_query_tab",
+      "value": "Activate query tab"
+    },
+    {
       "name": "show_results_pane",
       "value": "Show results pane"
     },
@@ -1735,6 +1747,26 @@
     {
       "name": "metrics_rate_prefix",
       "value": "; Rate: "
+    },
+    {
+      "name": "metrics_rate_initial",
+      "value": "initial"
+    },
+    {
+      "name": "metrics_rate_available",
+      "value": "available"
+    },
+    {
+      "name": "metrics_rate_counter_decreased",
+      "value": "counter-decreased"
+    },
+    {
+      "name": "metrics_rate_invalid_interval",
+      "value": "invalid-interval"
+    },
+    {
+      "name": "metrics_rate_non_finite",
+      "value": "non-finite"
     },
     {
       "name": "metrics_seconds_suffix",

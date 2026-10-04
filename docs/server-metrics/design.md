@@ -650,6 +650,9 @@ textual states; none is represented by a blank value or `0`.
 Every counter presentation in Connections, InnoDB, and Query activity exposes its exact total,
 unit, and either a finite per-second rate or its textual derived-rate state. Gauges, process
 duration, and replication lag expose their documented values and units without a derived rate.
+Derived-rate states use labels in the selected application language. The internal state values,
+exact counter totals, and rate calculations remain unchanged; changing language does not resample
+or reset metrics.
 
 ## 7. Compatibility boundary
 

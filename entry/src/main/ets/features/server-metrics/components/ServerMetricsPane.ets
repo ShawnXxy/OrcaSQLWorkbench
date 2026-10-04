@@ -1,4 +1,4 @@
-import { MetricCounterPresentation, ServerMetricsCategoryAvailability, ServerMetricsFreshness,
+import { MetricCounterPresentation, MetricCounterRateState, ServerMetricsCategoryAvailability, ServerMetricsFreshness,
   ServerMetricsLoadState } from '../model/ServerMetricsState';
 import { ServerMetricsViewModel } from '../services/ServerMetricsViewModel';
 import { ServerMetricsPaneRenderModel } from '../services/ServerMetricsPageController';
@@ -30,6 +30,11 @@ export class ServerMetricsLabels {
   sqlState: string = '; SQLSTATE: ';
   perSecond: string = ' per second';
   rate: string = '; Rate: ';
+  rateInitial: string = 'initial';
+  rateAvailable: string = 'available';
+  rateCounterDecreased: string = 'counter-decreased';
+  rateInvalidInterval: string = 'invalid-interval';
+  rateNonFinite: string = 'non-finite';
   unknown: string = 'unknown';
   seconds: string = ' seconds';
   command: string = 'Command: ';
@@ -96,14 +101,26 @@ export function formatMetricGauge(name: string, value: bigint, unit: string): st
   return name + ': ' + value.toString() + ' ' + unit;
 }
 
+export function metricCounterRateStateLabel(state: MetricCounterRateState,
+  labels: ServerMetricsLabels = new ServerMetricsLabels()): string {
+  switch (state) {
+    case MetricCounterRateState.Initial: return labels.rateInitial;
+    case MetricCounterRateState.Available: return labels.rateAvailable;
+    case MetricCounterRateState.CounterDecreased: return labels.rateCounterDecreased;
+    case MetricCounterRateState.InvalidInterval: return labels.rateInvalidInterval;
+    case MetricCounterRateState.NonFinite: return labels.rateNonFinite;
+  }
+  throw new Error('Unknown metric counter rate state.');
+}
+
 export function formatMetricCounter(name: string, counter: MetricCounterPresentation,
   unit: string, labels: ServerMetricsLabels = new ServerMetricsLabels()): string {
   const total = name + ': ' + counter.value.toString() + ' ' + unit;
-  if (counter.rateState === 'available' && counter.ratePerSecond !== null &&
+  if (counter.rateState === MetricCounterRateState.Available && counter.ratePerSecond !== null &&
     Number.isFinite(counter.ratePerSecond) && counter.ratePerSecond >= 0) {
     return total + '; ' + String(counter.ratePerSecond) + ' ' + unit + labels.perSecond;
   }
-  return total + labels.rate + counter.rateState;
+  return total + labels.rate + metricCounterRateStateLabel(counter.rateState, labels);
 }
 
 export function processAccessibilityLabel(row: ServerProcessInfo, labels: ServerMetricsLabels = new ServerMetricsLabels()): string {
@@ -170,6 +187,11 @@ export struct ServerMetricsPane {
     labels.sqlState = this.text($r('app.string.metrics_sqlstate_prefix'));
     labels.perSecond = this.text($r('app.string.metrics_per_second_suffix'));
     labels.rate = this.text($r('app.string.metrics_rate_prefix'));
+    labels.rateInitial = this.text($r('app.string.metrics_rate_initial'));
+    labels.rateAvailable = this.text($r('app.string.metrics_rate_available'));
+    labels.rateCounterDecreased = this.text($r('app.string.metrics_rate_counter_decreased'));
+    labels.rateInvalidInterval = this.text($r('app.string.metrics_rate_invalid_interval'));
+    labels.rateNonFinite = this.text($r('app.string.metrics_rate_non_finite'));
     labels.unknown = this.text($r('app.string.unknown'));
     labels.seconds = this.text($r('app.string.metrics_seconds_suffix'));
     labels.command = this.text($r('app.string.metrics_command_prefix'));

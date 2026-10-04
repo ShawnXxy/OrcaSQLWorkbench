@@ -901,6 +901,18 @@
       "value": "已选中的下方面板"
     },
     {
+      "name": "selected_pane",
+      "value": "已选中的面板"
+    },
+    {
+      "name": "show_editor_pane",
+      "value": "显示编辑器面板"
+    },
+    {
+      "name": "activate_query_tab",
+      "value": "激活查询标签页"
+    },
+    {
       "name": "show_results_pane",
       "value": "显示结果面板"
     },
@@ -1735,6 +1747,26 @@
     {
       "name": "metrics_rate_prefix",
       "value": "；速率："
+    },
+    {
+      "name": "metrics_rate_initial",
+      "value": "首次采样"
+    },
+    {
+      "name": "metrics_rate_available",
+      "value": "可用"
+    },
+    {
+      "name": "metrics_rate_counter_decreased",
+      "value": "计数器下降"
+    },
+    {
+      "name": "metrics_rate_invalid_interval",
+      "value": "采样间隔无效"
+    },
+    {
+      "name": "metrics_rate_non_finite",
+      "value": "非有限值"
     },
     {
       "name": "metrics_seconds_suffix",

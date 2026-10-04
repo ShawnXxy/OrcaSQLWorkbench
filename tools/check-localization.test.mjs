@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { Script } from 'node:vm';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resourceRoot = path.join(root, 'entry', 'src', 'main', 'resources');
@@ -93,4 +94,67 @@ test('query tab status descriptions resolve every marker in the selected languag
     'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
   assert.match(workspace,
     /const status = localizedText\(this\.appLanguage,\s*queryTabStatusDescription\(this\.tabStatusMarker\(tab\)\)\)/);
+});
+
+test('metric rate-state labels cover the complete enum and both locale catalogs', () => {
+  const definitions = [
+    ['Initial', 'rateInitial', 'metrics_rate_initial', 'initial', '首次采样'],
+    ['Available', 'rateAvailable', 'metrics_rate_available', 'available', '可用'],
+    ['CounterDecreased', 'rateCounterDecreased', 'metrics_rate_counter_decreased',
+      'counter-decreased', '计数器下降'],
+    ['InvalidInterval', 'rateInvalidInterval', 'metrics_rate_invalid_interval',
+      'invalid-interval', '采样间隔无效'],
+    ['NonFinite', 'rateNonFinite', 'metrics_rate_non_finite', 'non-finite', '非有限值']
+  ];
+  const state = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'server-metrics', 'model', 'ServerMetricsState.ets'), 'utf8');
+  const enumBody = state.match(/export enum MetricCounterRateState \{([^}]+)\}/)?.[1];
+  assert.ok(enumBody);
+  assert.deepEqual([...enumBody.matchAll(/(\w+)\s*=\s*'([^']+)'/g)].map(([, name, value]) => [name, value]),
+    definitions.map(([name, , , value]) => [name, value]));
+  const pane = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'server-metrics', 'components', 'ServerMetricsPane.ets'), 'utf8');
+  const chinese = catalog('zh_Hans');
+  const english = catalog('en');
+  for (const [, field, resource, en, zh] of definitions) {
+    assert.equal(english.get(resource), en, resource);
+    assert.equal(chinese.get(resource), zh, resource);
+    assert.ok(pane.includes(`labels.${field} = this.text($r('app.string.${resource}'));`), field);
+  }
+});
+
+test('workspace descriptions follow both pane-selection states without changing their actions', () => {
+  const workspace = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
+  const expressions = [...workspace.matchAll(/\.accessibilityDescription\(([\s\S]*?)\)\s*\r?\n/g)]
+    .map(([, expression]) => new Script(`(${expression})`));
+  assert.equal(expressions.length, 3);
+  const descriptions = [
+    ['activate_query_tab', 'Activate query tab', '激活查询标签页'],
+    ['selected_pane', 'Selected pane', '已选中的面板'],
+    ['show_editor_pane', 'Show editor pane', '显示编辑器面板'],
+    ['show_results_pane', 'Show results pane', '显示结果面板']
+  ];
+  for (const locale of ['base', 'zh_Hans', 'en']) {
+    const values = catalog(locale);
+    for (const [resource, en, zh] of descriptions) {
+      assert.equal(values.get(resource), locale === 'en' ? en : zh, resource);
+    }
+    for (const resultsActive of [false, true]) {
+      const expected = ['activate_query_tab',
+        resultsActive ? 'show_editor_pane' : 'selected_pane',
+        resultsActive ? 'selected_pane' : 'show_results_pane'];
+      for (let index = 0; index < expressions.length; index++) {
+        const resource = expressions[index].runInNewContext({
+          narrowResultsActive: () => resultsActive,
+          $r: name => ({ name: name.replace('app.string.', '') })
+        }, { timeout: 1000 });
+        assert.equal(resource.name, expected[index]);
+        assert.equal(typeof values.get(resource.name), 'string');
+      }
+    }
+  }
+  assert.ok(workspace.includes('.enabled(this.hasLowerPaneContent())'));
+  assert.ok(workspace.includes(".onClick((): void => this.setNarrowPrimaryPane('editor'))"));
+  assert.ok(workspace.includes(".onClick((): void => this.setNarrowPrimaryPane('results'))"));
 });

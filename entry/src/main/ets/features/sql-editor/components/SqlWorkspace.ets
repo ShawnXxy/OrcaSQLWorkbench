@@ -3021,7 +3021,7 @@ export struct SqlWorkspace {
                 .padding({ left: 10, right: 2 })
                 .backgroundColor(Color.Transparent)
                 .accessibilityText(this.tabAccessibilityText(tab))
-                .accessibilityDescription('Activate query tab')
+                .accessibilityDescription($r('app.string.activate_query_tab'))
                 .onClick((): void => this.activateDocumentTab(tab.id))
                 Button('×')
                   .width(44)
@@ -3296,7 +3296,8 @@ export struct SqlWorkspace {
             .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
             .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
             .accessibilityText($r('app.string.show_sql_editor'))
-            .accessibilityDescription(!this.narrowResultsActive() ? 'Selected pane' : 'Show editor pane')
+            .accessibilityDescription(!this.narrowResultsActive() ?
+              $r('app.string.selected_pane') : $r('app.string.show_editor_pane'))
             .onClick((): void => this.setNarrowPrimaryPane('editor'))
           Button($r('app.string.results'))
             .layoutWeight(1)
@@ -3306,7 +3307,8 @@ export struct SqlWorkspace {
             .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
             .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
             .accessibilityText($r('app.string.show_query_results'))
-            .accessibilityDescription(this.narrowResultsActive() ? 'Selected pane' : 'Show results pane')
+            .accessibilityDescription(this.narrowResultsActive() ?
+              $r('app.string.selected_pane') : $r('app.string.show_results_pane'))
             .onClick((): void => this.setNarrowPrimaryPane('results'))
         }
         .width('100%')
