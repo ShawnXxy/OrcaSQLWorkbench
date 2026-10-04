@@ -9,7 +9,7 @@ import { historyAgeOptionIndex, historyEntryOptionIndex, historySizeOptionIndex,
 import { QueryExecutionState, QueryMessage, QueryMessageKind, ResultSetState,
   RunResultState, StatementResultState } from '../model/QueryExecution';
 import { ResultCsvOptions } from '../services/ResultExportModel';
-import { resultPaneContentMode, ResultPaneContentMode, resultPaneNoResultMessage,
+import { resultPaneContentMode, ResultPaneContentMode, resultPaneNoResultMessage, ResultPaneNoResultLabels,
   resultPaneNoResultState } from
   '../services/ResultPaneContentPolicy';
 import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COLUMN_WIDTH,
@@ -20,6 +20,8 @@ import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COL
 import { ResultRowDataSource } from '../services/ResultRowDataSource';
 import { buildQueryMessages, failureMessageForAttention } from '../services/QueryMessages';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
+import { localizedText } from '../../../shared/i18n/LocalizedText';
 
 const MAX_COPY_ROWS: number = 10000;
 const MAX_CLIPBOARD_CHARS: number = 8 * 1024 * 1024;
@@ -34,6 +36,7 @@ const ACTION_SYMBOL_SIZE: number = 20;
 
 @Component
 export struct ResultPane {
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   @Prop @Watch('onResultRevisionChanged') revision: number;
   @Prop retentionBlocked: boolean;
   @Prop @Watch('onActiveTabChanged') activeTabId: string;
@@ -52,16 +55,16 @@ export struct ResultPane {
   @State private selectedPane: string = 'results';
   @State private filterText: string = '';
   @State private historySearchText: string = '';
-  @State private historyActionStatus: string = '';
-  @State private messageActionStatus: string = '';
+  @State private historyActionStatus: ResourceStr = '';
+  @State private messageActionStatus: ResourceStr = '';
   @State private sortColumn: number = -1;
   @State private sortDirection: ResultSortDirection = ResultSortDirection.None;
   @State private selectedSourceRows: number[] = [];
-  @State private copyStatus: string = '';
+  @State private copyStatus: ResourceStr = '';
   @State private detailSourceRow: number = -1;
   @State private detailColumn: number = -1;
   @State private showCellDetail: boolean = false;
-  @State private detailCopyStatus: string = '';
+  @State private detailCopyStatus: ResourceStr = '';
   @State private rangeMode: boolean = false;
   @State private rangeAwaitingFocus: boolean = false;
   @State private selectionAnchorRow: number = -1;
@@ -110,12 +113,12 @@ export struct ResultPane {
   private autoRevealedRunId: string = '';
   private autoRevealedRunByTab: Map<string, string> = new Map<string, string>();
   private historyAgeOptions: SelectOption[] = [
-    { value: '7 days' }, { value: '30 days' }, { value: '90 days' }, { value: '1 year' }
+    { value: $r('app.string.seven_days') }, { value: $r('app.string.thirty_days') }, { value: $r('app.string.ninety_days') }, { value: $r('app.string.one_year') }
   ];
   private historyAgeValues: number[] = [7, 30, 90, 365];
   private historyEntryOptions: SelectOption[] = [
-    { value: '100 queries' }, { value: '500 queries' },
-    { value: '1,000 queries' }, { value: '5,000 queries' }
+    { value: $r('app.string.queries_100') }, { value: $r('app.string.queries_500') },
+    { value: $r('app.string.queries_1000') }, { value: $r('app.string.queries_5000') }
   ];
   private historyEntryValues: number[] = [100, 500, 1000, 5000];
   private historySizeOptions: SelectOption[] = [
@@ -124,15 +127,33 @@ export struct ResultPane {
   private historySizeValues: number[] = [1, 5, 10, 16];
   private exportFormatOptions: SelectOption[] = [{ value: 'CSV' }, { value: 'JSON' }];
   private exportDelimiterOptions: SelectOption[] = [
-    { value: 'Comma' }, { value: 'Tab' }, { value: 'Semicolon' }
+    { value: $r('app.string.comma') }, { value: $r('app.string.tab_separator') }, { value: $r('app.string.semicolon') }
   ];
   private exportDelimiters: string[] = [',', '\t', ';'];
-  private exportQuoteOptions: SelectOption[] = [{ value: 'Double quote' }, { value: 'Single quote' }];
+  private exportQuoteOptions: SelectOption[] = [{ value: $r('app.string.double_quote') }, { value: $r('app.string.single_quote') }];
   private exportQuotes: string[] = ['"', "'"];
   private exportLineEndingOptions: SelectOption[] = [{ value: 'CRLF' }, { value: 'LF' }];
   private exportLineEndings: string[] = ['\r\n', '\n'];
-  private exportNullOptions: SelectOption[] = [{ value: 'NULL' }, { value: 'Empty' }];
+  private exportNullOptions: SelectOption[] = [{ value: 'NULL' }, { value: $r('app.string.empty') }];
   private exportNullValues: string[] = ['NULL', ''];
+
+  private hasMessage(message: ResourceStr): boolean {
+    return typeof message !== 'string' || message.length > 0;
+  }
+
+  private noticeMatches(message: ResourceStr, resource: Resource): boolean {
+    return typeof message !== 'string' && message.id === resource.id;
+  }
+
+  private historyNoticeFailed(): boolean {
+    return this.noticeMatches(this.historyActionStatus, $r('app.string.copy_failed')) ||
+      this.noticeMatches(this.historyActionStatus, $r('app.string.history_setting_failed')) ||
+      this.noticeMatches(this.historyActionStatus, $r('app.string.clear_failed'));
+  }
+
+  private text(resource: ResourceStr, ...args: Array<string | number>): string {
+    return localizedText(this.appLanguage, resource, ...args);
+  }
 
   private onActiveTabChanged(): void {
     this.selectedResultSetId = '';
@@ -214,9 +235,9 @@ export struct ResultPane {
   }
 
   private messageTitle(message: QueryMessage): string {
-    if (message.kind === QueryMessageKind.Run) return 'Run summary';
-    return 'Statement ' + (message.ordinal + 1) + ' · lines ' + message.startLine +
-      (message.endLine === message.startLine ? '' : '–' + message.endLine);
+    if (message.kind === QueryMessageKind.Run) return this.text($r('app.string.run_summary'));
+    return this.text($r('app.string.statement_lines'), message.ordinal + 1,
+      String(message.startLine) + (message.endLine === message.startLine ? '' : '–' + message.endLine));
   }
 
   private messageTimestamp(timestampMs: number): string {
@@ -225,15 +246,15 @@ export struct ResultPane {
   }
 
   private messageStateLabel(message: QueryMessage): string {
-    if (message.state === QueryExecutionState.Running) return 'Running';
-    if (message.state === QueryExecutionState.Succeeded) return 'Succeeded';
-    if (message.state === QueryExecutionState.Failed) return 'Failed';
-    if (message.state === QueryExecutionState.Cancelled) return 'Cancelled';
-    if (message.state === QueryExecutionState.TimedOut) return 'Timed out';
-    if (message.state === QueryExecutionState.UnknownOutcome) return 'Outcome unknown';
-    if (message.state === QueryExecutionState.Interrupted) return 'Interrupted';
-    if (message.state === QueryExecutionState.RetentionBlocked) return 'Memory blocked';
-    return 'Pending';
+    if (message.state === QueryExecutionState.Running) return this.text($r('app.string.running'));
+    if (message.state === QueryExecutionState.Succeeded) return this.text($r('app.string.succeeded'));
+    if (message.state === QueryExecutionState.Failed) return this.text($r('app.string.failed'));
+    if (message.state === QueryExecutionState.Cancelled) return this.text($r('app.string.cancelled'));
+    if (message.state === QueryExecutionState.TimedOut) return this.text($r('app.string.timed_out'));
+    if (message.state === QueryExecutionState.UnknownOutcome) return this.text($r('app.string.outcome_unknown'));
+    if (message.state === QueryExecutionState.Interrupted) return this.text($r('app.string.interrupted'));
+    if (message.state === QueryExecutionState.RetentionBlocked) return this.text($r('app.string.memory_blocked'));
+    return this.text($r('app.string.pending'));
   }
 
   private messageStateColor(message: QueryMessage): string {
@@ -249,37 +270,42 @@ export struct ResultPane {
   private messageSummary(message: QueryMessage): string {
     const parts: string[] = [];
     if (message.kind === QueryMessageKind.Run) {
-      parts.push(message.statementCount + ' statement' + (message.statementCount === 1 ? '' : 's'));
-      if (message.failureCount > 0) parts.push(message.failureCount + ' failed');
+      parts.push(this.text(message.statementCount === 1 ? $r('app.string.statement_count_one') :
+        $r('app.string.statement_count'), message.statementCount));
+      if (message.failureCount > 0) parts.push(this.text($r('app.string.failed_count'), message.failureCount));
     }
-    if (message.resultSetCount > 0) parts.push(message.resultSetCount + ' result set' +
-      (message.resultSetCount === 1 ? '' : 's'));
-    if (message.loadedRowCount > 0) parts.push(message.loadedRowCount + ' rows loaded');
-    if (message.affectedRows > 0) parts.push(message.affectedRows + ' rows affected');
-    if (message.lastInsertId !== 0n) parts.push('insert id ' + message.lastInsertId.toString());
-    if (message.warningCount > 0) parts.push(message.warningCount + ' warning' +
-      (message.warningCount === 1 ? '' : 's'));
-    if (message.truncated) parts.push('truncated: ' + message.truncationReason);
-    if (message.truncated && !message.rowCountKnown) parts.push('total rows unknown');
+    if (message.resultSetCount > 0) {
+      parts.push(this.text(message.resultSetCount === 1 ? $r('app.string.result_set_count_one') :
+        $r('app.string.result_set_count'), message.resultSetCount));
+    }
+    if (message.loadedRowCount > 0) parts.push(this.text($r('app.string.rows_loaded'), message.loadedRowCount));
+    if (message.affectedRows > 0) parts.push(this.text($r('app.string.rows_affected'), String(message.affectedRows)));
+    if (message.lastInsertId !== 0n) parts.push(this.text($r('app.string.insert_id'), message.lastInsertId.toString()));
+    if (message.warningCount > 0) {
+      parts.push(this.text(message.warningCount === 1 ? $r('app.string.warning_count_one') :
+        $r('app.string.warning_count'), message.warningCount));
+    }
+    if (message.truncated) parts.push(this.text($r('app.string.truncated_reason'), message.truncationReason));
+    if (message.truncated && !message.rowCountKnown) parts.push(this.text($r('app.string.total_rows_unknown')));
     if (message.kind === QueryMessageKind.Statement && message.timingPhase.length > 0) {
-      parts.push(message.queueTimeMs + ' ms queued');
+      parts.push(this.text($r('app.string.time_queued'), String(message.queueTimeMs)));
       if (message.timingPhase === 'firstResponse' || message.timingPhase === 'complete') {
-        parts.push(message.firstResponseTimeMs + ' ms to first response');
+        parts.push(this.text($r('app.string.time_first_response'), String(message.firstResponseTimeMs)));
       }
       if (message.timingPhase === 'complete') {
-        parts.push(message.fetchTimeMs + ' ms fetch');
-        parts.push(message.totalTimeMs + ' ms total');
+        parts.push(this.text($r('app.string.time_fetch'), String(message.fetchTimeMs)));
+        parts.push(this.text($r('app.string.time_total'), String(message.totalTimeMs)));
       }
     } else {
-      if (message.queueTimeMs > 0) parts.push(message.queueTimeMs + ' ms queued');
+      if (message.queueTimeMs > 0) parts.push(this.text($r('app.string.time_queued'), String(message.queueTimeMs)));
       if (message.firstResponseTimeMs > 0) {
-        parts.push(message.firstResponseTimeMs + ' ms to first response');
+        parts.push(this.text($r('app.string.time_first_response'), String(message.firstResponseTimeMs)));
       }
-      if (message.fetchTimeMs > 0) parts.push(message.fetchTimeMs + ' ms fetch');
-      if (message.totalTimeMs > 0) parts.push(message.totalTimeMs + ' ms total');
-      else if (message.executionTimeMs > 0) parts.push(message.executionTimeMs + ' ms total');
+      if (message.fetchTimeMs > 0) parts.push(this.text($r('app.string.time_fetch'), String(message.fetchTimeMs)));
+      if (message.totalTimeMs > 0) parts.push(this.text($r('app.string.time_total'), String(message.totalTimeMs)));
+      else if (message.executionTimeMs > 0) parts.push(this.text($r('app.string.time_total'), String(message.executionTimeMs)));
     }
-    return parts.length > 0 ? parts.join(' · ') : 'No result rows';
+    return parts.length > 0 ? parts.join(' · ') : this.text($r('app.string.no_result_rows'));
   }
 
   private messageError(message: QueryMessage): string {
@@ -292,7 +318,7 @@ export struct ResultPane {
 
   private revealMessage(message: QueryMessage): void {
     this.messageActionStatus = this.onRevealMessage(message) ?
-      'Source range revealed' : 'Source range is stale';
+      $r('app.string.source_range_revealed') : $r('app.string.source_range_stale');
   }
 
   /**
@@ -320,8 +346,9 @@ export struct ResultPane {
         break;
       }
     }
-    return 'Run ' + runNumber + ' · Result ' + (result.statementOrdinal + 1) + '.' +
-      (result.resultIndex + 1) + (result.released ? ' · released' : '');
+    const label = this.text($r('app.string.result_tab'), runNumber, result.statementOrdinal + 1,
+      result.resultIndex + 1);
+    return result.released ? this.text($r('app.string.released_result_tab'), label) : label;
   }
 
   private latestStatement(): StatementResultState | null {
@@ -332,10 +359,18 @@ export struct ResultPane {
   private noResultMessage(): string {
     const run = this.activeRun();
     const statement = this.latestStatement();
+    const labels = new ResultPaneNoResultLabels();
+    labels.disconnected = this.text($r('app.string.result_worker_disconnected'));
+    labels.waiting = this.text($r('app.string.waiting_result'));
+    labels.unknown = this.text($r('app.string.statement_unknown'));
+    labels.cancelled = this.text($r('app.string.statement_cancelled'));
+    labels.timedOut = this.text($r('app.string.statement_timed_out'));
+    labels.failed = this.text($r('app.string.statement_failed'));
+    labels.completed = this.text($r('app.string.statement_completed_no_result'));
     return resultPaneNoResultMessage(
       run === null ? QueryExecutionState.Pending : run.state,
       statement === null ? null : statement.state,
-      statement === null ? '' : statement.errorMessage);
+      statement === null ? '' : statement.errorMessage, labels);
   }
 
   private noResultState(): QueryExecutionState {
@@ -363,7 +398,7 @@ export struct ResultPane {
   private closeResult(resultSetId: string): void {
     const selected = this.selectedResult();
     if (!this.onCloseResult(resultSetId)) {
-      this.copyStatus = 'Result is still finalizing';
+      this.copyStatus = $r('app.string.result_finalizing');
       return;
     }
     this.columnWidthsByResult.delete(resultSetId);
@@ -429,15 +464,15 @@ export struct ResultPane {
   private cellDetailTitle(): string {
     if (!this.cellDetailAvailable()) return '';
     const column = this.selectedResult()!.columns[this.detailColumn];
-    return column.name + ' · row ' + (this.detailSourceRow + 1) +
+    return this.text($r('app.string.cell_detail_title'), column.name, this.detailSourceRow + 1) +
       (column.nativeTypeName.length > 0 ? ' · ' + column.nativeTypeName : '');
   }
 
   private copyCellDetail(): void {
     if (!this.cellDetailAvailable()) return;
     ClipboardService.copyText(formatSqlValue(this.cellDetailValue())).then(
-      (): void => { this.detailCopyStatus = 'Value copied'; },
-      (error: Object): void => { this.detailCopyStatus = 'Copy failed'; }
+      (): void => { this.detailCopyStatus = $r('app.string.value_copied'); },
+      (error: Object): void => { this.detailCopyStatus = $r('app.string.copy_failed'); }
     );
   }
 
@@ -485,7 +520,7 @@ export struct ResultPane {
     const result = this.selectedResult();
     if (result === null || result.released || result.rows.length === 0 ||
       !this.currentStore().canCloseResult(result.resultSetId)) {
-      this.copyStatus = 'Wait for a completed result with loaded rows';
+      this.copyStatus = $r('app.string.wait_completed_result');
       return;
     }
     const format = this.exportFormatIndex === 0 ? 'csv' : 'json';
@@ -498,18 +533,18 @@ export struct ResultPane {
       return;
     }
     AlertDialog.show({
-      title: 'Export loaded rows',
-      message: 'This result is truncated. Export only the ' + result.loadedRowCount +
-        (result.rowCountKnown ? ' loaded rows out of ' + result.rowCount :
-          ' loaded rows (total unknown)') + '?',
+      title: $r('app.string.export_loaded_rows'),
+      message: result.rowCountKnown ?
+        $r('app.string.export_truncated_known', result.loadedRowCount, String(result.rowCount)) :
+        $r('app.string.export_truncated_unknown', result.loadedRowCount),
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
-        value: 'Cancel',
+        value: $r('app.string.cancel'),
         action: (): void => {}
       },
       secondaryButton: {
-        value: 'Export loaded',
+        value: $r('app.string.export_loaded'),
         action: exportAction
       }
     });
@@ -729,21 +764,21 @@ export struct ResultPane {
     const cellRange = this.selectedCellRange();
     if (cellRange !== null) {
       if (cellRange.endRow - cellRange.startRow + 1 > MAX_COPY_ROWS) {
-        this.copyStatus = 'Select up to 10,000 visible rows before copying';
+        this.copyStatus = $r('app.string.copy_visible_limit');
         return;
       }
       const tsv = resultCellsToTsv(result, visible, cellRange);
       if (tsv.length > MAX_CLIPBOARD_CHARS) {
-        this.copyStatus = 'Copy exceeds 8 MiB; narrow the selection';
+        this.copyStatus = $r('app.string.copy_size_limit');
         return;
       }
       ClipboardService.copyText(tsv).then(
         (): void => {
           const cells = (cellRange.endRow - cellRange.startRow + 1) *
             (cellRange.endColumn - cellRange.startColumn + 1);
-          this.copyStatus = 'Copied ' + cells + ' selected cells';
+          this.copyStatus = $r('app.string.copied_cells', cells);
         },
-        (error: Object): void => { this.copyStatus = 'Copy failed'; }
+        (error: Object): void => { this.copyStatus = $r('app.string.copy_failed'); }
       );
       return;
     }
@@ -754,38 +789,39 @@ export struct ResultPane {
       }
     } else {
       if (visible.length > MAX_COPY_ROWS) {
-        this.copyStatus = 'Select up to 10,000 loaded rows before copying';
+        this.copyStatus = $r('app.string.copy_loaded_limit');
         return;
       }
       for (const row of visible) rows.push(row);
     }
     if (rows.length === 0) {
       this.copyStatus = this.selectedSourceRows.length > 0 ?
-        'No selected rows are visible' : 'No loaded rows to copy';
+        $r('app.string.no_selected_rows_visible') : $r('app.string.no_loaded_rows_to_copy');
       return;
     }
     const selectedScope = this.selectedSourceRows.length > 0;
     const filteredScope = !selectedScope && this.filterText.trim().length > 0;
     const tsv = resultRowsToTsv(result, rows);
     if (tsv.length > MAX_CLIPBOARD_CHARS) {
-      this.copyStatus = 'Copy exceeds 8 MiB; narrow the selection';
+      this.copyStatus = $r('app.string.copy_size_limit');
       return;
     }
     ClipboardService.copyText(tsv).then(
       (): void => {
-        this.copyStatus = 'Copied ' + rows.length +
-          (selectedScope ? ' selected' : filteredScope ? ' filtered' : '') + ' loaded rows';
+        this.copyStatus = selectedScope ? $r('app.string.copied_selected_rows', rows.length) :
+          filteredScope ? $r('app.string.copied_filtered_rows', rows.length) :
+            $r('app.string.copied_loaded_rows', rows.length);
       },
       (error: Object): void => {
-        this.copyStatus = 'Copy failed';
+        this.copyStatus = $r('app.string.copy_failed');
       }
     );
   }
 
   private copyButtonLabel(): string {
-    if (this.selectedCellRange() !== null) return 'Copy cells';
-    if (this.selectedSourceRows.length > 0) return 'Copy selected';
-    return this.filterText.trim().length > 0 ? 'Copy filtered' : 'Copy loaded';
+    if (this.selectedCellRange() !== null) return this.text($r('app.string.copy_cells'));
+    if (this.selectedSourceRows.length > 0) return this.text($r('app.string.copy_selected'));
+    return this.text(this.filterText.trim().length > 0 ? $r('app.string.copy_filtered') : $r('app.string.copy_loaded'));
   }
 
   private resultLabel(result: ResultSetState): string {
@@ -806,34 +842,40 @@ export struct ResultPane {
   }
 
   private filteredHistory(): QueryHistoryEntry[] {
-    return searchQueryHistory(this.historyEntries, this.historySearchText);
+    const outcomeLabels = new Map<QueryHistoryOutcome, string>();
+    outcomeLabels.set(QueryHistoryOutcome.Succeeded, this.text($r('app.string.succeeded')));
+    outcomeLabels.set(QueryHistoryOutcome.Failed, this.text($r('app.string.failed')));
+    outcomeLabels.set(QueryHistoryOutcome.Cancelled, this.text($r('app.string.cancelled')));
+    outcomeLabels.set(QueryHistoryOutcome.TimedOut, this.text($r('app.string.timed_out')));
+    outcomeLabels.set(QueryHistoryOutcome.UnknownOutcome, this.text($r('app.string.outcome_unknown')));
+    return searchQueryHistory(this.historyEntries, this.historySearchText, outcomeLabels);
   }
 
   private copyHistorySql(entry: QueryHistoryEntry): void {
     ClipboardService.copyText(entry.sql).then(
-      (): void => { this.historyActionStatus = 'SQL copied'; },
-      (error: Object): void => { this.historyActionStatus = 'Copy failed'; }
+      (): void => { this.historyActionStatus = $r('app.string.sql_copied'); },
+      (error: Object): void => { this.historyActionStatus = $r('app.string.copy_failed'); }
     );
   }
 
   private openHistory(entry: QueryHistoryEntry): void {
     this.historyActionStatus = this.onOpenHistory(entry) ?
-      'Opened in a new query' : 'History entry was not opened';
+      $r('app.string.history_opened') : $r('app.string.history_not_opened');
   }
 
   private runHistory(entry: QueryHistoryEntry): void {
     this.historyActionStatus = this.onRunHistory(entry) ?
-      'Rerun started' : 'History entry was not run';
+      $r('app.string.rerun_started') : $r('app.string.history_not_run');
   }
 
   private changeHistoryEnabled(enabled: boolean): void {
     this.historyActionStatus = this.onHistoryEnabledChanged(enabled) ?
-      (enabled ? 'History enabled' : 'History paused') : 'History setting save failed';
+      (enabled ? $r('app.string.history_enabled') : $r('app.string.history_paused')) : $r('app.string.history_setting_failed');
   }
 
   private changeHistoryLimits(maxAgeDays: number, maxEntries: number, maxBytesMiB: number): void {
     this.historyActionStatus = this.onHistoryLimitsChanged(maxAgeDays, maxEntries, maxBytesMiB) ?
-      'History retention updated' : 'History setting save failed';
+      $r('app.string.history_retention_updated') : $r('app.string.history_setting_failed');
   }
 
   private toggleCollapsed(): void {
@@ -846,19 +888,19 @@ export struct ResultPane {
 
   private confirmClearHistory(): void {
     AlertDialog.show({
-      title: 'Clear query history',
-      message: 'Permanently remove all locally stored query history?',
+      title: $r('app.string.clear_query_history'),
+      message: $r('app.string.clear_history_confirmation'),
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
-        value: 'Cancel',
+        value: $r('app.string.cancel'),
         action: (): void => {}
       },
       secondaryButton: {
-        value: 'Clear',
+        value: $r('app.string.clear'),
         fontColor: AppColors.err,
         action: (): void => {
-          this.historyActionStatus = this.onClearHistory() ? 'History cleared' : 'Clear failed';
+          this.historyActionStatus = this.onClearHistory() ? $r('app.string.history_cleared') : $r('app.string.clear_failed');
           this.historySearchText = '';
         }
       }
@@ -871,16 +913,16 @@ export struct ResultPane {
 
   private historyOutcomeLabel(entry: QueryHistoryEntry): string {
     if (entry.outcome === QueryHistoryOutcome.Succeeded) {
-      if (entry.loadedRowCount > 0) return entry.loadedRowCount + ' rows';
-      return entry.affectedRows + ' affected';
+      if (entry.loadedRowCount > 0) return this.text($r('app.string.row_count'), entry.loadedRowCount);
+      return this.text($r('app.string.affected_count'), String(entry.affectedRows));
     }
-    if (entry.outcome === QueryHistoryOutcome.Cancelled) return 'Cancelled';
-    if (entry.outcome === QueryHistoryOutcome.TimedOut) return 'Timed out';
-    if (entry.outcome === QueryHistoryOutcome.UnknownOutcome) return 'Outcome unknown';
+    if (entry.outcome === QueryHistoryOutcome.Cancelled) return this.text($r('app.string.cancelled'));
+    if (entry.outcome === QueryHistoryOutcome.TimedOut) return this.text($r('app.string.timed_out'));
+    if (entry.outcome === QueryHistoryOutcome.UnknownOutcome) return this.text($r('app.string.outcome_unknown'));
     if (entry.errorCode !== 0) {
       return String(entry.errorCode) + (entry.errorSqlState.length > 0 ? ' / ' + entry.errorSqlState : '');
     }
-    return 'Failed';
+    return this.text($r('app.string.failed'));
   }
 
   private historyOutcomeColor(entry: QueryHistoryEntry): string {
@@ -893,36 +935,36 @@ export struct ResultPane {
   @Builder
   retentionPressureContent() {
     Column({ space: 4 }) {
-      Text('Workspace result memory is full. Choose how to continue.')
+      Text($r('app.string.memory_full'))
         .fontSize(AppFonts.sm)
         .fontColor(AppColors.warn)
         .width('100%')
       Scroll() {
         Row({ space: 8 }) {
-          Button('Release older')
+          Button($r('app.string.release_older'))
             .width(108)
             .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.panel)
             .backgroundColor(AppColors.warn)
-            .accessibilityText('Release all older results, including pinned results')
+            .accessibilityText($r('app.string.release_older_accessibility'))
             .onClick((): void => this.onReleaseOlder())
-          Button('Discard incoming')
+          Button($r('app.string.discard_incoming'))
             .width(124)
             .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.err)
             .backgroundColor(AppColors.panel)
             .border({ width: 1, color: AppColors.err })
-            .accessibilityText('Discard the incoming result and cancel the query')
+            .accessibilityText($r('app.string.discard_incoming_accessibility'))
             .onClick((): void => this.onDiscardIncoming())
-          Button('Cancel query')
+          Button($r('app.string.cancel_query'))
             .width(104)
             .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.panel)
             .backgroundColor(AppColors.err)
-            .accessibilityText('Cancel query and retain loaded result rows')
+            .accessibilityText($r('app.string.cancel_query_accessibility'))
             .onClick((): void => this.onCancelRetention())
         }
         .height(44)
@@ -1039,17 +1081,17 @@ export struct ResultPane {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.detailCopyStatus.length > 0) {
+        if (this.hasMessage(this.detailCopyStatus)) {
           Text(this.detailCopyStatus)
             .fontSize(AppFonts.xs)
-            .fontColor(this.detailCopyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
+            .fontColor(this.noticeMatches(this.detailCopyStatus, $r('app.string.copy_failed')) ? AppColors.err : AppColors.muted)
         }
-        Button('Copy')
+        Button($r('app.string.copy'))
           .height(44)
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.text)
           .backgroundColor(AppColors.panel2)
-          .accessibilityText('Copy full cell value')
+          .accessibilityText($r('app.string.copy_full_cell'))
           .onClick((): void => this.copyCellDetail())
         Button('×')
           .width(44)
@@ -1057,8 +1099,8 @@ export struct ResultPane {
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
           .backgroundColor(Color.Transparent)
-          .accessibilityText('Close cell detail')
-          .bindTips('Close cell detail')
+          .accessibilityText($r('app.string.close_cell_detail'))
+          .bindTips($r('app.string.close_cell_detail'))
           .onClick((): void => this.clearCellDetail())
       }
       .width('100%')
@@ -1086,17 +1128,17 @@ export struct ResultPane {
   @Builder
   messagesContent() {
     Column() {
-      if (this.messageActionStatus.length > 0) {
+      if (this.hasMessage(this.messageActionStatus)) {
         Text(this.messageActionStatus)
           .width('100%')
           .height(24)
           .padding({ left: 10, right: 10 })
           .fontSize(AppFonts.xs)
-          .fontColor(this.messageActionStatus.endsWith('stale') ? AppColors.warn : AppColors.muted)
+          .fontColor(this.noticeMatches(this.messageActionStatus, $r('app.string.source_range_stale')) ? AppColors.warn : AppColors.muted)
       }
       if (this.messages().length === 0) {
         Column() {
-          Text('No execution messages yet')
+          Text($r('app.string.no_messages'))
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
         }
@@ -1123,13 +1165,13 @@ export struct ResultPane {
                   Text(this.messageStateLabel(message))
                     .fontSize(AppFonts.xs)
                     .fontColor(this.messageStateColor(message))
-                  Button('Reveal')
+                  Button($r('app.string.reveal'))
                     .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
                     .enabled(message.sourceTo > message.sourceFrom)
-                    .accessibilityText('Reveal statement source')
+                    .accessibilityText($r('app.string.reveal_statement_source'))
                     .onClick((): void => this.revealMessage(message))
                 }
                 Text(this.messageSummary(message))
@@ -1166,11 +1208,11 @@ export struct ResultPane {
   historyContent() {
     Column() {
       Row({ space: 8 }) {
-        TextInput({ placeholder: 'Search SQL, profile, schema, or outcome', text: this.historySearchText })
+        TextInput({ placeholder: $r('app.string.history_search_placeholder'), text: this.historySearchText })
           .height(44)
           .layoutWeight(1)
           .fontSize(AppFonts.sm)
-          .accessibilityText('Search query history')
+          .accessibilityText($r('app.string.search_query_history'))
           .onChange((value: string): void => {
             this.historySearchText = value;
             this.historyActionStatus = '';
@@ -1178,13 +1220,13 @@ export struct ResultPane {
         Text(this.filteredHistory().length + ' / ' + this.historyEntries.length)
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
-        Button('Clear')
+        Button($r('app.string.clear'))
           .height(44)
           .fontSize(AppFonts.xs)
           .enabled(this.historyEntries.length > 0)
           .fontColor(AppColors.err)
           .backgroundColor(AppColors.panel2)
-          .accessibilityText('Clear query history')
+          .accessibilityText($r('app.string.clear_query_history'))
           .onClick((): void => this.confirmClearHistory())
       }
       .width('100%')
@@ -1195,9 +1237,9 @@ export struct ResultPane {
       Scroll() {
         Row({ space: 8 }) {
           Toggle({ type: ToggleType.Switch, isOn: this.historyEnabled })
-            .accessibilityText('Record query history')
+            .accessibilityText($r('app.string.record_query_history'))
             .onChange((enabled: boolean): void => this.changeHistoryEnabled(enabled))
-          Text('Record history')
+          Text($r('app.string.record_history'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.text)
             .accessibilityLevel('no')
@@ -1207,7 +1249,7 @@ export struct ResultPane {
           .font({ size: AppFonts.xs })
           .width(88)
           .height(44)
-          .accessibilityText('History age limit')
+          .accessibilityText($r('app.string.history_age_limit'))
           .onSelect((index: number, value: string): void => {
             this.changeHistoryLimits(this.historyAgeValues[index], this.historyMaxEntries,
               this.historyMaxBytesMiB);
@@ -1218,7 +1260,7 @@ export struct ResultPane {
           .font({ size: AppFonts.xs })
           .width(104)
           .height(44)
-          .accessibilityText('History entry limit')
+          .accessibilityText($r('app.string.history_entry_limit'))
           .onSelect((index: number, value: string): void => {
             this.changeHistoryLimits(this.historyMaxAgeDays, this.historyEntryValues[index],
               this.historyMaxBytesMiB);
@@ -1229,7 +1271,7 @@ export struct ResultPane {
           .font({ size: AppFonts.xs })
           .width(76)
           .height(44)
-          .accessibilityText('History storage limit')
+          .accessibilityText($r('app.string.history_storage_limit'))
           .onSelect((index: number, value: string): void => {
             this.changeHistoryLimits(this.historyMaxAgeDays, this.historyMaxEntries,
               this.historySizeValues[index]);
@@ -1244,14 +1286,14 @@ export struct ResultPane {
       .scrollBar(BarState.Off)
       .border({ width: { bottom: 1 }, color: AppColors.border })
 
-      if (this.historyStorageFailed || this.historyActionStatus.length > 0) {
+      if (this.historyStorageFailed || this.hasMessage(this.historyActionStatus)) {
         Text(this.historyStorageFailed ?
-          'History is kept in memory but could not be saved locally' : this.historyActionStatus)
+          $r('app.string.history_memory_only') : this.historyActionStatus)
           .width('100%')
           .height(24)
           .padding({ left: 10, right: 10 })
           .fontSize(AppFonts.xs)
-          .fontColor(this.historyStorageFailed || this.historyActionStatus.endsWith('failed') ?
+          .fontColor(this.historyStorageFailed || this.historyNoticeFailed() ?
             AppColors.err : AppColors.muted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1259,7 +1301,7 @@ export struct ResultPane {
 
       if (this.filteredHistory().length === 0) {
         Column() {
-          Text(this.historyEntries.length === 0 ? 'No query history yet' : 'No matching history')
+          Text(this.historyEntries.length === 0 ? $r('app.string.no_query_history') : $r('app.string.no_matching_history'))
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
         }
@@ -1291,29 +1333,29 @@ export struct ResultPane {
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Button('Open')
+                  Button($r('app.string.open'))
                     .width(48)
                     .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
-                    .accessibilityText('Open history SQL in a new query')
+                    .accessibilityText($r('app.string.open_history_sql'))
                     .onClick((): void => this.openHistory(entry))
-                  Button('Run')
+                  Button($r('app.string.run'))
                     .width(44)
                     .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
-                    .accessibilityText('Run history SQL')
+                    .accessibilityText($r('app.string.run_history_sql'))
                     .onClick((): void => this.runHistory(entry))
-                  Button('Copy SQL')
+                  Button($r('app.string.copy_sql'))
                     .width(72)
                     .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
-                    .accessibilityText('Copy history SQL')
+                    .accessibilityText($r('app.string.copy_history_sql'))
                     .onClick((): void => this.copyHistorySql(entry))
                 }
               }
@@ -1339,7 +1381,7 @@ export struct ResultPane {
         Row({ space: 2 }) {
           Button({ type: ButtonType.Normal }) {
             Row({ space: 5 }) {
-              Text('Results')
+              Text($r('app.string.results'))
                 .fontSize(AppFonts.sm)
                 .fontWeight(FontWeight.Bold)
               Text(String(this.selectedResult() === null ? 0 : this.selectedResult()!.loadedRowCount))
@@ -1356,12 +1398,12 @@ export struct ResultPane {
           .backgroundColor(Color.Transparent)
           .border({ width: { bottom: 2 }, color: this.selectedPane === 'results' ?
             AppColors.accent : Color.Transparent })
-          .accessibilityText('Show query results')
-          .accessibilityDescription(this.selectedPane === 'results' ? 'Selected lower pane' : 'Show results pane')
+          .accessibilityText($r('app.string.show_query_results'))
+          .accessibilityDescription(this.selectedPane === 'results' ? $r('app.string.selected_lower_pane') : $r('app.string.show_results_pane'))
           .onClick((): void => { this.selectedPane = 'results'; })
           Button({ type: ButtonType.Normal }) {
             Row({ space: 5 }) {
-              Text('Messages')
+              Text($r('app.string.messages'))
                 .fontSize(AppFonts.sm)
                 .fontWeight(FontWeight.Bold)
               Text(String(this.messages().length))
@@ -1378,12 +1420,12 @@ export struct ResultPane {
           .backgroundColor(Color.Transparent)
           .border({ width: { bottom: 2 }, color: this.selectedPane === 'messages' ?
             AppColors.accent : Color.Transparent })
-          .accessibilityText('Show execution messages, ' + this.messages().length)
-          .accessibilityDescription(this.selectedPane === 'messages' ? 'Selected lower pane' : 'Show messages pane')
+          .accessibilityText($r('app.string.show_messages_count', this.messages().length))
+          .accessibilityDescription(this.selectedPane === 'messages' ? $r('app.string.selected_lower_pane') : $r('app.string.show_messages_pane'))
           .onClick((): void => { this.selectedPane = 'messages'; })
           Button({ type: ButtonType.Normal }) {
             Row({ space: 5 }) {
-              Text('History')
+              Text($r('app.string.history'))
                 .fontSize(AppFonts.sm)
                 .fontWeight(FontWeight.Bold)
               Text(String(this.historyEntries.length))
@@ -1400,8 +1442,8 @@ export struct ResultPane {
           .backgroundColor(Color.Transparent)
           .border({ width: { bottom: 2 }, color: this.selectedPane === 'history' ?
             AppColors.accent : Color.Transparent })
-          .accessibilityText('Show query history, ' + this.historyEntries.length)
-          .accessibilityDescription(this.selectedPane === 'history' ? 'Selected lower pane' : 'Show history pane')
+          .accessibilityText($r('app.string.show_history_count', this.historyEntries.length))
+          .accessibilityDescription(this.selectedPane === 'history' ? $r('app.string.selected_lower_pane') : $r('app.string.show_history_pane'))
           .onClick((): void => { this.selectedPane = 'history'; })
           Blank()
           if (this.selectedPane === 'results' && this.selectedRun() !== null) {
@@ -1415,8 +1457,8 @@ export struct ResultPane {
             .height(44)
             .padding(0)
             .backgroundColor(Color.Transparent)
-            .accessibilityText(this.selectedRun()!.pinned ? 'Unpin selected result run' : 'Pin selected result run')
-            .bindTips(this.selectedRun()!.pinned ? 'Unpin result' : 'Pin result')
+            .accessibilityText(this.selectedRun()!.pinned ? $r('app.string.unpin_selected_run') : $r('app.string.pin_selected_run'))
+            .bindTips(this.selectedRun()!.pinned ? $r('app.string.unpin_result') : $r('app.string.pin_result'))
             .onClick((): void => this.onTogglePin(this.selectedRun()!.runId))
           }
           if (this.selectedPane === 'results') {
@@ -1429,18 +1471,18 @@ export struct ResultPane {
               .enabled(this.cellDetailAvailable())
               .fontColor(this.showCellDetail ? AppColors.accent : AppColors.text)
               .backgroundColor(Color.Transparent)
-              .accessibilityText(this.showCellDetail ? 'Hide selected value detail' : 'Inspect selected value')
-              .bindTips(this.showCellDetail ? 'Hide value detail' : 'Inspect selected value')
+              .accessibilityText(this.showCellDetail ? $r('app.string.hide_selected_detail') : $r('app.string.inspect_selected_value'))
+              .bindTips(this.showCellDetail ? $r('app.string.hide_value_detail') : $r('app.string.inspect_selected_value'))
               .onClick((): void => { this.showCellDetail = !this.showCellDetail; })
             Select(this.resultLimitOptions)
               .selected(this.resultLimitIndex)
               .value(this.resultLimitOptions[this.resultLimitIndex].value)
-              // Fits the longest label ('Rows: 50,000') plus the dropdown arrow; 104 truncated it.
+              // Fits the longest label ($r('app.string.rows_50000')) plus the dropdown arrow; 104 truncated it.
               .width(140)
               .height(44)
               .font({ size: AppFonts.xs })
               .enabled(this.resultLimitEnabled)
-              .accessibilityText('Maximum rows per result')
+              .accessibilityText($r('app.string.maximum_rows_accessibility'))
               .onSelect((index: number, value: string): void => this.onResultLimitChanged(index))
             Button('⧉')
               .width(44)
@@ -1465,8 +1507,8 @@ export struct ResultPane {
                 !this.selectedResult()!.released)
               .fontColor(this.showExportOptions ? AppColors.accent : AppColors.text)
               .backgroundColor(Color.Transparent)
-              .accessibilityText(this.showExportOptions ? 'Hide export options' : 'Export loaded rows')
-              .bindTips(this.showExportOptions ? 'Hide export options' : 'Export loaded rows')
+              .accessibilityText(this.showExportOptions ? $r('app.string.hide_export_options') : $r('app.string.export_loaded_rows'))
+              .bindTips(this.showExportOptions ? $r('app.string.hide_export_options') : $r('app.string.export_loaded_rows'))
               .onClick((): void => { this.showExportOptions = !this.showExportOptions; })
           }
           if (!this.primaryPaneMode) {
@@ -1478,8 +1520,8 @@ export struct ResultPane {
             .fontWeight(ACTION_ICON_WEIGHT)
             .fontColor(AppColors.text)
             .backgroundColor(Color.Transparent)
-            .accessibilityText(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
-            .bindTips(this.lowerPaneMode === 'collapsed' ? 'Show lower pane' : 'Hide lower pane')
+            .accessibilityText(this.lowerPaneMode === 'collapsed' ? $r('app.string.show_lower_pane') : $r('app.string.hide_lower_pane'))
+            .bindTips(this.lowerPaneMode === 'collapsed' ? $r('app.string.show_lower_pane') : $r('app.string.hide_lower_pane'))
             .onClick((): void => this.toggleCollapsed())
             Button({ type: ButtonType.Normal }) {
               SymbolGlyph(this.lowerPaneMode === 'maximized' ?
@@ -1493,8 +1535,8 @@ export struct ResultPane {
             .padding(0)
             .backgroundColor(Color.Transparent)
             .accessibilityText(this.lowerPaneMode === 'maximized' ?
-              'Restore lower pane size' : 'Maximize lower pane')
-            .bindTips(this.lowerPaneMode === 'maximized' ? 'Restore lower pane' : 'Maximize lower pane')
+              $r('app.string.restore_lower_pane_size') : $r('app.string.maximize_lower_pane'))
+            .bindTips(this.lowerPaneMode === 'maximized' ? $r('app.string.restore_lower_pane') : $r('app.string.maximize_lower_pane'))
             .onClick((): void => this.toggleMaximized())
           }
         }
@@ -1532,7 +1574,7 @@ export struct ResultPane {
                   .fontColor(this.selectedResult()!.resultSetId === result.resultSetId ?
                     AppColors.panel : AppColors.text)
                   .backgroundColor(Color.Transparent)
-                  .accessibilityText('Show ' + this.resultTabLabel(result))
+                  .accessibilityText($r('app.string.show_named', this.resultTabLabel(result)))
                   .onClick((): void => this.selectResult(result.resultSetId))
                 Button('×')
                   .width(44)
@@ -1544,8 +1586,8 @@ export struct ResultPane {
                     AppColors.panel : AppColors.text)
                   .backgroundColor(Color.Transparent)
                   .enabled(this.currentStore().canCloseResult(result.resultSetId))
-                  .accessibilityText('Close ' + this.resultTabLabel(result))
-                  .bindTips('Close result')
+                  .accessibilityText($r('app.string.close_named', this.resultTabLabel(result)))
+                  .bindTips($r('app.string.close_result'))
                   .onClick((): void => this.closeResult(result.resultSetId))
               }
               // One background/radius on the wrapper so the label and × read as a single
@@ -1567,21 +1609,21 @@ export struct ResultPane {
         .scrollBar(BarState.Off)
 
         if (this.filterControlsAvailable()) {
-          Text(this.copyStatus.length > 0 ? this.copyStatus :
+          Text(this.hasMessage(this.copyStatus) ? this.copyStatus :
             this.resultViewRows().length + ' / ' + this.selectedResult()!.rows.length)
             .fontSize(AppFonts.xs)
-            .fontColor(this.copyStatus === 'Copy failed' ? AppColors.err : AppColors.muted)
+            .fontColor(this.noticeMatches(this.copyStatus, $r('app.string.copy_failed')) ? AppColors.err : AppColors.muted)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: 160 })
-            .accessibilityText(this.copyStatus.length > 0 ? this.copyStatus :
-              this.resultViewRows().length + ' rows visible of ' +
-              this.selectedResult()!.rows.length + ' loaded')
-          TextInput({ placeholder: 'Filter rows', text: this.filterText })
+            .accessibilityText(this.hasMessage(this.copyStatus) ? this.text(this.copyStatus) :
+              this.text($r('app.string.rows_visible'), this.resultViewRows().length,
+                this.selectedResult()!.rows.length))
+          TextInput({ placeholder: $r('app.string.filter_rows'), text: this.filterText })
             .width(170)
             .height(44)
             .fontSize(AppFonts.sm)
-            .accessibilityText('Filter loaded result rows')
+            .accessibilityText($r('app.string.filter_loaded_rows'))
             .onChange((value: string): void => {
               this.filterText = value;
               this.copyStatus = '';
@@ -1600,8 +1642,8 @@ export struct ResultPane {
           .padding(0)
           .backgroundColor(this.rangeMode ? AppColors.accent : Color.Transparent)
           .borderRadius(6)
-          .accessibilityText('Toggle cell range selection, ' + (this.rangeMode ? 'on' : 'off'))
-          .bindTips(this.rangeMode ? 'Cell range selection on' : 'Select a cell range')
+          .accessibilityText(this.rangeMode ? $r('app.string.range_selection_on') : $r('app.string.range_selection_off'))
+          .bindTips(this.rangeMode ? $r('app.string.cell_range_on') : $r('app.string.select_cell_range'))
           .onClick((): void => this.toggleRangeMode())
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.text_arrow_up_and_down'))
@@ -1613,9 +1655,9 @@ export struct ResultPane {
           .padding(0)
           .backgroundColor(this.compactDensity ? Color.Transparent : AppColors.accent)
           .borderRadius(6)
-          .accessibilityText('Result row density, ' +
-            (this.compactDensity ? 'compact' : 'comfortable'))
-          .bindTips(this.compactDensity ? 'Comfortable rows' : 'Compact rows')
+          .accessibilityText(this.compactDensity ? $r('app.string.row_density_compact') :
+            $r('app.string.row_density_comfortable'))
+          .bindTips(this.compactDensity ? $r('app.string.comfortable_rows') : $r('app.string.compact_rows'))
           .onClick((): void => { this.compactDensity = !this.compactDensity; })
         }
         }
@@ -1632,15 +1674,15 @@ export struct ResultPane {
             .width(76)
             .height(44)
             .font({ size: AppFonts.xs })
-            .accessibilityText('Export format')
+            .accessibilityText($r('app.string.export_format'))
             .margin({ right: 6, bottom: 4 })
             .onSelect((index: number, value: string): void => { this.exportFormatIndex = index; })
           if (this.exportFormatIndex === 0) {
             Row({ space: 4 }) {
               Toggle({ type: ToggleType.Checkbox, isOn: this.exportIncludeHeaders })
-                .accessibilityText('Include column headers')
+                .accessibilityText($r('app.string.include_column_headers'))
                 .onChange((enabled: boolean): void => { this.exportIncludeHeaders = enabled; })
-              Text('Headers').fontSize(AppFonts.xs).fontColor(AppColors.text).accessibilityLevel('no')
+              Text($r('app.string.headers')).fontSize(AppFonts.xs).fontColor(AppColors.text).accessibilityLevel('no')
             }
             .height(44)
             .margin({ right: 8, bottom: 4 })
@@ -1650,7 +1692,7 @@ export struct ResultPane {
               .width(92)
               .height(44)
               .font({ size: AppFonts.xs })
-              .accessibilityText('CSV delimiter')
+              .accessibilityText($r('app.string.csv_delimiter'))
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportDelimiterIndex = index; })
             Select(this.exportQuoteOptions)
@@ -1659,7 +1701,7 @@ export struct ResultPane {
               .width(108)
               .height(44)
               .font({ size: AppFonts.xs })
-              .accessibilityText('CSV quote character')
+              .accessibilityText($r('app.string.csv_quote'))
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportQuoteIndex = index; })
             Select(this.exportLineEndingOptions)
@@ -1668,7 +1710,7 @@ export struct ResultPane {
               .width(72)
               .height(44)
               .font({ size: AppFonts.xs })
-              .accessibilityText('CSV line ending')
+              .accessibilityText($r('app.string.csv_line_ending'))
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportLineEndingIndex = index; })
             Select(this.exportNullOptions)
@@ -1677,16 +1719,16 @@ export struct ResultPane {
               .width(72)
               .height(44)
               .font({ size: AppFonts.xs })
-              .accessibilityText('CSV null representation')
+              .accessibilityText($r('app.string.csv_null'))
               .margin({ right: 6, bottom: 4 })
               .onSelect((index: number, value: string): void => { this.exportNullIndex = index; })
           }
-          Button('Save loaded')
+          Button($r('app.string.save_loaded'))
             .height(44)
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.panel)
             .backgroundColor(AppColors.accent)
-            .accessibilityText('Save loaded result rows')
+            .accessibilityText($r('app.string.save_loaded_rows'))
             .margin({ bottom: 4 })
             .onClick((): void => this.requestExport())
         }
@@ -1710,8 +1752,8 @@ export struct ResultPane {
       } else if (this.selectedResult()!.released) {
         Column() {
           Text(this.selectedResult()!.state === QueryExecutionState.Discarded ?
-            'This incoming result was discarded.' :
-            'This result was released to free workspace memory.')
+            $r('app.string.result_discarded_description') :
+            $r('app.string.result_released_description'))
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
         }
@@ -1719,8 +1761,8 @@ export struct ResultPane {
         .justifyContent(FlexAlign.Center)
       } else if (!this.selectedResult()!.hasRows) {
         Column() {
-          Text(this.selectedResult()!.state === QueryExecutionState.Running ? 'Executing statement…' :
-            this.selectedResult()!.affectedRows + ' rows affected')
+          Text(this.selectedResult()!.state === QueryExecutionState.Running ? $r('app.string.executing_statement') :
+            $r('app.string.rows_affected', String(this.selectedResult()!.affectedRows)))
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.muted)
         }

@@ -3,6 +3,8 @@ import { util } from '@kit.ArkTS';
 import { picker } from '@kit.CoreFileKit';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
+import { localizedText } from '../../../shared/i18n/LocalizedText';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
 import { ObjectBrowserAction, objectBrowserQueryStatus } from
   '../../object-browser/model/ObjectBrowserActions';
@@ -79,6 +81,7 @@ class PendingDocumentSave {
 
 @Component
 export struct SqlWorkspace {
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   /**
    * Publishes connection/schema/keyword display state to the shell toolbar. The handlers
    * resolve their index against this component's current option values, so the toolbar
@@ -122,7 +125,7 @@ export struct SqlWorkspace {
   @State @Watch('onEditorGuardStateChanged') private showSchemaResolution: boolean = false;
   @State private pendingProfileId: string = '';
   @State private pendingSchema: string = '';
-  @State private schemaOptions: SelectOption[] = [{ value: 'No default schema' }];
+  @State private schemaOptions: SelectOption[] = [{ value: $r('app.string.no_default_schema') }];
   @State private schemasLoading: boolean = false;
   @State private timeoutIndex: number = 0;
   @State private resultLimitIndex: number = 2;
@@ -342,12 +345,12 @@ export struct SqlWorkspace {
       forceDisconnectPending || this.showConnectionResolution || this.showSchemaResolution ||
       this.showAutocommitResolution;
     context.connectionEnabled = this.connectionOptions.length > 1 && !contextBusy;
-    const schemaLabels: string[] = [];
-    for (const option of this.schemaOptions) schemaLabels.push(option.value as string);
+    const schemaLabels: ResourceStr[] = [];
+    for (const option of this.schemaOptions) schemaLabels.push(option.value);
     context.schemaLabels = schemaLabels;
     context.schemaIndex = this.schemaSelectionIndex();
-    context.schemaDisplay = this.schemasLoading ? 'Loading schemas...' :
-      sqlEditorContextLabel(schemaLabels, this.schemaSelectionIndex(), 'No default schema');
+    context.schemaDisplay = this.schemasLoading ? $r('app.string.loading_schemas') :
+      sqlEditorContextLabel(schemaLabels, this.schemaSelectionIndex(), $r('app.string.no_default_schema'));
     context.schemaEnabled = !contextBusy && !this.schemasLoading;
     context.keywordLabels = KEYWORD_CASE_LABELS;
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
@@ -762,7 +765,7 @@ export struct SqlWorkspace {
 
   private resetSchemaOptions(schema: string): void {
     const values: string[] = [''];
-    const options: SelectOption[] = [{ value: 'No default schema' }];
+    const options: SelectOption[] = [{ value: $r('app.string.no_default_schema') }];
     if (schema.length > 0) {
       values.push(schema);
       options.push({ value: schema });
@@ -895,7 +898,7 @@ export struct SqlWorkspace {
             seen.add(schema);
           }
         }
-        const options: SelectOption[] = [{ value: 'No default schema' }];
+        const options: SelectOption[] = [{ value: $r('app.string.no_default_schema') }];
         for (let index = 1; index < values.length; index++) options.push({ value: values[index] });
         this.schemaValues = values;
         this.schemaOptions = options;
@@ -1344,8 +1347,8 @@ export struct SqlWorkspace {
     let number = 1;
     const used = new Set<string>();
     for (const tab of this.workspaceModel.tabs()) used.add(tab.title);
-    while (used.has('Query ' + number)) number++;
-    return 'Query ' + number;
+    while (used.has(localizedText(this.appLanguage, $r('app.string.query_number'), number))) number++;
+    return localizedText(this.appLanguage, $r('app.string.query_number'), number);
   }
 
   private scheduleWorkspaceSave(): boolean {
@@ -1401,8 +1404,10 @@ export struct SqlWorkspace {
     const parts: string[] = [this.tabLabel(tab)];
     const status = queryTabStatusDescription(this.tabStatusMarker(tab));
     if (status.length > 0) parts.push(status);
-    if (this.tabInTransaction(tab.id)) parts.push('transaction open');
-    if (tab.dirty) parts.push('unsaved changes');
+    if (this.tabInTransaction(tab.id)) {
+      parts.push(localizedText(this.appLanguage, $r('app.string.transaction_open')));
+    }
+    if (tab.dirty) parts.push(localizedText(this.appLanguage, $r('app.string.unsaved_changes')));
     return parts.join(', ');
   }
 
@@ -2963,12 +2968,12 @@ export struct SqlWorkspace {
             .width('100%')
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
-          Button('Retry recovery')
+          Button($r('app.string.retry_recovery'))
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
-            .accessibilityText('Retry local draft recovery without replacing current edits')
+            .accessibilityText($r('app.string.retry_draft_recovery'))
             .onClick((): void => this.retryDraftRecovery())
         }
         .width('100%')
@@ -3026,8 +3031,8 @@ export struct SqlWorkspace {
                   .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.muted)
                   .backgroundColor(Color.Transparent)
                   .enabled(!this.closePending)
-                  .accessibilityText('Close ' + tab.title)
-                  .bindTips('Close query tab')
+                  .accessibilityText($r('app.string.close_named', tab.title))
+                  .bindTips($r('app.string.close_query_tab'))
                   .onClick((): void => this.requestCloseTab(tab.id))
               }
               .width(this.editorTabWidth())
@@ -3048,8 +3053,8 @@ export struct SqlWorkspace {
               .backgroundColor(AppColors.panel)
               .border({ width: 1, color: AppColors.border })
               .borderRadius(6)
-              .accessibilityText('New query')
-              .bindTips('New query')
+              .accessibilityText($r('app.string.new_query'))
+              .bindTips($r('app.string.new_query'))
               .onClick((): void => this.createQueryTab())
           }
         }
@@ -3068,13 +3073,13 @@ export struct SqlWorkspace {
 
       if (this.closeResolution === TabCloseResolution.Transaction) {
         Row({ space: 8 }) {
-          Text('Resolve the open transaction before closing this tab.')
+          Text($r('app.string.resolve_before_close'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('Cancel')
+          Button($r('app.string.cancel'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3082,7 +3087,7 @@ export struct SqlWorkspace {
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelCloseTab())
-          Button('Roll back')
+          Button($r('app.string.rollback'))
             .width(88)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3090,7 +3095,7 @@ export struct SqlWorkspace {
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveCloseTransaction(false))
-          Button('Commit')
+          Button($r('app.string.commit'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3105,13 +3110,13 @@ export struct SqlWorkspace {
         .backgroundColor(AppColors.warnBg)
       } else if (this.closeResolution === TabCloseResolution.Dirty) {
         Row({ space: 8 }) {
-          Text('Save changes before closing this query?')
+          Text($r('app.string.save_before_close'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.err)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('Cancel')
+          Button($r('app.string.cancel'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3119,7 +3124,7 @@ export struct SqlWorkspace {
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelCloseTab())
-          Button('Discard')
+          Button($r('app.string.discard'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3127,7 +3132,7 @@ export struct SqlWorkspace {
             .backgroundColor(AppColors.err)
             .fontColor(AppColors.panel)
             .onClick((): void => this.discardAndCloseTab())
-          Button('Save')
+          Button($r('app.string.save'))
             .width(64)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3144,13 +3149,13 @@ export struct SqlWorkspace {
 
       if (this.showForceDisconnectConfirm) {
         Row({ space: 8 }) {
-          Text('Graceful Stop is unavailable. Force disconnect loses this tab session and any uncommitted transaction; statement outcome may be unknown.')
+          Text($r('app.string.force_disconnect_description'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.err)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('Cancel')
+          Button($r('app.string.cancel'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3160,7 +3165,7 @@ export struct SqlWorkspace {
               this.executionContext().forceDisconnectAvailable = false;
               this.showForceDisconnectConfirm = false;
             })
-          Button('Force disconnect')
+          Button($r('app.string.force_disconnect'))
             .width(124)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3176,27 +3181,27 @@ export struct SqlWorkspace {
 
       if (this.showAutocommitResolution) {
         Row({ space: 8 }) {
-          Text('Enabling autocommit can commit the open transaction. Choose how to resolve it first.')
+          Text($r('app.string.resolve_before_autocommit'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('Cancel')
+          Button($r('app.string.cancel'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => { this.showAutocommitResolution = false; })
-          Button('Roll back')
+          Button($r('app.string.rollback'))
             .width(88)
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveTransactionAndEnableAutocommit(false))
-          Button('Commit')
+          Button($r('app.string.commit'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3212,27 +3217,27 @@ export struct SqlWorkspace {
 
       if (this.showSchemaResolution) {
         Row({ space: 8 }) {
-          Text('Resolve the open transaction before changing schema to ' + this.pendingSchema + '.')
+          Text($r('app.string.resolve_schema_transaction', this.pendingSchema))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('Cancel')
+          Button($r('app.string.cancel'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelSchemaResolution())
-          Button('Roll back')
+          Button($r('app.string.rollback'))
             .width(88)
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveTransactionAndChangeSchema(false))
-          Button('Commit')
+          Button($r('app.string.commit'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3248,28 +3253,27 @@ export struct SqlWorkspace {
 
       if (this.showConnectionResolution) {
         Row({ space: 8 }) {
-          Text('Resolve the open transaction before changing connection to ' +
-            this.profileNameFor(this.pendingProfileId) + '.')
+          Text($r('app.string.resolve_connection_transaction', this.profileNameFor(this.pendingProfileId)))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.warn)
             .layoutWeight(1)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Button('Cancel')
+          Button($r('app.string.cancel'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.cancelConnectionResolution())
-          Button('Roll back')
+          Button($r('app.string.rollback'))
             .width(88)
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.panel)
             .fontColor(AppColors.text)
             .onClick((): void => this.resolveTransactionAndChangeConnection(false))
-          Button('Commit')
+          Button($r('app.string.commit'))
             .width(72)
             .height(44)
             .fontSize(AppFonts.xs)
@@ -3285,23 +3289,23 @@ export struct SqlWorkspace {
 
       if (this.narrowPrimaryMode()) {
         Row({ space: 4 }) {
-          Button('Editor')
+          Button($r('app.string.editor'))
             .layoutWeight(1)
             .height(44)
             .fontSize(AppFonts.sm)
             .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
             .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
-            .accessibilityText('Show SQL editor')
+            .accessibilityText($r('app.string.show_sql_editor'))
             .accessibilityDescription(!this.narrowResultsActive() ? 'Selected pane' : 'Show editor pane')
             .onClick((): void => this.setNarrowPrimaryPane('editor'))
-          Button('Results')
+          Button($r('app.string.results'))
             .layoutWeight(1)
             .height(44)
             .fontSize(AppFonts.sm)
             .enabled(this.hasLowerPaneContent())
             .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
             .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
-            .accessibilityText('Show query results')
+            .accessibilityText($r('app.string.show_query_results'))
             .accessibilityDescription(this.narrowResultsActive() ? 'Selected pane' : 'Show results pane')
             .onClick((): void => this.setNarrowPrimaryPane('results'))
         }

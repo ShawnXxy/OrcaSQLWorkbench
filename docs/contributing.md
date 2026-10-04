@@ -89,6 +89,7 @@ npm run build:entry
 | `npm run check:mysql-v1-delivery-ready` | Requires approved configuration, delivery entry-point availability, and strict executed/signed/publication evidence for `MYSQL_V1_TAG`; not a publishing preflight or a code-completeness proof | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
+| `npm run test:localization` | Checks Chinese/English resource parity, formatting placeholders, resource references, and language-selector wiring | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
 | `npm run test:ohos-runner` | Proves invocation errors, non-zero exits, and `hvigor ERROR:` output fail the strict Hypium runner | No |
 | `npm --prefix tools/sql-editor-web test` | Statement-planner and bridge tests | No |

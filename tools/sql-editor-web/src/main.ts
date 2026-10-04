@@ -2,7 +2,8 @@ import { autocompletion, closeBrackets } from '@codemirror/autocomplete';
 import { history } from '@codemirror/commands';
 import { bracketMatching, defaultHighlightStyle, foldGutter, syntaxHighlighting } from '@codemirror/language';
 import { MySQL, sql } from '@codemirror/lang-sql';
-import { highlightSelectionMatches } from '@codemirror/search';
+import { closeSearchPanel, getSearchQuery, highlightSelectionMatches, openSearchPanel,
+  searchPanelOpen, setSearchQuery } from '@codemirror/search';
 import { diagnosticCount, lintGutter, linter } from '@codemirror/lint';
 import type { Diagnostic } from '@codemirror/lint';
 import { Compartment, EditorState, Extension, Prec } from '@codemirror/state';
@@ -12,11 +13,11 @@ import { completionNamespace, completionRequestAt, CompletionMetadataSnapshot,
   mergeCompletionMetadata, parseCompletionMetadata } from './completion-metadata';
 import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement,
   SqlKeywordCase } from './formatting';
-import { editorKeymap, editorTheme } from './editor-preferences';
+import { editorKeymap, editorLabel, editorLanguage, EditorLanguage, editorStatusText, editorTheme } from './editor-preferences';
 import { parserHintDiagnosticsFromView } from './parser-hints';
 import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, EditorCommand,
   eventFor, parseEditorCommand,
-  executionModePayload, insertTextPayload, keymapPreferencePayload,
+  executionModePayload, insertTextPayload, keymapPreferencePayload, languagePreferencePayload,
   revealRangePayload, serverDiagnosticsPayload,
   themePreferencePayload } from './protocol';
 import type { ServerDiagnostic } from './protocol';
@@ -46,6 +47,8 @@ const dialectCompartment = new Compartment();
 const diagnosticsCompartment = new Compartment();
 const themeCompartment = new Compartment();
 const keymapCompartment = new Compartment();
+const languageCompartment = new Compartment();
+let appLanguage: EditorLanguage = 'zh-Hans';
 let completionMetadata: CompletionMetadataSnapshot | null = null;
 let formatterKeywordCase: SqlKeywordCase = 'upper';
 const requestedCompletionColumns = new Set<string>();
@@ -60,7 +63,7 @@ const executeKeymap = Prec.highest(keymap.of([
 const extensions: Extension[] = [
   lineNumbers(), highlightActiveLineGutter(), history(), foldGutter(), drawSelection(),
   EditorState.allowMultipleSelections.of(true), bracketMatching(), closeBrackets(), autocompletion(),
-  EditorView.contentAttributes.of({ 'aria-label': 'SQL editor', 'aria-describedby': 'editor-status' }),
+  languageCompartment.of(editorLanguage(appLanguage)),
   highlightActiveLine(), highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
   dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })), executeKeymap,
   themeCompartment.of(editorTheme('light')),
@@ -119,6 +122,7 @@ window.OrcaSqlEditor = {
   inspect(): Record<string, unknown> {
     return {
       bridgeVersion: BRIDGE_VERSION,
+      language: appLanguage,
       activeTabId: store.activeTabId,
       tabCount: store.size,
       text: view.state.doc.toString(),
@@ -131,7 +135,7 @@ window.OrcaSqlEditor = {
   }
 };
 
-status.textContent = 'MySQL editor ready';
+status.textContent = editorStatusText(appLanguage, 'ready');
 emit('ready', '', { capabilities: ['metadataCompletion', 'parserHints', 'retainedTabs', 'formatMySql', 'plannedExecution', 'structuredBridge'] }, 0);
 
 function receive(raw: unknown): void {
@@ -166,7 +170,7 @@ function handle(command: EditorCommand): void {
     }, view.state, view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop);
     view.setState(state);
     restoreTabViewport(command.tabId);
-    status.textContent = 'Active tab: ' + command.tabId;
+    status.textContent = editorStatusText(appLanguage, 'active', command.tabId);
     bridge.emit(eventFor(command, 'commandComplete', { active: true }));
   } else if (command.command === 'closeTab') {
     if (store.activeTabId === command.tabId) captureActiveViewport();
@@ -202,9 +206,63 @@ function handle(command: EditorCommand): void {
     configureTheme(command);
   } else if (command.command === 'setKeymap') {
     configureKeymap(command);
+  } else if (command.command === 'setLanguage') {
+    configureLanguage(command);
   } else if (command.command === 'setDiagnostics') {
     configureServerDiagnostics(command);
   }
+}
+
+function configureLanguage(command: EditorCommand): void {
+  const language = languagePreferencePayload(command);
+  if (language === appLanguage) {
+    bridge.emit(eventFor(command, 'commandComplete', { language }));
+    return;
+  }
+  const refreshSearch = searchPanelOpen(view.state);
+  const query = refreshSearch ? getSearchQuery(view.state) : null;
+  const activeElement = document.activeElement;
+  const focusedName = activeElement instanceof HTMLElement && activeElement.closest('.cm-search') !== null ?
+    activeElement.getAttribute('name') : null;
+  const searchInputs = refreshSearch ? Array.from(view.dom.querySelectorAll<HTMLInputElement>('.cm-search input'),
+    input => ({ name: input.name, value: input.value, checked: input.checked,
+      start: input.selectionStart, end: input.selectionEnd })) : [];
+  const tabId = store.activeTabId;
+  const scrollLeft = view.scrollDOM.scrollLeft;
+  const scrollTop = view.scrollDOM.scrollTop;
+  if (refreshSearch) closeSearchPanel(view);
+  appLanguage = language;
+  const extension = editorLanguage(appLanguage);
+  store.reconfigure(languageCompartment, extension);
+  view.dispatch({ effects: languageCompartment.reconfigure(extension) });
+  // CodeMirror's existing search panel does not rebuild its labels when phrases change.
+  if (refreshSearch && query !== null) {
+    openSearchPanel(view);
+    view.dispatch({ effects: setSearchQuery.of(query) });
+    for (const input of view.dom.querySelectorAll<HTMLInputElement>('.cm-search input')) {
+      const previous = searchInputs.find(field => field.name === input.name);
+      if (previous === undefined) continue;
+      input.value = previous.value;
+      input.checked = previous.checked;
+      if (previous.start !== null && previous.end !== null) input.setSelectionRange(previous.start, previous.end);
+    }
+    const focusTarget = focusedName === null ? activeElement :
+      Array.from(view.dom.querySelectorAll<HTMLElement>('.cm-search [name]'))
+        .find(element => element.getAttribute('name') === focusedName);
+    if (focusTarget instanceof HTMLElement && focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      if (store.activeTabId !== tabId) return;
+      view.scrollDOM.scrollLeft = scrollLeft;
+      view.scrollDOM.scrollTop = scrollTop;
+    });
+  }
+  document.documentElement.lang = appLanguage;
+  if (root !== null) root.setAttribute('aria-label', editorLabel(appLanguage));
+  if (status !== null) {
+    status.textContent = editorStatusText(appLanguage, store.activeTabId.length > 0 ? 'active' : 'ready',
+      store.activeTabId);
+  }
+  bridge.emit(eventFor(command, 'commandComplete', { language: appLanguage }));
 }
 
 function insertText(command: EditorCommand): void {
@@ -232,7 +290,7 @@ function revealRange(command: EditorCommand): void {
     effects: EditorView.scrollIntoView(range.from, { y: 'center' })
   });
   view.focus();
-  status.textContent = 'Revealed lines for message';
+  status.textContent = editorStatusText(appLanguage, 'revealed');
   bridge.emit(eventFor(command, 'commandComplete', range));
 }
 
@@ -256,7 +314,7 @@ function requestFormatting(): boolean {
     const edit = formatSelectionOrCurrentStatement(view.state.doc.toString(),
       selection.from, selection.to, selection.head, statementPlanner, formatterKeywordCase);
     applyFormat(edit);
-    status.textContent = 'Formatted current SQL range';
+    status.textContent = editorStatusText(appLanguage, 'formatted');
   } catch (error) {
     reportBridgeError(error);
   }

@@ -1,4 +1,5 @@
 import { isValidEditorScrollOffset } from './EditorTab';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 
 export const EDITOR_BRIDGE_VERSION: number = 3;
 
@@ -7,6 +8,7 @@ export class EditorCommandPayload {
   mode: string = '';
   theme: string = '';
   tabKeyBehavior: string = '';
+  language: string = '';
   diagnosticsJson: string = '';
   from: number = 0;
   to: number = 0;
@@ -221,6 +223,16 @@ export function keymapCommand(requestId: string, tabId: string, documentVersion:
     throw new Error('Invalid Tab key behavior.');
   }
   command.payload.tabKeyBehavior = tabKeyBehavior;
+  return command;
+}
+
+export function languageCommand(requestId: string, tabId: string, documentVersion: number,
+  language: AppLanguage): EditorCommand {
+  const command = preferenceCommand(requestId, tabId, documentVersion, 'setLanguage');
+  if (language !== AppLanguage.Chinese && language !== AppLanguage.English) {
+    throw new Error('Invalid editor language.');
+  }
+  command.payload.language = language;
   return command;
 }
 

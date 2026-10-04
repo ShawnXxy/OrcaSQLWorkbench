@@ -1,17 +1,22 @@
 import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, preferenceLabels, ROW_LIMIT_LABELS,
   SqlEditorContext, TAB_KEY_LABELS, TIMEOUT_LABELS } from '../model/SqlEditorContext';
 
 /**
- * Shell-level editor preferences (Edit > Preferences...).
+ * Application language and SQL editor preferences.
  *
- * The dialog only presents values published by `SqlWorkspace` and calls back with the
- * chosen index; the workspace resolves each index against its own current values, so a
- * stale label list can never apply the wrong setting.
+ * The workspace resolves editor selections against its own current options, so stale
+ * labels cannot apply the wrong setting. Application language is available independently.
  */
 @CustomDialog
 export struct PreferencesDialog {
   controller: CustomDialogController;
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
+  @StorageProp('appLanguageReady') private languageReady: boolean = false;
+  @StorageProp('appLanguageFailed') private languageFailed: boolean = false;
+  onLanguageSelected: (language: AppLanguage) => void = (): void => {};
+  onLanguageRetry: () => void = (): void => {};
   @Prop context: SqlEditorContext;
   onKeywordSelected: (index: number) => void = (): void => {};
   onTabKeySelected: (index: number) => void = (): void => {};
@@ -20,19 +25,19 @@ export struct PreferencesDialog {
   onRowLimitSelected: (index: number) => void = (): void => {};
   onAutocommitChanged: (enabled: boolean) => void = (): void => {};
 
-  private options(labels: string[]): SelectOption[] {
+  private options(labels: ResourceStr[]): SelectOption[] {
     const options: SelectOption[] = [];
     for (const label of labels) options.push({ value: label });
     return options;
   }
 
-  private selectedIndex(labels: string[], index: number): number {
+  private selectedIndex(labels: ResourceStr[], index: number): number {
     return index >= 0 && index < labels.length ? index : 0;
   }
 
   @Builder
-  settingRow(title: string, description: string, labels: string[], index: number,
-    accessibility: string, onSelected: (index: number) => void) {
+  settingRow(title: ResourceStr, description: ResourceStr, labels: ResourceStr[], index: number,
+    accessibility: Resource, onSelected: (index: number) => void) {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
         Text(title)
@@ -63,9 +68,10 @@ export struct PreferencesDialog {
   }
 
   build() {
+    Scroll() {
     Column({ space: 0 }) {
       Row() {
-        Text('Preferences')
+        Text($r('app.string.preferences'))
           .fontSize(AppFonts.lg)
           .fontWeight(FontWeight.Bold)
           .fontColor(AppColors.ocean)
@@ -79,59 +85,102 @@ export struct PreferencesDialog {
         .height(44)
         .padding(0)
         .backgroundColor(Color.Transparent)
-        .accessibilityText('Close preferences')
+        .accessibilityText($r('app.string.close_preferences'))
         .onClick((): void => { this.controller.close(); })
       }
       .width('100%')
       .padding({ bottom: 6 })
 
-      Text('SQL editor')
+      Row({ space: 12 }) {
+        Column({ space: 2 }) {
+          Text($r('app.string.language'))
+            .fontSize(AppFonts.md)
+            .fontColor(AppColors.text)
+          Text($r('app.string.language_description'))
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.muted)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Select([
+          { value: '简体中文' },
+          { value: 'English' }
+        ])
+          .selected(this.appLanguage === AppLanguage.English ? 1 : 0)
+          .value(this.appLanguage === AppLanguage.English ? 'English' : '简体中文')
+          .width(168)
+          .height(44)
+          .enabled(this.languageReady)
+          .accessibilityText($r('app.string.application_language'))
+          .onSelect((index: number): void => {
+            if (index === 0) this.onLanguageSelected(AppLanguage.Chinese);
+            else if (index === 1) this.onLanguageSelected(AppLanguage.English);
+          })
+      }
+      .width('100%')
+      .padding({ top: 10, bottom: 10 })
+
+      if (this.languageFailed) {
+        Row({ space: 8 }) {
+          Text($r('app.string.language_error'))
+            .fontSize(AppFonts.xs)
+            .fontColor(AppColors.err)
+            .layoutWeight(1)
+          Button($r('app.string.retry'))
+            .height(40)
+            .onClick((): void => this.onLanguageRetry())
+        }
+        .width('100%')
+      }
+      Divider().color(AppColors.border)
+
+      Text($r('app.string.sql_editor'))
         .fontSize(AppFonts.xs)
         .fontWeight(FontWeight.Bold)
         .fontColor(AppColors.muted)
         .width('100%')
         .margin({ top: 6, bottom: 2 })
 
-      this.settingRow('Keyword case', 'How SQL keywords are completed and formatted.',
+      this.settingRow($r('app.string.keyword_case'), $r('app.string.keyword_case_description'),
         preferenceLabels(this.context.keywordLabels, KEYWORD_CASE_LABELS),
-        this.context.keywordIndex, 'SQL keyword case',
+        this.context.keywordIndex, $r('app.string.keyword_case_accessibility'),
         (index: number): void => this.onKeywordSelected(index))
       Divider().color(AppColors.border)
-      this.settingRow('Tab key', 'Indent SQL or move focus out of the editor.',
+      this.settingRow($r('app.string.tab_key'), $r('app.string.tab_key_description'),
         preferenceLabels(this.context.tabKeyLabels, TAB_KEY_LABELS),
-        this.context.tabKeyIndex, 'Tab key behavior',
+        this.context.tabKeyIndex, $r('app.string.tab_key_accessibility'),
         (index: number): void => this.onTabKeySelected(index))
 
-      Text('Execution')
+      Text($r('app.string.execution'))
         .fontSize(AppFonts.xs)
         .fontWeight(FontWeight.Bold)
         .fontColor(AppColors.muted)
         .width('100%')
         .margin({ top: 12, bottom: 2 })
 
-      this.settingRow('Statement timeout',
-        'Applies only where the driver supports graceful cancellation.',
+      this.settingRow($r('app.string.statement_timeout'),
+        $r('app.string.timeout_description'),
         preferenceLabels(this.context.timeoutLabels, TIMEOUT_LABELS),
-        this.context.timeoutIndex, 'Statement timeout',
+        this.context.timeoutIndex, $r('app.string.statement_timeout'),
         (index: number): void => this.onTimeoutSelected(index))
       Divider().color(AppColors.border)
-      this.settingRow('Maximum rows', 'Rows fetched per result before truncating.',
+      this.settingRow($r('app.string.maximum_rows'), $r('app.string.maximum_rows_description'),
         preferenceLabels(this.context.rowLimitLabels, ROW_LIMIT_LABELS),
-        this.context.rowLimitIndex, 'Maximum rows per result',
+        this.context.rowLimitIndex, $r('app.string.maximum_rows_accessibility'),
         (index: number): void => this.onRowLimitSelected(index))
       Divider().color(AppColors.border)
-      this.settingRow('Script errors', 'What a script does after a failed statement.',
+      this.settingRow($r('app.string.script_errors'), $r('app.string.script_errors_description'),
         preferenceLabels(this.context.errorPolicyLabels, ERROR_POLICY_LABELS),
-        this.context.errorPolicyIndex, 'Script error policy',
+        this.context.errorPolicyIndex, $r('app.string.script_errors_accessibility'),
         (index: number): void => this.onErrorPolicySelected(index))
       Divider().color(AppColors.border)
 
       Row({ space: 12 }) {
         Column({ space: 2 }) {
-          Text('Autocommit')
+          Text($r('app.string.autocommit'))
             .fontSize(AppFonts.md)
             .fontColor(AppColors.text)
-          Text('Shared by every query tab. A tab with an open transaction must be resolved first.')
+          Text($r('app.string.autocommit_description'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
             .maxLines(2)
@@ -141,9 +190,9 @@ export struct PreferencesDialog {
         .layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.context.autocommitEnabled })
           .enabled(this.context.autocommitEditable)
-          .accessibilityText('Autocommit for all query tabs')
+          .accessibilityText($r('app.string.autocommit_accessibility'))
           .accessibilityDescription(this.context.autocommitEnabled ?
-            'Autocommit enabled' : 'Manual transactions')
+            $r('app.string.autocommit_enabled') : $r('app.string.manual_transactions'))
           .onChange((enabled: boolean): void => this.onAutocommitChanged(enabled))
       }
       .width('100%')
@@ -151,14 +200,14 @@ export struct PreferencesDialog {
 
       Row() {
         if (!this.context.visible) {
-          Text('Open a query editor to change these settings.')
+          Text($r('app.string.open_editor_settings'))
             .fontSize(AppFonts.xs)
             .fontColor(AppColors.muted)
             .layoutWeight(1)
         } else {
           Blank()
         }
-        Button('Done')
+        Button($r('app.string.done'))
           .height(40)
           .width(96)
           .fontSize(AppFonts.sm)
@@ -169,8 +218,12 @@ export struct PreferencesDialog {
       .width('100%')
       .margin({ top: 14 })
     }
-    .width(560)
+    .width('100%')
     .padding(AppDimens.pad)
+    }
+    .width('90%')
+    .constraintSize({ maxWidth: 560, maxHeight: '90%' })
+    .scrollBar(BarState.Auto)
     .backgroundColor(AppColors.panel)
     .borderRadius(AppDimens.radiusLg)
   }

@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-10-03 |
+| **Last updated** | 2026-10-04 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -44,7 +44,7 @@ workspace pane, the connection detail pane, the Server Metrics pane, or the home
 state is independent of the active connection, so opening Home does not disconnect browser or
 editor sessions.
 
-The menu bar exposes only working v1 actions: New Connection, Preferences, Toggle Sidebar,
+The menu bar exposes only working v1 actions: New Connection, Preferences, Language, Toggle Sidebar,
 Refresh, Query Editor, and capability-gated Server Status. Query Editor targets the active
 connected profile and reuses the workspace object-action path that opens a new query tab; it is
 disabled while no eligible profile exists or a profile lifecycle operation is blocking tab work.
@@ -89,6 +89,38 @@ solid `#103A5C` background. Their existing `layered_image.json` references are u
 `startIcon.png` is a flattened 144 × 144 export, while the title bar uses the transparent
 foreground. Store artwork should match the composed application icon.
 
+### 1.2 Application language
+
+**Settings > Language...** opens the existing Preferences dialog. **Edit > Preferences...**
+remains available. The language selector offers **简体中文** and **English**, including on Home
+without an open query editor. Editor-specific preferences keep their existing availability guards.
+The dialog scrolls within the window so the language row and remaining controls stay reachable.
+
+The default is Simplified Chinese (`zh-Hans`), independent of the system language.
+`AppLanguageService` restores the `language` key from the `orcasql_application` Preferences store
+before the entry page loads and applies it through
+[`i18n.System.setAppPreferredLanguage`](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/i18n-preferred-language).
+Changes apply without restarting the app and are flushed to Preferences. A failed change restores
+the previous preference and application language; a failed rollback blocks further changes until
+recovery succeeds. Retry completes any outstanding writeback and language reset for the last
+confirmed choice; it does not accept the failed choice from the Preferences cache. A language-only
+repair does not write Preferences again. Read, apply, and save failures are logged without preference
+values and shown in the dialog with Retry.
+
+Native labels use the
+[`base`, `zh_Hans`, and `en` resource directories](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/l10n-multilingual-resources).
+`base` and `zh_Hans` contain the same Chinese strings. Presentation helpers resolve formatted
+text for the selected language; formatter inputs retain their original numbers, server identities,
+and diagnostic fields. Result notices retain resource references so an existing notice changes
+language without changing its error styling.
+
+The embedded editor receives an application-wide `setLanguage` bridge command. It reconfigures
+CodeMirror phrases and accessibility labels in active and retained tabs without replacing their
+documents, selections, undo history, or viewports. An open search panel is rebuilt with the same
+query, field values, and focus. Language changes do not reconnect sessions, execute SQL, reload
+workspace snapshots, or rename saved profiles, documents, or database objects. Server diagnostics
+remain verbatim.
+
 ## 2. Connection manager + dialog
 
 This is the **v1 milestone surface** — rendered visually in [mockup.html](./mockup.html).
@@ -110,6 +142,9 @@ parse as complete, safe decimal integers in range; invalid text is never replace
 Field edits clear only that field's stale validation message. Network, TLS, picker, Asset Store, and
 persistence failures remain in the asynchronous status banner. Passwords are stored via the Asset
 Store Kit, never in the saved config (see [../architecture.md](../architecture.md#5-security)).
+Local validation messages use the selected language. The UI maps neutral field identifiers to
+resources and uses structured rejected TLS values for formatting; it does not parse or replace
+the connector's original diagnostics.
 
 Saved/Home connections wait for the stored credential before opening a session. An absent
 credential permits an empty password; a read failure prevents the opening RPC and settles the

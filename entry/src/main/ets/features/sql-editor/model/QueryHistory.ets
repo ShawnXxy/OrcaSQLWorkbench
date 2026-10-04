@@ -125,13 +125,16 @@ export function compactQueryHistory(entries: QueryHistoryEntry[], limits: QueryH
   return snapshot;
 }
 
-export function searchQueryHistory(entries: QueryHistoryEntry[], text: string): QueryHistoryEntry[] {
+export function searchQueryHistory(entries: QueryHistoryEntry[], text: string,
+  outcomeLabels: Map<QueryHistoryOutcome, string> = new Map<QueryHistoryOutcome, string>()): QueryHistoryEntry[] {
   const query = text.trim().toLowerCase();
   if (query.length === 0) return entries.slice();
   const matches: QueryHistoryEntry[] = [];
   for (const entry of entries) {
+    const outcomeLabel = outcomeLabels.get(entry.outcome);
     if (entry.sql.toLowerCase().includes(query) || entry.profileName.toLowerCase().includes(query) ||
       entry.schema.toLowerCase().includes(query) || String(entry.outcome).toLowerCase().includes(query) ||
+      (outcomeLabel !== undefined && outcomeLabel.toLowerCase().includes(query)) ||
       entry.errorSqlState.toLowerCase().includes(query) ||
       (entry.errorCode !== 0 && String(entry.errorCode).includes(query))) {
       matches.push(entry);

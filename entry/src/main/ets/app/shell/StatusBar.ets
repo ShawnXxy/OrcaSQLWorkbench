@@ -20,18 +20,18 @@ export struct StatusBar {
     return AppColors.muted;
   }
 
-  private statusText(): string {
+  private statusText(): ResourceStr {
     if (!this.hasActive) {
-      return 'Not connected';
+      return $r('app.string.not_connected');
     }
     if (this.connState === 'connected') {
-      return 'Connected · ' + this.name;
+      return $r('app.string.connected_name', this.name);
     }
     if (this.connState === 'connecting') {
-      return 'Connecting · ' + this.name;
+      return $r('app.string.connecting_name', this.name);
     }
     if (this.connState === 'error') {
-      return 'Error · ' + this.name;
+      return $r('app.string.error_name', this.name);
     }
     return this.name;
   }
@@ -69,7 +69,7 @@ export struct StatusBar {
       } else {
         Text() {
           Span($r('app.string.app_name'))
-          Span(' · ready')
+          Span($r('app.string.ready_suffix'))
         }
         .fontSize(AppFonts.sm)
         .fontColor(AppColors.muted)

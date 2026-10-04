@@ -4,12 +4,34 @@ import { MetricCounterPresentation, MetricCounterRateState, ServerMetricsCategor
   '../../main/ets/features/server-metrics/model/ServerMetricsState';
 import { formatLastRefresh, formatMetricCounter, formatMetricGauge, processAccessibilityLabel,
   replicationAccessibilityLabel, serverMetricsAvailabilityLabel, serverMetricsCardDisplayLabel,
-  serverMetricsFreshnessLabel } from '../../main/ets/features/server-metrics/components/ServerMetricsPane';
+  serverMetricsFreshnessLabel, ServerMetricsLabels } from '../../main/ets/features/server-metrics/components/ServerMetricsPane';
 import { OrcaSqlErrorKind, ReplicationChannelInfo, ReplicationIoRunning, ReplicationSqlRunning,
   ServerProcessInfo } from '@arkdb/mysql';
 
 export default function serverMetricsPaneTest(): void {
   describe('ServerMetricsPane display helpers', () => {
+    it('localizesLabelsWithoutTranslatingServerValuesOrRoundingTotals', 0, () => {
+      const labels = new ServerMetricsLabels();
+      labels.command = '命令：';
+      labels.processState = '；状态：';
+      labels.duration = '；持续时间：';
+      labels.seconds = ' 秒';
+      labels.unknown = '未知';
+      labels.perSecond = '/秒';
+      const process = new ServerProcessInfo();
+      process.command = 'Sleep';
+      process.state = null;
+      process.durationSeconds = 12;
+      expect(processAccessibilityLabel(process, labels))
+        .assertEqual('命令：Sleep；状态：未知；持续时间：12 秒');
+      const counter = new MetricCounterPresentation();
+      counter.value = 18446744073709551615n;
+      counter.ratePerSecond = 2.5;
+      counter.rateState = MetricCounterRateState.Available;
+      expect(formatMetricCounter('连接尝试', counter, '次尝试', labels))
+        .assertEqual('连接尝试: 18446744073709551615 次尝试; 2.5 次尝试/秒');
+    });
+
     it('labelsEveryCategoryAvailabilityAndRetainedFreshnessExplicitly', 0, () => {
       expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.Available))
         .assertEqual('Available');

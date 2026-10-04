@@ -2,7 +2,7 @@ import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
 import { metricsMenuEnabled, navigatorShownAfterResize, navigatorUsesDrawer, queryEditorMenuEnabled,
-  shellPageForConnection, shellRefreshEnabled, serverStatusMenuText, ShellPage } from
+  shellPageForConnection, shellRefreshEnabled, ShellPage } from
   '../shell/NavigatorLayout';
 import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
@@ -15,7 +15,7 @@ import { ConnectionProfileDeletionPort, ConnectionProfileDeletionState, Connecti
   ConnectionProfileLifecyclePort, ConnectionSaveRequest, ProfileLifecycleError, ProfileTeardownOutcome } from
   '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
 import { connectionMatchesSearch } from '../../features/connections/services/ConnectionSearch';
-import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity,
+import { formatServerIdentity, formatServerProductVersion, LiveServerVersion, ServerIdentity, ServerIdentityLabels,
   serverIdentityIsLive, ServerIdentitySource } from '../../features/connections/model/ServerIdentity';
 import { configFromProfile } from '../../features/connections/model/ConnectionProfileMapper';
 import { EngineRpcClient, StatementExecutionHandle, TestResult } from '../../infrastructure/rpc/EngineRpcClient';
@@ -57,6 +57,9 @@ import { RootShutdownCoordinator, RootShutdownPort } from '../services/RootShutd
 import { ProfileContextAction, ProfileContextCoordinator, ProfileContextPort, ProfileContextState,
   profileContextBlockedMessage } from '../services/ProfileContextCoordinator';
 import { applySavedConnectionFailure, openSavedConnection } from '../services/SavedConnectionOpener';
+import { AppLanguage } from '../../shared/i18n/AppLanguage';
+import { AppLanguageService } from '../services/AppLanguageService';
+import { localizedText } from '../../shared/i18n/LocalizedText';
 
 class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   private clientProvider: () => EngineRpcClient | null;
@@ -303,6 +306,7 @@ class IndexRootShutdownPort implements RootShutdownPort {
 @Entry
 @Component
 struct Index {
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   @State private connections: ConnectionProfile[] = [];
   @State private connectionProfilesReady: boolean = false;
   @State private connectionRecoveryError: string = '';
@@ -747,7 +751,14 @@ struct Index {
   private workspaceContextSummary(): string {
     const profile = this.activeProfile();
     if (profile === null) return 'Saved connection removed · choose another connection in the editor';
-    return formatServerIdentity(this.serverIdentityFor(profile));
+    const labels = new ServerIdentityLabels();
+    labels.browserConnected = localizedText(this.appLanguage, $r('app.string.browser_connected'));
+    labels.editorConnected = localizedText(this.appLanguage, $r('app.string.editor_connected'));
+    labels.editorContext = localizedText(this.appLanguage, $r('app.string.editor_context'));
+    labels.notConnected = localizedText(this.appLanguage, $r('app.string.not_connected_identity'));
+    labels.versionUnavailable = localizedText(this.appLanguage, $r('app.string.version_unavailable'));
+    labels.driverSuffix = localizedText(this.appLanguage, $r('app.string.driver_suffix'));
+    return formatServerIdentity(this.serverIdentityFor(profile), labels);
   }
 
   /**
@@ -809,8 +820,11 @@ struct Index {
     const p = this.statusActive();
     if (p === null) return '';
     const identity = this.serverIdentityFor(p);
-    if (!serverIdentityIsLive(identity)) return sslModeLabel(p.ssl) + ' configured';
-    return identity.tlsActive ? 'TLS' : 'Plain TCP';
+    if (!serverIdentityIsLive(identity)) {
+      return localizedText(this.appLanguage, $r('app.string.ssl_configured'),
+        localizedText(this.appLanguage, sslModeLabel(p.ssl)));
+    }
+    return identity.tlsActive ? 'TLS' : localizedText(this.appLanguage, $r('app.string.plain_tcp'));
   }
 
   private statusTlsActive(): boolean {
@@ -1278,12 +1292,12 @@ struct Index {
   private showWorkspaceChangeBlocked(action: string, decision: WorkspaceCloseDecision): void {
     const message = this.workspaceChangeBlockedMessage(action, decision);
     AlertDialog.show({
-      title: 'Cannot continue yet',
+      title: $r('app.string.cannot_continue'),
       message: message,
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
-        value: 'OK',
+        value: $r('app.string.ok'),
         action: (): void => {}
       }
     });
@@ -1531,16 +1545,16 @@ struct Index {
   private confirmDelete(p: ConnectionProfile): void {
     if (!this.admitConnectionMutation() || this.profileDeleteOperationActive(p.id)) return;
     AlertDialog.show({
-      title: 'Delete connection',
-      message: 'Remove "' + p.name + '"? Its saved password will also be deleted.',
+      title: $r('app.string.delete_connection'),
+      message: $r('app.string.delete_connection_confirmation', p.name),
       autoCancel: true,
       alignment: DialogAlignment.Center,
       primaryButton: {
-        value: 'Cancel',
+        value: $r('app.string.cancel'),
         action: (): void => {}
       },
       secondaryButton: {
-        value: 'Delete',
+        value: $r('app.string.delete'),
         fontColor: AppColors.warn,
         action: (): void => { this.deleteConn(p); }
       }
@@ -1609,6 +1623,8 @@ struct Index {
   private preferencesController: CustomDialogController = new CustomDialogController({
     builder: PreferencesDialog({
       context: this.sqlEditorContext,
+      onLanguageSelected: (language: AppLanguage): void => AppLanguageService.select(language),
+      onLanguageRetry: (): void => AppLanguageService.initialize(getContext(this) as common.Context),
       onKeywordSelected: (index: number): void => this.sqlEditorHandlers.selectKeywordCase(index),
       onTabKeySelected: (index: number): void => this.sqlEditorHandlers.selectTabKey(index),
       onTimeoutSelected: (index: number): void => this.sqlEditorHandlers.selectTimeout(index),
@@ -1653,10 +1669,9 @@ struct Index {
         if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
         if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         AlertDialog.show({
-          title: 'Saved password unavailable',
-          message: 'The saved password could not be read. Connection settings were not opened to prevent ' +
-            'accidentally replacing it. Unlock the device and retry.',
-          confirm: { value: 'OK', action: (): void => {} }
+          title: $r('app.string.saved_password_unavailable'),
+          message: $r('app.string.saved_password_unavailable_description'),
+          confirm: { value: $r('app.string.ok'), action: (): void => {} }
         });
       });
   }
@@ -1688,7 +1703,7 @@ struct Index {
   addCard() {
     Column({ space: 8 }) {
       Text('＋').fontSize(30).fontColor(AppColors.accent)
-      Text('New Connection').fontSize(AppFonts.md).fontColor(AppColors.accent).fontWeight(FontWeight.Medium)
+      Text($r('app.string.new_connection')).fontSize(AppFonts.md).fontColor(AppColors.accent).fontWeight(FontWeight.Medium)
     }
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
@@ -1705,8 +1720,8 @@ struct Index {
     Scroll() {
       Column() {
         Column() {
-          Text('Connections').fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
-          Text('Saved database connections · passwords stored in the secure keystore')
+          Text($r('app.string.connections')).fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+          Text($r('app.string.saved_connections_description'))
             .fontSize(AppFonts.md).fontColor(AppColors.muted).margin({ top: 2 })
         }
         .alignItems(HorizontalAlign.Start)
@@ -1734,7 +1749,7 @@ struct Index {
   }
 
   @Builder
-  detailRow(k: string, v: string) {
+  detailRow(k: ResourceStr, v: ResourceStr) {
     Row() {
       Text(k).fontSize(AppFonts.md).fontColor(AppColors.muted)
       Blank()
@@ -1748,7 +1763,7 @@ struct Index {
   detailPane(p: ConnectionProfile) {
     Scroll() {
       Column() {
-        Text('← Connections')
+        Text($r('app.string.back_connections'))
           .fontSize(AppFonts.md)
           .fontColor(AppColors.accent)
           .margin({ bottom: 16 })
@@ -1765,23 +1780,23 @@ struct Index {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           if (this.selectedConnState === 'connected') {
-            Button('Disconnect')
+            Button($r('app.string.disconnect'))
               .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
               .border({ width: 1, color: AppColors.border })
               .enabled(!this.profileLifecycleOperationActive(p.id))
               .onClick((): void => { this.disconnectProfile(p); })
           } else {
-            Button(this.selectedConnState === 'connecting' ? 'Connecting…' : 'Connect')
+            Button(this.selectedConnState === 'connecting' ? $r('app.string.connecting') : $r('app.string.connect'))
               .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(Color.White)
               .enabled(this.selectedConnState !== 'connecting' && !this.profileLifecycleOperationActive(p.id))
               .onClick((): void => { this.connectProfile(p); })
           }
-          Button('Edit')
+          Button($r('app.string.menu_edit'))
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.text)
             .border({ width: 1, color: AppColors.border })
             .enabled(!this.profileLifecycleOperationActive(p.id))
             .onClick((): void => { this.openEditDialog(p); })
-          Button(this.profileDeletionState.isPending(p.id) ? 'Deleting…' : 'Delete')
+          Button(this.profileDeletionState.isPending(p.id) ? $r('app.string.deleting') : $r('app.string.delete'))
             .height(38).borderRadius(8).backgroundColor(AppColors.panel).fontColor(AppColors.warn)
             .border({ width: 1, color: AppColors.border })
             .enabled(!this.profileDeleteOperationActive(p.id))
@@ -1791,15 +1806,16 @@ struct Index {
         .margin({ bottom: 22 })
 
         Column() {
-          this.detailRow('Server', formatServerProductVersion(this.serverIdentityFor(p)))
+          this.detailRow($r('app.string.server'), formatServerProductVersion(this.serverIdentityFor(p)))
           Divider().color(AppColors.border)
-          this.detailRow('Username', p.user)
+          this.detailRow($r('app.string.username'), p.user)
           Divider().color(AppColors.border)
-          this.detailRow('Database type', p.kind)
+          this.detailRow($r('app.string.database_type'), p.kind)
           Divider().color(AppColors.border)
-          this.detailRow('Security', '🔒 ' + sslModeLabel(p.ssl))
+          this.detailRow($r('app.string.security'), $r('app.string.secure_label',
+            localizedText(this.appLanguage, sslModeLabel(p.ssl))))
           Divider().color(AppColors.border)
-          this.detailRow('Last used', p.lastUsed)
+          this.detailRow($r('app.string.last_used'), p.lastUsed)
         }
         .width('100%')
         .backgroundColor(AppColors.panel)
@@ -1827,13 +1843,13 @@ struct Index {
           .fontSize(AppFonts.sm)
           .fontColor(AppColors.err)
           .layoutWeight(1)
-        Button('Retry Delete')
+        Button($r('app.string.retry_delete'))
           .height(30)
           .fontSize(AppFonts.sm)
           .backgroundColor(AppColors.err)
           .fontColor(AppColors.panel)
           .enabled(!this.profileDeleteOperationActive(profile.id))
-          .accessibilityText('Retry deleting connection ' + profile.name)
+          .accessibilityText($r('app.string.retry_deleting_connection', profile.name))
           .onClick((): void => this.confirmDelete(profile))
       }
       .width('100%')
@@ -1849,12 +1865,12 @@ struct Index {
         .fontSize(AppFonts.sm)
         .fontColor(AppColors.err)
         .layoutWeight(1)
-      Button('Retry recovery')
+      Button($r('app.string.retry_recovery'))
         .height(32)
         .fontSize(AppFonts.xs)
         .backgroundColor(AppColors.err)
         .fontColor(AppColors.panel)
-        .accessibilityText('Retry saved connection recovery')
+        .accessibilityText($r('app.string.retry_connection_recovery'))
         .onClick((): void => this.recoverConnections())
     }
     .width('100%')
@@ -1866,12 +1882,12 @@ struct Index {
   @Builder
   engineFailureBand() {
     Row({ space: 10 }) {
-      Text('Database engine stopped. Drafts and decoded results are preserved.')
+      Text($r('app.string.engine_stopped'))
         .fontSize(AppFonts.sm)
         .fontColor(AppColors.err)
         .layoutWeight(1)
         .maxLines(2)
-      Button('Reconnect')
+      Button($r('app.string.reconnect'))
         .height(32)
         .fontSize(AppFonts.xs)
         .enabled(this.activeProfile() !== null || this.currentProfile() !== null)
@@ -1892,28 +1908,30 @@ struct Index {
   profileContextResolutionBand() {
     Column({ space: 4 }) {
       Row({ space: 8 }) {
-        Text((this.profileContextAction === ProfileContextAction.Delete ?
-          'Delete ' : 'Disconnect ') + this.profileContextProfileName +
-          '? Resolve ' + this.profileContextTransactionCount + ' open transaction(s) first.')
+        Text(this.profileContextAction === ProfileContextAction.Delete ?
+          $r('app.string.delete_profile_transactions', this.profileContextProfileName,
+            this.profileContextTransactionCount) :
+          $r('app.string.disconnect_profile_transactions', this.profileContextProfileName,
+            this.profileContextTransactionCount))
           .fontSize(AppFonts.sm)
           .fontColor(AppColors.warn)
           .layoutWeight(1)
           .maxLines(2)
-        Button('Cancel')
+        Button($r('app.string.cancel'))
           .height(30)
           .fontSize(AppFonts.xs)
           .enabled(!this.profileContextPending)
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .onClick((): void => this.cancelProfileContextResolution())
-        Button('Roll back all')
+        Button($r('app.string.rollback_all'))
           .height(30)
           .fontSize(AppFonts.xs)
           .enabled(!this.profileContextPending)
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .onClick((): void => this.resolvePendingProfileContext(false))
-        Button('Commit all')
+        Button($r('app.string.commit_all'))
           .height(30)
           .fontSize(AppFonts.xs)
           .enabled(!this.profileContextPending)
@@ -1923,7 +1941,7 @@ struct Index {
       }
       .width('100%')
       if (this.profileContextPending || this.profileContextError.length > 0) {
-        Text(this.profileContextPending ? 'Resolving transactions…' : this.profileContextError)
+        Text(this.profileContextPending ? $r('app.string.resolving_transactions') : this.profileContextError)
           .fontSize(AppFonts.xs)
           .fontColor(this.profileContextPending ? AppColors.muted : AppColors.err)
           .width('100%')
@@ -1957,8 +1975,8 @@ struct Index {
         .backgroundColor(this.sqlEditorContext.cancelling ? AppColors.muted : AppColors.err)
         .enabled(!this.sqlEditorContext.cancelling)
         .accessibilityText(this.sqlEditorContext.cancelling ?
-          'Query cancellation in progress' : 'Stop query')
-        .bindTips(this.sqlEditorContext.cancelling ? 'Cancelling…' : 'Stop query')
+          $r('app.string.cancellation_in_progress') : $r('app.string.stop_query'))
+        .bindTips(this.sqlEditorContext.cancelling ? $r('app.string.cancelling') : $r('app.string.stop_query'))
         .onClick((): void => this.sqlEditorHandlers.stopRun())
       } else {
         Button({ type: ButtonType.Normal }) {
@@ -1972,34 +1990,34 @@ struct Index {
         .borderRadius(6)
         .backgroundColor(AppColors.accent)
         .enabled(this.sqlEditorContext.canRun)
-        .accessibilityText('Run current statement or selection')
-        .bindTips('Run current statement or selection')
+        .accessibilityText($r('app.string.run_statement_selection'))
+        .bindTips($r('app.string.run_statement_selection'))
         .onClick((): void => this.sqlEditorHandlers.runStatement())
       }
-      this.workspaceActionIcon('sys.symbol.folder', 'Open SQL document',
+      this.workspaceActionIcon('sys.symbol.folder', $r('app.string.open_sql_document'),
         this.sqlEditorContext.documentActionsEnabled,
         (): void => this.sqlEditorHandlers.openDocument())
-      this.workspaceActionIcon('sys.symbol.save', 'Save SQL document',
+      this.workspaceActionIcon('sys.symbol.save', $r('app.string.save_sql_document'),
         this.sqlEditorContext.documentActionsEnabled,
         (): void => this.sqlEditorHandlers.saveDocument())
-      this.workspaceActionIcon('sys.symbol.arrow_down_to_line', 'Save SQL document as',
+      this.workspaceActionIcon('sys.symbol.arrow_down_to_line', $r('app.string.save_sql_document_as'),
         this.sqlEditorContext.documentActionsEnabled,
         (): void => this.sqlEditorHandlers.saveDocumentAs())
       this.workspaceActionIcon(this.sqlEditorContext.editorThemeDark ?
         'sys.symbol.moon' : 'sys.symbol.sun_max',
         this.sqlEditorContext.editorThemeDark ?
-          'Switch editor to light theme' : 'Switch editor to dark theme',
+          $r('app.string.editor_light_theme') : $r('app.string.editor_dark_theme'),
         true, (): void => this.sqlEditorHandlers.toggleTheme())
       this.workspaceActionIcon(this.sqlEditorContext.resultsBeside ?
         'sys.symbol.rectangle_grid_2x1' : 'sys.symbol.rectangle_grid_1x2',
         this.sqlEditorContext.resultsBeside ?
-          'Place results below editor' : 'Place results beside editor',
+          $r('app.string.results_below') : $r('app.string.results_beside'),
         true, (): void => this.sqlEditorHandlers.togglePaneOrientation())
     }
   }
 
   @Builder
-  workspaceActionIcon(symbol: string, label: string, enabled: boolean, action: () => void) {
+  workspaceActionIcon(symbol: string, label: Resource, enabled: boolean, action: () => void) {
     Button({ type: ButtonType.Normal }) {
       SymbolGlyph($r(symbol))
         .fontSize(20)
@@ -2053,8 +2071,8 @@ struct Index {
           .border({ width: 1, color: AppColors.border })
           .enabled(this.activeProfile() !== null &&
             !this.profileLifecycleOperationActive(this.activeConnId))
-          .accessibilityText('Disconnect this connection')
-          .bindTips('Disconnect')
+          .accessibilityText($r('app.string.disconnect_connection'))
+          .bindTips($r('app.string.disconnect'))
           .onClick((): void => {
             const profile = this.activeProfile();
             if (profile !== null) this.disconnectProfile(profile);
@@ -2235,7 +2253,8 @@ struct Index {
         refreshEnabled: this.canRefreshShell(),
         queryEditorEnabled: this.canOpenQueryEditor(),
         serverStatusEnabled: this.canOpenServerMetrics(),
-        serverStatusText: serverStatusMenuText(this.canOpenServerMetrics())
+        serverStatusText: this.canOpenServerMetrics() ? $r('app.string.server_status') :
+          $r('app.string.server_status_unavailable')
       })
       Toolbar({
         onHome: (): void => { this.showHome(); },

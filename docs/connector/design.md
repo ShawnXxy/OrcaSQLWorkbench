@@ -462,6 +462,7 @@ export enum ConnectionConfigField {
 export class ConnectionValidationIssue {
   field: ConnectionConfigField;
   error: OrcaSqlError;
+  invalidValue?: string;
 }
 
 export class SslConfig {
@@ -513,7 +514,9 @@ export class ConnectionConfig {
 `validateIssues()` returns every failed invariant in stable form order, pairing the neutral field
 identifier with its `OrcaSqlError`. `validate()` remains backward-compatible by returning those same
 errors in the same order. The connection dialog uses the field identifiers for inline warning
-borders and messages without adding UI concepts to the HAR.
+borders and messages without adding UI concepts to the HAR. Unsupported TLS-version issues also
+carry the normalized rejected version in optional `invalidValue`, allowing callers to localize
+that feedback without parsing or modifying the original diagnostic.
 
 > **`SslMode` is enforced before credentials.** `PREFERRED` uses TLS only when the server offers
 > it; `REQUIRED` and both verification modes fail if `CLIENT_SSL` is absent. `VERIFY_CA` uses the

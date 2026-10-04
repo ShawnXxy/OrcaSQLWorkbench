@@ -932,6 +932,10 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
+History search matches SQL, profile names, schemas, error codes, SQLSTATE, and canonical outcome
+identifiers. It also accepts outcome labels in the current application language, including
+spaced English labels. These search labels do not change the stored outcome identifiers or entries.
+
 The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Target-device mixed-profile validation is tracked by [roadmap S3](../roadmap.md#s3).
 
 Existence-check, read, and parse failures retain the store's cached entries and expose

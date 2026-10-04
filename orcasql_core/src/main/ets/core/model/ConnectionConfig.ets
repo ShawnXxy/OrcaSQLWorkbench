@@ -22,10 +22,12 @@ export enum ConnectionConfigField {
 export class ConnectionValidationIssue {
   field: ConnectionConfigField;
   error: OrcaSqlError;
+  invalidValue?: string;
 
-  constructor(field: ConnectionConfigField, error: OrcaSqlError) {
+  constructor(field: ConnectionConfigField, error: OrcaSqlError, invalidValue?: string) {
     this.field = field;
     this.error = error;
+    this.invalidValue = invalidValue;
   }
 }
 
@@ -135,7 +137,7 @@ export class ConnectionConfig {
           if (normalized !== 'TLSv1.2' && normalized !== 'TLSv1.3') {
             issues.push(new ConnectionValidationIssue(ConnectionConfigField.TlsVersions,
               new OrcaSqlError(OrcaSqlErrorKind.Validation,
-                'Unsupported TLS version: ' + normalized)));
+                'Unsupported TLS version: ' + normalized), normalized));
           }
         }
       }

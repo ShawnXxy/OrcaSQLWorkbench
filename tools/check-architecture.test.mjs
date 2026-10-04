@@ -204,6 +204,32 @@ test('updates editor activation seed before its watched trigger', () => {
       "@Prop @Watch('onActivationChanged') activationRevision: number;"), []);
 });
 
+test('preserves retention and accessibility guards for localized controls', () => {
+  const resultPath = 'entry/src/main/ets/features/sql-editor/components/ResultPane.ets';
+  const source = 'onDiscardIncoming: () => void; onCancelRetention: () => void;\n' +
+    'if (this.resultTabs().length > 0 && !this.retentionBlocked) {}\n' +
+    'if (!this.retentionBlocked && this.selectedResult() !== null) {}\n' +
+    'if (!this.retentionBlocked && this.showExportOptions) {}\n' +
+    'contentMode() { return resultPaneContentMode(this.retentionBlocked, this.selectedPane); }\n' +
+    'if (this.contentMode() === ResultPaneContentMode.Pressure) {}\n' +
+    "retentionPressureContent() { Scroll() { Button($r('app.string.release_older')).height(44); " +
+    "Button($r('app.string.discard_incoming')).height(44); Button($r('app.string.cancel_query')).height(44); }\n" +
+    '.scrollable(ScrollDirection.Horizontal) }';
+  assert.deepEqual(fileArchitectureViolations(resultPath, source), []);
+  assert.match(fileArchitectureViolations(resultPath, source.replace('.height(44)', '.height(20)')).join('\n'),
+    /44-vp targets/);
+  assert.match(fileArchitectureViolations(resultPath,
+    source.replace("Button($r('app.string.release_older'))", 'Text("")')).join('\n'), /Release, Discard, and Cancel/);
+  assert.match(fileArchitectureViolations('entry/src/main/ets/app/shell/MenuBar.ets',
+    "Text($r('app.string.menu_tools')).accessibilityText(this.serverStatusAccessibilityText)").join('\n'),
+    /Tools accessibility text/);
+  const contextPath = 'entry/src/main/ets/features/sql-editor/model/SqlEditorContext.ets';
+  assert.deepEqual(fileArchitectureViolations(contextPath,
+    "[$r('app.string.rows_10000'), $r('app.string.rows_50000')]"), []);
+  assert.match(fileArchitectureViolations(contextPath, "[$r('app.string.rows_10000')]").join('\n'),
+    /10,000 and 50,000/);
+});
+
 test('keeps documented SQL result limits available', () => {
   const path = 'entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets';
   assert.match(fileArchitectureViolations(path,

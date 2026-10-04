@@ -24,13 +24,13 @@ export const SSL_MODE_ORDER: SslMode[] = [
 ];
 
 /** Human-friendly label for a canonical SslMode value (e.g. verify_ca → "Verify CA"). */
-export function sslModeLabel(mode: SslMode): string {
+export function sslModeLabel(mode: SslMode): ResourceStr {
   switch (mode) {
-    case SslMode.DISABLED: return 'Disabled';
-    case SslMode.PREFERRED: return 'Preferred';
-    case SslMode.REQUIRED: return 'Required';
-    case SslMode.VERIFY_CA: return 'Verify CA';
-    case SslMode.VERIFY_IDENTITY: return 'Verify Identity';
+    case SslMode.DISABLED: return $r('app.string.disabled');
+    case SslMode.PREFERRED: return $r('app.string.preferred');
+    case SslMode.REQUIRED: return $r('app.string.required');
+    case SslMode.VERIFY_CA: return $r('app.string.verify_ca');
+    case SslMode.VERIFY_IDENTITY: return $r('app.string.verify_identity');
     default: return String(mode);
   }
 }

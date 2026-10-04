@@ -4,7 +4,7 @@ const MAX_EDITOR_SCROLL_OFFSET = 1_000_000_000;
 export type EditorCommandName =
   'activateTab' | 'closeTab' | 'replaceDocument' | 'getSnapshot' |
   'setDialectContext' | 'formatRange' | 'focusEditor' | 'revealRange' | 'insertText' |
-  'requestExecution' | 'setTheme' | 'setKeymap' | 'setDiagnostics';
+  'requestExecution' | 'setTheme' | 'setKeymap' | 'setLanguage' | 'setDiagnostics';
 
 export interface EditorCommand {
   version: number;
@@ -27,7 +27,7 @@ export interface EditorEvent {
 const COMMAND_NAMES = new Set<EditorCommandName>([
   'activateTab', 'closeTab', 'replaceDocument', 'getSnapshot',
   'setDialectContext', 'formatRange', 'focusEditor', 'revealRange', 'insertText',
-  'requestExecution', 'setTheme', 'setKeymap', 'setDiagnostics'
+  'requestExecution', 'setTheme', 'setKeymap', 'setLanguage', 'setDiagnostics'
 ]);
 
 export interface EditorRange {
@@ -116,6 +116,12 @@ export function keymapPreferencePayload(command: EditorCommand, activeTabId: str
   const behavior = command.payload?.tabKeyBehavior;
   if (behavior !== 'indent' && behavior !== 'focus') throw new Error('Invalid Tab key behavior');
   return behavior;
+}
+
+export function languagePreferencePayload(command: EditorCommand): 'zh-Hans' | 'en' {
+  const language = command.payload?.language;
+  if (language !== 'zh-Hans' && language !== 'en') throw new Error('Invalid editor language');
+  return language;
 }
 
 function validatePreferenceContext(command: EditorCommand, activeTabId: string,

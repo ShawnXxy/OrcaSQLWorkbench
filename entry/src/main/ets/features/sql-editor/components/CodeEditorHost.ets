@@ -3,8 +3,10 @@ import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
+import { localizedText } from '../../../shared/i18n/LocalizedText';
 import { activateTabCommand, closeTabCommand, dialectContextCommand, insertTextCommand,
-  diagnosticsCommand, keymapCommand, requestExecutionCommand, snapshotCommand,
+  diagnosticsCommand, keymapCommand, languageCommand, requestExecutionCommand, snapshotCommand,
   revealRangeCommand, themeCommand, EditorBridgeEvent, EditorCommand,
   CompletionMetadataEnvelope, EditorCompletionMetadataRequestPayload, EditorExecutePayload,
   EditorExecutionRequest, EditorExecutionStatement,
@@ -29,6 +31,8 @@ class EditorEventProxy {
 
 @Component
 export struct CodeEditorHost {
+  @StorageProp('appLanguage') @Watch('onAppLanguageChanged') private appLanguage: AppLanguage =
+    AppLanguage.Chinese;
   @Prop tabId: string;
   @Prop closedTabId: string;
   @Prop closedTabVersion: number;
@@ -301,6 +305,10 @@ export struct CodeEditorHost {
     if (this.pageReady) this.sendKeymapPreference();
   }
 
+  private onAppLanguageChanged(): void {
+    if (this.pageReady) this.sendLanguagePreference();
+  }
+
   private onDiagnosticsChanged(): void {
     if (this.pageReady) this.sendServerDiagnostics();
   }
@@ -405,6 +413,13 @@ export struct CodeEditorHost {
   private sendEditorPreferences(): void {
     this.sendThemePreference();
     this.sendKeymapPreference();
+    this.sendLanguagePreference();
+  }
+
+  private sendLanguagePreference(): void {
+    this.contextSequence++;
+    this.sendCommand(languageCommand('preference-language-' + this.contextSequence, this.tabId,
+      this.documentVersion, this.appLanguage));
   }
 
   private sendThemePreference(): void {
@@ -507,6 +522,15 @@ export struct CodeEditorHost {
     this.toolbarExecutionTimerId = 0;
   }
 
+  private failureDescription(): string {
+    let message = $r('app.string.editor_unresponsive');
+    if (this.editorFailureKind === EditorFailureKind.Load) message = $r('app.string.editor_load_failed');
+    else if (this.editorFailureKind === EditorFailureKind.Render) message = $r('app.string.editor_render_failed');
+    else if (this.editorFailureKind === EditorFailureKind.Bridge) message = $r('app.string.editor_bridge_failed');
+    return localizedText(this.appLanguage, $r('app.string.editor_snapshot_preserved'),
+      localizedText(this.appLanguage, message));
+  }
+
   aboutToAppear(): void {
     const ctx = getContext(this) as common.Context;
     ctx.eventHub.on('orcasql.app.background', this.backgroundHandler);
@@ -564,17 +588,16 @@ export struct CodeEditorHost {
 
       if (this.editorFailureKind !== EditorFailureKind.None) {
         Column({ space: 10 }) {
-          Text('SQL editor unavailable')
+          Text($r('app.string.editor_unavailable'))
             .fontSize(AppFonts.lg)
             .fontWeight(FontWeight.Bold)
             .fontColor(AppColors.err)
-          Text(editorFailureMessage(this.editorFailureKind) +
-            ' The latest local snapshot is preserved.')
+          Text(this.failureDescription())
             .fontSize(AppFonts.sm)
             .fontColor(AppColors.text)
             .textAlign(TextAlign.Center)
             .maxLines(3)
-          Button(this.editorRecovering ? 'Reloading...' : 'Reload editor')
+          Button(this.editorRecovering ? $r('app.string.reloading') : $r('app.string.reload_editor'))
             .height(34)
             .fontSize(AppFonts.sm)
             .enabled(!this.editorRecovering)

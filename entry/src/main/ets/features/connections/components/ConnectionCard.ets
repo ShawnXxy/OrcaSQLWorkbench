@@ -2,16 +2,19 @@ import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
 import { driverById } from '../data/DbDrivers';
 import { SslMode } from '@arkdb/mysql';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
+import { localizedText } from '../../../shared/i18n/LocalizedText';
 
 /** A saved-connection card for the home launcher grid. */
 @Component
 export struct ConnectionCard {
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   @Require profile: ConnectionProfile;
   onOpen: (id: string) => void = () => {};
   @State private hovered: boolean = false;
 
   @Builder
-  tag(label: string, fg: string, bg: string) {
+  tag(label: ResourceStr, fg: string, bg: string) {
     Text(label)
       .fontSize(AppFonts.xs)
       .fontColor(fg)
@@ -23,7 +26,8 @@ export struct ConnectionCard {
   @Builder
   securityTag() {
     if (this.profile.ssl === SslMode.REQUIRED) {
-      this.tag('🔒 ' + sslModeLabel(this.profile.ssl), AppColors.ok, AppColors.okBg)
+      this.tag($r('app.string.secure_label', localizedText(this.appLanguage,
+        sslModeLabel(this.profile.ssl))), AppColors.ok, AppColors.okBg)
     } else if (this.profile.ssl === SslMode.VERIFY_CA || this.profile.ssl === SslMode.VERIFY_IDENTITY) {
       this.tag(sslModeLabel(this.profile.ssl), AppColors.warn, AppColors.warnBg)
     } else {
@@ -32,7 +36,7 @@ export struct ConnectionCard {
   }
 
   @Builder
-  metaRow(k: string, v: string) {
+  metaRow(k: ResourceStr, v: string) {
     Row() {
       Text(k).fontSize(AppFonts.sm).fontColor(AppColors.muted)
       Blank()
@@ -71,10 +75,10 @@ export struct ConnectionCard {
       .width('100%')
 
       Column({ space: 6 }) {
-        this.metaRow('User', this.profile.user)
-        this.metaRow('Engine', driverById(this.profile.driverId).name)
+        this.metaRow($r('app.string.user'), this.profile.user)
+        this.metaRow($r('app.string.engine'), driverById(this.profile.driverId).name)
         Row() {
-          Text('Security').fontSize(AppFonts.sm).fontColor(AppColors.muted)
+          Text($r('app.string.security')).fontSize(AppFonts.sm).fontColor(AppColors.muted)
           Blank()
           this.securityTag()
         }.width('100%')

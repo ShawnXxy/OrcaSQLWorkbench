@@ -1,0 +1,2024 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "OrcaSQL Workbench database client entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Connect to MySQL servers, browse schemas, and run SQL queries"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "OrcaSQL Workbench"
+    },
+    {
+      "name": "settings",
+      "value": "Settings"
+    },
+    {
+      "name": "language",
+      "value": "Language"
+    },
+    {
+      "name": "language_menu",
+      "value": "Language…"
+    },
+    {
+      "name": "language_description",
+      "value": "Applies immediately and is saved for the next launch."
+    },
+    {
+      "name": "application_language",
+      "value": "Application language"
+    },
+    {
+      "name": "language_error",
+      "value": "The language setting could not be loaded, applied, or saved. Retry."
+    },
+    {
+      "name": "retry",
+      "value": "Retry"
+    },
+    {
+      "name": "menu_file",
+      "value": "File"
+    },
+    {
+      "name": "menu_edit",
+      "value": "Edit"
+    },
+    {
+      "name": "menu_view",
+      "value": "View"
+    },
+    {
+      "name": "menu_tools",
+      "value": "Tools"
+    },
+    {
+      "name": "new_connection_menu",
+      "value": "New Connection…"
+    },
+    {
+      "name": "new_connection",
+      "value": "New Connection"
+    },
+    {
+      "name": "preferences_menu",
+      "value": "Preferences…"
+    },
+    {
+      "name": "preferences",
+      "value": "Preferences"
+    },
+    {
+      "name": "close_preferences",
+      "value": "Close preferences"
+    },
+    {
+      "name": "toggle_sidebar",
+      "value": "Toggle Sidebar"
+    },
+    {
+      "name": "refresh",
+      "value": "Refresh"
+    },
+    {
+      "name": "query_editor",
+      "value": "Query Editor"
+    },
+    {
+      "name": "server_status",
+      "value": "Server Status"
+    },
+    {
+      "name": "server_status_unavailable",
+      "value": "Server Status — requires a connected metrics-capable profile"
+    },
+    {
+      "name": "title_subtitle",
+      "value": "  — HarmonyOS Database Client"
+    },
+    {
+      "name": "ready_suffix",
+      "value": " · ready"
+    },
+    {
+      "name": "hide_navigator",
+      "value": "Hide connections navigator"
+    },
+    {
+      "name": "show_navigator",
+      "value": "Show connections navigator"
+    },
+    {
+      "name": "connections_home",
+      "value": "Connections home"
+    },
+    {
+      "name": "go_connections_home",
+      "value": "Go to connections home"
+    },
+    {
+      "name": "home",
+      "value": "Home"
+    },
+    {
+      "name": "active_connection",
+      "value": "Active database connection"
+    },
+    {
+      "name": "active_schema",
+      "value": "Active database schema"
+    },
+    {
+      "name": "search_connections",
+      "value": "Search connections…"
+    },
+    {
+      "name": "search_saved_connections",
+      "value": "Search saved connections"
+    },
+    {
+      "name": "connections",
+      "value": "Connections"
+    },
+    {
+      "name": "navigator_connections",
+      "value": "CONNECTIONS"
+    },
+    {
+      "name": "saved_connections_description",
+      "value": "Saved database connections · passwords stored in the secure keystore"
+    },
+    {
+      "name": "back_connections",
+      "value": "← Connections"
+    },
+    {
+      "name": "connect",
+      "value": "Connect"
+    },
+    {
+      "name": "connecting",
+      "value": "Connecting…"
+    },
+    {
+      "name": "disconnect",
+      "value": "Disconnect"
+    },
+    {
+      "name": "delete",
+      "value": "Delete"
+    },
+    {
+      "name": "deleting",
+      "value": "Deleting…"
+    },
+    {
+      "name": "server",
+      "value": "Server"
+    },
+    {
+      "name": "username",
+      "value": "Username"
+    },
+    {
+      "name": "database_type",
+      "value": "Database type"
+    },
+    {
+      "name": "security",
+      "value": "Security"
+    },
+    {
+      "name": "last_used",
+      "value": "Last used"
+    },
+    {
+      "name": "user",
+      "value": "User"
+    },
+    {
+      "name": "engine",
+      "value": "Engine"
+    },
+    {
+      "name": "retry_delete",
+      "value": "Retry Delete"
+    },
+    {
+      "name": "retry_recovery",
+      "value": "Retry recovery"
+    },
+    {
+      "name": "retry_connection_recovery",
+      "value": "Retry saved connection recovery"
+    },
+    {
+      "name": "engine_stopped",
+      "value": "Database engine stopped. Drafts and decoded results are preserved."
+    },
+    {
+      "name": "reconnect",
+      "value": "Reconnect"
+    },
+    {
+      "name": "cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "rollback_all",
+      "value": "Roll back all"
+    },
+    {
+      "name": "commit_all",
+      "value": "Commit all"
+    },
+    {
+      "name": "resolving_transactions",
+      "value": "Resolving transactions…"
+    },
+    {
+      "name": "cancellation_in_progress",
+      "value": "Query cancellation in progress"
+    },
+    {
+      "name": "stop_query",
+      "value": "Stop query"
+    },
+    {
+      "name": "cancelling",
+      "value": "Cancelling…"
+    },
+    {
+      "name": "run_statement_selection",
+      "value": "Run current statement or selection"
+    },
+    {
+      "name": "open_sql_document",
+      "value": "Open SQL document"
+    },
+    {
+      "name": "save_sql_document",
+      "value": "Save SQL document"
+    },
+    {
+      "name": "save_sql_document_as",
+      "value": "Save SQL document as"
+    },
+    {
+      "name": "editor_light_theme",
+      "value": "Switch editor to light theme"
+    },
+    {
+      "name": "editor_dark_theme",
+      "value": "Switch editor to dark theme"
+    },
+    {
+      "name": "results_below",
+      "value": "Place results below editor"
+    },
+    {
+      "name": "results_beside",
+      "value": "Place results beside editor"
+    },
+    {
+      "name": "disconnect_connection",
+      "value": "Disconnect this connection"
+    },
+    {
+      "name": "sql_editor",
+      "value": "SQL editor"
+    },
+    {
+      "name": "keyword_case",
+      "value": "Keyword case"
+    },
+    {
+      "name": "keyword_case_description",
+      "value": "How SQL keywords are completed and formatted."
+    },
+    {
+      "name": "keyword_case_accessibility",
+      "value": "SQL keyword case"
+    },
+    {
+      "name": "tab_key",
+      "value": "Tab key"
+    },
+    {
+      "name": "tab_key_description",
+      "value": "Indent SQL or move focus out of the editor."
+    },
+    {
+      "name": "tab_key_accessibility",
+      "value": "Tab key behavior"
+    },
+    {
+      "name": "execution",
+      "value": "Execution"
+    },
+    {
+      "name": "statement_timeout",
+      "value": "Statement timeout"
+    },
+    {
+      "name": "timeout_description",
+      "value": "Applies only where the driver supports graceful cancellation."
+    },
+    {
+      "name": "maximum_rows",
+      "value": "Maximum rows"
+    },
+    {
+      "name": "maximum_rows_description",
+      "value": "Rows fetched per result before truncating."
+    },
+    {
+      "name": "maximum_rows_accessibility",
+      "value": "Maximum rows per result"
+    },
+    {
+      "name": "script_errors",
+      "value": "Script errors"
+    },
+    {
+      "name": "script_errors_description",
+      "value": "What a script does after a failed statement."
+    },
+    {
+      "name": "script_errors_accessibility",
+      "value": "Script error policy"
+    },
+    {
+      "name": "autocommit",
+      "value": "Autocommit"
+    },
+    {
+      "name": "autocommit_description",
+      "value": "Shared by every query tab. A tab with an open transaction must be resolved first."
+    },
+    {
+      "name": "autocommit_accessibility",
+      "value": "Autocommit for all query tabs"
+    },
+    {
+      "name": "autocommit_enabled",
+      "value": "Autocommit enabled"
+    },
+    {
+      "name": "manual_transactions",
+      "value": "Manual transactions"
+    },
+    {
+      "name": "open_editor_settings",
+      "value": "Open a query editor to change the SQL editor settings."
+    },
+    {
+      "name": "done",
+      "value": "Done"
+    },
+    {
+      "name": "keyword_upper",
+      "value": "Aa · UPPER"
+    },
+    {
+      "name": "keyword_lower",
+      "value": "Aa · lower"
+    },
+    {
+      "name": "tab_indent",
+      "value": "Tab: Indent"
+    },
+    {
+      "name": "tab_focus",
+      "value": "Tab: Move focus"
+    },
+    {
+      "name": "timeout_off",
+      "value": "Timeout: Off"
+    },
+    {
+      "name": "timeout_5",
+      "value": "Timeout: 5 s"
+    },
+    {
+      "name": "timeout_15",
+      "value": "Timeout: 15 s"
+    },
+    {
+      "name": "timeout_30",
+      "value": "Timeout: 30 s"
+    },
+    {
+      "name": "timeout_60",
+      "value": "Timeout: 60 s"
+    },
+    {
+      "name": "stop_on_error",
+      "value": "Stop on error"
+    },
+    {
+      "name": "continue_on_error",
+      "value": "Continue on error"
+    },
+    {
+      "name": "rows_100",
+      "value": "Rows: 100"
+    },
+    {
+      "name": "rows_500",
+      "value": "Rows: 500"
+    },
+    {
+      "name": "rows_1000",
+      "value": "Rows: 1,000"
+    },
+    {
+      "name": "rows_5000",
+      "value": "Rows: 5,000"
+    },
+    {
+      "name": "rows_10000",
+      "value": "Rows: 10,000"
+    },
+    {
+      "name": "rows_50000",
+      "value": "Rows: 50,000"
+    },
+    {
+      "name": "connection_name",
+      "value": "Connection Name"
+    },
+    {
+      "name": "host",
+      "value": "Host"
+    },
+    {
+      "name": "port",
+      "value": "Port"
+    },
+    {
+      "name": "password",
+      "value": "Password"
+    },
+    {
+      "name": "default_schema_optional",
+      "value": "Default Schema (optional)"
+    },
+    {
+      "name": "schema_example",
+      "value": "e.g. app_production"
+    },
+    {
+      "name": "ssl_mode",
+      "value": "SSL Mode"
+    },
+    {
+      "name": "ssl_description",
+      "value": "Preferred uses TLS when the server offers it. Verify CA/Identity also validate the server certificate."
+    },
+    {
+      "name": "ca_certificate",
+      "value": "CA Certificate"
+    },
+    {
+      "name": "system_ca_placeholder",
+      "value": "Use system CA when empty"
+    },
+    {
+      "name": "browse",
+      "value": "Browse"
+    },
+    {
+      "name": "ca_modes_description",
+      "value": "Used only by Verify CA and Verify Identity."
+    },
+    {
+      "name": "client_certificate",
+      "value": "Client Certificate"
+    },
+    {
+      "name": "client_private_key",
+      "value": "Client Private Key"
+    },
+    {
+      "name": "tls_version",
+      "value": "TLS Version"
+    },
+    {
+      "name": "cipher_suites",
+      "value": "Cipher Suites (optional OpenSSL list)"
+    },
+    {
+      "name": "platform_defaults_placeholder",
+      "value": "Use platform defaults when empty"
+    },
+    {
+      "name": "connect_timeout",
+      "value": "Connect Timeout (ms)"
+    },
+    {
+      "name": "enabled",
+      "value": "Enabled"
+    },
+    {
+      "name": "disabled",
+      "value": "Disabled"
+    },
+    {
+      "name": "preferred",
+      "value": "Preferred"
+    },
+    {
+      "name": "required",
+      "value": "Required"
+    },
+    {
+      "name": "verify_ca",
+      "value": "Verify CA"
+    },
+    {
+      "name": "verify_identity",
+      "value": "Verify Identity"
+    },
+    {
+      "name": "coming_soon",
+      "value": "Coming soon"
+    },
+    {
+      "name": "new_database_connection",
+      "value": "New Database Connection"
+    },
+    {
+      "name": "choose_database_engine",
+      "value": "Choose a database engine"
+    },
+    {
+      "name": "continue",
+      "value": "Continue"
+    },
+    {
+      "name": "engine_unavailable",
+      "value": "This engine is not available yet"
+    },
+    {
+      "name": "save_waiting",
+      "value": "The save is waiting. No settings or credentials have been saved."
+    },
+    {
+      "name": "cancel_save",
+      "value": "Cancel save"
+    },
+    {
+      "name": "general",
+      "value": "General"
+    },
+    {
+      "name": "advanced",
+      "value": "Advanced"
+    },
+    {
+      "name": "saving_connection",
+      "value": "Saving connection…"
+    },
+    {
+      "name": "testing_connection",
+      "value": "Testing connection…"
+    },
+    {
+      "name": "back",
+      "value": "‹ Back"
+    },
+    {
+      "name": "test_connection",
+      "value": "⚡ Test Connection"
+    },
+    {
+      "name": "save",
+      "value": "Save"
+    },
+    {
+      "name": "save_connect",
+      "value": "Save & Connect"
+    },
+    {
+      "name": "stale",
+      "value": "stale"
+    },
+    {
+      "name": "object_actions",
+      "value": "Object actions"
+    },
+    {
+      "name": "new_query_in_schema",
+      "value": "New query in schema"
+    },
+    {
+      "name": "select_first_100_rows",
+      "value": "Select first 100 rows"
+    },
+    {
+      "name": "insert_qualified_name",
+      "value": "Insert qualified name"
+    },
+    {
+      "name": "copy_qualified_name",
+      "value": "Copy qualified name"
+    },
+    {
+      "name": "disconnect_profile",
+      "value": "Disconnect connection"
+    },
+    {
+      "name": "refresh_metadata",
+      "value": "Refresh metadata"
+    },
+    {
+      "name": "retry_draft_recovery",
+      "value": "Retry local draft recovery without replacing current edits"
+    },
+    {
+      "name": "close_query_tab",
+      "value": "Close query tab"
+    },
+    {
+      "name": "new_query",
+      "value": "New query"
+    },
+    {
+      "name": "resolve_before_close",
+      "value": "Resolve the open transaction before closing this tab."
+    },
+    {
+      "name": "rollback",
+      "value": "Roll back"
+    },
+    {
+      "name": "commit",
+      "value": "Commit"
+    },
+    {
+      "name": "save_before_close",
+      "value": "Save changes before closing this query?"
+    },
+    {
+      "name": "discard",
+      "value": "Discard"
+    },
+    {
+      "name": "force_disconnect_description",
+      "value": "Graceful Stop is unavailable. Force disconnect loses this tab session and any uncommitted transaction; statement outcome may be unknown."
+    },
+    {
+      "name": "force_disconnect",
+      "value": "Force disconnect"
+    },
+    {
+      "name": "resolve_before_autocommit",
+      "value": "Enabling autocommit can commit the open transaction. Choose how to resolve it first."
+    },
+    {
+      "name": "editor",
+      "value": "Editor"
+    },
+    {
+      "name": "results",
+      "value": "Results"
+    },
+    {
+      "name": "show_sql_editor",
+      "value": "Show SQL editor"
+    },
+    {
+      "name": "show_query_results",
+      "value": "Show query results"
+    },
+    {
+      "name": "reload_editor",
+      "value": "Reload editor"
+    },
+    {
+      "name": "seven_days",
+      "value": "7 days"
+    },
+    {
+      "name": "thirty_days",
+      "value": "30 days"
+    },
+    {
+      "name": "ninety_days",
+      "value": "90 days"
+    },
+    {
+      "name": "one_year",
+      "value": "1 year"
+    },
+    {
+      "name": "queries_100",
+      "value": "100 queries"
+    },
+    {
+      "name": "queries_500",
+      "value": "500 queries"
+    },
+    {
+      "name": "queries_1000",
+      "value": "1,000 queries"
+    },
+    {
+      "name": "queries_5000",
+      "value": "5,000 queries"
+    },
+    {
+      "name": "comma",
+      "value": "Comma"
+    },
+    {
+      "name": "tab_separator",
+      "value": "Tab"
+    },
+    {
+      "name": "semicolon",
+      "value": "Semicolon"
+    },
+    {
+      "name": "double_quote",
+      "value": "Double quote"
+    },
+    {
+      "name": "single_quote",
+      "value": "Single quote"
+    },
+    {
+      "name": "empty",
+      "value": "Empty"
+    },
+    {
+      "name": "export_loaded",
+      "value": "Export loaded"
+    },
+    {
+      "name": "clear_query_history",
+      "value": "Clear query history"
+    },
+    {
+      "name": "clear_history_confirmation",
+      "value": "Permanently remove all locally stored query history?"
+    },
+    {
+      "name": "clear",
+      "value": "Clear"
+    },
+    {
+      "name": "memory_full",
+      "value": "Workspace result memory is full. Choose how to continue."
+    },
+    {
+      "name": "release_older",
+      "value": "Release older"
+    },
+    {
+      "name": "release_older_accessibility",
+      "value": "Release all older results, including pinned results"
+    },
+    {
+      "name": "discard_incoming",
+      "value": "Discard incoming"
+    },
+    {
+      "name": "discard_incoming_accessibility",
+      "value": "Discard the incoming result and cancel the query"
+    },
+    {
+      "name": "cancel_query",
+      "value": "Cancel query"
+    },
+    {
+      "name": "cancel_query_accessibility",
+      "value": "Cancel query and retain loaded result rows"
+    },
+    {
+      "name": "copy",
+      "value": "Copy"
+    },
+    {
+      "name": "copy_full_cell",
+      "value": "Copy full cell value"
+    },
+    {
+      "name": "close_cell_detail",
+      "value": "Close cell detail"
+    },
+    {
+      "name": "no_messages",
+      "value": "No execution messages yet"
+    },
+    {
+      "name": "reveal",
+      "value": "Reveal"
+    },
+    {
+      "name": "reveal_statement_source",
+      "value": "Reveal statement source"
+    },
+    {
+      "name": "history_search_placeholder",
+      "value": "Search SQL, profile, schema, or outcome"
+    },
+    {
+      "name": "search_query_history",
+      "value": "Search query history"
+    },
+    {
+      "name": "record_query_history",
+      "value": "Record query history"
+    },
+    {
+      "name": "record_history",
+      "value": "Record history"
+    },
+    {
+      "name": "history_age_limit",
+      "value": "History age limit"
+    },
+    {
+      "name": "history_entry_limit",
+      "value": "History entry limit"
+    },
+    {
+      "name": "history_storage_limit",
+      "value": "History storage limit"
+    },
+    {
+      "name": "history_memory_only",
+      "value": "History is kept in memory but could not be saved locally"
+    },
+    {
+      "name": "no_query_history",
+      "value": "No query history yet"
+    },
+    {
+      "name": "no_matching_history",
+      "value": "No matching history"
+    },
+    {
+      "name": "open",
+      "value": "Open"
+    },
+    {
+      "name": "open_history_sql",
+      "value": "Open history SQL in a new query"
+    },
+    {
+      "name": "run",
+      "value": "Run"
+    },
+    {
+      "name": "run_history_sql",
+      "value": "Run history SQL"
+    },
+    {
+      "name": "copy_sql",
+      "value": "Copy SQL"
+    },
+    {
+      "name": "copy_history_sql",
+      "value": "Copy history SQL"
+    },
+    {
+      "name": "messages",
+      "value": "Messages"
+    },
+    {
+      "name": "history",
+      "value": "History"
+    },
+    {
+      "name": "selected_lower_pane",
+      "value": "Selected lower pane"
+    },
+    {
+      "name": "show_results_pane",
+      "value": "Show results pane"
+    },
+    {
+      "name": "show_messages_pane",
+      "value": "Show messages pane"
+    },
+    {
+      "name": "show_history_pane",
+      "value": "Show history pane"
+    },
+    {
+      "name": "unpin_selected_run",
+      "value": "Unpin selected result run"
+    },
+    {
+      "name": "pin_selected_run",
+      "value": "Pin selected result run"
+    },
+    {
+      "name": "unpin_result",
+      "value": "Unpin result"
+    },
+    {
+      "name": "pin_result",
+      "value": "Pin result"
+    },
+    {
+      "name": "hide_selected_detail",
+      "value": "Hide selected value detail"
+    },
+    {
+      "name": "inspect_selected_value",
+      "value": "Inspect selected value"
+    },
+    {
+      "name": "hide_value_detail",
+      "value": "Hide value detail"
+    },
+    {
+      "name": "hide_export_options",
+      "value": "Hide export options"
+    },
+    {
+      "name": "export_loaded_rows",
+      "value": "Export loaded rows"
+    },
+    {
+      "name": "show_lower_pane",
+      "value": "Show lower pane"
+    },
+    {
+      "name": "hide_lower_pane",
+      "value": "Hide lower pane"
+    },
+    {
+      "name": "restore_lower_pane",
+      "value": "Restore lower pane"
+    },
+    {
+      "name": "maximize_lower_pane",
+      "value": "Maximize lower pane"
+    },
+    {
+      "name": "close_result",
+      "value": "Close result"
+    },
+    {
+      "name": "filter_rows",
+      "value": "Filter rows"
+    },
+    {
+      "name": "filter_loaded_rows",
+      "value": "Filter loaded result rows"
+    },
+    {
+      "name": "cell_range_on",
+      "value": "Cell range selection on"
+    },
+    {
+      "name": "select_cell_range",
+      "value": "Select a cell range"
+    },
+    {
+      "name": "comfortable_rows",
+      "value": "Comfortable rows"
+    },
+    {
+      "name": "compact_rows",
+      "value": "Compact rows"
+    },
+    {
+      "name": "export_format",
+      "value": "Export format"
+    },
+    {
+      "name": "include_column_headers",
+      "value": "Include column headers"
+    },
+    {
+      "name": "headers",
+      "value": "Headers"
+    },
+    {
+      "name": "csv_delimiter",
+      "value": "CSV delimiter"
+    },
+    {
+      "name": "csv_quote",
+      "value": "CSV quote character"
+    },
+    {
+      "name": "csv_line_ending",
+      "value": "CSV line ending"
+    },
+    {
+      "name": "csv_null",
+      "value": "CSV null representation"
+    },
+    {
+      "name": "save_loaded",
+      "value": "Save loaded"
+    },
+    {
+      "name": "save_loaded_rows",
+      "value": "Save loaded result rows"
+    },
+    {
+      "name": "executing_statement",
+      "value": "Executing statement…"
+    },
+    {
+      "name": "server_metrics",
+      "value": "Server Metrics"
+    },
+    {
+      "name": "refresh_server_metrics",
+      "value": "Refresh server metrics"
+    },
+    {
+      "name": "pause",
+      "value": "Pause"
+    },
+    {
+      "name": "refresh_five_seconds",
+      "value": "Refresh every 5 seconds"
+    },
+    {
+      "name": "pause_metrics_polling",
+      "value": "Pause server metrics refresh every 5 seconds"
+    },
+    {
+      "name": "start_metrics_polling",
+      "value": "Refresh server metrics every 5 seconds"
+    },
+    {
+      "name": "processes",
+      "value": "Processes"
+    },
+    {
+      "name": "query_activity",
+      "value": "Query activity"
+    },
+    {
+      "name": "replication",
+      "value": "Replication"
+    },
+    {
+      "name": "process_list_truncated",
+      "value": "Process list is truncated"
+    },
+    {
+      "name": "replication_truncated",
+      "value": "Replication channels are truncated"
+    },
+    {
+      "name": "command",
+      "value": "Command"
+    },
+    {
+      "name": "state",
+      "value": "State"
+    },
+    {
+      "name": "duration",
+      "value": "Duration"
+    },
+    {
+      "name": "process_columns",
+      "value": "Process table columns: command, state, duration seconds"
+    },
+    {
+      "name": "not_connected",
+      "value": "Not connected"
+    },
+    {
+      "name": "connected_name",
+      "value": "Connected · %1$s"
+    },
+    {
+      "name": "connecting_name",
+      "value": "Connecting · %1$s"
+    },
+    {
+      "name": "error_name",
+      "value": "Error · %1$s"
+    },
+    {
+      "name": "actions_for",
+      "value": "Actions for %1$s"
+    },
+    {
+      "name": "retry_deleting_connection",
+      "value": "Retry deleting connection %1$s"
+    },
+    {
+      "name": "close_named",
+      "value": "Close %1$s"
+    },
+    {
+      "name": "show_named",
+      "value": "Show %1$s"
+    },
+    {
+      "name": "default_port",
+      "value": "%1$s · default port %2$d"
+    },
+    {
+      "name": "new_engine_connection",
+      "value": "New %1$s Connection"
+    },
+    {
+      "name": "edit_engine_connection",
+      "value": "Edit %1$s Connection"
+    },
+    {
+      "name": "configure_connection",
+      "value": "Configure how %1$s connects to the server"
+    },
+    {
+      "name": "resolve_endpoint_transactions",
+      "value": "Resolve %1$d open transaction(s) before changing the endpoint."
+    },
+    {
+      "name": "resolve_schema_transaction",
+      "value": "Resolve the open transaction before changing schema to %1$s."
+    },
+    {
+      "name": "no_default_schema",
+      "value": "No default schema"
+    },
+    {
+      "name": "loading_schemas",
+      "value": "Loading schemas..."
+    },
+    {
+      "name": "system_databases",
+      "value": "System Databases"
+    },
+    {
+      "name": "tables",
+      "value": "Tables"
+    },
+    {
+      "name": "views",
+      "value": "Views"
+    },
+    {
+      "name": "routines",
+      "value": "Routines"
+    },
+    {
+      "name": "triggers",
+      "value": "Triggers"
+    },
+    {
+      "name": "events",
+      "value": "Events"
+    },
+    {
+      "name": "columns",
+      "value": "Columns"
+    },
+    {
+      "name": "indexes",
+      "value": "Indexes"
+    },
+    {
+      "name": "foreign_keys",
+      "value": "Foreign Keys"
+    },
+    {
+      "name": "loading",
+      "value": "Loading…"
+    },
+    {
+      "name": "ok",
+      "value": "OK"
+    },
+    {
+      "name": "restore_lower_pane_size",
+      "value": "Restore lower pane size"
+    },
+    {
+      "name": "secure_label",
+      "value": "🔒 %1$s"
+    },
+    {
+      "name": "popular",
+      "value": "Popular"
+    },
+    {
+      "name": "embedded",
+      "value": "Embedded"
+    },
+    {
+      "name": "mysql_tagline",
+      "value": "Popular open-source relational database"
+    },
+    {
+      "name": "postgresql_tagline",
+      "value": "Advanced open-source relational database"
+    },
+    {
+      "name": "sqlserver_tagline",
+      "value": "Microsoft relational database"
+    },
+    {
+      "name": "oracle_tagline",
+      "value": "Enterprise relational database"
+    },
+    {
+      "name": "sqlite_tagline",
+      "value": "Self-contained file-based database"
+    },
+    {
+      "name": "mongodb_tagline",
+      "value": "Document-oriented NoSQL database"
+    },
+    {
+      "name": "redis_tagline",
+      "value": "In-memory key-value store"
+    },
+    {
+      "name": "browser_connected",
+      "value": "Browser connected"
+    },
+    {
+      "name": "editor_connected",
+      "value": "Editor connected"
+    },
+    {
+      "name": "editor_context",
+      "value": "Editor context"
+    },
+    {
+      "name": "version_unavailable",
+      "value": "version unavailable"
+    },
+    {
+      "name": "not_connected_identity",
+      "value": "not connected"
+    },
+    {
+      "name": "plain_tcp",
+      "value": "Plain TCP"
+    },
+    {
+      "name": "connected_test",
+      "value": "Connected — %1$s %2$s · %3$s"
+    },
+    {
+      "name": "connection_failed",
+      "value": "Connection failed"
+    },
+    {
+      "name": "connection_save_failed",
+      "value": "Connection could not be saved. Retry."
+    },
+    {
+      "name": "table_group_accessibility",
+      "value": "%1$s for table %2$s"
+    },
+    {
+      "name": "column_accessibility",
+      "value": "Column %1$s in table %2$s"
+    },
+    {
+      "name": "index_accessibility",
+      "value": "Index %1$s on table %2$s"
+    },
+    {
+      "name": "foreign_key_accessibility",
+      "value": "Foreign key %1$s on table %2$s"
+    },
+    {
+      "name": "metadata_stale_accessibility",
+      "value": "%1$s, metadata stale"
+    },
+    {
+      "name": "loading_plain",
+      "value": "Loading"
+    },
+    {
+      "name": "opening",
+      "value": "Opening"
+    },
+    {
+      "name": "not_loaded",
+      "value": "Not loaded"
+    },
+    {
+      "name": "disconnected",
+      "value": "Disconnected"
+    },
+    {
+      "name": "ready",
+      "value": "Ready"
+    },
+    {
+      "name": "partial",
+      "value": "Partial"
+    },
+    {
+      "name": "error",
+      "value": "Error"
+    },
+    {
+      "name": "available",
+      "value": "Available"
+    },
+    {
+      "name": "unsupported",
+      "value": "Unsupported"
+    },
+    {
+      "name": "permission_denied",
+      "value": "Permission denied"
+    },
+    {
+      "name": "unexpected_failure",
+      "value": "Unexpected failure"
+    },
+    {
+      "name": "stale_retained",
+      "value": "Stale retained"
+    },
+    {
+      "name": "stale_title",
+      "value": "Stale"
+    },
+    {
+      "name": "fresh",
+      "value": "Fresh"
+    },
+    {
+      "name": "freshness_unavailable",
+      "value": "Freshness: unavailable"
+    },
+    {
+      "name": "freshness_not_loaded",
+      "value": "Freshness: not loaded"
+    },
+    {
+      "name": "freshness_loading",
+      "value": "Freshness: loading"
+    },
+    {
+      "name": "freshness",
+      "value": "Freshness: %1$s"
+    },
+    {
+      "name": "product_version_unavailable",
+      "value": "Product/version unavailable"
+    },
+    {
+      "name": "opening_metrics",
+      "value": "Opening metrics session"
+    },
+    {
+      "name": "no_data_reported",
+      "value": "No data reported"
+    },
+    {
+      "name": "profile_label",
+      "value": "Profile: %1$s"
+    },
+    {
+      "name": "live_server",
+      "value": "Live server: %1$s"
+    },
+    {
+      "name": "status_label",
+      "value": "Status: %1$s"
+    },
+    {
+      "name": "last_refreshed_not_yet",
+      "value": "Last refreshed: not yet"
+    },
+    {
+      "name": "unknown",
+      "value": "unknown"
+    },
+    {
+      "name": "threads_connected",
+      "value": "Threads connected"
+    },
+    {
+      "name": "threads_running",
+      "value": "Threads running"
+    },
+    {
+      "name": "connection_attempts",
+      "value": "Connection attempts"
+    },
+    {
+      "name": "aborted_connection_attempts",
+      "value": "Aborted connection attempts"
+    },
+    {
+      "name": "maximum_used_connections",
+      "value": "Maximum used connections"
+    },
+    {
+      "name": "buffer_pool_pages_total",
+      "value": "Buffer pool pages total"
+    },
+    {
+      "name": "buffer_pool_pages_free",
+      "value": "Buffer pool pages free"
+    },
+    {
+      "name": "buffer_pool_pages_data",
+      "value": "Buffer pool pages data"
+    },
+    {
+      "name": "buffer_pool_pages_dirty",
+      "value": "Buffer pool pages dirty"
+    },
+    {
+      "name": "buffer_pool_read_requests",
+      "value": "Buffer pool read requests"
+    },
+    {
+      "name": "buffer_pool_reads",
+      "value": "Buffer pool reads"
+    },
+    {
+      "name": "buffer_pool_write_requests",
+      "value": "Buffer pool write requests"
+    },
+    {
+      "name": "buffer_pool_pages_flushed",
+      "value": "Buffer pool pages flushed"
+    },
+    {
+      "name": "rows_read",
+      "value": "Rows read"
+    },
+    {
+      "name": "rows_inserted",
+      "value": "Rows inserted"
+    },
+    {
+      "name": "rows_updated",
+      "value": "Rows updated"
+    },
+    {
+      "name": "rows_deleted",
+      "value": "Rows deleted"
+    },
+    {
+      "name": "questions",
+      "value": "Questions"
+    },
+    {
+      "name": "queries",
+      "value": "Queries"
+    },
+    {
+      "name": "slow_queries",
+      "value": "Slow queries"
+    },
+    {
+      "name": "unit_connections",
+      "value": "connections"
+    },
+    {
+      "name": "unit_threads",
+      "value": "threads"
+    },
+    {
+      "name": "unit_attempts",
+      "value": "attempts"
+    },
+    {
+      "name": "unit_pages",
+      "value": "pages"
+    },
+    {
+      "name": "unit_read_requests",
+      "value": "read requests"
+    },
+    {
+      "name": "unit_reads",
+      "value": "reads"
+    },
+    {
+      "name": "unit_write_requests",
+      "value": "write requests"
+    },
+    {
+      "name": "unit_rows",
+      "value": "rows"
+    },
+    {
+      "name": "unit_statements",
+      "value": "statements"
+    },
+    {
+      "name": "unit_queries",
+      "value": "queries"
+    },
+    {
+      "name": "replication_default",
+      "value": "default"
+    },
+    {
+      "name": "query_number",
+      "value": "Query %1$d"
+    },
+    {
+      "name": "running",
+      "value": "Running"
+    },
+    {
+      "name": "succeeded",
+      "value": "Succeeded"
+    },
+    {
+      "name": "failed",
+      "value": "Failed"
+    },
+    {
+      "name": "cancelled",
+      "value": "Cancelled"
+    },
+    {
+      "name": "timed_out",
+      "value": "Timed out"
+    },
+    {
+      "name": "outcome_unknown",
+      "value": "Outcome unknown"
+    },
+    {
+      "name": "interrupted",
+      "value": "Interrupted"
+    },
+    {
+      "name": "memory_blocked",
+      "value": "Memory blocked"
+    },
+    {
+      "name": "pending",
+      "value": "Pending"
+    },
+    {
+      "name": "run_summary",
+      "value": "Run summary"
+    },
+    {
+      "name": "copy_cells",
+      "value": "Copy cells"
+    },
+    {
+      "name": "copy_selected",
+      "value": "Copy selected"
+    },
+    {
+      "name": "copy_filtered",
+      "value": "Copy filtered"
+    },
+    {
+      "name": "copy_loaded",
+      "value": "Copy loaded"
+    },
+    {
+      "name": "rows_affected",
+      "value": "%1$s rows affected"
+    },
+    {
+      "name": "rows_loaded",
+      "value": "%1$d rows loaded"
+    },
+    {
+      "name": "rows_visible",
+      "value": "%1$d rows visible of %2$d loaded"
+    },
+    {
+      "name": "result_discarded_description",
+      "value": "This incoming result was discarded."
+    },
+    {
+      "name": "result_released_description",
+      "value": "This result was released to free workspace memory."
+    },
+    {
+      "name": "show_messages_count",
+      "value": "Show execution messages, %1$d"
+    },
+    {
+      "name": "show_history_count",
+      "value": "Show query history, %1$d"
+    },
+    {
+      "name": "range_selection_on",
+      "value": "Toggle cell range selection, on"
+    },
+    {
+      "name": "range_selection_off",
+      "value": "Toggle cell range selection, off"
+    },
+    {
+      "name": "row_density_compact",
+      "value": "Result row density, compact"
+    },
+    {
+      "name": "row_density_comfortable",
+      "value": "Result row density, comfortable"
+    },
+    {
+      "name": "editor_unavailable",
+      "value": "SQL editor unavailable"
+    },
+    {
+      "name": "reloading",
+      "value": "Reloading..."
+    },
+    {
+      "name": "editor_load_failed",
+      "value": "Editor files could not be loaded."
+    },
+    {
+      "name": "editor_render_failed",
+      "value": "Editor rendering stopped."
+    },
+    {
+      "name": "editor_unresponsive",
+      "value": "Editor is not responding."
+    },
+    {
+      "name": "editor_bridge_failed",
+      "value": "Editor communication failed."
+    },
+    {
+      "name": "editor_snapshot_preserved",
+      "value": "%1$s The latest local snapshot is preserved."
+    },
+    {
+      "name": "transaction_open",
+      "value": "transaction open"
+    },
+    {
+      "name": "unsaved_changes",
+      "value": "unsaved changes"
+    },
+    {
+      "name": "driver_suffix",
+      "value": " driver"
+    },
+    {
+      "name": "ssl_configured",
+      "value": "%1$s configured"
+    },
+    {
+      "name": "empty_placeholder",
+      "value": "(empty)"
+    },
+    {
+      "name": "metrics_error_kind_prefix",
+      "value": " · Error kind: "
+    },
+    {
+      "name": "metrics_error_code_prefix",
+      "value": "; code: "
+    },
+    {
+      "name": "metrics_sqlstate_prefix",
+      "value": "; SQLSTATE: "
+    },
+    {
+      "name": "metrics_per_second_suffix",
+      "value": " per second"
+    },
+    {
+      "name": "metrics_rate_prefix",
+      "value": "; Rate: "
+    },
+    {
+      "name": "metrics_seconds_suffix",
+      "value": " seconds"
+    },
+    {
+      "name": "metrics_command_prefix",
+      "value": "Command: "
+    },
+    {
+      "name": "metrics_state_prefix",
+      "value": "; State: "
+    },
+    {
+      "name": "metrics_duration_prefix",
+      "value": "; Duration: "
+    },
+    {
+      "name": "metrics_channel_prefix",
+      "value": "Channel: "
+    },
+    {
+      "name": "metrics_io_state_prefix",
+      "value": "; I/O state: "
+    },
+    {
+      "name": "metrics_replication_state_prefix",
+      "value": "; SQL state: "
+    },
+    {
+      "name": "metrics_lag_prefix",
+      "value": "; Lag: "
+    },
+    {
+      "name": "metrics_last_refreshed_prefix",
+      "value": "Last refreshed: "
+    },
+    {
+      "name": "source_range_revealed",
+      "value": "Source range revealed"
+    },
+    {
+      "name": "source_range_stale",
+      "value": "Source range is stale"
+    },
+    {
+      "name": "result_finalizing",
+      "value": "Result is still finalizing"
+    },
+    {
+      "name": "value_copied",
+      "value": "Value copied"
+    },
+    {
+      "name": "copy_failed",
+      "value": "Copy failed"
+    },
+    {
+      "name": "wait_completed_result",
+      "value": "Wait for a completed result with loaded rows"
+    },
+    {
+      "name": "copy_visible_limit",
+      "value": "Select up to 10,000 visible rows before copying"
+    },
+    {
+      "name": "copy_loaded_limit",
+      "value": "Select up to 10,000 loaded rows before copying"
+    },
+    {
+      "name": "copy_size_limit",
+      "value": "Copy exceeds 8 MiB; narrow the selection"
+    },
+    {
+      "name": "no_selected_rows_visible",
+      "value": "No selected rows are visible"
+    },
+    {
+      "name": "no_loaded_rows_to_copy",
+      "value": "No loaded rows to copy"
+    },
+    {
+      "name": "sql_copied",
+      "value": "SQL copied"
+    },
+    {
+      "name": "history_opened",
+      "value": "Opened in a new query"
+    },
+    {
+      "name": "history_not_opened",
+      "value": "History entry was not opened"
+    },
+    {
+      "name": "rerun_started",
+      "value": "Rerun started"
+    },
+    {
+      "name": "history_not_run",
+      "value": "History entry was not run"
+    },
+    {
+      "name": "history_enabled",
+      "value": "History enabled"
+    },
+    {
+      "name": "history_paused",
+      "value": "History paused"
+    },
+    {
+      "name": "history_setting_failed",
+      "value": "History setting save failed"
+    },
+    {
+      "name": "history_retention_updated",
+      "value": "History retention updated"
+    },
+    {
+      "name": "history_cleared",
+      "value": "History cleared"
+    },
+    {
+      "name": "clear_failed",
+      "value": "Clear failed"
+    },
+    {
+      "name": "copied_cells",
+      "value": "Copied %1$d selected cells"
+    },
+    {
+      "name": "copied_selected_rows",
+      "value": "Copied %1$d selected loaded rows"
+    },
+    {
+      "name": "copied_filtered_rows",
+      "value": "Copied %1$d filtered loaded rows"
+    },
+    {
+      "name": "copied_loaded_rows",
+      "value": "Copied %1$d loaded rows"
+    },
+    {
+      "name": "statement_lines",
+      "value": "Statement %1$d · lines %2$s"
+    },
+    {
+      "name": "statement_count_one",
+      "value": "%1$d statement"
+    },
+    {
+      "name": "statement_count",
+      "value": "%1$d statements"
+    },
+    {
+      "name": "failed_count",
+      "value": "%1$d failed"
+    },
+    {
+      "name": "result_set_count_one",
+      "value": "%1$d result set"
+    },
+    {
+      "name": "result_set_count",
+      "value": "%1$d result sets"
+    },
+    {
+      "name": "insert_id",
+      "value": "insert id %1$s"
+    },
+    {
+      "name": "warning_count_one",
+      "value": "%1$d warning"
+    },
+    {
+      "name": "warning_count",
+      "value": "%1$d warnings"
+    },
+    {
+      "name": "truncated_reason",
+      "value": "truncated: %1$s"
+    },
+    {
+      "name": "total_rows_unknown",
+      "value": "total rows unknown"
+    },
+    {
+      "name": "time_queued",
+      "value": "%1$s ms queued"
+    },
+    {
+      "name": "time_first_response",
+      "value": "%1$s ms to first response"
+    },
+    {
+      "name": "time_fetch",
+      "value": "%1$s ms fetch"
+    },
+    {
+      "name": "time_total",
+      "value": "%1$s ms total"
+    },
+    {
+      "name": "no_result_rows",
+      "value": "No result rows"
+    },
+    {
+      "name": "result_tab",
+      "value": "Run %1$d · Result %2$d.%3$d"
+    },
+    {
+      "name": "released_result_tab",
+      "value": "%1$s · released"
+    },
+    {
+      "name": "cell_detail_title",
+      "value": "%1$s · row %2$d"
+    },
+    {
+      "name": "export_truncated_known",
+      "value": "This result is truncated. Export only the %1$d loaded rows out of %2$s?"
+    },
+    {
+      "name": "export_truncated_unknown",
+      "value": "This result is truncated. Export only the %1$d loaded rows (total unknown)?"
+    },
+    {
+      "name": "row_count",
+      "value": "%1$d rows"
+    },
+    {
+      "name": "affected_count",
+      "value": "%1$s affected"
+    },
+    {
+      "name": "result_worker_disconnected",
+      "value": "Engine Worker disconnected; remaining statements were not executed"
+    },
+    {
+      "name": "waiting_result",
+      "value": "Waiting for a result set"
+    },
+    {
+      "name": "statement_unknown",
+      "value": "Statement outcome is unknown"
+    },
+    {
+      "name": "statement_cancelled",
+      "value": "Statement cancelled"
+    },
+    {
+      "name": "statement_timed_out",
+      "value": "Statement timed out"
+    },
+    {
+      "name": "statement_failed",
+      "value": "Statement failed"
+    },
+    {
+      "name": "statement_completed_no_result",
+      "value": "Statement completed without a result set"
+    },
+    {
+      "name": "resolve_connection_transaction",
+      "value": "Resolve the open transaction before changing connection to %1$s."
+    },
+    {
+      "name": "cannot_continue",
+      "value": "Cannot continue yet"
+    },
+    {
+      "name": "delete_connection",
+      "value": "Delete connection"
+    },
+    {
+      "name": "delete_connection_confirmation",
+      "value": "Remove \"%1$s\"? Its saved password will also be deleted."
+    },
+    {
+      "name": "saved_password_unavailable",
+      "value": "Saved password unavailable"
+    },
+    {
+      "name": "saved_password_unavailable_description",
+      "value": "The saved password could not be read. Connection settings were not opened to prevent accidentally replacing it. Unlock the device and retry."
+    },
+    {
+      "name": "delete_profile_transactions",
+      "value": "Delete %1$s? Resolve %2$d open transaction(s) first."
+    },
+    {
+      "name": "disconnect_profile_transactions",
+      "value": "Disconnect %1$s? Resolve %2$d open transaction(s) first."
+    },
+    {
+      "name": "validation_name_required",
+      "value": "Connection name is required"
+    },
+    {
+      "name": "validation_host_required",
+      "value": "Host is required"
+    },
+    {
+      "name": "validation_port_range",
+      "value": "Port must be between 1 and 65535"
+    },
+    {
+      "name": "validation_username_required",
+      "value": "Username is required"
+    },
+    {
+      "name": "validation_timeout_integer",
+      "value": "Connect timeout must be a positive integer"
+    },
+    {
+      "name": "validation_client_credentials",
+      "value": "Client certificate and private key must be configured together"
+    },
+    {
+      "name": "validation_tls_version",
+      "value": "Unsupported TLS version: %1$s"
+    }
+  ]
+}

@@ -46,10 +46,19 @@ export function serverIdentityIsLive(identity: ServerIdentity): boolean {
   return isLive(identity.source);
 }
 
-function stateLabel(source: ServerIdentitySource): string {
-  if (source === ServerIdentitySource.Browser) return 'Browser connected';
-  if (source === ServerIdentitySource.Editor) return 'Editor connected';
-  return 'Editor context';
+export class ServerIdentityLabels {
+  browserConnected: string = 'Browser connected';
+  editorConnected: string = 'Editor connected';
+  editorContext: string = 'Editor context';
+  notConnected: string = 'not connected';
+  versionUnavailable: string = 'version unavailable';
+  driverSuffix: string = ' driver';
+}
+
+function stateLabel(source: ServerIdentitySource, labels: ServerIdentityLabels): string {
+  if (source === ServerIdentitySource.Browser) return labels.browserConnected;
+  if (source === ServerIdentitySource.Editor) return labels.editorConnected;
+  return labels.editorContext;
 }
 
 /** The product to lead with: detected when live, otherwise the configured driver. */
@@ -93,20 +102,21 @@ export function formatServerProductVersion(identity: ServerIdentity): string {
  *   'Browser connected · PostgreSQL · version unavailable · pg.example.com:5432'
  *   'Editor context · PostgreSQL · not connected · pg.example.com:5432'
  */
-export function formatServerIdentity(identity: ServerIdentity): string {
-  const segments: string[] = [stateLabel(identity.source)];
+export function formatServerIdentity(identity: ServerIdentity,
+  labels: ServerIdentityLabels = new ServerIdentityLabels()): string {
+  const segments: string[] = [stateLabel(identity.source, labels)];
   const product = productLabel(identity);
   if (!isLive(identity.source)) {
     if (product.length > 0) segments.push(product);
-    segments.push('not connected');
+    segments.push(labels.notConnected);
   } else if (identity.version.length > 0) {
     segments.push(product.length > 0 ? product + ' ' + identity.version : identity.version);
   } else {
     if (product.length > 0) segments.push(product);
-    segments.push('version unavailable');
+    segments.push(labels.versionUnavailable);
   }
   if (disclosesConfiguredDriver(identity)) {
-    segments.push(identity.configuredDriver + ' driver');
+    segments.push(identity.configuredDriver + labels.driverSuffix);
   }
   const endpoint = endpointLabel(identity);
   if (endpoint.length > 0) segments.push(endpoint);

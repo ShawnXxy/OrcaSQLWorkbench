@@ -1,8 +1,10 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { ConnectionConfig, ConnectionConfigField } from '@arkdb/mysql';
+import { ConnectionConfig, ConnectionConfigField, ConnectionValidationIssue,
+  OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
 import {
   connectionSaveErrorMessage,
   connectionValidationMessageForField,
+  connectionValidationResource,
   invokeConnectionSave
 } from '../../main/ets/features/connections/dialog/ConnectionDialog';
 import { ProfileLifecycleError } from
@@ -84,6 +86,45 @@ export default function connectionDialogTest(): void {
         .assertEqual('Client certificate and private key must be configured together');
       expect(connectionValidationMessageForField(issues, ConnectionConfigField.TlsVersions))
         .assertEqual('Unsupported TLS version: TLSv1.1');
+    });
+
+    it('mapsLocalValidationResourcesWithoutChangingDriverDiagnostics', 0, () => {
+      const config = new ConnectionConfig();
+      config.port = 0;
+      config.connectTimeoutMs = 0;
+      config.ssl.clientCertPath = '/data/client.pem';
+      config.ssl.tlsVersions = [' TLSv1.1 '];
+      const issues = config.validateIssues();
+      const before = JSON.stringify(issues);
+      const resources: Resource[] = [
+        $r('app.string.validation_name_required'),
+        $r('app.string.validation_host_required'),
+        $r('app.string.validation_port_range'),
+        $r('app.string.validation_username_required'),
+        $r('app.string.validation_timeout_integer'),
+        $r('app.string.validation_client_credentials'),
+        $r('app.string.validation_tls_version', 'TLSv1.1')
+      ];
+      expect(issues.length).assertEqual(resources.length);
+      for (let index = 0; index < issues.length; index++) {
+        expect(JSON.stringify(connectionValidationResource(issues[index])))
+          .assertEqual(JSON.stringify(resources[index]));
+      }
+      expect(connectionValidationMessageForField(issues, ConnectionConfigField.Name,
+        (message: ResourceStr): string => {
+          expect(JSON.stringify(message)).assertEqual(JSON.stringify(resources[0]));
+          return '连接名称不能为空';
+        })).assertEqual('连接名称不能为空');
+      expect(JSON.stringify(issues)).assertEqual(before);
+    });
+
+    it('preservesNonValidationAndUnstructuredDiagnosticsVerbatim', 0, () => {
+      const server = new ConnectionValidationIssue(ConnectionConfigField.Name,
+        new OrcaSqlError(OrcaSqlErrorKind.Server, 'Original server diagnostic'));
+      expect(connectionValidationResource(server)).assertEqual('Original server diagnostic');
+      const legacy = new ConnectionValidationIssue(ConnectionConfigField.TlsVersions,
+        new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Unsupported TLS version: TLSv1.1'));
+      expect(connectionValidationResource(legacy)).assertEqual('Unsupported TLS version: TLSv1.1');
     });
 
     it('preventsInvalidValidationFromDispatchingConnectionActions', 0, () => {

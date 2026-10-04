@@ -12,13 +12,13 @@ export class SqlEditorContext {
   connectionLabels: string[] = [];
   connectionIndex: number = 0;
   connectionEnabled: boolean = false;
-  schemaLabels: string[] = [];
+  schemaLabels: ResourceStr[] = [];
   schemaIndex: number = 0;
-  schemaDisplay: string = '';
+  schemaDisplay: ResourceStr = '';
   schemaEnabled: boolean = false;
-  keywordLabels: string[] = [];
+  keywordLabels: ResourceStr[] = [];
   keywordIndex: number = 0;
-  tabKeyLabels: string[] = [];
+  tabKeyLabels: ResourceStr[] = [];
   tabKeyIndex: number = 0;
   /**
    * Profile owning the active tab's READY editor session, or '' when it is not live.
@@ -30,15 +30,15 @@ export class SqlEditorContext {
   serverVersion: string = '';
   tlsActive: boolean = false;
   /** Editor preferences presented in the shell Preferences dialog. */
-  timeoutLabels: string[] = [];
+  timeoutLabels: ResourceStr[] = [];
   timeoutIndex: number = 0;
-  errorPolicyLabels: string[] = [];
+  errorPolicyLabels: ResourceStr[] = [];
   errorPolicyIndex: number = 0;
   /** Workspace-wide desired autocommit mode, applied to every live editor session. */
   autocommitEnabled: boolean = true;
   /** False while no live session can accept the change, or a command is already running. */
   autocommitEditable: boolean = false;
-  rowLimitLabels: string[] = [];
+  rowLimitLabels: ResourceStr[] = [];
   rowLimitIndex: number = 2;
   /**
    * Document and execution actions rendered in the shell connection band, so the workspace
@@ -76,7 +76,7 @@ export class SqlEditorContextHandlers {
   togglePaneOrientation: () => void = (): void => {};
 }
 
-export function sqlEditorContextLabel(labels: string[], index: number, fallback: string): string {
+export function sqlEditorContextLabel(labels: ResourceStr[], index: number, fallback: ResourceStr): ResourceStr {
   return index >= 0 && index < labels.length ? labels[index] : fallback;
 }
 
@@ -85,15 +85,15 @@ export function sqlEditorContextLabel(labels: string[], index: number, fallback:
  * before any SQL editor is mounted; the workspace publishes the same lists so the dialog
  * and the workspace can never disagree about option order.
  */
-export const KEYWORD_CASE_LABELS: string[] = ['Aa · UPPER', 'Aa · lower'];
-export const TAB_KEY_LABELS: string[] = ['Tab: Indent', 'Tab: Move focus'];
-export const TIMEOUT_LABELS: string[] = ['Timeout: Off', 'Timeout: 5 s', 'Timeout: 15 s',
-  'Timeout: 30 s', 'Timeout: 60 s'];
-export const ERROR_POLICY_LABELS: string[] = ['Stop on error', 'Continue on error'];
-export const ROW_LIMIT_LABELS: string[] = ['Rows: 100', 'Rows: 500', 'Rows: 1,000',
-  'Rows: 5,000', 'Rows: 10,000', 'Rows: 50,000'];
+export const KEYWORD_CASE_LABELS: ResourceStr[] = [$r('app.string.keyword_upper'), $r('app.string.keyword_lower')];
+export const TAB_KEY_LABELS: ResourceStr[] = [$r('app.string.tab_indent'), $r('app.string.tab_focus')];
+export const TIMEOUT_LABELS: ResourceStr[] = [$r('app.string.timeout_off'), $r('app.string.timeout_5'), $r('app.string.timeout_15'),
+  $r('app.string.timeout_30'), $r('app.string.timeout_60')];
+export const ERROR_POLICY_LABELS: ResourceStr[] = [$r('app.string.stop_on_error'), $r('app.string.continue_on_error')];
+export const ROW_LIMIT_LABELS: ResourceStr[] = [$r('app.string.rows_100'), $r('app.string.rows_500'), $r('app.string.rows_1000'),
+  $r('app.string.rows_5000'), $r('app.string.rows_10000'), $r('app.string.rows_50000')];
 
 /** Falls back to the static list so the dialog still renders without a mounted editor. */
-export function preferenceLabels(published: string[], fallback: string[]): string[] {
+export function preferenceLabels(published: ResourceStr[], fallback: ResourceStr[]): ResourceStr[] {
   return published.length > 0 ? published : fallback;
 }
