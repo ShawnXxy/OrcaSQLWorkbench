@@ -412,11 +412,26 @@ Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.p
 | `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
 | `setTheme` | Reconfigure editor theme |
 | `setKeymap` | Switch Tab between indentation and focus traversal |
+| `setLanguage` | Set the language shared by all editor tabs to `zh-Hans` or `en` |
 | `focusEditor` | Restore keyboard focus |
 
 Bridge version 3 rejects commands from earlier versions and rejects the removed `setReadOnly`
 command as unsupported. Every request/reply carries a request id and document version. Stale
 replies are discarded.
+
+`setLanguage` accepts a payload with one language preference, `{ language: 'zh-Hans' }` or
+`{ language: 'en' }`. It uses the version-3 bridge envelope: `requestId` must be a string,
+`tabId` must be non-empty, and `documentVersion` must be a non-negative safe integer. Unlike
+document-specific commands, it does not require that the tab exist or be active, or that the
+document version match the editor's current revision. This independence does not bypass bridge
+version or payload validation.
+
+The command updates the active editor and retained tab configurations without changing SQL text,
+document versions, selections, undo history, or viewports. An open search panel keeps its query,
+replacement fields, options, and focus when its labels are rebuilt. An unchanged language is
+acknowledged without rebuilding; invalid language values are rejected. `commandComplete` echoes
+the request's correlation fields and the applied language.
+Pending field edits remain effective for subsequent Find/Replace actions.
 
 ### 6.5 Web security
 

@@ -6,7 +6,10 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "node scripts/check-generated.mjs",
-    "test": "node scripts/test.mjs"
+    "test": "node scripts/test.mjs",
+    "test:unit": "node scripts/test.mjs --unit",
+    "test:browser": "node scripts/test.mjs --browser",
+    "install:browser": "playwright install chromium"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.3",
@@ -20,6 +23,7 @@
     "sql-formatter": "15.8.2"
   },
   "devDependencies": {
-    "esbuild": "0.28.1"
+    "esbuild": "0.28.1",
+    "playwright": "1.63.0"
   }
 }

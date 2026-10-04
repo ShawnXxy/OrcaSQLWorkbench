@@ -46858,7 +46858,6 @@ ${JSON.stringify(results, void 0, 2)}`);
       return;
     }
     const refreshSearch = searchPanelOpen(view.state);
-    const query = refreshSearch ? getSearchQuery(view.state) : null;
     const activeElement = document.activeElement;
     const focusedName = activeElement instanceof HTMLElement && activeElement.closest(".cm-search") !== null ? activeElement.getAttribute("name") : null;
     const searchInputs = refreshSearch ? Array.from(
@@ -46875,6 +46874,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     const scrollLeft = view.scrollDOM.scrollLeft;
     const scrollTop = view.scrollDOM.scrollTop;
     if (refreshSearch) closeSearchPanel(view);
+    const query = refreshSearch ? getSearchQuery(view.state) : null;
     appLanguage = language2;
     const extension = editorLanguage(appLanguage);
     store.reconfigure(languageCompartment, extension);
@@ -46889,7 +46889,7 @@ ${JSON.stringify(results, void 0, 2)}`);
         input.checked = previous.checked;
         if (previous.start !== null && previous.end !== null) input.setSelectionRange(previous.start, previous.end);
       }
-      const focusTarget = focusedName === null ? activeElement : Array.from(view.dom.querySelectorAll(".cm-search [name]")).find((element) => element.getAttribute("name") === focusedName);
+      const focusTarget = focusedName === null ? activeElement : Array.from(view.dom.querySelectorAll(".cm-search [name]")).find((element) => element.getAttribute("name") === focusedName && element.tagName === activeElement?.tagName);
       if (focusTarget instanceof HTMLElement && focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
       requestAnimationFrame(() => {
         if (store.activeTabId !== tabId) return;

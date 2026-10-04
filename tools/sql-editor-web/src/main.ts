@@ -220,7 +220,6 @@ function configureLanguage(command: EditorCommand): void {
     return;
   }
   const refreshSearch = searchPanelOpen(view.state);
-  const query = refreshSearch ? getSearchQuery(view.state) : null;
   const activeElement = document.activeElement;
   const focusedName = activeElement instanceof HTMLElement && activeElement.closest('.cm-search') !== null ?
     activeElement.getAttribute('name') : null;
@@ -231,6 +230,8 @@ function configureLanguage(command: EditorCommand): void {
   const scrollLeft = view.scrollDOM.scrollLeft;
   const scrollTop = view.scrollDOM.scrollTop;
   if (refreshSearch) closeSearchPanel(view);
+  // Closing the panel commits pending input edits on blur.
+  const query = refreshSearch ? getSearchQuery(view.state) : null;
   appLanguage = language;
   const extension = editorLanguage(appLanguage);
   store.reconfigure(languageCompartment, extension);
@@ -248,7 +249,8 @@ function configureLanguage(command: EditorCommand): void {
     }
     const focusTarget = focusedName === null ? activeElement :
       Array.from(view.dom.querySelectorAll<HTMLElement>('.cm-search [name]'))
-        .find(element => element.getAttribute('name') === focusedName);
+        .find(element => element.getAttribute('name') === focusedName &&
+          element.tagName === activeElement?.tagName);
     if (focusTarget instanceof HTMLElement && focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
     requestAnimationFrame(() => {
       if (store.activeTabId !== tabId) return;
