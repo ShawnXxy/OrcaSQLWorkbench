@@ -90,6 +90,7 @@ copies, not an automatic Hvigor configuration input. Do not restore it over the 
 routine builds.
 
 Run `npm run setup:signing-hook` once per clone to install the local pre-commit check. The
+installer explicitly sets executable permissions rather than relying on the process umask. The
 installer preserves existing hooks and refuses a configured `core.hooksPath`; in those cases,
 add `npm run check:signing-secrets -- --staged` to the existing hook instead. The hook examines
 Git's index, not a newer unstaged replacement. It can be bypassed like other local hooks.

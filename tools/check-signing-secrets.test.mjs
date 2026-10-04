@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmod, link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -92,6 +92,24 @@ test('does not accept workflow expressions as credentials in JSON5', async (t) =
   await writeFile(join(root, 'build-profile.json5'),
     '{app: {signingConfigs: [{material: {storePassword: "${{ secrets.PASSWORD }}"}}]}}');
   assert.equal((await checkSigningSecrets({ root })).length, 1);
+});
+
+test('checks every private signing material field, including decoded profile keys', async (t) => {
+  const root = await repository(t);
+  for (const property of [
+    'storeFile', 'storePassword', 'keyAlias', 'keyPassword', 'certpath', 'profile',
+    '"pro\\u0066ile"', '"pro\\\nfile"', 'profile /* note */'
+  ]) {
+    await writeFile(join(root, 'build-profile.json5'),
+      `{app:{signingConfigs:[]},material:{${property}:"${marker}"}}`);
+    git(root, ['add', 'build-profile.json5']);
+    for (const staged of [false, true]) {
+      const violations = await checkSigningSecrets({ root, staged });
+      assert.equal(violations.length, 1);
+      assert.match(violations[0], /private signing fields/);
+      assert.doesNotMatch(violations[0], new RegExp(marker));
+    }
+  }
 });
 
 test('ignores private backups until they are force-added to Git', async (t) => {
@@ -253,14 +271,22 @@ test('hook fixtures remain isolated from a developer global hooks configuration'
   }
 });
 
-test('installed hook stops a commit when the staged checker fails', async (t) => {
+test('installed hook remains executable and stops a commit despite a restrictive umask', async (t) => {
   const root = await repository(t);
   await mkdir(join(root, 'tools'));
   await writeFile(join(root, 'tools', 'check-signing-secrets.mjs'),
     "if (process.argv[2] !== '--staged') process.exit(8);\nprocess.exit(1);\n");
-  const installed = run(root, ['--install-hook']);
+  const previousMask = process.umask(0o111);
+  let installed;
+  try {
+    installed = run(root, ['--install-hook']);
+  } finally {
+    process.umask(previousMask);
+  }
   assert.equal(installed.status, 0, installed.stderr);
-  await chmod(join(root, '.git', 'hooks', 'pre-commit'), 0o755);
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(join(root, '.git', 'hooks', 'pre-commit'))).mode & 0o777, 0o755);
+  }
   const result = spawnSync('git', ['commit', '-qm', 'fixture commit'], {
     cwd: root, env: environment(root), encoding: 'utf8'
   });

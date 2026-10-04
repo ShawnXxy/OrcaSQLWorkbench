@@ -9,7 +9,9 @@ import { readFileWithin } from './release-io.mjs';
 const MAX_PROFILE_BYTES = 1024 * 1024;
 const PRIVATE_FILE = /(?:\.(?:p12|p7b|cer|csr)$|(?:^|\/)build-profile\.private\.json5$)/i;
 const BUILD_PROFILE = /(?:^|\/)build-profile(?:\.[a-z0-9_-]+)?\.json5$/i;
-const PRIVATE_FIELDS = new Set(['storefile', 'storepassword', 'keyalias', 'keypassword', 'certpath']);
+const PRIVATE_FIELDS = new Set([
+  'storefile', 'storepassword', 'keyalias', 'keypassword', 'certpath', 'profile'
+]);
 const HOOK = '#!/bin/sh\n' +
   '# OrcaSQL signing-material guard; installed by setup:signing-hook.\n' +
   'root=$(git rev-parse --show-toplevel) || exit 1\n' +
@@ -133,6 +135,7 @@ export async function installSigningHook({ root = process.cwd() } = {}) {
   }
   try {
     await handle.writeFile(HOOK);
+    await handle.chmod(0o755);
     await handle.sync();
   } finally {
     await handle.close();
