@@ -32,17 +32,28 @@ export default function queryTabStatusTest() {
         .assertEqual('');
     });
 
-    it('expandsCompactMarkersForAccessibility', 0, () => {
-      expect(queryTabStatusDescription('OPEN')).assertEqual('opening session');
-      expect(queryTabStatusDescription('RUN')).assertEqual('query running');
-      expect(queryTabStatusDescription('STOP')).assertEqual('query cancelling');
-      expect(queryTabStatusDescription('OK')).assertEqual('last query succeeded');
-      expect(queryTabStatusDescription('ERR')).assertEqual('last query failed');
-      expect(queryTabStatusDescription('CXL')).assertEqual('last query cancelled');
-      expect(queryTabStatusDescription('TIME')).assertEqual('last query timed out');
-      expect(queryTabStatusDescription('?')).assertEqual('last query outcome unknown');
-      expect(queryTabStatusDescription('INT')).assertEqual('last script interrupted');
+    it('mapsEveryStatusMarkerToALocalizableDescription', 0, () => {
+      const markers: string[] = ['OPEN', 'RUN', 'STOP', 'OK', 'ERR', 'CXL', 'TIME', '?', 'INT'];
+      const descriptions: Resource[] = [
+        $r('app.string.query_tab_status_opening'),
+        $r('app.string.query_tab_status_running'),
+        $r('app.string.query_tab_status_cancelling'),
+        $r('app.string.query_tab_status_succeeded'),
+        $r('app.string.query_tab_status_failed'),
+        $r('app.string.query_tab_status_cancelled'),
+        $r('app.string.query_tab_status_timed_out'),
+        $r('app.string.query_tab_status_unknown'),
+        $r('app.string.query_tab_status_interrupted')
+      ];
+      for (let index = 0; index < markers.length; index++) {
+        expect(JSON.stringify(queryTabStatusDescription(markers[index])))
+          .assertEqual(JSON.stringify(descriptions[index]));
+      }
+    });
+
+    it('omitsDescriptionsForIdleOrUnknownMarkers', 0, () => {
       expect(queryTabStatusDescription('')).assertEqual('');
+      expect(queryTabStatusDescription('UNKNOWN')).assertEqual('');
     });
 
     it('usesWarningToneForInterruptedRuns', 0, () => {

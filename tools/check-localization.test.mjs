@@ -70,3 +70,27 @@ test('language selection is independent of editor visibility and reaches the app
   assert.ok(ability.includes('AppLanguageService.initialize(this.context)'));
   assert.ok(ability.indexOf('AppLanguageService.initialize(this.context)') < ability.indexOf('windowStage.loadContent'));
 });
+
+test('query tab status descriptions resolve every marker in the selected language', () => {
+  const descriptions = [
+    ['query_tab_status_opening', 'opening session', '正在打开会话'],
+    ['query_tab_status_running', 'query running', '查询正在运行'],
+    ['query_tab_status_cancelling', 'query cancelling', '正在取消查询'],
+    ['query_tab_status_succeeded', 'last query succeeded', '上次查询成功'],
+    ['query_tab_status_failed', 'last query failed', '上次查询失败'],
+    ['query_tab_status_cancelled', 'last query cancelled', '上次查询已取消'],
+    ['query_tab_status_timed_out', 'last query timed out', '上次查询已超时'],
+    ['query_tab_status_unknown', 'last query outcome unknown', '上次查询结果未知'],
+    ['query_tab_status_interrupted', 'last script interrupted', '上次脚本已中断']
+  ];
+  const chinese = catalog('zh_Hans');
+  const english = catalog('en');
+  for (const [name, en, zh] of descriptions) {
+    assert.equal(english.get(name), en, name);
+    assert.equal(chinese.get(name), zh, name);
+  }
+  const workspace = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
+  assert.match(workspace,
+    /const status = localizedText\(this\.appLanguage,\s*queryTabStatusDescription\(this\.tabStatusMarker\(tab\)\)\)/);
+});

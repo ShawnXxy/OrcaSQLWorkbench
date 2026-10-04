@@ -1402,7 +1402,7 @@ export struct SqlWorkspace {
 
   private tabAccessibilityText(tab: EditorTab): string {
     const parts: string[] = [this.tabLabel(tab)];
-    const status = queryTabStatusDescription(this.tabStatusMarker(tab));
+    const status = localizedText(this.appLanguage, queryTabStatusDescription(this.tabStatusMarker(tab)));
     if (status.length > 0) parts.push(status);
     if (this.tabInTransaction(tab.id)) {
       parts.push(localizedText(this.appLanguage, $r('app.string.transaction_open')));

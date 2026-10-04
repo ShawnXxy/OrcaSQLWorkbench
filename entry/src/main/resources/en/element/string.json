@@ -1665,6 +1665,42 @@
       "value": "transaction open"
     },
     {
+      "name": "query_tab_status_opening",
+      "value": "opening session"
+    },
+    {
+      "name": "query_tab_status_running",
+      "value": "query running"
+    },
+    {
+      "name": "query_tab_status_cancelling",
+      "value": "query cancelling"
+    },
+    {
+      "name": "query_tab_status_succeeded",
+      "value": "last query succeeded"
+    },
+    {
+      "name": "query_tab_status_failed",
+      "value": "last query failed"
+    },
+    {
+      "name": "query_tab_status_cancelled",
+      "value": "last query cancelled"
+    },
+    {
+      "name": "query_tab_status_timed_out",
+      "value": "last query timed out"
+    },
+    {
+      "name": "query_tab_status_unknown",
+      "value": "last query outcome unknown"
+    },
+    {
+      "name": "query_tab_status_interrupted",
+      "value": "last script interrupted"
+    },
+    {
       "name": "unsaved_changes",
       "value": "unsaved changes"
     },

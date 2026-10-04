@@ -1665,6 +1665,42 @@
       "value": "事务未结束"
     },
     {
+      "name": "query_tab_status_opening",
+      "value": "正在打开会话"
+    },
+    {
+      "name": "query_tab_status_running",
+      "value": "查询正在运行"
+    },
+    {
+      "name": "query_tab_status_cancelling",
+      "value": "正在取消查询"
+    },
+    {
+      "name": "query_tab_status_succeeded",
+      "value": "上次查询成功"
+    },
+    {
+      "name": "query_tab_status_failed",
+      "value": "上次查询失败"
+    },
+    {
+      "name": "query_tab_status_cancelled",
+      "value": "上次查询已取消"
+    },
+    {
+      "name": "query_tab_status_timed_out",
+      "value": "上次查询已超时"
+    },
+    {
+      "name": "query_tab_status_unknown",
+      "value": "上次查询结果未知"
+    },
+    {
+      "name": "query_tab_status_interrupted",
+      "value": "上次脚本已中断"
+    },
+    {
       "name": "unsaved_changes",
       "value": "有未保存的更改"
     },

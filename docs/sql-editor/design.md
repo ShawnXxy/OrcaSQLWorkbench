@@ -1304,6 +1304,11 @@ The implemented announcer uses API-24 `announceForAccessibility` only for semant
 
 Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live-announcement evidence is tracked by [roadmap S3](../roadmap.md#s3).
 
+Query-tab accessible names resolve runtime and last-outcome descriptions in the selected application
+language, alongside transaction and unsaved-change text. Compact status markers and their colors
+remain unchanged, and tab titles and profile names remain verbatim. Idle tabs with no reported
+outcome omit the status description.
+
 ### 17.1 Default shortcuts
 
 | Action | Shortcut |

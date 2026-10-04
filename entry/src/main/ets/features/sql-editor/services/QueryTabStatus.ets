@@ -22,16 +22,16 @@ export function queryTabStatusMarker(executionState: WorkspaceExecutionState,
   return '';
 }
 
-export function queryTabStatusDescription(marker: string): string {
-  if (marker === 'OPEN') return 'opening session';
-  if (marker === 'RUN') return 'query running';
-  if (marker === 'STOP') return 'query cancelling';
-  if (marker === 'OK') return 'last query succeeded';
-  if (marker === 'ERR') return 'last query failed';
-  if (marker === 'CXL') return 'last query cancelled';
-  if (marker === 'TIME') return 'last query timed out';
-  if (marker === '?') return 'last query outcome unknown';
-  if (marker === 'INT') return 'last script interrupted';
+export function queryTabStatusDescription(marker: string): ResourceStr {
+  if (marker === 'OPEN') return $r('app.string.query_tab_status_opening');
+  if (marker === 'RUN') return $r('app.string.query_tab_status_running');
+  if (marker === 'STOP') return $r('app.string.query_tab_status_cancelling');
+  if (marker === 'OK') return $r('app.string.query_tab_status_succeeded');
+  if (marker === 'ERR') return $r('app.string.query_tab_status_failed');
+  if (marker === 'CXL') return $r('app.string.query_tab_status_cancelled');
+  if (marker === 'TIME') return $r('app.string.query_tab_status_timed_out');
+  if (marker === '?') return $r('app.string.query_tab_status_unknown');
+  if (marker === 'INT') return $r('app.string.query_tab_status_interrupted');
   return '';
 }
 
