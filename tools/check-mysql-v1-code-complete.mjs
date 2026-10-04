@@ -38,6 +38,7 @@ const IMPLEMENTATIONS = [
 const NODE_SUITES = [
   { path: 'tools/check-mysql-v1-code-complete.test.mjs', sources: [] },
   { path: 'tools/check-architecture.test.mjs', sources: [] },
+  { path: 'tools/check-signing-secrets.test.mjs', sources: [] },
   { path: 'tools/check-localization.test.mjs', sources: [] },
   { path: 'tools/run-hvigor.test.mjs', sources: [] },
   { path: 'tools/run-ohos-tests.test.mjs', sources: [] },

@@ -300,7 +300,7 @@ listener. (The *editor* has its own theme setting; that is separate.)
 
 ### 4.6 Build & release
 
-[`release/design.md`](release/design.md) documents the current automation: two active Node/review
+[`release/design.md`](release/design.md) documents the current automation: three active check/review
 workflows, dormant `build.yml`/`release.yml`, a setup action, guarded operations, and the
 independent-capability contract in `tools/check-release-readiness.mjs`. The checker permits the
 exact reviewed source/test/helper paths and rejects unknown executable tools and workflows. Its

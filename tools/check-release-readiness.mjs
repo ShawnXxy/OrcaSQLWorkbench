@@ -16,6 +16,7 @@ const EXPECTED_AGC_VARIABLE = RELEASE_ENABLEMENT.appGalleryVariable;
 const EXPECTED_ENABLED_VALUE = RELEASE_ENABLEMENT.enabledValue;
 const BASELINE_WORKFLOWS = new Set([
   'copilot-pr-review.yml',
+  'signing-secrets.yml',
   'sql-editor-checks.yml'
 ]);
 const PLANNED_WORKFLOWS = new Map([
@@ -43,6 +44,8 @@ const BASELINE_TOOL_PATHS = new Set([
   'check-ohos-test-layout.mjs',
   'check-ohos-test-layout.test.mjs',
   'check-release-readiness.mjs',
+  'check-signing-secrets.mjs',
+  'check-signing-secrets.test.mjs',
   'delivery-readiness.mjs',
   'delivery-readiness.test.mjs',
   'project-mysql-v1-evidence.mjs',
@@ -537,9 +540,9 @@ function parseJson5App(content, label, violations) {
   return document.app;
 }
 
-export function parseJson5Document(content) {
+export function parseJson5Document(content, { rejectDuplicateKeys = false } = {}) {
   const tokens = json5Tokens(content);
-  const state = { index: 0 };
+  const state = { index: 0, rejectDuplicateKeys };
   const document = parseJson5Value(tokens, state);
   if (state.index !== tokens.length) {
     throw new Error('unexpected trailing token');
@@ -626,6 +629,9 @@ function parseJson5Object(tokens, state) {
     const key = tokens[state.index];
     if (key === undefined || (key.type !== 'string' && key.type !== 'identifier')) {
       throw new Error('expected JSON5 object key');
+    }
+    if (state.rejectDuplicateKeys && Object.hasOwn(result, key.value)) {
+      throw new Error('duplicate JSON5 object key');
     }
     state.index += 1;
     expectToken(tokens, state, ':');
