@@ -9,7 +9,8 @@ import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
 import { driverById } from '../../features/connections/data/DbDrivers';
-import { ConnectionProfile, endpointIdentityChanged, sslModeLabel, upsertConnectionProfile } from
+import { ConnectionProfile, endpointIdentityChanged, isCurrentConnectionEditTarget, sslModeLabel,
+  upsertConnectionProfile } from
   '../../features/connections/model/ConnectionProfile';
 import { ConnectionProfileDeletionPort, ConnectionProfileDeletionState, ConnectionProfileLifecycleCoordinator,
   ConnectionProfileLifecyclePort, ConnectionSaveRequest, ProfileLifecycleError, ProfileTeardownOutcome } from
@@ -1644,13 +1645,13 @@ struct Index {
     this.dialogInitialPassword = '';
     SecretStore.getPassword(p.id)
       .then((pwd: string): void => {
-        if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
+        if (!this.editDialogRequestCurrent(editEpoch, p)) return;
         if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         this.dialogInitialPassword = pwd;
         this.dialogController.open();
       })
       .catch((e: Object): void => {
-        if (!this.editDialogRequestCurrent(editEpoch, p.id)) return;
+        if (!this.editDialogRequestCurrent(editEpoch, p)) return;
         if (this.profileActionBlockedByForceDisconnect(p.id, 'editing this connection')) return;
         AlertDialog.show({
           title: 'Saved password unavailable',
@@ -1661,10 +1662,10 @@ struct Index {
       });
   }
 
-  private editDialogRequestCurrent(editEpoch: number, profileId: string): boolean {
-    return editEpoch === this.editDialogEpoch && this.dialogEditTarget !== null &&
-      this.dialogEditTarget.id === profileId && this.profileById(profileId) === this.dialogEditTarget &&
-      !this.profileLifecycleOperationActive(profileId);
+  private editDialogRequestCurrent(editEpoch: number, profile: ConnectionProfile): boolean {
+    return editEpoch === this.editDialogEpoch &&
+      isCurrentConnectionEditTarget(profile, this.profileById(profile.id), this.dialogEditTarget) &&
+      !this.profileLifecycleOperationActive(profile.id);
   }
 
   private currentProfile(): ConnectionProfile | null {

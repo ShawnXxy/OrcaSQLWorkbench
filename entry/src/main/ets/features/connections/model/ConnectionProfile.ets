@@ -65,6 +65,12 @@ export interface ConnectionProfile {
   cipherSuites?: string;
 }
 
+export function isCurrentConnectionEditTarget(requested: ConnectionProfile,
+  current: ConnectionProfile | null, dialogTarget: ConnectionProfile | null): boolean {
+  // The dialog target can be a @State proxy; identity belongs to the captured list entry.
+  return dialogTarget !== null && dialogTarget.id === requested.id && current === requested;
+}
+
 /**
  * True when an edit repoints a profile at a different server or login, so any live
  * session and its observed version must be discarded rather than shown against the
