@@ -98,6 +98,7 @@ Git's index, not a newer unstaged replacement. It can be bypassed like other loc
 material files, private build-profile backups, and signing entries or credential fields in build
 profiles without printing their values. Build-profile inspection rejects duplicate JSON5 keys and
 checks decoded property names, including escaped names and line continuations.
+Invalid UTF-8 in Git path output stops the check instead of replacing bytes and skipping a file.
 The separate `signing-secrets.yml` workflow runs on every
 push and pull request, including changes outside the editor workflow's path filters. These checks
 cover signing configuration, not arbitrary secrets or Git history; a CI failure cannot undo a

@@ -127,6 +127,60 @@ test('checks nested and untracked non-ignored build profiles', async (t) => {
   assert.match(violations[0], /entry\/build-profile\.json5/);
 });
 
+test('rejects malformed UTF-8 Git paths before worktree or index inspection', async (t) => {
+  const root = await repository(t);
+  const oid = git(root, ['hash-object', '-w', '--stdin'], {
+    input: `{app:{signingConfigs:[{material:{storePassword:"${marker}"}}]}}`
+  }).trim();
+  const rawPath = Buffer.concat([
+    Buffer.from('invalid-'), Buffer.from([0xff]), Buffer.from('/build-profile.json5')
+  ]);
+  git(root, ['update-index', '-z', '--index-info'], {
+    input: Buffer.concat([Buffer.from(`100644 ${oid}\t`), rawPath, Buffer.from([0])])
+  });
+  for (const staged of [false, true]) {
+    await assert.rejects(checkSigningSecrets({ root, staged }), /Git paths must contain valid UTF-8/);
+    const result = run(root, staged ? ['--staged'] : []);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Git paths must contain valid UTF-8/);
+    assert.doesNotMatch(result.stdout + result.stderr, /fixture-only-password|invalid-/);
+  }
+});
+
+test('preserves a leading byte-order-mark character in a Git pathname', async (t) => {
+  const root = await repository(t);
+  git(root, ['rm', '--cached', 'build-profile.json5']);
+  await rm(join(root, 'build-profile.json5'));
+  await rm(join(root, 'empty.gitconfig'));
+  const directory = '\uFEFFprivate-build';
+  await mkdir(join(root, directory));
+  await writeFile(join(root, directory, 'build-profile.json5'),
+    `{app:{signingConfigs:[{material:{storePassword:"${marker}"}}]}}`);
+  git(root, ['add', `${directory}/build-profile.json5`]);
+  for (const staged of [false, true]) {
+    const violations = await checkSigningSecrets({ root, staged });
+    assert.equal(violations.length, 1);
+    assert(violations[0].includes(directory));
+    assert.match(violations[0], /private signing fields/);
+    assert.doesNotMatch(violations[0], new RegExp(marker));
+  }
+});
+
+test('retains ordinary UTF-8 paths in working and staged diagnostics', async (t) => {
+  const root = await repository(t);
+  const directory = '\u6d4b\u8bd5';
+  await mkdir(join(root, directory));
+  await writeFile(join(root, directory, 'build-profile.json5'),
+    `{app:{signingConfigs:[{material:{storePassword:"${marker}"}}]}}`);
+  git(root, ['add', `${directory}/build-profile.json5`]);
+  for (const staged of [false, true]) {
+    const violations = await checkSigningSecrets({ root, staged });
+    assert.equal(violations.length, 1);
+    assert(violations[0].includes(directory));
+    assert.doesNotMatch(violations[0], new RegExp(marker));
+  }
+});
+
 test('fails closed on malformed JSON5 without echoing parser input', async (t) => {
   const root = await repository(t);
   await writeFile(join(root, 'build-profile.json5'), `{app: ${marker}}`);

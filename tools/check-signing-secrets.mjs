@@ -72,18 +72,27 @@ function hasPrivateSigningData(value) {
 }
 
 function workingEntries(root) {
-  const paths = git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z'])
-    .toString('utf8').split('\0').filter(Boolean);
+  const paths = decodeGitPaths(git(root, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']))
+    .split('\0').filter(Boolean);
   return [...new Set(paths)].sort().map((path) => ({ path }));
 }
 
 function indexEntries(root) {
-  return git(root, ['ls-files', '--stage', '-z']).toString('utf8').split('\0').filter(Boolean).map((line) => {
+  return decodeGitPaths(git(root, ['ls-files', '--stage', '-z'])).split('\0').filter(Boolean).map((line) => {
     const match = /^(\d{6}) ([a-f0-9]{40,64}) ([0-3])\t([\s\S]+)$/.exec(line);
     if (!match) throw new Error('Unable to inspect Git index entries safely.');
     if (match[3] !== '0') throw new Error('Resolve the unresolved merge before checking staged signing data.');
     return { mode: match[1], oid: match[2], path: match[4] };
   });
+}
+
+function decodeGitPaths(output) {
+  try {
+    // A leading U+FEFF belongs to the filename, not to the command-output encoding.
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(output);
+  } catch {
+    throw new Error('Git paths must contain valid UTF-8.');
+  }
 }
 
 function git(root, args, maxBuffer = 8 * 1024 * 1024) {
@@ -105,8 +114,8 @@ export async function installSigningHook({ root = process.cwd() } = {}) {
     throw new Error('core.hooksPath is already configured; integrate the staged check into the existing hook.');
   }
   if (configured.status !== 1) throw new Error('Unable to inspect the existing Git hook configuration.');
-  const directory = git(repository, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks'])
-    .toString('utf8').trim();
+  const directory = decodeGitPaths(git(repository,
+    ['rev-parse', '--path-format=absolute', '--git-path', 'hooks'])).trim();
   const path = join(directory, 'pre-commit');
   await mkdir(directory, { recursive: true });
   let handle;
