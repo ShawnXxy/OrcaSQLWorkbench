@@ -158,3 +158,124 @@ test('workspace descriptions follow both pane-selection states without changing 
   assert.ok(workspace.includes(".onClick((): void => this.setNarrowPrimaryPane('editor'))"));
   assert.ok(workspace.includes(".onClick((): void => this.setNarrowPrimaryPane('results'))"));
 });
+
+test('removed-profile messages follow the locale while existing names and identity routing remain unchanged', () => {
+  const index = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'app', 'pages', 'Index.ets'), 'utf8');
+  const workspace = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
+  const method = (source, name) => {
+    const body = source.match(new RegExp(`  private ${name}\\([^)]*\\): string \\{([\\s\\S]*?)\\n  \\}`))?.[1];
+    assert.ok(body, name);
+    return new Script(`(function(profileId) {${body}}).call(target, profileId)`);
+  };
+  const name = method(index, 'workspaceProfileName');
+  const summary = method(index, 'workspaceContextSummary');
+  const tabProfileName = method(workspace, 'profileNameFor');
+  const descriptions = [
+    ['unavailable_connection', 'Unavailable connection', '连接不可用'],
+    ['saved_connection_removed', 'Saved connection removed · choose another connection in the editor',
+      '保存的连接已移除 · 请在编辑器中选择其他连接']
+  ];
+  const catalogs = new Map([['zh-Hans', catalog('zh_Hans')], ['en', catalog('en')]]);
+  let profile = null;
+  let identityCalls = 0;
+  const identity = Object.freeze({ source: 'browser', detectedProduct: 'MySQL', version: '8.0.44' });
+  const target = {
+    appLanguage: 'zh-Hans',
+    activeProfile: () => profile,
+    serverIdentityFor(value) {
+      assert.equal(value, profile);
+      assert.ok(profile !== null);
+      identityCalls++;
+      return identity;
+    }
+  };
+  const context = {
+    target, profileId: '',
+    $r: name => ({ name: name.replace('app.string.', '') }),
+    localizedText: (language, resource) => {
+      const value = catalogs.get(language).get(resource.name);
+      assert.equal(typeof value, 'string', resource.name);
+      return value;
+    },
+    ServerIdentityLabels: class {},
+    formatServerIdentity(value, labels) {
+      assert.equal(value, identity);
+      assert.equal(labels.browserConnected, catalogs.get(target.appLanguage).get('browser_connected'));
+      return 'unchanged server identity';
+    }
+  };
+  for (const language of ['zh-Hans', 'en', 'zh-Hans']) {
+    target.appLanguage = language;
+    const values = catalogs.get(language);
+    for (const [resource, en, zh] of descriptions) {
+      assert.equal(values.get(resource), language === 'en' ? en : zh, resource);
+    }
+    profile = null;
+    const callsBefore = identityCalls;
+    assert.equal(name.runInNewContext(context), values.get('unavailable_connection'));
+    assert.equal(summary.runInNewContext(context), values.get('saved_connection_removed'));
+    assert.equal(identityCalls, callsBefore);
+    profile = Object.freeze({ id: 'existing', name: 'Unavailable connection' });
+    assert.equal(name.runInNewContext(context), profile.name);
+    assert.equal(summary.runInNewContext(context), 'unchanged server identity');
+    assert.equal(identityCalls, callsBefore + 1);
+
+    context.target = {
+      appLanguage: language, profileId: 'requested', profileName: 'Preserved supplied name',
+      connectionById: id => id === profile.id ? profile : null
+    };
+    context.profileId = profile.id;
+    assert.equal(tabProfileName.runInNewContext(context), profile.name);
+    context.profileId = 'requested';
+    assert.equal(tabProfileName.runInNewContext(context), 'Preserved supplied name');
+    context.profileId = 'removed';
+    assert.equal(tabProfileName.runInNewContext(context), values.get('unavailable_connection'));
+    context.target = target;
+  }
+});
+
+test('a missing connection selector keeps a resource label and unchanged option identities', () => {
+  const workspace = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'components', 'SqlWorkspace.ets'), 'utf8');
+  const body = workspace.match(/  private syncConnectionOptions\(\): void \{([\s\S]*?)\n  \}/)?.[1];
+  assert.ok(body);
+  const script = new Script(`(function() {${
+    body.replace(/:\s*(?:string\[\]|SelectOption\[\])(?=\s*=)/g, '')
+  }}).call(target)`);
+  const connection = Object.freeze({ id: 'existing', name: 'Unavailable connection' });
+  const connections = Object.freeze([connection]);
+  let published = 0;
+  let activeProfileId = 'removed';
+  const target = {
+    connections, currentProfileId: () => activeProfileId,
+    profileNameFor: () => 'Unavailable connection',
+    publishEditorContext: () => { published++; }
+  };
+  script.runInNewContext({
+    target, $r: name => ({ name: name.replace('app.string.', '') })
+  });
+  assert.deepEqual(Array.from(target.connectionValues), ['removed', 'existing']);
+  assert.equal(target.connectionOptions[0].value.name, 'unavailable_connection');
+  assert.equal(target.connectionOptions[1].value, connection.name);
+  assert.equal(target.connections, connections);
+  assert.equal(published, 1);
+  for (const locale of ['zh_Hans', 'en']) {
+    assert.equal(catalog(locale).get(target.connectionOptions[0].value.name),
+      locale === 'en' ? 'Unavailable connection' : '连接不可用');
+  }
+  const restored = Object.freeze({ id: 'removed', name: '保留 original name' });
+  target.connections = Object.freeze([connection, restored]);
+  script.runInNewContext({ target });
+  assert.deepEqual(Array.from(target.connectionValues), ['existing', 'removed']);
+  assert.deepEqual(Array.from(target.connectionOptions, option => option.value),
+    [connection.name, restored.name]);
+  assert.equal(published, 2);
+  activeProfileId = '';
+  script.runInNewContext({ target });
+  assert.deepEqual(Array.from(target.connectionValues), ['existing', 'removed']);
+  assert.deepEqual(Array.from(target.connectionOptions, option => option.value),
+    [connection.name, restored.name]);
+  assert.equal(published, 3);
+  assert.ok(workspace.includes('connectionLabels.push(option.value)'));
+});

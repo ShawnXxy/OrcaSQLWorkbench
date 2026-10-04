@@ -212,6 +212,11 @@ surfaces cannot disagree.
 - **Offline placeholder.** With no live session the configured engine is shown instead:
   `Editor context · PostgreSQL · not connected · host:5432`. A live session that reports no
   version shows `· version unavailable` rather than a blank or a guess.
+- **Removed profile.** A retained workspace whose saved profile is missing shows the
+  removed-connection message and unavailable-connection labels in the selected application
+  language. The toolbar retains a resource-backed placeholder, so language changes do not leave
+  a cached label in the previous language. Existing profile names, option identities, and
+  connection-selection guards are unchanged.
 - **Compatible products.** When the detected product differs from the configured driver, both
   are disclosed: `Editor connected · MariaDB 11.4 · MySQL driver · host:3306`.
 - **Selection order.** The active tab's ready editor session wins, then the connected browser

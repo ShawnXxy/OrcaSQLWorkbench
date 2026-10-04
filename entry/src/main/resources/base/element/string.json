@@ -145,6 +145,14 @@
       "value": "连接"
     },
     {
+      "name": "unavailable_connection",
+      "value": "连接不可用"
+    },
+    {
+      "name": "saved_connection_removed",
+      "value": "保存的连接已移除 · 请在编辑器中选择其他连接"
+    },
+    {
       "name": "navigator_connections",
       "value": "连接"
     },

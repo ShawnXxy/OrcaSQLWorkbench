@@ -731,7 +731,8 @@ struct Index {
 
   private workspaceProfileName(): string {
     const profile = this.activeProfile();
-    return profile !== null ? profile.name : 'Unavailable connection';
+    return profile !== null ? profile.name :
+      localizedText(this.appLanguage, $r('app.string.unavailable_connection'));
   }
 
   private workspaceDriverId(): string {
@@ -751,7 +752,9 @@ struct Index {
 
   private workspaceContextSummary(): string {
     const profile = this.activeProfile();
-    if (profile === null) return 'Saved connection removed · choose another connection in the editor';
+    if (profile === null) {
+      return localizedText(this.appLanguage, $r('app.string.saved_connection_removed'));
+    }
     const labels = new ServerIdentityLabels();
     labels.browserConnected = localizedText(this.appLanguage, $r('app.string.browser_connected'));
     labels.editorConnected = localizedText(this.appLanguage, $r('app.string.editor_connected'));

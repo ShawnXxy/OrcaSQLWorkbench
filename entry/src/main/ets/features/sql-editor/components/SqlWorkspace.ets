@@ -284,7 +284,8 @@ export struct SqlWorkspace {
   private profileNameFor(profileId: string): string {
     const connection = this.connectionById(profileId);
     if (connection !== null) return connection.name;
-    return profileId === this.profileId ? this.profileName : 'Unavailable connection';
+    return profileId === this.profileId ? this.profileName :
+      localizedText(this.appLanguage, $r('app.string.unavailable_connection'));
   }
 
   private driverIdFor(profileId: string): string {
@@ -309,7 +310,7 @@ export struct SqlWorkspace {
     const activeProfileId = this.currentProfileId();
     if (activeProfileId.length > 0 && values.indexOf(activeProfileId) < 0) {
       values.unshift(activeProfileId);
-      options.unshift({ value: this.profileNameFor(activeProfileId) });
+      options.unshift({ value: $r('app.string.unavailable_connection') });
     }
     this.connectionValues = values;
     this.connectionOptions = options;
@@ -332,8 +333,8 @@ export struct SqlWorkspace {
   private publishEditorContext(): void {
     const context = new SqlEditorContext();
     context.visible = true;
-    const connectionLabels: string[] = [];
-    for (const option of this.connectionOptions) connectionLabels.push(option.value as string);
+    const connectionLabels: ResourceStr[] = [];
+    for (const option of this.connectionOptions) connectionLabels.push(option.value);
     context.connectionLabels = connectionLabels;
     context.connectionIndex = this.connectionSelectionIndex();
     const activeExecutionContext = this.executionRegistry.existing(this.tabId());

@@ -9,7 +9,7 @@
  */
 export class SqlEditorContext {
   visible: boolean = false;
-  connectionLabels: string[] = [];
+  connectionLabels: ResourceStr[] = [];
   connectionIndex: number = 0;
   connectionEnabled: boolean = false;
   schemaLabels: ResourceStr[] = [];

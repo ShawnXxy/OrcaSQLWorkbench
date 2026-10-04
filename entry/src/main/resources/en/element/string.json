@@ -145,6 +145,14 @@
       "value": "Connections"
     },
     {
+      "name": "unavailable_connection",
+      "value": "Unavailable connection"
+    },
+    {
+      "name": "saved_connection_removed",
+      "value": "Saved connection removed · choose another connection in the editor"
+    },
+    {
       "name": "navigator_connections",
       "value": "CONNECTIONS"
     },

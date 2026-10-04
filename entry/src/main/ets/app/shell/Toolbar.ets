@@ -16,7 +16,7 @@ export struct Toolbar {
   @Prop navigatorShown: boolean = false;
   onToggleNavigator: () => void = () => {};
   @Prop sqlEditorVisible: boolean = false;
-  @Prop connectionLabels: string[] = [];
+  @Prop connectionLabels: ResourceStr[] = [];
   @Prop connectionIndex: number = 0;
   @Prop connectionEnabled: boolean = false;
   @Prop schemaLabels: ResourceStr[] = [];
