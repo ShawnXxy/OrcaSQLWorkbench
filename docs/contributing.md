@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-09-23 |
+| **Last updated** | 2026-10-04 |
 
 ---
 
@@ -77,6 +77,39 @@ npm run build:entry
 > several ArkTS restrictions that Hvigor rejects. A change that looks clean in the editor can still
 > fail the build.
 
+### Private signing configuration
+
+Keep `build-profile.json5` tracked with an empty `signingConfigs` array. Normal builds and unit
+tests do not need release credentials. Device/emulator installation uses its appropriate signing
+configuration separately; an unsigned build is not an installable or publishable release.
+
+Before removing an IDE-generated signing entry, copy the complete local configuration to
+`build-profile.private.json5` outside the repository and verify the copy. Keep that backup and the
+keystore under restricted local access. The ignored filename is a safeguard against accidental
+copies, not an automatic Hvigor configuration input. Do not restore it over the tracked file for
+routine builds.
+
+Run `npm run setup:signing-hook` once per clone to install the local pre-commit check. The
+installer explicitly sets executable permissions rather than relying on the process umask. The
+installer preserves existing hooks and refuses a configured `core.hooksPath`; in those cases,
+add `npm run check:signing-secrets -- --staged` to the existing hook instead. The hook examines
+Git's index, not a newer unstaged replacement. It can be bypassed like other local hooks.
+
+`npm run check:signing-secrets` inspects tracked and non-ignored working files. It rejects signing
+material files, private build-profile backups, and signing entries or credential fields in build
+profiles without printing their values. Build-profile inspection rejects duplicate JSON5 keys and
+checks decoded property names, including escaped names and line continuations.
+Invalid UTF-8 in Git path output stops the check instead of replacing bytes and skipping a file.
+The separate `signing-secrets.yml` workflow runs on every
+push and pull request, including changes outside the editor workflow's path filters. These checks
+cover signing configuration, not arbitrary secrets or Git history; a CI failure cannot undo a
+secret that was already pushed.
+
+Release signing uses the existing guarded SDK provider with secrets supplied only to the signing
+operation. The planned GitHub Environment secret names and remaining setup are documented in
+[release prerequisites](release/release-prerequisites.md#github-environment-signing-material).
+No private signing configuration is automatically read during local builds.
+
 ---
 
 ## 4. Checks and tests
@@ -103,6 +136,9 @@ npm run build:entry
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:localization` | Checks Chinese/English resource parity, formatting placeholders, resource references, and language-selector wiring | No |
+| `npm run test:signing-secrets` | Tests signing-material detection, staged/worktree isolation, redacted failures, and hook installation with synthetic fixtures | No |
+| `npm run check:signing-secrets` | Rejects signing material in tracked/non-ignored working files; `-- --staged` checks the Git index instead | No |
+| `npm run setup:signing-hook` | Installs the optional local pre-commit check without replacing existing hooks | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
 | `npm run test:ohos-runner` | Proves invocation errors, non-zero exits, and `hvigor ERROR:` output fail the strict Hypium runner | No |
 | `npm --prefix tools/sql-editor-web test` | Statement-planner, bridge, and real-browser editor regressions | No |

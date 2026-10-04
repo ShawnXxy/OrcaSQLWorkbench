@@ -22,3 +22,4 @@
 *.p7b
 *.cer
 *.csr
+build-profile.private.json5

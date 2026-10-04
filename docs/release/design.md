@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-09-23 |
+| **Last updated** | 2026-10-04 |
 | **Status** | Local checks, dormant hosted templates, guarded version/HAR/SDK-signing operations, and separate code/delivery gates exist; hosted execution, physical certification, and publication are not established |
 
 This document describes the implemented automation and its current guards. Remaining engineering
@@ -16,11 +16,12 @@ bindings, external inputs, activation, and executed certification belong in
 
 ## 1. Pull-request automation
 
-Two workflows are active; two additional templates are explicitly dormant:
+Three workflows are active; two additional templates are explicitly dormant:
 
 | Workflow | Trigger | Behavior |
 |---|---|---|
 | `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Sets up Node 22, installs the SQL-editor web dependencies, and runs `npm run check:sql-editor` |
+| `.github/workflows/signing-secrets.yml` | All pull requests and pushes | Runs synthetic signing-guard tests and checks tracked signing material without accessing release secrets |
 | `.github/workflows/copilot-pr-review.yml` | Non-draft, same-repository pull requests when opened, marked ready, or reopened | Requests `copilot-pull-request-reviewer[bot]` through the GitHub API |
 | `.github/workflows/build.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved archive setup plus a bounded Hvigor build; its runner remains unconfigured |
 | `.github/workflows/release.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved version mapping, HAR build, and draft HAR reconciliation; no tag trigger or publication runs |
@@ -28,7 +29,9 @@ Two workflows are active; two additional templates are explicitly dormant:
 `check:sql-editor` is the current repository gate:
 
 ```text
-test:architecture
+test:signing-secrets
+  -> check:signing-secrets
+  -> test:architecture
   -> check:architecture
   -> Hvigor wrapper and strict Hypium runner tests
   -> release workflow, provider, and readiness tests
@@ -48,6 +51,12 @@ they share repository inspection surfaces; temporary fixtures are not exempted f
 
 The review-request workflow has `pull-requests: write` permission only. It skips drafts and fork
 pull requests, where the repository token is read-only.
+
+The signing-material workflow has `contents: read` permission and no deployment environment.
+Its checker rejects tracked signing files, private build-profile backups, and signing fields in
+build profiles. The optional local pre-commit hook checks index blobs, so replacing a working
+file after staging cannot hide staged credentials. Neither check scans Git history or replaces
+general secret scanning. See [private signing configuration](../contributing.md#private-signing-configuration).
 
 ---
 

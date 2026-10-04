@@ -239,6 +239,43 @@ acceptance. The actual success result has `status`, `mechanism`, `identity`, `ar
 repository evidence import. Store the genuine signature evidence and perform the signed-device
 smoke steps below rather than copying an operation result directly into `signedRuns`.
 
+### GitHub Environment signing material
+
+The selected storage approach is GitHub Environment Secrets, with no automatic local
+release-signing input. Keep the shared `build-profile.json5` credential-free; the SDK provider
+reads explicitly mapped environment values and creates private temporary files without changing
+that build profile.
+
+The proposed environment is `release-signing`. The names below are configuration targets, not
+claims that an environment or secrets have been created:
+
+| Proposed secret | SDK material role | Encoding |
+|---|---|---|
+| `HARMONYOS_KEYSTORE_BASE64` | `storeFile` | Base64 of the `.p12` bytes |
+| `HARMONYOS_STORE_PASSWORD` | `storePassword` | Original password, UTF-8 |
+| `HARMONYOS_KEY_PASSWORD` | `keyPassword` | Original password, UTF-8 |
+| `HARMONYOS_CERT_BASE64` | `certpath` | Base64 of the release `.cer` bytes |
+| `HARMONYOS_PROFILE_BASE64` | `profile` | Base64 of the release `.p7b` bytes |
+
+Map each name through `sdk.credentialNames` and a matching `credentials[]` descriptor in the
+SDK consumer contract above. Keep the CSR and a protected original-key backup independently.
+Base64 is encoding, not encryption. An IDE-stored password representation is not a substitute for
+the original password unless its compatibility with the signing tool has been established.
+Check storage-size and SDK input limits before provisioning material; do not truncate or split
+it into unreviewed inputs.
+
+An environment and its access rules must be configured before release activation. Restrict it to
+the intended release refs and use approval protection where the repository's plan supports it.
+Do not supply release secrets to ordinary PR builds or execute untrusted PR code in the signing
+job. Supply secrets only to the intended operation, avoid credential-bearing logs/caches/artifacts,
+and keep AGC upload credentials separate. Environment Secrets are not interpolated inside JSON5.
+See [GitHub environment protection](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+and [Actions secret handling](https://docs.github.com/en/actions/reference/security/secure-use).
+
+Environment provisioning, secret upload, approved signer/profile/tool identities, the `.app`
+packaging path, and an enabled release workflow remain separate work. Neither the signing-material
+checker nor the local pre-commit hook grants a release approval or performs signing.
+
 ### Version and HAR consumer contracts
 
 The hosted/version/HAR owner confirmed these implemented interfaces at `8e01d92`. They refine
