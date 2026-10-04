@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { ConnectionConfig, ConnectionConfigField, ConnectionValidationIssue,
-  OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
+  OrcaSqlError, OrcaSqlErrorKind, SslMode } from '@arkdb/mysql';
+import { ConnectionProfile, DbKind, isCurrentConnectionEditTarget } from
+  '../../main/ets/features/connections/model/ConnectionProfile';
 import {
   connectionSaveErrorMessage,
   connectionValidationMessageForField,
@@ -19,6 +21,33 @@ import {
 
 export default function connectionDialogTest(): void {
   describe('ConnectionDialog', () => {
+    it('acceptsADistinctDialogReferenceForTheCapturedProfile', 0, () => {
+      const requested = savedProfile();
+      const dialogTarget = savedProfile();
+
+      expect(requested === dialogTarget).assertFalse();
+      expect(isCurrentConnectionEditTarget(requested, requested, dialogTarget)).assertTrue();
+      expect(isCurrentConnectionEditTarget(requested, requested, requested)).assertTrue();
+    });
+
+    it('rejectsRemovedOrReplacedProfilesEvenWhenTheirIdsMatch', 0, () => {
+      const requested = savedProfile();
+      const replacement = savedProfile();
+
+      expect(isCurrentConnectionEditTarget(requested, null, requested)).assertFalse();
+      expect(isCurrentConnectionEditTarget(requested, replacement, requested)).assertFalse();
+      expect(isCurrentConnectionEditTarget(requested, replacement, replacement)).assertFalse();
+    });
+
+    it('rejectsClearedOrRetargetedConnectionDialogs', 0, () => {
+      const requested = savedProfile();
+      const other = savedProfile();
+      other.id = 'other-profile';
+
+      expect(isCurrentConnectionEditTarget(requested, requested, null)).assertFalse();
+      expect(isCurrentConnectionEditTarget(requested, requested, other)).assertFalse();
+    });
+
     it('showsLifecycleAndCredentialFailuresButNotRawPersistenceErrors', 0, () => {
       expect(connectionSaveErrorMessage(new ProfileLifecycleError(
         'Stop the running statement before saving endpoint changes.')))
@@ -184,6 +213,23 @@ export default function connectionDialogTest(): void {
       expect(firstInvalidConnectionTab(validConfig().validateIssues())).assertEqual('');
     });
   });
+}
+
+function savedProfile(): ConnectionProfile {
+  const profile: ConnectionProfile = {
+    id: 'profile',
+    name: 'Saved connection',
+    host: 'localhost',
+    port: 3306,
+    user: 'user',
+    kind: DbKind.MySQL,
+    ssl: SslMode.PREFERRED,
+    lastUsed: '',
+    glyph: 'DB',
+    driverId: 'mysql',
+    schema: ''
+  };
+  return profile;
 }
 
 function validConfig(): ConnectionConfig {

@@ -153,6 +153,12 @@ cannot update a replaced, removed, or superseded connection load. The saved-conn
 does not log credential values or read-error text, change stored credentials, or retry with an
 empty password.
 
+Editing retains the selected list entry while reading its saved credential. The dialog's
+`@State` value can be a proxy, so request identity is checked against the captured list entry,
+not the dialog object's reference. Only the latest request for that still-present entry may
+open the form or report a credential-read failure. Removed or replaced profiles, newer New/Edit
+requests, and pending profile operations prevent a late reply from opening the dialog.
+
 Save remains open while its request is pending and cannot be dismissed outside the dialog. The
 form, ordinary Cancel, and Back controls are disabled while saving. Endpoint identity edits use
 the same `ProfileContextCoordinator` as disconnect and delete: the workspace decision checks
