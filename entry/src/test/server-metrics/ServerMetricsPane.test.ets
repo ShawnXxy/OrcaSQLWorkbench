@@ -2,14 +2,36 @@ import { describe, expect, it } from '@ohos/hypium';
 import { MetricCounterPresentation, MetricCounterRateState, ServerMetricsCategoryAvailability,
   ServerMetricsFreshness, ServerMetricsLoadState } from
   '../../main/ets/features/server-metrics/model/ServerMetricsState';
-import { formatLastRefresh, formatMetricCounter, formatMetricGauge, processAccessibilityLabel,
+import { formatLastRefresh, formatMetricCounter, formatMetricGauge, metricCounterRateStateLabel, processAccessibilityLabel,
   replicationAccessibilityLabel, serverMetricsAvailabilityLabel, serverMetricsCardDisplayLabel,
-  serverMetricsFreshnessLabel } from '../../main/ets/features/server-metrics/components/ServerMetricsPane';
+  serverMetricsFreshnessLabel, ServerMetricsLabels } from '../../main/ets/features/server-metrics/components/ServerMetricsPane';
 import { OrcaSqlErrorKind, ReplicationChannelInfo, ReplicationIoRunning, ReplicationSqlRunning,
   ServerProcessInfo } from '@arkdb/mysql';
 
 export default function serverMetricsPaneTest(): void {
   describe('ServerMetricsPane display helpers', () => {
+    it('localizesLabelsWithoutTranslatingServerValuesOrRoundingTotals', 0, () => {
+      const labels = new ServerMetricsLabels();
+      labels.command = '命令：';
+      labels.processState = '；状态：';
+      labels.duration = '；持续时间：';
+      labels.seconds = ' 秒';
+      labels.unknown = '未知';
+      labels.perSecond = '/秒';
+      const process = new ServerProcessInfo();
+      process.command = 'Sleep';
+      process.state = null;
+      process.durationSeconds = 12;
+      expect(processAccessibilityLabel(process, labels))
+        .assertEqual('命令：Sleep；状态：未知；持续时间：12 秒');
+      const counter = new MetricCounterPresentation();
+      counter.value = 18446744073709551615n;
+      counter.ratePerSecond = 2.5;
+      counter.rateState = MetricCounterRateState.Available;
+      expect(formatMetricCounter('连接尝试', counter, '次尝试', labels))
+        .assertEqual('连接尝试: 18446744073709551615 次尝试; 2.5 次尝试/秒');
+    });
+
     it('labelsEveryCategoryAvailabilityAndRetainedFreshnessExplicitly', 0, () => {
       expect(serverMetricsAvailabilityLabel(ServerMetricsCategoryAvailability.Available))
         .assertEqual('Available');
@@ -44,6 +66,67 @@ export default function serverMetricsPaneTest(): void {
       counter.rateState = MetricCounterRateState.Initial;
       expect(formatMetricCounter('Connection attempts', counter, 'attempts'))
         .assertEqual('Connection attempts: 18446744073709551615 attempts; Rate: initial');
+    });
+
+    it('localizesEveryCounterRateStateWithoutChangingItsIdentity', 0, () => {
+      const states: MetricCounterRateState[] = [
+        MetricCounterRateState.Initial, MetricCounterRateState.Available,
+        MetricCounterRateState.CounterDecreased, MetricCounterRateState.InvalidInterval,
+        MetricCounterRateState.NonFinite
+      ];
+      const chinese: string[] = ['首次采样', '可用', '计数器下降', '采样间隔无效', '非有限值'];
+      const labels = chineseRateLabels();
+      for (let index = 0; index < states.length; index++) {
+        expect(metricCounterRateStateLabel(states[index], labels)).assertEqual(chinese[index]);
+        expect(metricCounterRateStateLabel(states[index])).assertEqual(states[index]);
+      }
+    });
+
+    it('formatsUnavailableRateStatesWithoutInventingRatesOrMutatingCounters', 0, () => {
+      const states: MetricCounterRateState[] = [
+        MetricCounterRateState.Initial, MetricCounterRateState.CounterDecreased,
+        MetricCounterRateState.InvalidInterval, MetricCounterRateState.NonFinite
+      ];
+      const chinese: string[] = ['首次采样', '计数器下降', '采样间隔无效', '非有限值'];
+      const values: bigint[] = [0n, 18446744073709551615n];
+      const labels = chineseRateLabels();
+      for (const value of values) {
+        for (let index = 0; index < states.length; index++) {
+          const counter = new MetricCounterPresentation();
+          counter.value = value;
+          counter.rateState = states[index];
+          const total = '连接尝试: ' + value.toString() + ' 次尝试';
+          expect(formatMetricCounter('连接尝试', counter, '次尝试', labels))
+            .assertEqual(total + '；速率：' + chinese[index]);
+          expect(counter.ratePerSecond).assertNull();
+          counter.ratePerSecond = 2.5;
+          expect(formatMetricCounter('连接尝试', counter, '次尝试', labels))
+            .assertEqual(total + '；速率：' + chinese[index]);
+          expect(formatMetricCounter('Attempts', counter, 'attempts'))
+            .assertEqual('Attempts: ' + value.toString() + ' attempts; Rate: ' + states[index]);
+          expect(counter.value.toString()).assertEqual(value.toString());
+          expect(counter.rateState).assertEqual(states[index]);
+          expect(counter.ratePerSecond).assertEqual(2.5);
+        }
+      }
+    });
+
+    it('preservesZeroAndFractionalAvailableRatesAcrossLanguages', 0, () => {
+      const counter = new MetricCounterPresentation();
+      counter.value = 18446744073709551615n;
+      counter.rateState = MetricCounterRateState.Available;
+      const rates: number[] = [0, 2.5];
+      const labels = chineseRateLabels();
+      for (const rate of rates) {
+        counter.ratePerSecond = rate;
+        expect(formatMetricCounter('连接尝试', counter, '次尝试', labels))
+          .assertEqual('连接尝试: 18446744073709551615 次尝试; ' + String(rate) + ' 次尝试/秒');
+        expect(formatMetricCounter('Attempts', counter, 'attempts'))
+          .assertEqual('Attempts: 18446744073709551615 attempts; ' + String(rate) + ' attempts per second');
+        expect(counter.ratePerSecond).assertEqual(rate);
+        expect(counter.rateState).assertEqual(MetricCounterRateState.Available);
+        expect(counter.value.toString()).assertEqual('18446744073709551615');
+      }
     });
 
     it('exposesOnlyApprovedProcessAndReplicationFields', 0, () => {
@@ -102,4 +185,16 @@ export default function serverMetricsPaneTest(): void {
         .assertEqual('Unexpected failure · Fresh · Error kind: server; code: 1142; SQLSTATE: 42000');
     });
   });
+}
+
+function chineseRateLabels(): ServerMetricsLabels {
+  const labels = new ServerMetricsLabels();
+  labels.rate = '；速率：';
+  labels.perSecond = '/秒';
+  labels.rateInitial = '首次采样';
+  labels.rateAvailable = '可用';
+  labels.rateCounterDecreased = '计数器下降';
+  labels.rateInvalidInterval = '采样间隔无效';
+  labels.rateNonFinite = '非有限值';
+  return labels;
 }

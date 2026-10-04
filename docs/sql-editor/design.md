@@ -412,11 +412,26 @@ Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.p
 | `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
 | `setTheme` | Reconfigure editor theme |
 | `setKeymap` | Switch Tab between indentation and focus traversal |
+| `setLanguage` | Set the language shared by all editor tabs to `zh-Hans` or `en` |
 | `focusEditor` | Restore keyboard focus |
 
 Bridge version 3 rejects commands from earlier versions and rejects the removed `setReadOnly`
 command as unsupported. Every request/reply carries a request id and document version. Stale
 replies are discarded.
+
+`setLanguage` accepts a payload with one language preference, `{ language: 'zh-Hans' }` or
+`{ language: 'en' }`. It uses the version-3 bridge envelope: `requestId` must be a string,
+`tabId` must be non-empty, and `documentVersion` must be a non-negative safe integer. Unlike
+document-specific commands, it does not require that the tab exist or be active, or that the
+document version match the editor's current revision. This independence does not bypass bridge
+version or payload validation.
+
+The command updates the active editor and retained tab configurations without changing SQL text,
+document versions, selections, undo history, or viewports. An open search panel keeps its query,
+replacement fields, options, and focus when its labels are rebuilt. An unchanged language is
+acknowledged without rebuilding; invalid language values are rejected. `commandComplete` echoes
+the request's correlation fields and the applied language.
+Pending field edits remain effective for subsequent Find/Replace actions.
 
 ### 6.5 Web security
 
@@ -932,6 +947,10 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
+History search matches SQL, profile names, schemas, error codes, SQLSTATE, and canonical outcome
+identifiers. It also accepts outcome labels in the current application language, including
+spaced English labels. These search labels do not change the stored outcome identifiers or entries.
+
 The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Target-device mixed-profile validation is tracked by [roadmap S3](../roadmap.md#s3).
 
 Existence-check, read, and parse failures retain the store's cached entries and expose
@@ -1299,6 +1318,14 @@ The implemented announcer uses API-24 `announceForAccessibility` only for semant
 - Text remains readable under system font scaling without overlapping fixed toolbars or grid headers.
 
 Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live-announcement evidence is tracked by [roadmap S3](../roadmap.md#s3).
+
+Query-tab accessible names resolve runtime and last-outcome descriptions in the selected application
+language, alongside transaction and unsaved-change text. Compact status markers and their colors
+remain unchanged, and tab titles and profile names remain verbatim. Idle tabs with no reported
+outcome omit the status description.
+Narrow primary-pane buttons also localize their selected/action descriptions, and query-tab
+activation has a localized description. These descriptions do not change the selected pane,
+result availability, or tab activation behavior.
 
 ### 17.1 Default shortcuts
 

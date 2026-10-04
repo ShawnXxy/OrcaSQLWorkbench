@@ -19,36 +19,42 @@ export struct MenuBar {
   @Prop refreshEnabled: boolean = false;
   @Prop queryEditorEnabled: boolean = false;
   @Prop serverStatusEnabled: boolean = false;
-  @Prop serverStatusText: string = 'Server Status';
+  @Prop serverStatusText: ResourceStr = $r('app.string.server_status');
 
   build() {
     Row() {
-      Text('File')
+      Text($r('app.string.menu_file'))
         .menuItemStyle()
         .bindMenu([
-          { value: 'New Connection…', action: (): void => this.onNewConnection() }
+          { value: $r('app.string.new_connection_menu'), action: (): void => this.onNewConnection() }
         ])
 
-      Text('Edit')
+      Text($r('app.string.menu_edit'))
         .menuItemStyle()
         .bindMenu([
-          { value: 'Preferences…', action: (): void => this.onPreferences() }
+          { value: $r('app.string.preferences_menu'), action: (): void => this.onPreferences() }
         ])
 
-      Text('View')
+      Text($r('app.string.menu_view'))
         .menuItemStyle()
         .bindMenu([
-          { value: 'Toggle Sidebar', action: (): void => this.onToggleSidebar() },
-          { value: 'Refresh', enabled: this.refreshEnabled, action: (): void => this.onRefresh() }
+          { value: $r('app.string.toggle_sidebar'), action: (): void => this.onToggleSidebar() },
+          { value: $r('app.string.refresh'), enabled: this.refreshEnabled, action: (): void => this.onRefresh() }
         ])
 
-      Text('Tools')
+      Text($r('app.string.menu_tools'))
         .menuItemStyle()
         .bindMenu([
-          { value: 'Query Editor', enabled: this.queryEditorEnabled,
+          { value: $r('app.string.query_editor'), enabled: this.queryEditorEnabled,
             action: (): void => this.onQueryEditor() },
           { value: this.serverStatusText, enabled: this.serverStatusEnabled,
             action: (): void => this.onServerStatus() }
+        ])
+
+      Text($r('app.string.settings'))
+        .menuItemStyle()
+        .bindMenu([
+          { value: $r('app.string.language_menu'), action: (): void => this.onPreferences() }
         ])
 
       Blank()

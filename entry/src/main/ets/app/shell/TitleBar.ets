@@ -13,7 +13,7 @@ export struct TitleBar {
 
       Text() {
         Span($r('app.string.app_name'))
-        Span('  — HarmonyOS Database Client')
+        Span($r('app.string.title_subtitle'))
           .fontColor(AppColors.titleMuted)
           .fontSize(AppFonts.sm)
       }

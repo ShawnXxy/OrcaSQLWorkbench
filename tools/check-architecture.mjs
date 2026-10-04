@@ -1186,6 +1186,11 @@ export function fileArchitectureViolations(relativePath, source) {
     }
   }
   if (path === RESULT_PANE) {
+    const pressureButtons = [
+      ["Button('Release older')", "Button($r('app.string.release_older'))"],
+      ["Button('Discard incoming')", "Button($r('app.string.discard_incoming'))"],
+      ["Button('Cancel query')", "Button($r('app.string.cancel_query'))"]
+    ].map(alternatives => alternatives.find(button => source.includes(button)) ?? alternatives[1]);
     const observedStore = /@(Prop|State|Link|ObjectLink)\b[^\n]*\bstore\s*:\s*WorkspaceResultStore\b/.exec(source);
     if (observedStore !== null) {
       violations.push(location(path, source, observedStore.index) +
@@ -1198,9 +1203,7 @@ export function fileArchitectureViolations(relativePath, source) {
         ': result store resolver must be reactive so tab changes refresh the lower pane');
     }
     if (!source.includes('onDiscardIncoming:') || !source.includes('onCancelRetention:') ||
-      !source.includes("Button('Release older')") ||
-      !source.includes("Button('Discard incoming')") ||
-      !source.includes("Button('Cancel query')")) {
+      pressureButtons.some(button => !source.includes(button))) {
       violations.push(path + ': retention pressure must offer Release, Discard, and Cancel decisions');
     }
     if (source.includes('onCancelRetention:') &&
@@ -1214,7 +1217,7 @@ export function fileArchitectureViolations(relativePath, source) {
         !source.includes('this.contentMode() === ResultPaneContentMode.Pressure'))) {
       violations.push(path + ': retention pressure must take precedence over Results, Messages, and History');
     }
-    if (source.includes("Button('Cancel query')")) {
+    if (source.includes(pressureButtons[2])) {
       const pressureStart = source.indexOf('retentionPressureContent() {');
       const pressureEnd = pressureStart >= 0 ? source.indexOf('\n  @Builder', pressureStart) : -1;
       const pressureSource = pressureStart >= 0 ? source.slice(pressureStart,
@@ -1223,8 +1226,6 @@ export function fileArchitectureViolations(relativePath, source) {
         !pressureSource.includes('.scrollable(ScrollDirection.Horizontal)')) {
         violations.push(path + ': retention pressure actions must remain horizontally scrollable');
       }
-      const pressureButtons = ["Button('Release older')", "Button('Discard incoming')",
-        "Button('Cancel query')"];
       for (const button of pressureButtons) {
         const buttonStart = pressureSource.indexOf(button);
         const nextButton = pressureSource.indexOf('Button(', buttonStart + button.length);
@@ -1291,8 +1292,8 @@ export function fileArchitectureViolations(relativePath, source) {
       violations.push(path + ': editor connection ownership must transfer only after the registry accepts the open');
     }
   }
-  if (path === MENU_BAR && source.includes("Text('Tools')") &&
-    /Text\('Tools'\)[\s\S]*?\.accessibilityText\(this\.serverStatusAccessibilityText\)/.test(source)) {
+  if (path === MENU_BAR &&
+    /Text\((?:'Tools'|\$r\('app\.string\.menu_tools'\))\)[\s\S]*?\.accessibilityText\(this\.serverStatusAccessibilityText\)/.test(source)) {
     violations.push(path + ': Tools accessibility text must describe the Tools menu, not Server Status');
   }
   if (path === SERVER_METRICS_PANE) {
@@ -1309,7 +1310,8 @@ export function fileArchitectureViolations(relativePath, source) {
   // Row-limit labels moved to SqlEditorContext so the workspace and the Preferences dialog
   // share one list; the documented choices must still exist, alongside the backing values.
   if (path === SQL_EDITOR_CONTEXT &&
-    (!source.includes("'Rows: 10,000'") || !source.includes("'Rows: 50,000'"))) {
+    ((!source.includes("'Rows: 10,000'") && !source.includes("$r('app.string.rows_10000')")) ||
+      (!source.includes("'Rows: 50,000'") && !source.includes("$r('app.string.rows_50000')")))) {
     violations.push(path + ': SQL result limits must include the documented 10,000 and 50,000 choices');
   }
   if (path === SQL_WORKSPACE && !source.includes('[100, 500, 1000, 5000, 10000, 50000]')) {

@@ -31,5 +31,5 @@ export interface DbDriver {
   supportsSsl: boolean;
   supportsSchema: boolean;
   usesFile: boolean;
-  tagline: string;
+  tagline: ResourceStr;
 }

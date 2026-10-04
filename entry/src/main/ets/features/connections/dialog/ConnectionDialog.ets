@@ -8,6 +8,7 @@ import {
   ConnectionConfig,
   ConnectionConfigField,
   ConnectionValidationIssue,
+  OrcaSqlErrorKind,
   SslConfig
 } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
@@ -20,6 +21,8 @@ import {
   parseConnectionInteger
 } from '../services/ConnectionFormValidation';
 import { ProfileLifecycleError } from '../services/ConnectionProfileLifecycleCoordinator';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
+import { localizedText } from '../../../shared/i18n/LocalizedText';
 
 @Extend(TextInput) function inputBox() {
   .height(36)
@@ -40,19 +43,39 @@ export function invokeConnectionSave(action: () => Promise<void>): Promise<void>
   return Promise.resolve().then((): Promise<void> => action());
 }
 
-export function connectionSaveErrorMessage(error: Object): string {
+export function connectionSaveErrorMessage(error: Object,
+  fallback: string = 'Connection could not be saved. Retry.'): string {
   return error instanceof ProfileLifecycleError || error instanceof CredentialSaveError ?
-    error.message : 'Connection could not be saved. Retry.';
+    error.message : fallback;
 }
 
 export function connectionValidationMessageForField(
   issues: ConnectionValidationIssue[],
-  field: ConnectionConfigField
+  field: ConnectionConfigField,
+  resolve: ((message: ResourceStr) => string) | null = null
 ): string {
   for (const issue of issues) {
-    if (issue.field === field) return issue.error.message;
+    if (issue.field === field) {
+      return resolve === null ? issue.error.message : resolve(connectionValidationResource(issue));
+    }
   }
   return '';
+}
+
+export function connectionValidationResource(issue: ConnectionValidationIssue): ResourceStr {
+  if (issue.error.kind !== OrcaSqlErrorKind.Validation) return issue.error.message;
+  switch (issue.field) {
+    case ConnectionConfigField.Name: return $r('app.string.validation_name_required');
+    case ConnectionConfigField.Host: return $r('app.string.validation_host_required');
+    case ConnectionConfigField.Port: return $r('app.string.validation_port_range');
+    case ConnectionConfigField.User: return $r('app.string.validation_username_required');
+    case ConnectionConfigField.ConnectTimeoutMs: return $r('app.string.validation_timeout_integer');
+    case ConnectionConfigField.ClientCredentials: return $r('app.string.validation_client_credentials');
+    case ConnectionConfigField.TlsVersions:
+      return issue.invalidValue === undefined ? issue.error.message :
+        $r('app.string.validation_tls_version', issue.invalidValue);
+  }
+  return issue.error.message;
 }
 
 @Extend(Text) function fieldLabel() {
@@ -75,6 +98,7 @@ export function connectionValidationMessageForField(
  */
 @CustomDialog
 export struct ConnectionDialog {
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   controller: CustomDialogController;
   onCancel: () => void = () => {};
   onSaved: (cfg: ConnectionConfig, password: string | undefined, connect: boolean) => Promise<void> =
@@ -122,13 +146,16 @@ export struct ConnectionDialog {
   @State private tlsVersionsError: string = '';
 
   private sslOptions: SelectOption[] = [
-    { value: 'Disabled' },
-    { value: 'Preferred' },
-    { value: 'Required' },
-    { value: 'Verify CA' },
-    { value: 'Verify Identity' }
+    { value: $r('app.string.disabled') },
+    { value: $r('app.string.preferred') },
+    { value: $r('app.string.required') },
+    { value: $r('app.string.verify_ca') },
+    { value: $r('app.string.verify_identity') }
   ];
-  private sslLabels: string[] = ['Disabled', 'Preferred', 'Required', 'Verify CA', 'Verify Identity'];
+  private sslLabels: ResourceStr[] = [
+    $r('app.string.disabled'), $r('app.string.preferred'), $r('app.string.required'),
+    $r('app.string.verify_ca'), $r('app.string.verify_identity')
+  ];
   private tlsVersionOptions: SelectOption[] = [
     { value: 'TLSv1.2' },
     { value: 'TLSv1.3' }
@@ -235,17 +262,20 @@ export struct ConnectionDialog {
       .then((r: TestResult): void => {
         if (r.ok) {
           this.testState = 2;
-          this.testMessage = 'Connected — ' + r.serverProduct + ' ' + r.serverVersion +
-            (r.tlsActive ? ' · TLS' : ' · Plain TCP');
+          this.testMessage = localizedText(this.appLanguage, $r('app.string.connected_test'),
+            r.serverProduct, r.serverVersion,
+            r.tlsActive ? 'TLS' : localizedText(this.appLanguage, $r('app.string.plain_tcp')));
         } else {
           this.testState = 3;
-          this.testMessage = r.errorMessage.length > 0 ? r.errorMessage : 'Connection failed';
+          this.testMessage = r.errorMessage.length > 0 ? r.errorMessage :
+            localizedText(this.appLanguage, $r('app.string.connection_failed'));
         }
       })
       .catch((e: Object): void => {
         this.testState = 3;
         const ex = e as Error;
-        this.testMessage = ex !== null && ex !== undefined && ex.message !== undefined ? ex.message : 'Connection failed';
+        this.testMessage = ex !== null && ex !== undefined && ex.message !== undefined ? ex.message :
+          localizedText(this.appLanguage, $r('app.string.connection_failed'));
       });
   }
 
@@ -272,23 +302,25 @@ export struct ConnectionDialog {
       (error: Object): void => {
         this.savePending = false;
         this.testState = 3;
-        this.testMessage = connectionSaveErrorMessage(error);
+        this.testMessage = connectionSaveErrorMessage(error,
+          localizedText(this.appLanguage, $r('app.string.connection_save_failed')));
       }
     );
   }
 
   private validateConfig(config: ConnectionConfig): ConnectionValidationIssue[] {
     const issues: ConnectionValidationIssue[] = config.validateIssues();
-    this.nameError = connectionValidationMessageForField(issues, ConnectionConfigField.Name);
-    this.hostError = connectionValidationMessageForField(issues, ConnectionConfigField.Host);
-    this.portError = connectionValidationMessageForField(issues, ConnectionConfigField.Port);
-    this.userError = connectionValidationMessageForField(issues, ConnectionConfigField.User);
+    const resolve = (message: ResourceStr): string => localizedText(this.appLanguage, message);
+    this.nameError = connectionValidationMessageForField(issues, ConnectionConfigField.Name, resolve);
+    this.hostError = connectionValidationMessageForField(issues, ConnectionConfigField.Host, resolve);
+    this.portError = connectionValidationMessageForField(issues, ConnectionConfigField.Port, resolve);
+    this.userError = connectionValidationMessageForField(issues, ConnectionConfigField.User, resolve);
     this.timeoutError =
-      connectionValidationMessageForField(issues, ConnectionConfigField.ConnectTimeoutMs);
+      connectionValidationMessageForField(issues, ConnectionConfigField.ConnectTimeoutMs, resolve);
     this.clientCredentialsError =
-      connectionValidationMessageForField(issues, ConnectionConfigField.ClientCredentials);
+      connectionValidationMessageForField(issues, ConnectionConfigField.ClientCredentials, resolve);
     this.tlsVersionsError =
-      connectionValidationMessageForField(issues, ConnectionConfigField.TlsVersions);
+      connectionValidationMessageForField(issues, ConnectionConfigField.TlsVersions, resolve);
     const invalidTab = firstInvalidConnectionTab(issues);
     if (invalidTab.length > 0) this.activeTab = invalidTab;
     return issues;
@@ -376,7 +408,7 @@ export struct ConnectionDialog {
   }
 
   @Builder
-  tabButton(label: string, key: string) {
+  tabButton(label: ResourceStr, key: string) {
     Column() {
       Text(label)
         .fontSize(AppFonts.md)
@@ -400,7 +432,7 @@ export struct ConnectionDialog {
   @Builder
   generalPane() {
     Column() {
-      Text('Connection Name').fieldLabel()
+      Text($r('app.string.connection_name')).fieldLabel()
       TextInput({ text: this.connName })
         .inputBox()
         .border({ width: 1, color: this.nameError.length > 0 ? AppColors.warn : AppColors.border })
@@ -416,7 +448,7 @@ export struct ConnectionDialog {
 
       Row({ space: 14 }) {
         Column() {
-          Text('Host').fieldLabel()
+          Text($r('app.string.host')).fieldLabel()
           TextInput({ text: this.host })
             .inputBox()
             .border({ width: 1, color: this.hostError.length > 0 ? AppColors.warn : AppColors.border })
@@ -429,7 +461,7 @@ export struct ConnectionDialog {
           }
         }.layoutWeight(3).alignItems(HorizontalAlign.Start)
         Column() {
-          Text('Port').fieldLabel()
+          Text($r('app.string.port')).fieldLabel()
           TextInput({ text: this.port })
             .type(InputType.Number)
             .inputBox()
@@ -446,7 +478,7 @@ export struct ConnectionDialog {
 
       Row({ space: 14 }) {
         Column() {
-          Text('Username').fieldLabel()
+          Text($r('app.string.username')).fieldLabel()
           TextInput({ text: this.user })
             .inputBox()
             .border({ width: 1, color: this.userError.length > 0 ? AppColors.warn : AppColors.border })
@@ -459,13 +491,13 @@ export struct ConnectionDialog {
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Column() {
-          Text('Password').fieldLabel()
+          Text($r('app.string.password')).fieldLabel()
           TextInput({ text: this.password }).type(InputType.Password).inputBox().onChange((v: string): void => { this.password = v; })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').margin({ bottom: 14 })
 
-      Text('Default Schema (optional)').fieldLabel()
-      TextInput({ placeholder: 'e.g. app_production', text: this.schema }).inputBox().onChange((v: string): void => { this.schema = v; })
+      Text($r('app.string.default_schema_optional')).fieldLabel()
+      TextInput({ placeholder: $r('app.string.schema_example'), text: this.schema }).inputBox().onChange((v: string): void => { this.schema = v; })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -474,7 +506,7 @@ export struct ConnectionDialog {
   @Builder
   sslPane() {
     Column() {
-      Text('SSL Mode').fieldLabel()
+      Text($r('app.string.ssl_mode')).fieldLabel()
       Select(this.sslOptions)
         .selected(this.sslIndex)
         .value(this.sslLabels[this.sslIndex])
@@ -485,19 +517,19 @@ export struct ConnectionDialog {
           this.clearEditedField(ConnectionConfigField.ClientCredentials);
           this.clearEditedField(ConnectionConfigField.TlsVersions);
         })
-      Text('Preferred uses TLS when the server offers it. Verify CA/Identity also validate the server certificate.')
+      Text($r('app.string.ssl_description'))
         .fontSize(AppFonts.xs)
         .fontColor(AppColors.muted)
         .margin({ top: 6, bottom: 14 })
 
       if (this.sslIndex > 0) {
-        Text('CA Certificate').fieldLabel()
+        Text($r('app.string.ca_certificate')).fieldLabel()
         Row({ space: 8 }) {
-          TextInput({ placeholder: 'Use system CA when empty', text: this.caCertPath })
+          TextInput({ placeholder: $r('app.string.system_ca_placeholder'), text: this.caCertPath })
             .inputBox()
             .layoutWeight(1)
             .onChange((value: string): void => { this.caCertPath = value; })
-          Button('Browse')
+          Button($r('app.string.browse'))
             .dlgBtn()
             .height(36)
             .backgroundColor(AppColors.panel)
@@ -505,12 +537,12 @@ export struct ConnectionDialog {
             .border({ width: 1, color: AppColors.border })
             .onClick((): void => { this.selectTlsFile('ca'); })
         }.width('100%')
-        Text('Used only by Verify CA and Verify Identity.')
+        Text($r('app.string.ca_modes_description'))
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
           .margin({ top: 6, bottom: 14 })
 
-        Text('Client Certificate').fieldLabel()
+        Text($r('app.string.client_certificate')).fieldLabel()
         Row({ space: 8 }) {
           TextInput({ placeholder: 'client-cert.pem', text: this.clientCertPath })
             .inputBox()
@@ -523,7 +555,7 @@ export struct ConnectionDialog {
               this.clientCertPath = value;
               this.clearEditedField(ConnectionConfigField.ClientCredentials);
             })
-          Button('Browse')
+          Button($r('app.string.browse'))
             .dlgBtn()
             .height(36)
             .backgroundColor(AppColors.panel)
@@ -532,7 +564,7 @@ export struct ConnectionDialog {
             .onClick((): void => { this.selectTlsFile('cert'); })
         }.width('100%').margin({ bottom: 14 })
 
-        Text('Client Private Key').fieldLabel()
+        Text($r('app.string.client_private_key')).fieldLabel()
         Row({ space: 8 }) {
           TextInput({ placeholder: 'client-key.pem', text: this.clientKeyPath })
             .inputBox()
@@ -545,7 +577,7 @@ export struct ConnectionDialog {
               this.clientKeyPath = value;
               this.clearEditedField(ConnectionConfigField.ClientCredentials);
             })
-          Button('Browse')
+          Button($r('app.string.browse'))
             .dlgBtn()
             .height(36)
             .backgroundColor(AppColors.panel)
@@ -558,7 +590,7 @@ export struct ConnectionDialog {
           Blank().height(10)
         }
 
-        Text('TLS Version').fieldLabel()
+        Text($r('app.string.tls_version')).fieldLabel()
         Select(this.tlsVersionOptions)
           .selected(this.tlsVersionIndex)
           .value(this.tlsVersionLabels[this.tlsVersionIndex])
@@ -578,8 +610,8 @@ export struct ConnectionDialog {
           Blank().height(10)
         }
 
-        Text('Cipher Suites (optional OpenSSL list)').fieldLabel()
-        TextInput({ placeholder: 'Use platform defaults when empty', text: this.cipherSuites })
+        Text($r('app.string.cipher_suites')).fieldLabel()
+        TextInput({ placeholder: $r('app.string.platform_defaults_placeholder'), text: this.cipherSuites })
           .inputBox()
           .onChange((value: string): void => { this.cipherSuites = value; })
       }
@@ -591,7 +623,7 @@ export struct ConnectionDialog {
   @Builder
   advancedPane() {
     Column() {
-      Text('Connect Timeout (ms)').fieldLabel()
+      Text($r('app.string.connect_timeout')).fieldLabel()
       TextInput({ text: this.connectTimeout })
         .type(InputType.Number)
         .inputBox()
@@ -606,12 +638,12 @@ export struct ConnectionDialog {
         Blank().height(10)
       }
 
-      Text('Autocommit').fieldLabel()
+      Text($r('app.string.autocommit')).fieldLabel()
       Row({ space: 10 }) {
         Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
           .selectedColor(AppColors.accent)
           .onChange((enabled: boolean): void => { this.autocommit = enabled; })
-        Text(this.autocommit ? 'Enabled' : 'Disabled').fontSize(AppFonts.md).fontColor(AppColors.text)
+        Text(this.autocommit ? $r('app.string.enabled') : $r('app.string.disabled')).fontSize(AppFonts.md).fontColor(AppColors.text)
       }.width('100%')
     }
     .alignItems(HorizontalAlign.Start)
@@ -631,7 +663,7 @@ export struct ConnectionDialog {
             .fontColor(driver.available ? AppColors.text : AppColors.muted)
             .fontWeight(FontWeight.Medium)
           if (!driver.available) {
-            Text('Coming soon')
+            Text($r('app.string.coming_soon'))
               .fontSize(AppFonts.xs).fontColor(AppColors.warn).backgroundColor(AppColors.warnBg)
               .padding({ left: 6, right: 6, top: 1, bottom: 1 }).borderRadius(999)
           }
@@ -657,8 +689,8 @@ export struct ConnectionDialog {
   pickerStep() {
     Column() {
       Column() {
-        Text('New Database Connection').fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
-        Text('Choose a database engine').fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
+        Text($r('app.string.new_database_connection')).fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+        Text($r('app.string.choose_database_engine')).fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
       }
       .alignItems(HorizontalAlign.Start)
       .width('100%')
@@ -670,7 +702,8 @@ export struct ConnectionDialog {
         Column() {
           ForEach(visibleCategories(), (cat: DbCategory) => {
             Column() {
-              Text(cat)
+              Text(cat === DbCategory.Popular ? $r('app.string.popular') :
+                cat === DbCategory.Embedded ? $r('app.string.embedded') : cat)
                 .fontSize(AppFonts.xs).fontColor(AppColors.muted).fontWeight(FontWeight.Bold)
                 .width('100%').margin({ top: 8, bottom: 4 })
               Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Start }) {
@@ -696,15 +729,15 @@ export struct ConnectionDialog {
 
       Row({ space: 10 }) {
         Text(this.currentDriver().available
-          ? this.currentDriver().name + ' · default port ' + this.currentDriver().defaultPort
-          : 'This engine is not available yet')
+          ? $r('app.string.default_port', this.currentDriver().name, this.currentDriver().defaultPort)
+          : $r('app.string.engine_unavailable'))
           .fontSize(AppFonts.sm).fontColor(AppColors.muted).layoutWeight(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Button('Cancel')
+        Button($r('app.string.cancel'))
           .dlgBtn().backgroundColor(Color.Transparent).fontColor(AppColors.muted)
           .enabled(!this.savePending)
           .onClick((): void => { this.controller.close(); this.onCancel(); })
-        Button('Continue')
+        Button($r('app.string.continue'))
           .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
           .enabled(this.currentDriver().available)
           .opacity(this.currentDriver().available ? 1 : 0.5)
@@ -720,26 +753,26 @@ export struct ConnectionDialog {
   @Builder
   endpointResolutionPanel() {
     Column({ space: 8 }) {
-      Text('Resolve ' + this.endpointTransactionCount + ' open transaction(s) before changing the endpoint.')
+      Text($r('app.string.resolve_endpoint_transactions', this.endpointTransactionCount))
         .fontSize(AppFonts.md)
         .fontColor(AppColors.warn)
         .width('100%')
-      Text(this.endpointResolutionPending ? 'Resolving transactions…' :
+      Text(this.endpointResolutionPending ? $r('app.string.resolving_transactions') :
         (this.endpointResolutionError.length > 0 ? this.endpointResolutionError :
-          'The save is waiting. No settings or credentials have been saved.'))
+          $r('app.string.save_waiting')))
         .fontSize(AppFonts.sm)
         .fontColor(this.endpointResolutionError.length > 0 ? AppColors.err : AppColors.muted)
         .width('100%')
       Row({ space: 10 }) {
-        Button('Cancel save')
+        Button($r('app.string.cancel_save'))
           .dlgBtn().backgroundColor(AppColors.panel).fontColor(AppColors.text)
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onCancelEndpoint())
-        Button('Roll back all')
+        Button($r('app.string.rollback_all'))
           .dlgBtn().backgroundColor(AppColors.panel).fontColor(AppColors.text)
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onResolveEndpoint(false))
-        Button('Commit all')
+        Button($r('app.string.commit_all'))
           .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onResolveEndpoint(true))
@@ -757,13 +790,11 @@ export struct ConnectionDialog {
       Row({ space: 10 }) {
         Text(this.currentDriver().glyph).fontSize(20)
         Column() {
-          Text((this.editingId.length > 0 ? 'Edit ' : 'New ') + this.currentDriver().name + ' Connection')
+          Text(this.editingId.length > 0 ? $r('app.string.edit_engine_connection', this.currentDriver().name) :
+            $r('app.string.new_engine_connection', this.currentDriver().name))
             .fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
-          Text() {
-            Span('Configure how ')
-            Span($r('app.string.app_name'))
-            Span(' connects to the server')
-          }
+          Text($r('app.string.configure_connection',
+            this.getUIContext().getHostContext()!.resourceManager.getStringSync($r('app.string.app_name').id)))
           .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
         }
         .alignItems(HorizontalAlign.Start)
@@ -775,11 +806,11 @@ export struct ConnectionDialog {
       Divider().color(AppColors.border)
 
       Row({ space: 4 }) {
-        this.tabButton('General', 'general')
+        this.tabButton($r('app.string.general'), 'general')
         if (this.currentDriver().supportsSsl) {
           this.tabButton('SSL / TLS', 'ssl')
         }
-        this.tabButton('Advanced', 'advanced')
+        this.tabButton($r('app.string.advanced'), 'advanced')
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8 })
@@ -816,8 +847,8 @@ export struct ConnectionDialog {
               .fontSize(14)
               .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
                 (this.testState === 2 ? AppColors.ok : AppColors.warn))
-            Text(this.savePending ? 'Saving connection…' :
-              (this.testState === 1 ? 'Testing connection…' : this.testMessage))
+            Text(this.savePending ? $r('app.string.saving_connection') :
+              (this.testState === 1 ? $r('app.string.testing_connection') : this.testMessage))
               .fontSize(AppFonts.md)
               .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
                 (this.testState === 2 ? AppColors.ok : AppColors.warn))
@@ -838,13 +869,13 @@ export struct ConnectionDialog {
       Divider().color(AppColors.border)
 
       Row({ space: 10 }) {
-        Button('‹ Back')
+        Button($r('app.string.back'))
           .dlgBtn()
           .backgroundColor(Color.Transparent)
           .fontColor(AppColors.muted)
           .enabled(!this.savePending)
           .onClick((): void => { this.step = 0; })
-        Button('⚡ Test Connection')
+        Button($r('app.string.test_connection'))
           .dlgBtn()
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
@@ -852,20 +883,20 @@ export struct ConnectionDialog {
           .enabled(!this.savePending)
           .onClick((): void => { this.runTest(); })
         Blank()
-        Button('Cancel')
+        Button($r('app.string.cancel'))
           .dlgBtn()
           .backgroundColor(Color.Transparent)
           .fontColor(AppColors.muted)
           .enabled(!this.savePending)
           .onClick((): void => { this.controller.close(); this.onCancel(); })
-        Button('Save')
+        Button($r('app.string.save'))
           .dlgBtn()
           .backgroundColor(AppColors.panel)
           .fontColor(AppColors.text)
           .border({ width: 1, color: AppColors.border })
           .enabled(!this.savePending)
           .onClick((): void => { this.saveConnection(false); })
-        Button('Save & Connect')
+        Button($r('app.string.save_connect'))
           .dlgBtn()
           .backgroundColor(AppColors.accent)
           .fontColor(Color.White)

@@ -16,23 +16,23 @@ export struct Toolbar {
   @Prop navigatorShown: boolean = false;
   onToggleNavigator: () => void = () => {};
   @Prop sqlEditorVisible: boolean = false;
-  @Prop connectionLabels: string[] = [];
+  @Prop connectionLabels: ResourceStr[] = [];
   @Prop connectionIndex: number = 0;
   @Prop connectionEnabled: boolean = false;
-  @Prop schemaLabels: string[] = [];
+  @Prop schemaLabels: ResourceStr[] = [];
   @Prop schemaIndex: number = 0;
-  @Prop schemaDisplay: string = '';
+  @Prop schemaDisplay: ResourceStr = '';
   @Prop schemaEnabled: boolean = false;
   onConnectionSelected: (index: number) => void = (): void => {};
   onSchemaSelected: (index: number) => void = (): void => {};
 
-  private options(labels: string[]): SelectOption[] {
+  private options(labels: ResourceStr[]): SelectOption[] {
     const options: SelectOption[] = [];
     for (const label of labels) options.push({ value: label });
     return options;
   }
 
-  private selectedIndex(labels: string[], index: number): number {
+  private selectedIndex(labels: ResourceStr[], index: number): number {
     return index >= 0 && index < labels.length ? index : 0;
   }
 
@@ -48,8 +48,8 @@ export struct Toolbar {
         .borderRadius(AppDimens.radiusSm)
         .backgroundColor(AppColors.panel)
         .border({ width: 1, color: AppColors.border })
-        .accessibilityText(this.navigatorShown ? 'Hide connections navigator' :
-          'Show connections navigator')
+        .accessibilityText(this.navigatorShown ? $r('app.string.hide_navigator') :
+          $r('app.string.show_navigator'))
         .onClick((): void => this.onToggleNavigator())
       }
 
@@ -61,14 +61,14 @@ export struct Toolbar {
       .borderRadius(AppDimens.radiusSm)
       .backgroundColor(this.homeActive ? AppColors.select : AppColors.panel)
       .border({ width: 1, color: this.homeActive ? AppColors.accent : AppColors.border })
-      .accessibilityText(this.homeActive ? 'Connections home' : 'Go to connections home')
-      .bindTips('Home')
+      .accessibilityText(this.homeActive ? $r('app.string.connections_home') : $r('app.string.go_connections_home'))
+      .bindTips($r('app.string.home'))
       .onClick((): void => this.onHome())
 
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
           Text('＋').fontSize(16).fontColor(Color.White)
-          Text('New Connection').fontSize(AppFonts.md).fontColor(Color.White)
+          Text($r('app.string.new_connection')).fontSize(AppFonts.md).fontColor(Color.White)
         }
       }
       .height(32)
@@ -80,7 +80,7 @@ export struct Toolbar {
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
           Text('↻').fontSize(15).fontColor(AppColors.text)
-          Text('Refresh').fontSize(AppFonts.md).fontColor(AppColors.text)
+          Text($r('app.string.refresh')).fontSize(AppFonts.md).fontColor(AppColors.text)
         }
       }
       .height(32)
@@ -101,7 +101,7 @@ export struct Toolbar {
           .height(40)
           .font({ size: AppFonts.xs })
           .enabled(this.connectionEnabled)
-          .accessibilityText('Active database connection')
+          .accessibilityText($r('app.string.active_connection'))
           .onSelect((index: number, value: string): void => this.onConnectionSelected(index))
       }
 
@@ -113,20 +113,20 @@ export struct Toolbar {
           .height(40)
           .font({ size: AppFonts.xs })
           .enabled(this.schemaEnabled)
-          .accessibilityText('Active database schema')
+          .accessibilityText($r('app.string.active_schema'))
           .onSelect((index: number, value: string): void => this.onSchemaSelected(index))
       }
 
       Blank()
 
       if (this.searchVisible) {
-        Search({ value: this.searchValue, placeholder: 'Search connections…' })
+        Search({ value: this.searchValue, placeholder: $r('app.string.search_connections') })
           .width(240)
           .height(34)
           .backgroundColor(AppColors.panel)
           .borderRadius(AppDimens.radiusSm)
           .border({ width: 1, color: AppColors.border })
-          .accessibilityText('Search saved connections')
+          .accessibilityText($r('app.string.search_saved_connections'))
           .onChange((value: string): void => this.onSearchChange(value))
       }
       }

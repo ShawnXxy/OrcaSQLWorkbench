@@ -1,6 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { Logger, LogTag } from '@arkdb/mysql';
+import { AppLanguageService } from '../services/AppLanguageService';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -11,6 +12,8 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       Logger.w(LogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(err as Object));
     }
+
+    AppLanguageService.initialize(this.context);
 
     try {
       this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);

@@ -1,4 +1,4 @@
-import { EditorSelection, EditorState, Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Extension } from '@codemirror/state';
 
 export interface TabSeed {
   id: string;
@@ -29,6 +29,7 @@ interface TabRecord {
 export class TabStateStore {
   private readonly tabs = new Map<string, TabRecord>();
   private readonly extensions: Extension[];
+  private readonly configurations = new Map<Compartment, Extension>();
   private activeId = '';
 
   constructor(extensions: Extension[]) {
@@ -53,11 +54,11 @@ export class TabStateStore {
         documentVersion: seed.documentVersion,
         scrollLeft: normalizeScrollOffset(seed.scrollLeft),
         scrollTop: normalizeScrollOffset(seed.scrollTop),
-        state: EditorState.create({
+        state: this.configuredState(EditorState.create({
           doc: seed.text,
           selection: EditorSelection.single(anchor, head),
           extensions: this.extensions
-        })
+        }))
       };
       this.tabs.set(seed.id, record);
     }
@@ -75,7 +76,7 @@ export class TabStateStore {
   replace(tabId: string, text: string, documentVersion: number): EditorState {
     const current = this.require(tabId);
     if (documentVersion < current.documentVersion) throw new Error('Stale document version');
-    current.state = EditorState.create({ doc: text, extensions: this.extensions });
+    current.state = this.configuredState(EditorState.create({ doc: text, extensions: this.extensions }));
     current.documentVersion = documentVersion;
     current.scrollLeft = 0;
     current.scrollTop = 0;
@@ -112,6 +113,20 @@ export class TabStateStore {
     const record = this.require(tabId);
     record.documentVersion += 1;
     return record.documentVersion;
+  }
+
+  reconfigure(compartment: Compartment, extension: Extension): void {
+    this.configurations.set(compartment, extension);
+    for (const record of this.tabs.values()) {
+      record.state = record.state.update({ effects: compartment.reconfigure(extension) }).state;
+    }
+  }
+
+  private configuredState(state: EditorState): EditorState {
+    if (this.configurations.size === 0) return state;
+    return state.update({
+      effects: Array.from(this.configurations, ([compartment, extension]) => compartment.reconfigure(extension))
+    }).state;
   }
 
   private require(tabId: string): TabRecord {

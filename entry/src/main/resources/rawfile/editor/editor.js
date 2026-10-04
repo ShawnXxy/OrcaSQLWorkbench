@@ -24021,6 +24021,14 @@
     },
     provide: (f) => showPanel.from(f, (val) => val.panel)
   });
+  function getSearchQuery(state) {
+    let curState = state.field(searchState, false);
+    return curState ? curState.query.spec : defaultQuery(state);
+  }
+  function searchPanelOpen(state) {
+    var _a2;
+    return ((_a2 = state.field(searchState, false)) === null || _a2 === void 0 ? void 0 : _a2.panel) != null;
+  }
   var SearchState = class {
     constructor(query, panel) {
       this.query = query;
@@ -46048,6 +46056,55 @@ ${JSON.stringify(results, void 0, 2)}`);
   }
 
   // src/editor-preferences.ts
+  function editorLabel(language2) {
+    return language2 === "zh-Hans" ? "SQL 编辑器" : "SQL editor";
+  }
+  function editorLanguage(language2) {
+    return [
+      EditorState.phrases.of(language2 === "zh-Hans" ? {
+        Find: "查找",
+        Replace: "替换",
+        next: "下一个",
+        previous: "上一个",
+        all: "全部",
+        "match case": "区分大小写",
+        "by word": "全词匹配",
+        regexp: "正则表达式",
+        replace: "替换",
+        "replace all": "全部替换",
+        close: "关闭",
+        "Go to line": "跳转到行",
+        go: "跳转",
+        "current match": "当前匹配",
+        "on line": "所在行",
+        "replaced match on line $": "已替换第 $ 行的匹配项",
+        "replaced $ matches": "已替换 $ 个匹配项",
+        "Fold line": "折叠行",
+        "Unfold line": "展开行",
+        "Folded lines": "已折叠行",
+        "Unfolded lines": "已展开行",
+        "folded code": "已折叠的代码",
+        unfold: "展开",
+        to: "至",
+        Diagnostics: "诊断信息",
+        "No diagnostics": "无诊断信息",
+        Completions: "补全",
+        "Control character": "控制字符"
+      } : {}),
+      EditorView.contentAttributes.of({
+        "aria-label": editorLabel(language2),
+        "aria-describedby": "editor-status",
+        lang: language2
+      })
+    ];
+  }
+  function editorStatusText(language2, state, tabId = "") {
+    const chinese = language2 === "zh-Hans";
+    if (state === "ready") return chinese ? "MySQL 编辑器已就绪" : "MySQL editor ready";
+    if (state === "active") return (chinese ? "当前标签页：" : "Active tab: ") + tabId;
+    if (state === "revealed") return chinese ? "已定位消息对应的行" : "Revealed lines for message";
+    return chinese ? "已格式化当前 SQL 范围" : "Formatted current SQL range";
+  }
   function editorKeymap(behavior) {
     const bindings = [
       ...closeBracketsKeymap,
@@ -46138,6 +46195,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     "requestExecution",
     "setTheme",
     "setKeymap",
+    "setLanguage",
     "setDiagnostics"
   ]);
   function parseEditorCommand(value) {
@@ -46207,6 +46265,11 @@ ${JSON.stringify(results, void 0, 2)}`);
     const behavior = command2.payload?.tabKeyBehavior;
     if (behavior !== "indent" && behavior !== "focus") throw new Error("Invalid Tab key behavior");
     return behavior;
+  }
+  function languagePreferencePayload(command2) {
+    const language2 = command2.payload?.language;
+    if (language2 !== "zh-Hans" && language2 !== "en") throw new Error("Invalid editor language");
+    return language2;
   }
   function validatePreferenceContext(command2, activeTabId, documentVersion) {
     if (command2.tabId !== activeTabId) throw new Error("Editor preference requires the active tab");
@@ -46494,6 +46557,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     constructor(extensions2) {
       __publicField(this, "tabs", /* @__PURE__ */ new Map());
       __publicField(this, "extensions");
+      __publicField(this, "configurations", /* @__PURE__ */ new Map());
       __publicField(this, "activeId", "");
       this.extensions = extensions2;
     }
@@ -46518,11 +46582,11 @@ ${JSON.stringify(results, void 0, 2)}`);
           documentVersion: seed.documentVersion,
           scrollLeft: normalizeScrollOffset(seed.scrollLeft),
           scrollTop: normalizeScrollOffset(seed.scrollTop),
-          state: EditorState.create({
+          state: this.configuredState(EditorState.create({
             doc: seed.text,
             selection: EditorSelection.single(anchor, head),
             extensions: this.extensions
-          })
+          }))
         };
         this.tabs.set(seed.id, record);
       }
@@ -46538,7 +46602,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     replace(tabId, text, documentVersion) {
       const current = this.require(tabId);
       if (documentVersion < current.documentVersion) throw new Error("Stale document version");
-      current.state = EditorState.create({ doc: text, extensions: this.extensions });
+      current.state = this.configuredState(EditorState.create({ doc: text, extensions: this.extensions }));
       current.documentVersion = documentVersion;
       current.scrollLeft = 0;
       current.scrollTop = 0;
@@ -46576,6 +46640,18 @@ ${JSON.stringify(results, void 0, 2)}`);
       record.documentVersion += 1;
       return record.documentVersion;
     }
+    reconfigure(compartment, extension) {
+      this.configurations.set(compartment, extension);
+      for (const record of this.tabs.values()) {
+        record.state = record.state.update({ effects: compartment.reconfigure(extension) }).state;
+      }
+    }
+    configuredState(state) {
+      if (this.configurations.size === 0) return state;
+      return state.update({
+        effects: Array.from(this.configurations, ([compartment, extension]) => compartment.reconfigure(extension))
+      }).state;
+    }
     require(tabId) {
       const record = this.tabs.get(tabId);
       if (record === void 0) throw new Error("Unknown tab: " + tabId);
@@ -46603,6 +46679,8 @@ ${JSON.stringify(results, void 0, 2)}`);
   var diagnosticsCompartment = new Compartment();
   var themeCompartment = new Compartment();
   var keymapCompartment = new Compartment();
+  var languageCompartment = new Compartment();
+  var appLanguage = "zh-Hans";
   var completionMetadata = null;
   var formatterKeywordCase = "upper";
   var requestedCompletionColumns = /* @__PURE__ */ new Set();
@@ -46622,7 +46700,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     bracketMatching(),
     closeBrackets(),
     autocompletion(),
-    EditorView.contentAttributes.of({ "aria-label": "SQL editor", "aria-describedby": "editor-status" }),
+    languageCompartment.of(editorLanguage(appLanguage)),
     highlightActiveLine(),
     highlightSelectionMatches(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
@@ -46686,6 +46764,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     inspect() {
       return {
         bridgeVersion: BRIDGE_VERSION,
+        language: appLanguage,
         activeTabId: store.activeTabId,
         tabCount: store.size,
         text: view.state.doc.toString(),
@@ -46697,7 +46776,7 @@ ${JSON.stringify(results, void 0, 2)}`);
       };
     }
   };
-  status.textContent = "MySQL editor ready";
+  status.textContent = editorStatusText(appLanguage, "ready");
   emit("ready", "", { capabilities: ["metadataCompletion", "parserHints", "retainedTabs", "formatMySql", "plannedExecution", "structuredBridge"] }, 0);
   function receive(raw) {
     let command2 = null;
@@ -46730,7 +46809,7 @@ ${JSON.stringify(results, void 0, 2)}`);
       }, view.state, view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop);
       view.setState(state);
       restoreTabViewport(command2.tabId);
-      status.textContent = "Active tab: " + command2.tabId;
+      status.textContent = editorStatusText(appLanguage, "active", command2.tabId);
       bridge.emit(eventFor(command2, "commandComplete", { active: true }));
     } else if (command2.command === "closeTab") {
       if (store.activeTabId === command2.tabId) captureActiveViewport();
@@ -46766,9 +46845,68 @@ ${JSON.stringify(results, void 0, 2)}`);
       configureTheme(command2);
     } else if (command2.command === "setKeymap") {
       configureKeymap(command2);
+    } else if (command2.command === "setLanguage") {
+      configureLanguage(command2);
     } else if (command2.command === "setDiagnostics") {
       configureServerDiagnostics(command2);
     }
+  }
+  function configureLanguage(command2) {
+    const language2 = languagePreferencePayload(command2);
+    if (language2 === appLanguage) {
+      bridge.emit(eventFor(command2, "commandComplete", { language: language2 }));
+      return;
+    }
+    const refreshSearch = searchPanelOpen(view.state);
+    const activeElement = document.activeElement;
+    const focusedName = activeElement instanceof HTMLElement && activeElement.closest(".cm-search") !== null ? activeElement.getAttribute("name") : null;
+    const searchInputs = refreshSearch ? Array.from(
+      view.dom.querySelectorAll(".cm-search input"),
+      (input) => ({
+        name: input.name,
+        value: input.value,
+        checked: input.checked,
+        start: input.selectionStart,
+        end: input.selectionEnd
+      })
+    ) : [];
+    const tabId = store.activeTabId;
+    const scrollLeft = view.scrollDOM.scrollLeft;
+    const scrollTop = view.scrollDOM.scrollTop;
+    if (refreshSearch) closeSearchPanel(view);
+    const query = refreshSearch ? getSearchQuery(view.state) : null;
+    appLanguage = language2;
+    const extension = editorLanguage(appLanguage);
+    store.reconfigure(languageCompartment, extension);
+    view.dispatch({ effects: languageCompartment.reconfigure(extension) });
+    if (refreshSearch && query !== null) {
+      openSearchPanel(view);
+      view.dispatch({ effects: setSearchQuery.of(query) });
+      for (const input of view.dom.querySelectorAll(".cm-search input")) {
+        const previous = searchInputs.find((field) => field.name === input.name);
+        if (previous === void 0) continue;
+        input.value = previous.value;
+        input.checked = previous.checked;
+        if (previous.start !== null && previous.end !== null) input.setSelectionRange(previous.start, previous.end);
+      }
+      const focusTarget = focusedName === null ? activeElement : Array.from(view.dom.querySelectorAll(".cm-search [name]")).find((element) => element.getAttribute("name") === focusedName && element.tagName === activeElement?.tagName);
+      if (focusTarget instanceof HTMLElement && focusTarget.isConnected) focusTarget.focus({ preventScroll: true });
+      requestAnimationFrame(() => {
+        if (store.activeTabId !== tabId) return;
+        view.scrollDOM.scrollLeft = scrollLeft;
+        view.scrollDOM.scrollTop = scrollTop;
+      });
+    }
+    document.documentElement.lang = appLanguage;
+    if (root !== null) root.setAttribute("aria-label", editorLabel(appLanguage));
+    if (status !== null) {
+      status.textContent = editorStatusText(
+        appLanguage,
+        store.activeTabId.length > 0 ? "active" : "ready",
+        store.activeTabId
+      );
+    }
+    bridge.emit(eventFor(command2, "commandComplete", { language: appLanguage }));
   }
   function insertText(command2) {
     const text = insertTextPayload(command2, store.activeTabId, store.version(command2.tabId));
@@ -46794,7 +46932,7 @@ ${JSON.stringify(results, void 0, 2)}`);
       effects: EditorView.scrollIntoView(range.from, { y: "center" })
     });
     view.focus();
-    status.textContent = "Revealed lines for message";
+    status.textContent = editorStatusText(appLanguage, "revealed");
     bridge.emit(eventFor(command2, "commandComplete", range));
   }
   function formatCommand(command2) {
@@ -46826,7 +46964,7 @@ ${JSON.stringify(results, void 0, 2)}`);
         formatterKeywordCase
       );
       applyFormat(edit);
-      status.textContent = "Formatted current SQL range";
+      status.textContent = editorStatusText(appLanguage, "formatted");
     } catch (error) {
       reportBridgeError(error);
     }

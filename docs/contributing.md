@@ -14,8 +14,10 @@
 |---|---|---|
 | **DevEco Studio** | **6.1.1.300** with HarmonyOS SDK **API 24 / 6.1.1** | Supplies the locally verified Hvigor, ArkTS compiler, and SDK. Hosted toolchain distribution remains [roadmap R3](roadmap.md#r3). |
 | **Node.js** | **≥ 22** | Runs the repository tooling in `tools/`. |
+| **Chromium** | Installed by the locked Playwright development dependency | Runs the SQL editor browser regressions in the standard local and CI gate. |
 
-Everything in `tools/` runs on plain Node. Everything that compiles ArkTS needs DevEco Studio
+The repository tooling runs on Node; the SQL editor browser tests also launch Chromium.
+Everything that compiles ArkTS needs DevEco Studio
 or an equivalent Command Line Tools installation. The verified local set is DevEco Studio
 `6.1.1.300`, SDK `6.1.1(24)`, Hvigor `6.24.4`, ohpm `6.1.2.285`, and bundled Node.js
 `18.20.1`; see [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
@@ -24,6 +26,17 @@ or an equivalent Command Line Tools installation. The verified local set is DevE
 `HARMONYOS_HVIGORW`, then `DEVECO_HOME`. On Windows, `DEVECO_HOME` defaults to
 `C:\Program Files\Huawei\DevEco Studio`. Set `DEVECO_SDK_HOME` when the SDK is outside that
 installation.
+
+Before running the editor tests or the local gate, restore the editor dependencies and browser:
+
+```powershell
+npm ci --prefix tools\sql-editor-web
+npm --prefix tools\sql-editor-web run install:browser
+```
+
+Linux CI also passes `-- --with-deps` to `install:browser` to install Chromium's system
+dependencies. Browser installation is an explicit setup step; tests fail rather than skip when
+the browser is unavailable. Playwright is a development dependency and is not bundled into the HAP.
 
 ---
 
@@ -89,14 +102,24 @@ npm run build:entry
 | `npm run check:mysql-v1-delivery-ready` | Requires approved configuration, delivery entry-point availability, and strict executed/signed/publication evidence for `MYSQL_V1_TAG`; not a publishing preflight or a code-completeness proof | No |
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
+| `npm run test:localization` | Checks Chinese/English resource parity, formatting placeholders, resource references, and language-selector wiring | No |
 | `npm run test:hvigor-runner` | Tests executable resolution, argument forwarding, output normalization, and exit propagation | No |
 | `npm run test:ohos-runner` | Proves invocation errors, non-zero exits, and `hvigor ERROR:` output fail the strict Hypium runner | No |
-| `npm --prefix tools/sql-editor-web test` | Statement-planner and bridge tests | No |
+| `npm --prefix tools/sql-editor-web test` | Statement-planner, bridge, and real-browser editor regressions | No |
+| `npm --prefix tools/sql-editor-web run test:unit` | Runs only the deterministic editor unit tests | No |
+| `npm --prefix tools/sql-editor-web run test:browser` | Runs the real-Chromium editor regressions through the public bridge and browser UI | No |
 | `npm --prefix tools/sql-editor-web run check` | Asserts the committed bundle matches its source | No |
 | `npm run build:core` | Builds the `orcasql_core` HAR through the shared Hvigor wrapper | Yes |
 | `npm run build:entry` | Builds the `entry` HAP through the shared Hvigor wrapper | Yes |
 | `npm run build:ohos-test` | Compiles and packages the registered `entry/src/ohosTest/` target-test HAP without installing or running it | Yes |
 | `npm run test:ohos` | Runs the ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | Yes |
+
+The browser suite builds editor assets in memory and serves only those assets on loopback. It
+opens search/replace, switches language through `OrcaSqlEditor.receive`, and checks visible labels,
+query and replacement values/options, focus, selection, viewport, undo, and retained tabs. It also
+covers unchanged/rejected language requests and tab activation before a pending viewport restore.
+Browser contexts and the local server are closed after the suite. This is not HarmonyOS-device
+or native screen-reader evidence.
 
 ### Test source sets
 

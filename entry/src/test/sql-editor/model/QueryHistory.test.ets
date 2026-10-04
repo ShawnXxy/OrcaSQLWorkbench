@@ -68,6 +68,41 @@ export default function queryHistoryTest() {
       expect(encodeQueryHistory(appended).includes('parameterValues')).assertFalse();
     });
 
+    it('searchesLocalizedOutcomesWithoutChangingStoredEntries', 0, () => {
+      const outcomes: QueryHistoryOutcome[] = [
+        QueryHistoryOutcome.Succeeded, QueryHistoryOutcome.Failed, QueryHistoryOutcome.Cancelled,
+        QueryHistoryOutcome.TimedOut, QueryHistoryOutcome.UnknownOutcome
+      ];
+      const chinese: string[] = ['成功', '失败', '已取消', '已超时', '结果未知'];
+      const english: string[] = ['Succeeded', 'Failed', 'Cancelled', 'Timed out', 'Outcome unknown'];
+      const chineseLabels = new Map<QueryHistoryOutcome, string>();
+      const englishLabels = new Map<QueryHistoryOutcome, string>();
+      const snapshot = new QueryHistorySnapshot();
+      for (let index = 0; index < outcomes.length; index++) {
+        const value = entry('entry-' + index, index + 1, 'SELECT 1');
+        value.outcome = outcomes[index];
+        snapshot.entries.push(value);
+        chineseLabels.set(outcomes[index], chinese[index]);
+        englishLabels.set(outcomes[index], english[index]);
+      }
+      const before = encodeQueryHistory(snapshot);
+      for (let index = 0; index < outcomes.length; index++) {
+        const localized = searchQueryHistory(snapshot.entries, ' ' + chinese[index] + ' ', chineseLabels);
+        expect(localized.length).assertEqual(1);
+        expect(localized[0].outcome).assertEqual(outcomes[index]);
+        expect(searchQueryHistory(snapshot.entries, english[index].toUpperCase(), englishLabels).length)
+          .assertEqual(1);
+        expect(searchQueryHistory(snapshot.entries, String(outcomes[index]), chineseLabels).length)
+          .assertEqual(1);
+      }
+      expect(searchQueryHistory(snapshot.entries, 'select 1', chineseLabels).length).assertEqual(5);
+      expect(searchQueryHistory(snapshot.entries, 'profile', chineseLabels).length).assertEqual(5);
+      expect(searchQueryHistory(snapshot.entries, '', chineseLabels).length).assertEqual(5);
+      expect(searchQueryHistory(snapshot.entries, 'unmatched', chineseLabels).length).assertEqual(0);
+      expect(encodeQueryHistory(snapshot)).assertEqual(before);
+      expect(decodeQueryHistory(before).entries.length).assertEqual(5);
+    });
+
     it('rejectsUnknownOutcomesAndDuplicateIds', 0, () => {
       expectRejected('{"version":1,"entries":[{"id":"entry","runId":"run",' +
         '"statementOrdinal":0,"timestampMs":1,"profileId":"profile","profileName":"Profile",' +

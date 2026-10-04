@@ -11,37 +11,37 @@ export const DB_DRIVERS: DbDriver[] = [
   {
     id: 'mysql', name: 'MySQL', kind: DbKind.MySQL, glyph: '🐬', defaultPort: 3306,
     category: DbCategory.Popular, available: true, supportsSsl: true, supportsSchema: true,
-    usesFile: false, tagline: 'Popular open-source relational database'
+    usesFile: false, tagline: $r('app.string.mysql_tagline')
   },
   {
     id: 'postgresql', name: 'PostgreSQL', kind: DbKind.PostgreSQL, glyph: '🐘', defaultPort: 5432,
     category: DbCategory.Popular, available: false, supportsSsl: true, supportsSchema: true,
-    usesFile: false, tagline: 'Advanced open-source relational database'
+    usesFile: false, tagline: $r('app.string.postgresql_tagline')
   },
   {
     id: 'sqlserver', name: 'SQL Server', kind: DbKind.SqlServer, glyph: '🟦', defaultPort: 1433,
     category: DbCategory.SQL, available: false, supportsSsl: true, supportsSchema: true,
-    usesFile: false, tagline: 'Microsoft relational database'
+    usesFile: false, tagline: $r('app.string.sqlserver_tagline')
   },
   {
     id: 'oracle', name: 'Oracle', kind: DbKind.Oracle, glyph: '🔴', defaultPort: 1521,
     category: DbCategory.SQL, available: false, supportsSsl: true, supportsSchema: true,
-    usesFile: false, tagline: 'Enterprise relational database'
+    usesFile: false, tagline: $r('app.string.oracle_tagline')
   },
   {
     id: 'sqlite', name: 'SQLite', kind: DbKind.SQLite, glyph: '🪶', defaultPort: 0,
     category: DbCategory.Embedded, available: false, supportsSsl: false, supportsSchema: false,
-    usesFile: true, tagline: 'Self-contained file-based database'
+    usesFile: true, tagline: $r('app.string.sqlite_tagline')
   },
   {
     id: 'mongodb', name: 'MongoDB', kind: DbKind.MongoDB, glyph: '🍃', defaultPort: 27017,
     category: DbCategory.NoSQL, available: false, supportsSsl: true, supportsSchema: false,
-    usesFile: false, tagline: 'Document-oriented NoSQL database'
+    usesFile: false, tagline: $r('app.string.mongodb_tagline')
   },
   {
     id: 'redis', name: 'Redis', kind: DbKind.Redis, glyph: '🟥', defaultPort: 6379,
     category: DbCategory.NoSQL, available: false, supportsSsl: true, supportsSchema: false,
-    usesFile: false, tagline: 'In-memory key-value store'
+    usesFile: false, tagline: $r('app.string.redis_tagline')
   }
 ];
 

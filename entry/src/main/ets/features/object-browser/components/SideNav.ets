@@ -1,6 +1,8 @@
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { TreeRow, TreeKind } from '../model/ObjectTree';
 import { ObjectBrowserAction, objectBrowserActions } from '../model/ObjectBrowserActions';
+import { AppLanguage } from '../../../shared/i18n/AppLanguage';
+import { localizedText } from '../../../shared/i18n/LocalizedText';
 
 /**
  * Left navigator — the object browser tree: Connection → Databases → object
@@ -9,6 +11,7 @@ import { ObjectBrowserAction, objectBrowserActions } from '../model/ObjectBrowse
  */
 @Component
 export struct SideNav {
+  @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   @Prop rows: TreeRow[];
   @Prop selectedKey: string;
   @Prop activeProfileId: string;
@@ -25,13 +28,13 @@ export struct SideNav {
     return AppColors.text;
   }
 
-  private actionLabel(action: ObjectBrowserAction): string {
-    if (action === ObjectBrowserAction.NewQuery) return 'New query in schema';
-    if (action === ObjectBrowserAction.SelectFirstRows) return 'Select first 100 rows';
-    if (action === ObjectBrowserAction.InsertQualifiedName) return 'Insert qualified name';
-    if (action === ObjectBrowserAction.CopyQualifiedName) return 'Copy qualified name';
-    if (action === ObjectBrowserAction.Disconnect) return 'Disconnect connection';
-    return 'Refresh metadata';
+  private actionLabel(action: ObjectBrowserAction): ResourceStr {
+    if (action === ObjectBrowserAction.NewQuery) return $r('app.string.new_query_in_schema');
+    if (action === ObjectBrowserAction.SelectFirstRows) return $r('app.string.select_first_100_rows');
+    if (action === ObjectBrowserAction.InsertQualifiedName) return $r('app.string.insert_qualified_name');
+    if (action === ObjectBrowserAction.CopyQualifiedName) return $r('app.string.copy_qualified_name');
+    if (action === ObjectBrowserAction.Disconnect) return $r('app.string.disconnect_profile');
+    return $r('app.string.refresh_metadata');
   }
 
   private actionMenu(row: TreeRow): MenuElement[] {
@@ -47,17 +50,45 @@ export struct SideNav {
   }
 
   private rowAccessibilityText(row: TreeRow): string {
-    let text = row.label;
+    let text = this.rowLabel(row);
     if (row.kind === TreeKind.TableDetailGroup && row.objectName.length > 0) {
-      text = row.label + ' for table ' + row.objectName;
+      text = localizedText(this.appLanguage, $r('app.string.table_group_accessibility'),
+        this.rowLabel(row), row.objectName);
     } else if (row.kind === TreeKind.Column && row.objectName.length > 0) {
-      text = 'Column ' + row.label + ' in table ' + row.objectName;
+      text = localizedText(this.appLanguage, $r('app.string.column_accessibility'),
+        row.label, row.objectName);
     } else if (row.kind === TreeKind.Index && row.objectName.length > 0) {
-      text = 'Index ' + row.label + ' on table ' + row.objectName;
+      text = localizedText(this.appLanguage, $r('app.string.index_accessibility'),
+        row.label, row.objectName);
     } else if (row.kind === TreeKind.ForeignKey && row.objectName.length > 0) {
-      text = 'Foreign key ' + row.label + ' on table ' + row.objectName;
+      text = localizedText(this.appLanguage, $r('app.string.foreign_key_accessibility'),
+        row.label, row.objectName);
     }
-    return text + (row.stale ? ', metadata stale' : '');
+    return row.stale ? localizedText(this.appLanguage, $r('app.string.metadata_stale_accessibility'), text) : text;
+  }
+
+  private rowLabel(row: TreeRow): string {
+    if (row.kind === TreeKind.SystemGroup) {
+      return localizedText(this.appLanguage, $r('app.string.system_databases'));
+    }
+    if (row.kind === TreeKind.ObjectGroup || row.kind === TreeKind.TableDetailGroup) {
+      switch (row.group) {
+        case 'tables': return localizedText(this.appLanguage, $r('app.string.tables'));
+        case 'views': return localizedText(this.appLanguage, $r('app.string.views'));
+        case 'routines': return localizedText(this.appLanguage, $r('app.string.routines'));
+        case 'triggers': return localizedText(this.appLanguage, $r('app.string.triggers'));
+        case 'events': return localizedText(this.appLanguage, $r('app.string.events'));
+        case 'columns': return localizedText(this.appLanguage, $r('app.string.columns'));
+        case 'indexes': return localizedText(this.appLanguage, $r('app.string.indexes'));
+        case 'foreignKeys': return localizedText(this.appLanguage, $r('app.string.foreign_keys'));
+      }
+    }
+    return row.label;
+  }
+
+  private placeholderText(row: TreeRow): ResourceStr {
+    if (row.isError) return row.message;
+    return row.message === 'Loading…' ? $r('app.string.loading') : $r('app.string.empty_placeholder');
   }
 
   @Builder
@@ -65,7 +96,7 @@ export struct SideNav {
     Row({ space: 6 }) {
       if (row.isPlaceholder) {
         Row().width(12)
-        Text(row.message)
+        Text(this.placeholderText(row))
           .fontSize(AppFonts.sm)
           .fontColor(row.isError ? AppColors.err : AppColors.muted)
           .fontStyle(FontStyle.Italic)
@@ -80,7 +111,7 @@ export struct SideNav {
           Row().width(12)
         }
         Text(row.glyph).fontSize(14).width(18).textAlign(TextAlign.Center)
-        Text(row.label)
+        Text(this.rowLabel(row))
           .fontSize(AppFonts.md)
           .fontColor(this.labelColor(row))
           .fontWeight(row.kind === TreeKind.Connection ? FontWeight.Medium : FontWeight.Normal)
@@ -91,7 +122,7 @@ export struct SideNav {
           Text('●').fontSize(9).fontColor(AppColors.ok)
         }
         if (row.stale) {
-          Text('stale').fontSize(AppFonts.xs).fontColor(AppColors.warn)
+          Text($r('app.string.stale')).fontSize(AppFonts.xs).fontColor(AppColors.warn)
         }
         if (this.actionMenu(row).length > 0) {
           Button('⋮')
@@ -101,8 +132,8 @@ export struct SideNav {
             .fontColor(AppColors.muted)
             .backgroundColor(Color.Transparent)
             .hitTestBehavior(HitTestMode.Block)
-            .accessibilityText('Actions for ' + row.label)
-            .bindTips('Object actions')
+            .accessibilityText($r('app.string.actions_for', this.rowLabel(row)))
+            .bindTips($r('app.string.object_actions'))
             .bindMenu(this.actionMenu(row))
         }
       }
@@ -124,7 +155,7 @@ export struct SideNav {
   build() {
     Column() {
       Row() {
-        Text('CONNECTIONS')
+        Text($r('app.string.navigator_connections'))
           .fontSize(AppFonts.xs)
           .fontColor(AppColors.muted)
           .fontWeight(FontWeight.Bold)

@@ -1,21 +1,66 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MySQL, sql } from '@codemirror/lang-sql';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { history, undo, undoDepth } from '@codemirror/commands';
 import { completionNamespace, completionRequestAt, mergeCompletionMetadata,
   parseCompletionMetadata } from '../src/completion-metadata';
 import { formatSelectionOrCurrentStatement } from '../src/formatting';
-import { editorKeymap, editorTheme } from '../src/editor-preferences';
+import { editorKeymap, editorLabel, editorLanguage, editorStatusText, editorTheme } from '../src/editor-preferences';
 import { parserHintDiagnostics, parserHintDiagnosticsFromView } from '../src/parser-hints';
 import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, executionModePayload, insertTextPayload,
-  keymapPreferencePayload, parseEditorCommand,
+  keymapPreferencePayload, languagePreferencePayload, parseEditorCommand,
   revealRangePayload, serverDiagnosticsPayload, themePreferencePayload } from '../src/protocol';
 import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
 import { EditorView, keymap } from '@codemirror/view';
 
 const planner = new MySqlStatementPlanner();
+
+test('switches language without changing retained documents, selections, undo history, or viewports', () => {
+  const language = new Compartment();
+  const store = new TabStateStore([history(), language.of(editorLanguage('zh-Hans'))]);
+  let active = store.activate({ id: 'first', text: 'SELECT 1;', documentVersion: 4,
+    selectionAnchor: 7, selectionHead: 8 });
+  active = active.update({ changes: { from: 7, to: 8, insert: '11' } }).state;
+  store.save('first', active, 24, 400);
+  store.activate({ id: 'second', text: 'SELECT 2;', documentVersion: 9,
+    selectionAnchor: 2, selectionHead: 4, scrollTop: 30 });
+  const first = store.snapshot('first');
+  const second = store.snapshot('second');
+
+  store.reconfigure(language, editorLanguage('en'));
+  assert.deepEqual(store.snapshot('first'), first);
+  assert.deepEqual(store.snapshot('second'), second);
+  assert.equal(store.state('first').phrase('Find'), 'Find');
+  assert.equal(store.state('second').phrase('Find'), 'Find');
+  assert.equal(undoDepth(store.state('first')), 1);
+  assert.equal(undoState(store.state('first')).doc.toString(), 'SELECT 1;');
+  const third = store.activate({ id: 'third', text: 'SELECT 3;', documentVersion: 0 });
+  assert.equal(third.phrase('Find'), 'Find');
+  assert.equal(store.replace('third', 'SELECT 33;', 1).phrase('Find'), 'Find');
+
+  store.reconfigure(language, editorLanguage('zh-Hans'));
+  assert.equal(store.state('first').phrase('Find'), '查找');
+  assert.equal(store.state('second').phrase('replace all'), '全部替换');
+  assert.deepEqual(store.snapshot('first'), first);
+  assert.deepEqual(store.snapshot('second'), second);
+  assert.equal(editorLabel('zh-Hans'), 'SQL 编辑器');
+  assert.equal(editorLabel('en'), 'SQL editor');
+  assert.equal(editorStatusText('zh-Hans', 'active', 'tab-1'), '当前标签页：tab-1');
+});
+
+test('validates application-wide language commands without tying them to SQL document versions', () => {
+  const command = parseEditorCommand({
+    version: BRIDGE_VERSION, requestId: 'language-1', command: 'setLanguage',
+    tabId: 'first', documentVersion: 4, payload: { language: 'zh-Hans' }
+  });
+  assert.equal(languagePreferencePayload(command), 'zh-Hans');
+  assert.equal(languagePreferencePayload({ ...command, payload: { language: 'en' } }), 'en');
+  for (const language of ['', 'default', 'fr', null, 1]) {
+    assert.throws(() => languagePreferencePayload({ ...command, payload: { language } }), /language/);
+  }
+});
 
 test('retains independent text and selection for ten tabs', () => {
   const store = new TabStateStore([]);
