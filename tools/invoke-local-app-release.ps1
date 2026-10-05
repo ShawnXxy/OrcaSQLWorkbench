@@ -65,6 +65,7 @@ function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$J
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    # ProcessStartInfo uses a Unicode environment block, not the size-limited ANSI launch path.
     $start.Environment.Clear()
     foreach ($name in @('PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME', 'USERPROFILE')) {
         $value = [Environment]::GetEnvironmentVariable($name, 'Process')

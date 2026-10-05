@@ -128,6 +128,17 @@ test('local APP build refuses stale, missing, ambiguous and invalid outputs', as
   }
 });
 
+test('invalid APP ZIP diagnostics do not misidentify the input as a HAP', async (t) => {
+  const fixture = await buildFixture(t);
+  fixture.outputKind = 'invalid';
+  await assert.rejects(fixture.run(), (error) => {
+    assert.equal(error.code, 'RELEASE_UNSIGNED_LAYOUT_INVALID');
+    assert.match(error.message, /ZIP/);
+    assert.doesNotMatch(error.message, /\bHAPs?\b/i);
+    return true;
+  });
+});
+
 test('local APP build rejects source changes during compilation and preserves preexisting output', async (t) => {
   const fixture = await buildFixture(t);
   fixture.afterBuild = () => {

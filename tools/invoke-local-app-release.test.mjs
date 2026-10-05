@@ -29,6 +29,24 @@ test('local PowerShell handoff gives secrets only to the signing child and prese
   assert.deepEqual(requests, []);
 });
 
+test('Unicode process environments accept the documented credential maxima together', async (t) => {
+  const fixture = await launcherFixture(t, 'maximum-environment');
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  const observed = JSON.parse(await readFile(join(fixture.root, '.release-output', 'observed.json')));
+  const signing = observed.find((entry) => entry.stage === 'materialize-signing');
+  assert.deepEqual(signing.secretLengths, {
+    HARMONYOS_KEYSTORE_BASE64: 30000,
+    HARMONYOS_STORE_PASSWORD: 4096,
+    HARMONYOS_KEY_PASSWORD: 4096,
+    HARMONYOS_CERT_BASE64: 30000,
+    HARMONYOS_PROFILE_BASE64: 30000
+  });
+  assert(signing.environmentCharacters > 98192);
+  assert.doesNotMatch(result.stdout + result.stderr, /p{128}|S{128}/);
+  assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+});
+
 test('failed build never prompts for passwords or starts signing', async (t) => {
   const fixture = await launcherFixture(t, 'build-failure');
   const result = fixture.run();
@@ -243,6 +261,8 @@ async function launcherFixture(t, mode = 'success') {
   const home = join(directory, 'DevEco with spaces');
   const credentials = mode === 'inside-repository' ? join(root, 'private inputs') : join(directory, 'private inputs');
   const prompts = join(directory, 'prompts.txt');
+  const maximumInputs = mode === 'maximum-environment';
+  const password = maximumInputs ? 'p'.repeat(4096) : canary;
   const save = async (path, value) => {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, value);
@@ -259,8 +279,8 @@ async function launcherFixture(t, mode = 'success') {
     await save(join(home, ...path.split('/')), 'synthetic tool, not executable');
   }
 
-  await save(join(credentials, 'keystore.p12'), 'synthetic-keystore');
-  await save(join(credentials, 'profile.p7b'), 'synthetic-profile');
+  await save(join(credentials, 'keystore.p12'), maximumInputs ? Buffer.alloc(22500, 83) : 'synthetic-keystore');
+  await save(join(credentials, 'profile.p7b'), maximumInputs ? Buffer.alloc(22500, 80) : 'synthetic-profile');
   const quote = (value) => `'${value.replaceAll("'", "''")}'`;
   const wrapper = join(directory, 'run.ps1');
   await save(wrapper, `
@@ -271,15 +291,20 @@ try {
     [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
   $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
   try {
-    [IO.File]::WriteAllBytes(${quote(join(credentials, 'certificate.cer'))},
-      $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+    $certificateBytes = $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)
+    if (${maximumInputs ? '$true' : '$false'}) {
+      $pem = "-----BEGIN CERTIFICATE-----" + [Environment]::NewLine +
+        [Convert]::ToBase64String($certificateBytes) + [Environment]::NewLine + "-----END CERTIFICATE-----"
+      $certificateBytes = [Text.Encoding]::ASCII.GetBytes($pem.PadRight(22500))
+    }
+    [IO.File]::WriteAllBytes(${quote(join(credentials, 'certificate.cer'))}, $certificateBytes)
   } finally { $certificate.Dispose() }
 } finally { $rsa.Dispose() }
 function global:Read-Host {
   param([string]$Prompt, [switch]$AsSecureString)
   [IO.File]::AppendAllText(${quote(prompts)}, "prompt" + [Environment]::NewLine)
   if (${quote(mode)} -eq 'cancel') { throw 'synthetic cancellation' }
-  return ConvertTo-SecureString ${quote(canary)} -AsPlainText -Force
+  return ConvertTo-SecureString ${quote(password)} -AsPlainText -Force
 }
 $env:HARMONYOS_STORE_PASSWORD = 'original-parent-secret'
 $before = $env:HARMONYOS_STORE_PASSWORD
@@ -305,6 +330,8 @@ const record = path.join(directory,'observed.json');
 const observed = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record)) : [];
 const secrets = Object.keys(process.env).filter(key=>key.startsWith('HARMONYOS_'));
 observed.push({stage,secrets,enabled:process.env.RELEASE_SIGNING_ENABLED,
+  secretLengths:Object.fromEntries(secrets.map(name=>[name,process.env[name].length])),
+  environmentCharacters:1+Object.entries(process.env).reduce((total,[name,value])=>total+name.length+value.length+2,0),
   receivedExpected: stage === 'materialize-signing' &&
     process.env.HARMONYOS_STORE_PASSWORD === ${JSON.stringify(canary)} &&
     process.env.HARMONYOS_KEY_PASSWORD === ${JSON.stringify(canary)} &&

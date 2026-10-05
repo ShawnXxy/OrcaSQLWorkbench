@@ -141,6 +141,16 @@ input. Only the signing child receives the existing five `HARMONYOS_*` values an
 process-local enablement flag. It does not load the private IDE backup, mutate the parent's
 environment, install tools, or upload anything. Per-file local inputs are capped at 22,500 bytes
 for the Windows environment transport; the shared provider's own bounds still apply.
+The resulting Base64 values are capped at 30,000 characters each. The launcher uses
+`ProcessStartInfo` with `UseShellExecute=false` and a Unicode environment block, as in the
+[.NET 6 process implementation](https://github.com/dotnet/runtime/blob/v6.0.0/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.Windows.cs).
+The documented 32,767-character aggregate limit applies to the
+[ANSI CreateProcessA path](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw),
+not this supported Unicode handoff; Microsoft documents
+[no fixed aggregate block limit on modern Windows](https://learn.microsoft.com/en-us/windows/win32/procthread/environment-variables).
+A launcher regression passes all three maximum-sized file values and both 4,096-character
+passwords together, checking the received lengths and a total block exceeding 98,192 characters
+including variable names, separators and terminators. It uses synthetic material only.
 Owned input byte buffers are registered for wiping before the first stream read, so partial
 reads, I/O exceptions and final-length failures follow the same outer cleanup path.
 Non-secret request files use create-new, delete-on-close handles; the reusable request parent

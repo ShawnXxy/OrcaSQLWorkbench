@@ -308,7 +308,7 @@ export async function assertUnsignedZipLayout(path, fs = filesystem) {
     handle = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     const stat = await handle.stat();
     requireRelease(stat.isFile() && stat.size >= 22, 'RELEASE_UNSIGNED_LAYOUT_INVALID',
-      'An unsigned HAP must contain a regular ZIP envelope');
+      'An unsigned package must contain a regular ZIP envelope');
     const read = async (position, length) => {
       requireRelease(position >= 0 && length >= 0 && position + length <= stat.size && length <= 196_653,
         'RELEASE_UNSIGNED_LAYOUT_INVALID', 'ZIP structures exceed the bounded artifact envelope');
@@ -338,7 +338,7 @@ export async function assertUnsignedZipLayout(path, fs = filesystem) {
     requireRelease(tail.readUInt16LE(end + 4) === 0 && tail.readUInt16LE(end + 6) === 0 &&
       tail.readUInt16LE(end + 8) === count && centralOffset !== 0xffffffff &&
       centralSize !== 0xffffffff && centralOffset + centralSize === stat.size - tail.length + end,
-    'RELEASE_UNSIGNED_LAYOUT_INVALID', 'Only contiguous single-volume non-ZIP64 unsigned HAPs are supported');
+    'RELEASE_UNSIGNED_LAYOUT_INVALID', 'Only contiguous single-volume non-ZIP64 unsigned ZIP packages are supported');
     const ranges = [];
     let position = centralOffset;
     for (let index = 0; index < count; index++) {
@@ -387,7 +387,7 @@ export async function assertUnsignedZipLayout(path, fs = filesystem) {
       next = range.end;
     }
     requireRelease(next === centralOffset, 'RELEASE_UNSIGNED_LAYOUT_INVALID',
-      'Unsigned HAP cannot contain a signing block, damaged signing block, or unexplained bytes before the directory');
+      'Unsigned ZIP packages cannot contain a signing block, damaged signing block, or unexplained bytes before the directory');
   } catch (error) {
     throw sanitizeProviderError(error, 'RELEASE_UNSIGNED_LAYOUT_INVALID');
   } finally {

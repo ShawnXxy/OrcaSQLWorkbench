@@ -45,7 +45,7 @@ const PROVIDER_FAILURES = new Map(Object.entries({
   RELEASE_EVIDENCE_REQUIRED: 'Executed campaign and matching signed-smoke evidence are required before publication',
   RELEASE_SDK_UNSUPPORTED: 'Configured SDK tools do not match the supported signing contract',
   RELEASE_FALLBACK_REFUSED: 'The approved pre-signing fallback condition was not confirmed',
-  RELEASE_UNSIGNED_LAYOUT_INVALID: 'Unsigned HAP does not have a valid unambiguous ZIP envelope',
+  RELEASE_UNSIGNED_LAYOUT_INVALID: 'Unsigned package does not have a valid unambiguous ZIP envelope',
   RELEASE_PRIMARY_UNAVAILABLE: 'Primary signing is unavailable without an approved fallback trigger',
   RELEASE_AUTH_INVALID: 'AppGallery authentication returned an invalid token or expiry',
   RELEASE_AUTH_EXPIRED: 'AppGallery token expired; no further request was sent',
