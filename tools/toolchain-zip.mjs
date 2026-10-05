@@ -44,6 +44,8 @@ export async function downloadToolchainZip({
   let timer;
   let handle;
   let identity;
+  let verifiedMetadata;
+  let cleanupResult;
   let failure;
   let result;
   try {
@@ -61,9 +63,14 @@ export async function downloadToolchainZip({
     ]);
     await handle.sync();
     await pathWithin(root, destination);
-    await assertNamedFile(path, await handle.stat({ bigint: true }));
+    verifiedMetadata = await handle.stat({ bigint: true });
+    await assertNamedFile(path, verifiedMetadata);
     await verifyRoot();
-    result = { path, byteLength: bytes, sha256: bounds.sha256 };
+    result = Object.defineProperties({ path, byteLength: bytes, sha256: bounds.sha256 }, {
+      identity: { value: Object.freeze({ dev: identity.dev, ino: identity.ino }) },
+      validate: { value: validateDownload },
+      cleanup: { value: () => (cleanupResult ??= cleanupDownload()) }
+    });
   } catch {
     failure = new Error('Toolchain download failed its HTTP, size, timeout, or SHA-256 check; URL withheld.');
   } finally {
@@ -87,6 +94,29 @@ export async function downloadToolchainZip({
   }
   if (failure) throw failure;
   return result;
+
+  async function validateDownload() {
+    await pathWithin(root, destination);
+    const named = await fs.lstat(path, { bigint: true });
+    if (!sameFile(named, identity) || !named.isFile() || named.isSymbolicLink() || named.nlink !== 1n ||
+        named.size !== verifiedMetadata.size || named.mode !== verifiedMetadata.mode) {
+      throw new Error('Downloaded toolchain identity or contents changed; staging file was preserved.');
+    }
+    if (!sameFileState(named, verifiedMetadata)) {
+      const verified = await hashFileSnapshot(path, named);
+      if (verified.sha256 !== bounds.sha256) {
+        throw new Error('Downloaded toolchain contents changed; staging file was preserved.');
+      }
+      verifiedMetadata = verified.metadata;
+    }
+    await pathWithin(root, destination);
+    await assertNamedFile(path, verifiedMetadata);
+  }
+
+  async function cleanupDownload() {
+    await validateDownload();
+    await fs.unlink(path);
+  }
 
   async function download() {
     const response = await request(address.href, { redirect: 'error', signal: controller.signal });
@@ -118,7 +148,7 @@ export async function downloadToolchainZip({
 }
 
 export async function extractToolchainZip({
-  root, archivePath, destination, limits, verifyRoot = async () => {}
+  root, archivePath, destination, limits, verifyRoot = async () => {}, expectedArchiveIdentity
 }) {
   const bounds = toolchainZipLimits(limits);
   await verifyRoot();
@@ -127,6 +157,9 @@ export async function extractToolchainZip({
   if (!before.isFile() || before.nlink !== 1n || before.size < 1n ||
       before.size > BigInt(bounds.maximumBytes)) {
     throw new Error('Toolchain archive must be a bounded regular single-link file.');
+  }
+  if (expectedArchiveIdentity !== undefined && !sameFile(before, expectedArchiveIdentity)) {
+    throw new Error('Downloaded toolchain archive identity changed before extraction.');
   }
   const fd = openSync(source, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   let zip;

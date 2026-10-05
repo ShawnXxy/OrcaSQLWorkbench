@@ -157,7 +157,7 @@ test('post-extraction staging inspection failures remove only the owned extracti
       syncBuiltinESMExports();
       try {
         await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }),
-          kind === 'stat-error' ? /staging inspection failure/ : /changed before cleanup/);
+          kind === 'stat-error' ? /staging inspection failure/ : /identity or contents changed/);
         assert.equal(injected, true);
       } finally {
         nativeFs.openSync = openSync;
@@ -232,6 +232,81 @@ test('staging cleanup failure cannot hide the original ZIP extraction failure', 
   }
   await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
   assert.deepEqual(await fs.readFile(download), fixture.bytes);
+});
+
+test('download handoff never adopts a replacement inserted while the created handle closes', async (t) => {
+  for (const replacementBytes of ['different', 'identical']) {
+    await t.test(replacementBytes, async (subtest) => {
+      const fixture = await fileBackedPublicFixture(subtest);
+      const download = join(fixture.root, 'download.zip');
+      const retained = join(fixture.root, 'retained-download.zip');
+      const replacement = replacementBytes === 'identical' ? fixture.bytes : Buffer.from('foreign download');
+      const open = nativeFs.promises.open;
+      let replaced = false;
+      nativeFs.promises.open = async (...args) => {
+        const handle = await open(...args);
+        if (args[0] === download && args[1] === 'wx') {
+          const close = handle.close.bind(handle);
+          handle.close = async () => {
+            await close();
+            await fs.rename(download, retained);
+            await fs.writeFile(download, replacement);
+            replaced = true;
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }));
+        assert.equal(replaced, true);
+      } finally {
+        nativeFs.promises.open = open;
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual(await fs.readFile(download), replacement);
+      assert.deepEqual(await fs.readFile(retained), fixture.bytes);
+      await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('failed post-download verification still cleans the file owned by the downloader', async (t) => {
+  const fixture = await fileBackedPublicFixture(t);
+  const download = join(fixture.root, 'download.zip');
+  const open = nativeFs.promises.open;
+  const lstat = nativeFs.promises.lstat;
+  let closed = false;
+  let failed = false;
+  nativeFs.promises.open = async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === download && args[1] === 'wx') {
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        closed = true;
+      };
+    }
+    return handle;
+  };
+  nativeFs.promises.lstat = async (path, ...args) => {
+    if (path === download && closed && !failed) {
+      failed = true;
+      throw new Error('synthetic post-download stat failure');
+    }
+    return lstat(path, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }));
+    assert.equal(failed, true);
+  } finally {
+    nativeFs.promises.open = open;
+    nativeFs.promises.lstat = lstat;
+    syncBuiltinESMExports();
+  }
+  await assert.rejects(fs.stat(download), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
 });
 
 test('installs and resolves the approved toolchain under missing nested destination parents', async (t) => {

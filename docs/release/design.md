@@ -425,6 +425,9 @@ filesystem changes, not an atomic OS execution lock.
 If downloaded-archive cleanup fails after extraction, setup cleans the owned extraction before
 rejecting and preserves each failure if cleanup also fails. ZIP descriptor closure completes before
 the extraction result is returned or a staging archive is removed.
+Download ownership comes from the exclusive creation handle, not a later pathname lookup.
+The downloader returns identity-bound validation/cleanup, and extraction checks that same identity
+before opening the archive. A replaced staging path is preserved, even if its bytes are identical.
 `build-unsigned` also retains the setup cleanup handle. Dependency, compilation, or artifact
 validation failures clean its unchanged toolchain and owned staging output; modified or foreign
 entries are preserved with an explicit cleanup error. Artifact staging reuses the buffered

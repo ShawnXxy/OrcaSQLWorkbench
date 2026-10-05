@@ -224,6 +224,46 @@ test('downloads exact bytes to an exclusive file while enforcing digest and limi
   assert.deepEqual(await readFile(result.path), bytes);
 });
 
+test('download handles retain creation identity across validation, extraction, and cleanup', async (t) => {
+  const root = await temporaryRoot(t);
+  const bytes = makeZip([{ name: 'tool/file', data: 'fixture' }], true);
+  const limits = archiveLimits(bytes);
+  const result = await downloadToolchainZip({
+    root, destination: 'download.zip', url: 'https://download.invalid/archive.zip',
+    limits, requestTimeoutMs: 1000, fetch: async () => new Response(bytes)
+  });
+  assert.deepEqual(Object.keys(result), ['path', 'byteLength', 'sha256']);
+  assert.equal(Object.isFrozen(result.identity), true);
+  await result.validate();
+  await rename(result.path, join(root, 'retained.zip'));
+  await writeFile(result.path, bytes);
+  await assert.rejects(result.validate(), /identity or contents changed/);
+  await assert.rejects(extractToolchainZip({
+    root, archivePath: 'download.zip', destination: 'installed', limits,
+    expectedArchiveIdentity: result.identity
+  }), /identity changed before extraction/);
+  await assert.rejects(result.cleanup(), /identity or contents changed/);
+  assert.deepEqual(await readFile(result.path), bytes);
+  await assert.rejects(stat(join(root, 'installed')), { code: 'ENOENT' });
+});
+
+test('download cleanup is idempotent and preserves modified content on the original inode', async (t) => {
+  const root = await temporaryRoot(t);
+  const bytes = Buffer.from('fixture');
+  const acquire = (destination) => downloadToolchainZip({
+    root, destination, url: 'https://download.invalid/archive.zip', limits: archiveLimits(bytes),
+    requestTimeoutMs: 1000, fetch: async () => new Response(bytes)
+  });
+  const removable = await acquire('remove.zip');
+  await removable.cleanup();
+  await removable.cleanup();
+  await assert.rejects(stat(removable.path), { code: 'ENOENT' });
+  const modified = await acquire('changed.zip');
+  await writeFile(modified.path, 'changed');
+  await assert.rejects(modified.cleanup(), /contents changed/);
+  assert.equal(await readFile(modified.path, 'utf8'), 'changed');
+});
+
 test('download failures remove only the owned staging file and do not expose the URL', async (t) => {
   const bytes = Buffer.from('fixture');
   for (const kind of ['digest', 'overflow', 'http', 'transport']) {

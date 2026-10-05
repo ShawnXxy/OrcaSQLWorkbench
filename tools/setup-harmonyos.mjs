@@ -162,7 +162,6 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     const { downloadToolchainZip, extractToolchainZip } = await import('./toolchain-zip.mjs');
     let archivePath = input.archivePath;
     let downloaded;
-    let downloadedIdentity;
     let installed;
     const failures = [];
     try {
@@ -174,24 +173,19 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
           requestTimeoutMs: archive.requestTimeoutMs, fetch: operations.fetch ?? fetch,
           verifyRoot: operations.verifyRoot
         });
-        downloadedIdentity = await fs.lstat(downloaded.path, { bigint: true });
+        await downloaded.validate();
         archivePath = input.downloadPath;
       }
       installed = await extractToolchainZip({
-        root, archivePath, destination: input.destination, limits: archive, verifyRoot: operations.verifyRoot
+        root, archivePath, destination: input.destination, limits: archive, verifyRoot: operations.verifyRoot,
+        expectedArchiveIdentity: downloaded?.identity
       });
     } catch (error) {
       failures.push(error);
     }
-    if (downloaded && downloadedIdentity) {
+    if (downloaded) {
       try {
-        await pathWithin(root, input.downloadPath);
-        const named = await fs.lstat(downloaded.path, { bigint: true });
-        if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1n ||
-            named.ino !== downloadedIdentity.ino || named.dev !== downloadedIdentity.dev) {
-          throw new Error('Downloaded toolchain changed before cleanup; staging file was preserved.');
-        }
-        await fs.unlink(downloaded.path);
+        await downloaded.cleanup();
       } catch (error) {
         failures.push(error);
       }
