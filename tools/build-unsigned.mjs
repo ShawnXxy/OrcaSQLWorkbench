@@ -41,6 +41,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   await operations.verifyRoot();
   const toolchain = await setup({ root, environment }, () => ({ root, input }));
   let outputWorkspace;
+  let toolchainCleanupStarted = false;
   try {
     const childEnvironment = {};
     for (const name of ['PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'JAVA_HOME']) {
@@ -114,6 +115,8 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
         maximumExpandedBytes: 512 * 1024 * 1024, maximumEntryBytes: 256 * 1024 * 1024
       });
     }
+    toolchainCleanupStarted = true;
+    await toolchain.cleanupToolchain();
     await outputWorkspace.validate();
     await assertSourceUnchanged();
     await operations.verifyRoot();
@@ -123,7 +126,9 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     if (outputWorkspace) {
       try { await outputWorkspace.cleanup(); } catch (cleanupError) { failures.push(cleanupError); }
     }
-    try { await toolchain.cleanupToolchain(); } catch (cleanupError) { failures.push(cleanupError); }
+    if (!toolchainCleanupStarted) {
+      try { await toolchain.cleanupToolchain(); } catch (cleanupError) { failures.push(cleanupError); }
+    }
     if (failures.length > 0) {
       throw new AggregateError([error, ...failures],
         'Unsigned build failed and workspace cleanup could not be confirmed; changed files were preserved.');

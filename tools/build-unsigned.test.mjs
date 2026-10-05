@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { linkSync, mkdirSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import nativeFs, { linkSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -90,6 +91,64 @@ test('approved unsigned orchestration produces only verified artifacts without f
     report);
   const profile = JSON.parse(await readFile(join(fixture.root, 'build-profile.json5'), 'utf8'));
   assert.deepEqual(profile.app.signingConfigs, []);
+  await assert.rejects(stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+});
+
+test('successful builds release the toolchain for another run while retaining prior artifacts', async (t) => {
+  const fixture = await buildFixture(t);
+  const first = await fixture.run();
+  const previousOutput = join(fixture.root, 'build', 'previous-unsigned');
+  await rename(join(fixture.root, 'build', 'ci-unsigned'), previousOutput);
+  fixture.calls.length = 0;
+  const second = await fixture.run();
+  assert.deepEqual(second, first);
+  assert.deepEqual(JSON.parse(await readFile(join(previousOutput, 'manifest.json'), 'utf8')), first);
+  await assert.rejects(stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+});
+
+test('successful-build cleanup errors are not duplicated and invalidate owned output', async (t) => {
+  for (const changedOutput of [false, true]) {
+    await t.test(changedOutput ? 'changed-output' : 'unchanged-output', async (subtest) => {
+      const fixture = await buildFixture(subtest);
+      const tool = join(fixture.root, 'installed', 'tool', 'hvigorw.bat');
+      const output = join(fixture.root, 'build', 'ci-unsigned');
+      const unlink = nativeFs.promises.unlink;
+      const failure = new Error('synthetic successful-build cleanup failure');
+      let attempts = 0;
+      nativeFs.promises.unlink = async (path, ...args) => {
+        if (path === tool) {
+          attempts++;
+          if (changedOutput) await writeFile(join(output, 'manifest.json'), 'foreign output');
+          throw failure;
+        }
+        return unlink(path, ...args);
+      };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(fixture.run(), (error) => {
+          if (changedOutput) {
+            assert(error instanceof AggregateError);
+            assert.equal(error.errors.length, 2);
+            assert.equal(error.errors[0], failure);
+            assert.match(error.errors[1].message, /refusing use or cleanup/);
+          } else {
+            assert.equal(error, failure);
+          }
+          return true;
+        });
+        assert.equal(attempts, 1);
+      } finally {
+        nativeFs.promises.unlink = unlink;
+        syncBuiltinESMExports();
+      }
+      assert.equal(await readFile(tool, 'utf8'), 'fixture');
+      if (changedOutput) {
+        assert.equal(await readFile(join(output, 'manifest.json'), 'utf8'), 'foreign output');
+      } else {
+        await assert.rejects(stat(output), { code: 'ENOENT' });
+      }
+    });
+  }
 });
 
 test('dirty production sources fail before toolchain extraction or native commands', async (t) => {

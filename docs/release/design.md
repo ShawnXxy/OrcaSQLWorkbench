@@ -430,9 +430,11 @@ the extraction result is returned or a staging archive is removed.
 Download ownership comes from the exclusive creation handle, not a later pathname lookup.
 The downloader returns identity-bound validation/cleanup, and extraction checks that same identity
 before opening the archive. A replaced staging path is preserved, even if its bytes are identical.
-`build-unsigned` also retains the setup cleanup handle. Dependency, compilation, or artifact
-validation failures clean its unchanged toolchain and owned staging output; modified or foreign
-entries are preserved with an explicit cleanup error. Artifact staging reuses the buffered
+`build-unsigned` retains the setup cleanup handle and removes the unchanged toolchain before
+returning a successful artifact report. Failed builds clean the unchanged toolchain and owned
+staging output. Toolchain cleanup is attempted at most once; its failure rejects the build and
+rolls back unchanged output. Modified or foreign entries are preserved with an explicit cleanup
+error. Artifact staging reuses the buffered
 extractor's ownership checks and total 512-MiB output budget, including the manifest.
 Launch exceptions and nonzero build exits use controlled diagnostics before cleanup.
 HTTPS acquisition rejects trailing-dot hostnames, `localhost`, and its subdomains without
