@@ -74,11 +74,39 @@ test('APP signing refuses changed module metadata after an exit-zero signing pro
 test('APP delivery preserves an existing destination and returns no success', async (t) => {
   const fixture = await appSigningFixture(t);
   const destination = dirname(fixture.adapter.input.outputPath);
-  await mkdir(destination);
+  await mkdir(destination, { recursive: true });
   await writeFile(join(destination, 'keep'), 'foreign');
   await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter));
   assert.equal(await readFile(join(destination, 'keep'), 'utf8'), 'foreign');
   assert.ok(!fixture.effects.includes('secret'));
+});
+
+test('direct APP signing rejects destinations outside retained release output before credentials', async (t) => {
+  for (const destination of ['build', 'entry/src/main/ets', 'signed', '.release-output-copy']) {
+    await t.test(destination, async (subtest) => {
+      const fixture = await appSigningFixture(subtest);
+      fixture.adapter.input.outputPath = join(fixture.root, ...destination.split('/'), 'OrcaSQL.app');
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_INPUT_INVALID' });
+      assert.ok(!fixture.effects.includes('secret'));
+      assert.ok(!fixture.effects.includes('process'));
+      await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('APP destination checks use the output path captured before later input reads', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const permitted = fixture.adapter.input.outputPath;
+  let reads = 0;
+  Object.defineProperty(fixture.adapter.input, 'outputPath', {
+    get: () => ++reads === 1 ? join(fixture.root, 'build', 'OrcaSQL.app') : permitted
+  });
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_INPUT_INVALID' });
+  assert.equal(reads, 1);
+  assert.ok(!fixture.effects.includes('secret'));
+  assert.ok(!fixture.effects.includes('process'));
 });
 
 test('APP signing refuses a same-byte replacement of the original build artifact', async (t) => {
@@ -1359,7 +1387,7 @@ async function appSigningFixture(t) {
     role: 'app', path: inputPath, fileName: 'input.app', byteLength: bytes.length, sha256: digest(bytes)
   };
   adapter.input.binding.expectedProfileSha256 = 'f'.repeat(64);
-  adapter.input.outputPath = join(fixture.root, 'signed', 'OrcaSQL.app');
+  adapter.input.outputPath = join(fixture.root, '.release-output', 'signed', 'OrcaSQL.app');
   adapter.input.appRelease = { buildManifestPath: 'build-manifest.json' };
   await writeFile(join(fixture.root, 'build-manifest.json'), JSON.stringify(createAppManifest({
     identity: adapter.input.identity, application, artifact: adapter.input.artifact, signature: null

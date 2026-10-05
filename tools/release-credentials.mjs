@@ -935,7 +935,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
     boundedInteger(input.limits?.processTimeoutMs, 1, 900_000, 'Process timeout');
     boundedInteger(input.limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
     requireProviderMethods(provider, ['resolveIdentity', 'inspectSignature', 'signCommand']);
-    const appContext = artifact.role === 'app' ? await readAppSigningContext(adapter, artifact) : null;
+    const appContext = artifact.role === 'app' ? await readAppSigningContext(adapter, artifact, publishedPath) : null;
     const outputParents = appContext ? null : await outputParentChain(publishedPath, fs);
     const verifyOutput = async () => {
       if (appContext) {
@@ -1032,7 +1032,7 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
   }
 }
 
-async function readAppSigningContext(adapter, artifact) {
+async function readAppSigningContext(adapter, artifact, publishedPath) {
   const { root, input } = adapter;
   requireRelease(input.appRelease && Object.keys(input.appRelease).length === 1 &&
     typeof input.appRelease.buildManifestPath === 'string' && DIGEST.test(input.binding.expectedProfileSha256),
@@ -1041,6 +1041,11 @@ async function readAppSigningContext(adapter, artifact) {
   const { readFileForReplacement, parseJsonDocument, relativePath, pathWithin } = await import('./release-io.mjs');
   const { inspectAppArchive, validateAppManifest } = await import('./app-release-artifact.mjs');
   const { run: resolveVersion } = await import('./set-app-version.mjs');
+  const outputDirectory = relativePath(relative(root, dirname(publishedPath)).replaceAll('\\', '/'));
+  requireRelease(outputDirectory.startsWith('.release-output/'), 'RELEASE_INPUT_INVALID',
+    'APP signing output must use a new .release-output subdirectory outside the Hvigor clean tree');
+  await pathWithin(root, outputDirectory, true);
+  await requireAbsent(dirname(publishedPath), adapter.fs);
   const readiness = await releaseConfigurationReadiness(root);
   requireRelease(readiness.violations.length === 0 && readiness.capabilities.appBuildReady === true,
     'RELEASE_CONTRACT_INVALID', 'APP signing requires approved local APP identity and build contracts');
@@ -1062,9 +1067,6 @@ async function readAppSigningContext(adapter, artifact) {
   const source = await readFileForReplacement(root, relativePath(relative(root, artifact.path).replaceAll('\\', '/')),
     MAX_SIGNING_ARTIFACT_BYTES);
   inspectAppArchive(source.bytes, manifest.application);
-  const outputDirectory = relativePath(relative(root, dirname(input.outputPath)).replaceAll('\\', '/'));
-  await pathWithin(root, outputDirectory, true);
-  await requireAbsent(dirname(input.outputPath), adapter.fs);
   return {
     application: manifest.application, outputDirectory,
     verify: async () => {

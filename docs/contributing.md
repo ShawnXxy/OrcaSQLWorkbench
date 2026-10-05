@@ -198,6 +198,8 @@ Outputs are under `.release-output\v0.1.0\`:
 
 This ignored output root is outside Hvigor's `build` tree so a subsequent `clean` does
 not remove retained release packages. Existing output directories are never overwritten.
+Direct APP signing requests must also use a new subdirectory beneath `.release-output/`;
+the shared signing operation enforces this requirement, not just the local launcher.
 After a failed or interrupted attempt, inspect and move any previous attempt's output aside
 before repeating the command; do not delete uncertain signing material to manufacture a clean run.
 Private signing workspaces use the existing restricted-ACL cleanup path. Forced OS termination

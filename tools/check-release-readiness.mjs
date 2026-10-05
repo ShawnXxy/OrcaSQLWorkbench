@@ -381,7 +381,9 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     violations.push('local APP build: the inspected Windows API-24 default release contract is required');
     localAppBuildReady = false;
   }
-  const appBuildReady = applicationIdentityReady && localAppBuildReady && tagVersionReady;
+  const unsignedProfileReady = Array.isArray(buildProfileValues?.signingConfigs) &&
+    buildProfileValues.signingConfigs.length === 0;
+  const appBuildReady = applicationIdentityReady && localAppBuildReady && tagVersionReady && unsignedProfileReady;
   const hostedCiReady = toolchain.hostedConfigurationReady === true;
   const harReleaseReady =
     hostedCiReady && tagVersionReady && githubReleaseReady;

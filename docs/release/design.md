@@ -99,6 +99,8 @@ operation activation depend on `signingReady`, fallback activation depends on `f
 and AppGallery activation depends on `appGalleryReady`. The independent `applicationIdentity`
 record binds the application bundle/vendor and APP artifact type without enabling upload.
 `appBuildReady` additionally requires the approved local Windows SDK contract and version policy.
+It also requires an empty public `signingConfigs` array even when primary signing is approved;
+primary-signing permission does not authorize credentials in the APP build profile.
 When an AGC contract is approved, its vendor/artifact type must agree with that identity.
 Legacy records without the new local identity retain their existing HAP/vendor rules. A wholly
 unconfigured primary or fallback signing lane stays blocked without invalidating its complete
@@ -155,6 +157,9 @@ identity-bound extractor and rollback behavior. Changed or foreign content is pr
 an explicit failure. The manifest carries source/tag identities, app version, file bytes/digest
 and verified signer/Profile identities, never private material or machine paths.
 Unsigned and signed stages remain distinct, and `published` stays false.
+Both APP building and direct APP signing enforce the retained-output prefix; the signer validates
+the exact output path captured for the operation rather than relying on the launcher's choice.
+Existing HAP signing keeps its separate destination contract.
 
 The installed SDK produced an unsigned preview APP on 2026-10-05. A separate disposable
 certificate-chain/Profile probe exercised native APP signing, APP/Profile verification and the

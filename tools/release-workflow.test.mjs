@@ -816,6 +816,36 @@ test('manual APP readiness does not enable hosted acquisition or AGC', async (t)
   assert.equal(await run({ root }, { root, perform: () => 'local APP build' }), 'local APP build');
 });
 
+test('manual APP readiness requires an empty signing array even when primary signing is approved', async (t) => {
+  for (const [label, signingConfigs, expected] of [
+    ['empty', [], true],
+    ['configured', [{ name: 'synthetic-config-without-secrets' }], false],
+    ['missing', undefined, false],
+    ['null', null, false],
+    ['object', {}, false]
+  ]) {
+    await t.test(label, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveManualApp(root);
+      await approveSigning(root, { fallback: false });
+      const app = signingConfigs === undefined ? {} : { signingConfigs };
+      await writeFixture(root, 'build-profile.json5', JSON.stringify({ app }));
+      const readiness = await releaseConfigurationReadiness(root);
+      assert.equal(readiness.capabilities.signingReady, true);
+      assert.equal(readiness.capabilities.appBuildReady, expected);
+      let accesses = 0;
+      const run = defineReleaseOperation('appBuildReady', async (adapter) => adapter());
+      const operation = run({ root }, () => { accesses++; return { root }; });
+      if (expected) assert.equal((await operation).root, root);
+      else await assert.rejects(operation, /appBuildReady is required/);
+      assert.equal(accesses, expected ? 1 : 0);
+      const legacy = defineReleaseOperation('signingReady', (adapter) => adapter.perform());
+      assert.equal(await legacy({ root, environment: { RELEASE_SIGNING_ENABLED: 'true' } },
+        { root, perform: () => 'approved HAP signing' }), 'approved HAP signing');
+    });
+  }
+});
+
 test('manual APP approval fails closed before adapter access', async (t) => {
   for (const [label, change] of [
     ['unapproved identity', (value) => { value.applicationIdentity.approved = false; }],
