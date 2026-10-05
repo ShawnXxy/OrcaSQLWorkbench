@@ -217,6 +217,7 @@ export async function extractToolchainZip({
     throw new Error('Toolchain ZIP failed validation or extraction.', { cause: error });
   } finally {
     if (zip) {
+      // yauzl owns the descriptor after construction; its close event follows fs.close.
       await new Promise((done, fail) => {
         zip.once('close', done);
         zip.once('error', fail);

@@ -422,6 +422,9 @@ instead of recursively deleting foreign data. Only newly created empty parents a
 rollback. The bounded manifest counts files and explicit/implicit directories against the
 selected extractor's entry limit, and validation streams directory membership. These checks detect observed
 filesystem changes, not an atomic OS execution lock.
+If downloaded-archive cleanup fails after extraction, setup cleans the owned extraction before
+rejecting and preserves each failure if cleanup also fails. ZIP descriptor closure completes before
+the extraction result is returned or a staging archive is removed.
 `build-unsigned` also retains the setup cleanup handle. Dependency, compilation, or artifact
 validation failures clean its unchanged toolchain and owned staging output; modified or foreign
 entries are preserved with an explicit cleanup error. Artifact staging reuses the buffered

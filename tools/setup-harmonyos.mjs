@@ -163,6 +163,8 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     let archivePath = input.archivePath;
     let downloaded;
     let downloadedIdentity;
+    let installed;
+    const failures = [];
     try {
       if (access.mode === 'approved-public-url') {
         if (archivePath !== undefined) throw new Error('public acquisition does not accept a local override');
@@ -175,19 +177,33 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
         downloadedIdentity = await fs.lstat(downloaded.path, { bigint: true });
         archivePath = input.downloadPath;
       }
-      return await extractToolchainZip({
+      installed = await extractToolchainZip({
         root, archivePath, destination: input.destination, limits: archive, verifyRoot: operations.verifyRoot
       });
-    } finally {
-      if (downloaded && downloadedIdentity) {
+    } catch (error) {
+      failures.push(error);
+    }
+    if (downloaded && downloadedIdentity) {
+      try {
+        await pathWithin(root, input.downloadPath);
         const named = await fs.lstat(downloaded.path, { bigint: true });
         if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1n ||
             named.ino !== downloadedIdentity.ino || named.dev !== downloadedIdentity.dev) {
           throw new Error('Downloaded toolchain changed before cleanup; staging file was preserved.');
         }
         await fs.unlink(downloaded.path);
+      } catch (error) {
+        failures.push(error);
       }
     }
+    if (failures.length > 0) {
+      if (installed) {
+        try { await installed.cleanup(); } catch (error) { failures.push(error); }
+      }
+      if (failures.length === 1) throw failures[0];
+      throw new AggregateError(failures, 'Toolchain installation and cleanup failed.');
+    }
+    return installed;
   }
 
   function nonempty(value) {

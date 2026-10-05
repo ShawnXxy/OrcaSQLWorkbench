@@ -35,6 +35,58 @@ test('extracts and validates empty files and explicit directory entries', { time
   await result.cleanup();
 });
 
+test('archive descriptors close exactly once on success and every ZIP setup failure stage', async (t) => {
+  for (const stage of ['success', 'digest', 'zip-open', 'entries', 'crc']) {
+    await t.test(stage, async (subtest) => {
+      const fixture = await archiveFixture(subtest, [{
+        name: stage === 'entries' ? '../unsafe' : 'tool/file',
+        data: 'synthetic',
+        badCrc: stage === 'crc'
+      }], true);
+      if (stage === 'digest') fixture.limits.sha256 = 'a'.repeat(64);
+      if (stage === 'zip-open') {
+        fixture.bytes = Buffer.from('invalid synthetic ZIP');
+        await writeFile(join(fixture.root, 'archive.zip'), fixture.bytes);
+        fixture.limits = archiveLimits(fixture.bytes);
+      }
+      const archive = join(fixture.root, 'archive.zip');
+      const originalOpen = nativeFs.openSync;
+      const originalClose = nativeFs.close;
+      const originalCloseSync = nativeFs.closeSync;
+      let descriptor;
+      let closes = 0;
+      nativeFs.openSync = (...args) => {
+        const fd = originalOpen(...args);
+        if (args[0] === archive) descriptor = fd;
+        return fd;
+      };
+      nativeFs.close = (fd, callback) => {
+        if (fd === descriptor) closes++;
+        return originalClose(fd, callback);
+      };
+      nativeFs.closeSync = (fd) => {
+        if (fd === descriptor) closes++;
+        return originalCloseSync(fd);
+      };
+      syncBuiltinESMExports();
+      let result;
+      try {
+        if (stage === 'success') result = await fixture.extract();
+        else await assert.rejects(fixture.extract());
+        assert.equal(typeof descriptor, 'number');
+        assert.throws(() => nativeFs.fstatSync(descriptor), { code: 'EBADF' });
+        assert.equal(closes, 1);
+      } finally {
+        nativeFs.openSync = originalOpen;
+        nativeFs.close = originalClose;
+        nativeFs.closeSync = originalCloseSync;
+        syncBuiltinESMExports();
+      }
+      await result?.cleanup();
+    });
+  }
+});
+
 test('creates missing destination parents and removes only the directories it owns', async (t) => {
   const fixture = await archiveFixture(t, [{ name: 'tool/file', data: 'fixture' }], true);
   await mkdir(join(fixture.root, 'existing'));
