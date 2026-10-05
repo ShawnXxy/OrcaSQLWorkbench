@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   computeProductionSourceFingerprint,
   computeProductionSourceFingerprintAtCommit
@@ -12,6 +13,45 @@ import {
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const toolPath = join(repoRoot, 'tools', 'source-fingerprint.mjs');
+
+test('both fingerprints use the selected Git runner when Git is absent from PATH', async (t) => {
+  const root = await createRepository(t, 'explicit-git', [
+    ['entry/src/main/ets/App.ets', 'selected tool\n'],
+    ['AppScope/app.json5', '{"app":{"bundleName":"dev.example.fixture"}}\n']
+  ]);
+  execFileSync('git', ['-c', 'user.name=Fingerprint Test', '-c', 'user.email=fingerprint@example.invalid',
+    '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'fixture'], { cwd: root });
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+  const expected = computeProductionSourceFingerprint(root);
+  const executableName = process.platform === 'win32' ? 'git.exe' : 'git';
+  const gitPath = (process.env.PATH ?? '').split(delimiter)
+    .map((directory) => resolve(directory, executableName)).find((path) => existsSync(path));
+  assert(gitPath);
+  const script = `
+    import { execFileSync } from 'node:child_process';
+    const api = await import(process.argv[1]);
+    const [root, commit, executable] = process.argv.slice(2);
+    const calls = [];
+    const runGit = (args, options) => {
+      calls.push(args[0]);
+      return execFileSync(executable, args, { ...options, cwd: root, env: process.env });
+    };
+    const working = api.computeProductionSourceFingerprint(root, runGit);
+    const committed = api.computeProductionSourceFingerprintAtCommit(root, commit, runGit);
+    console.log(JSON.stringify({ working, committed, calls }));
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script,
+    pathToFileURL(toolPath).href, root, commit, gitPath], {
+    cwd: root, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+    env: { PATH: '', SystemRoot: process.env.SystemRoot ?? '',
+      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'absent.gitconfig') }
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const actual = JSON.parse(result.stdout);
+  assert.equal(actual.working, expected);
+  assert.equal(actual.committed, expected);
+  assert.deepEqual([...new Set(actual.calls)].sort(), ['ls-files', 'ls-tree', 'rev-parse', 'show']);
+});
 
 test('fingerprint is independent of tracked-file insertion order', async (t) => {
   const first = await createRepository(t, 'order-first', [

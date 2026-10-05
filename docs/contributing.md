@@ -131,6 +131,98 @@ operation. The planned GitHub Environment secret names and remaining setup are d
 [release prerequisites](release/release-prerequisites.md#github-environment-signing-material).
 No private signing configuration is automatically read during local builds.
 
+### Local APP release with manual AGC upload
+
+This route uses the installed Windows DevEco Studio SDK `6.1.1.125` / API 24 and JBR
+`21.0.8`. It does not download the hosted CLI, use the unsigned CI workflow, or upload to
+AGC. Node `>=22.19.0` and PowerShell `>=7.2` (`pwsh`) must be available.
+
+The shared policy now records `dev.orcas.orcasql`, vendor `Orcas`, and the first preview
+`0.1.0` / versionCode `1000001`. The `vendor` field does not change the AGC account's
+developer display name. `@arkdb/mysql` stays independently versioned at `1.0.0`.
+Each new release needs an explicit increasing versionCode mapping; stable versions do not
+reset the counter. Hosted acquisition, GitHub Release and AGC publication remain unapproved.
+
+Before running the release command, select a reviewed, clean, committed checkout. The owner
+must create the corresponding **annotated** tag (`v0.1.0` for this preview) at that commit.
+The command does not commit, tag, switch branches, or guess a release identity.
+Uncommitted work, a lightweight/moved tag, or a manifest version that differs from the
+approved mapping stops the build.
+
+Inspect the non-secret prerequisites:
+
+```powershell
+npm run check:signing-secrets
+npm run check:release-readiness -- --require-app-build-ready --require-signing-ready
+npm run release:set-version -- --input .release-output/version-check.json
+```
+
+The last command is optional; its operator-created, non-secret input is
+`{"schemaVersion":1,"tag":"v0.1.0","checkOnly":true}`. It checks the mapping without
+changing files or creating the tag.
+
+Keep the existing release `.p12`, `.cer` certificate chain, and `.p7b` Profile outside the
+repository. Containment uses relative paths, including filesystem-root and UNC-root checkouts;
+adding a trailing separator does not make a repository-contained signing file external.
+Supply their actual paths and key alias in your own terminal; the paths below
+are examples, not directories created by the command:
+
+```powershell
+npm run release:app:local -- `
+  -Tag v0.1.0 `
+  -KeyStorePath 'C:\PrivateSigning\orcasql-release.p12' `
+  -CertificatePath 'C:\PrivateSigning\orcasql-release.cer' `
+  -ProfilePath 'C:\PrivateSigning\orcasql-release.p7b' `
+  -KeyAlias 'your-existing-key-alias'
+```
+
+`-DevEcoHome` defaults to `C:\Program Files\Huawei\DevEco Studio`; override it for another
+installation. `-NodePath` and `-GitPath` can explicitly select the host executables.
+The selected Git executable is also used for working-tree and commit fingerprints, so
+`-GitPath` does not depend on finding another Git installation on `PATH`.
+The launcher builds before prompting for the two original passwords with masked input.
+Do not pass passwords as arguments or paste them into chat. The IDE backup's encrypted
+password representation is not an original password.
+
+The local adapter supports signing files up to 22,500 bytes each, so their Base64 values
+fit its Windows environment handoff bound. The existing SDK argument-file binding accepts
+printable-ASCII passwords up to 4,096 characters. Unsupported inputs fail; the command
+does not truncate them or change the keystore. The five existing `HARMONYOS_*` names are
+used only in the signing child. The parent environment and tracked build profile stay unchanged.
+
+Outputs are under `.release-output\v0.1.0\`:
+
+| Directory | Contents |
+|---|---|
+| `unsigned` | Unsigned APP plus a source/version-bound `manifest.json` with `signature: null` |
+| `signed` | `OrcaSQL-0.1.0.app` plus its digest, source identity, version and verified certificate/Profile manifest |
+| `..\requests` | Non-secret per-invocation JSON inputs; their open handles remove them on disposal |
+
+This ignored output root is outside Hvigor's `build` tree so a subsequent `clean` does
+not remove retained release packages. Existing output directories are never overwritten.
+Direct APP signing requests must also use a new subdirectory beneath `.release-output/`;
+the shared signing operation enforces this requirement, not just the local launcher.
+After a failed or interrupted attempt, inspect and move any previous attempt's output aside
+before repeating the command; do not delete uncertain signing material to manufacture a clean run.
+Private signing workspaces use the existing restricted-ACL cleanup path. Forced OS termination
+can leave material requiring operator inspection.
+If the launcher reports that private signing files may remain, inspect the `orcasql-signing-*`
+workspace in the configured temporary directory before retrying; an ordinary build failure
+and an unconfirmed credential cleanup are different outcomes.
+The launcher drains stdout and stderr in bounded chunks, retaining at most 1,048,576 UTF-16
+code units per channel. Exceeding either limit stops the owned child process tree and reports
+that private cleanup may require inspection; it does not echo the oversized child output.
+
+For a no-secret development package only, `npm run build:app:release` invokes Hvigor
+directly. Its unsigned `.app` is **not** the verified signed delivery above.
+`release:app:build` is the guarded, non-interactive build operation used by the local launcher
+and reusable by CI with a non-secret `--input` record.
+
+Upload only the verified signed `.app` manually in AGC and complete the chosen test/release
+track's requirements. A local signature or upload response does not establish device acceptance,
+review approval or marketplace publication. The shared manifest deliberately keeps
+`published: false`; no automated upload is called.
+
 ---
 
 ## 4. Checks and tests
@@ -144,6 +236,9 @@ No private signing configuration is automatically read during local builds.
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run test:release-tools` | Serial policy/delivery, setup/archive, version/HAR, SDK-signing/fallback, and publication-orchestration fixtures; no real signing or publication | No |
 | `npm run test:toolchain-zip` | File-backed ZIP64, path, size, CRC32, download, timeout, and cleanup fixtures; no downloaded executable runs | No |
+| `npm run release:app:build -- --input PATH` | Guarded local unsigned APP build, annotated source identity and manifest; no signing secrets | Yes |
+| `npm run release:app:local -- -Tag TAG ...` | PowerShell local build, masked credential input and shared APP signing; manual AGC upload remains separate | Yes |
+| `npm run build:app:release` | Development-only unsigned release APP through the installed Hvigor wrapper; no release tag or signature receipt | Yes |
 | `npm run build:unsigned-ci` | Approved toolchain setup, dependency restore, unsigned HAR/HAP build, and artifact manifest; fails while hosted prerequisites remain unapproved | Yes |
 | `npm run test:mysql-v1-campaign` | Campaign receipt/source/timeout tests and independently admitted HDC-install boundary tests | No |
 | `npm run test:mysql-v1-verifiers` | Bounded local evidence-input, FileSink audit, and concrete migration-comparison tests | No |

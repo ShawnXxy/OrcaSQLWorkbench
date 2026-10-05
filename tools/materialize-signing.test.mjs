@@ -1,20 +1,171 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, writeFileSync } from 'node:fs';
+import nativeFs, { constants, writeFileSync } from 'node:fs';
 import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './materialize-signing.mjs';
 import { ReleaseOperationError, signVerifiedArtifact } from './release-credentials.mjs';
 import { releaseSourceViolation } from './release-policy.mjs';
+import { blockedReleasePrerequisites, makeApp, manualAppPrerequisites } from './toolchain-test-fixtures.mjs';
+import { createAppManifest, validateAppManifest } from './app-release-artifact.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const enabled = { RELEASE_SIGNING_ENABLED: 'true' };
 const signer = 'e'.repeat(64);
 const signedBytes = Buffer.from('synthetic-signed-artifact-not-a-real-HAP');
+
+test('shared signer delivers an APP and a matching manifest without changing HAP receipts', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const receipt = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.equal(receipt.status, 'signed');
+  assert.equal(receipt.artifact.role, 'app');
+  const bytes = await readFile(receipt.artifact.path);
+  assert.deepEqual(bytes, fixture.signedApp);
+  const manifestBytes = await readFile(join(dirname(receipt.artifact.path), 'manifest.json'));
+  const manifest = validateAppManifest(JSON.parse(manifestBytes), { signed: true });
+  assert.equal(manifest.artifact.sha256, digest(bytes));
+  assert.equal(manifest.application.versionCode, 1000001);
+  assert.equal(manifest.signature.profileSha256, 'f'.repeat(64));
+  assert.equal(manifest.published, false);
+  assert.equal(receipt.manifest.sha256, digest(manifestBytes));
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('APP signing rejects missing or inconsistent build identity before secret access', async (t) => {
+  for (const kind of ['missing', 'identity', 'version', 'artifact', 'unapproved']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await appSigningFixture(subtest);
+      const manifestPath = join(fixture.root, 'build-manifest.json');
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+      if (kind === 'missing') delete fixture.adapter.input.appRelease;
+      if (kind === 'identity') manifest.identity.sourceCommit = '9'.repeat(40);
+      if (kind === 'version') manifest.application.versionCode = 1000002;
+      if (kind === 'artifact') manifest.artifact.sha256 = '9'.repeat(64);
+      if (kind === 'unapproved') {
+        const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+        const contract = JSON.parse(await readFile(path, 'utf8'));
+        contract.localAppBuild.approved = false;
+        await writeFile(path, JSON.stringify(contract));
+      }
+      await writeFile(manifestPath, JSON.stringify(manifest));
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter));
+      assert.ok(!fixture.effects.includes('secret'));
+      assert.ok(!fixture.effects.includes('process'));
+    });
+  }
+});
+
+test('APP signing refuses changed module metadata after an exit-zero signing process', async (t) => {
+  const fixture = await appSigningFixture(t);
+  fixture.adapter.spawnSync = (_file, args) => {
+    writeFileSync(args[0], makeApp({ moduleApp: { versionCode: 1000002 } }));
+    return { status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter));
+  await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('APP delivery preserves an existing destination and returns no success', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const destination = dirname(fixture.adapter.input.outputPath);
+  await mkdir(destination, { recursive: true });
+  await writeFile(join(destination, 'keep'), 'foreign');
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter));
+  assert.equal(await readFile(join(destination, 'keep'), 'utf8'), 'foreign');
+  assert.ok(!fixture.effects.includes('secret'));
+});
+
+test('direct APP signing rejects destinations outside retained release output before credentials', async (t) => {
+  for (const destination of ['build', 'entry/src/main/ets', 'signed', '.release-output-copy']) {
+    await t.test(destination, async (subtest) => {
+      const fixture = await appSigningFixture(subtest);
+      fixture.adapter.input.outputPath = join(fixture.root, ...destination.split('/'), 'OrcaSQL.app');
+      await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+        { code: 'RELEASE_INPUT_INVALID' });
+      assert.ok(!fixture.effects.includes('secret'));
+      assert.ok(!fixture.effects.includes('process'));
+      await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('APP destination checks use the output path captured before later input reads', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const permitted = fixture.adapter.input.outputPath;
+  let reads = 0;
+  Object.defineProperty(fixture.adapter.input, 'outputPath', {
+    get: () => ++reads === 1 ? join(fixture.root, 'build', 'OrcaSQL.app') : permitted
+  });
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter),
+    { code: 'RELEASE_INPUT_INVALID' });
+  assert.equal(reads, 1);
+  assert.ok(!fixture.effects.includes('secret'));
+  assert.ok(!fixture.effects.includes('process'));
+});
+
+test('APP signing refuses a same-byte replacement of the original build artifact', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const original = fixture.adapter.provider.signCommand;
+  fixture.adapter.provider.signCommand = async (input) => {
+    const result = await original(input);
+    const path = fixture.adapter.input.artifact.path;
+    const bytes = await readFile(path);
+    await rename(path, join(fixture.root, 'retained.app'));
+    await writeFile(path, bytes);
+    return result;
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter));
+  assert.ok(!fixture.effects.includes('process'));
+  assert.deepEqual(await readFile(fixture.adapter.input.artifact.path), makeApp());
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('APP manifest write failure removes only the owned output', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const path = join(dirname(fixture.adapter.input.outputPath), 'manifest.json');
+  const open = nativeFs.promises.open;
+  let attempted = false;
+  nativeFs.promises.open = async (...args) => {
+    if (args[0] === path) {
+      attempted = true;
+      throw new Error('synthetic manifest write failure');
+    }
+    return open(...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter));
+    assert.equal(attempted, true);
+  } finally {
+    nativeFs.promises.open = open;
+    syncBuiltinESMExports();
+  }
+  await assert.rejects(readFile(fixture.adapter.input.outputPath), { code: 'ENOENT' });
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
+test('APP cleanup preserves a replaced output directory after the final identity check', async (t) => {
+  const fixture = await appSigningFixture(t);
+  const directory = dirname(fixture.adapter.input.outputPath);
+  let checks = 0;
+  fixture.adapter.provider.resolveIdentity = async (identity) => {
+    if (++checks === 4) {
+      await rename(directory, join(fixture.root, 'retained-output'));
+      await mkdir(directory);
+      await writeFile(join(directory, 'keep'), 'foreign');
+    }
+    return identity;
+  };
+  await assert.rejects(run({ root: fixture.root, environment: enabled }, fixture.adapter), /cleanup/);
+  assert.equal(await readFile(join(directory, 'keep'), 'utf8'), 'foreign');
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
 
 test('signing rejects every non-exact flag before adapter getters or policy reads', async () => {
   const adapter = new Proxy({}, { get() { assert.fail('disabled adapter access'); } });
@@ -1139,8 +1290,7 @@ test('existing output is preserved without credential reads or double signing', 
 async function signingFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-signing-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const prerequisites = JSON.parse(await readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
+  const prerequisites = blockedReleasePrerequisites();
   prerequisites.signing = {
     approved: true, configurationFields: ['fixture'], fileTypes: ['fixture'],
     secretNames: ['FIXTURE_SIGNING_MATERIAL'], encoding: 'base64',
@@ -1213,6 +1363,47 @@ async function signingFixture(t) {
     }
   };
   return { root, adapter, effects, secret, temporaryDirectory };
+}
+
+async function appSigningFixture(t) {
+  const fixture = await signingFixture(t);
+  const { adapter } = fixture;
+  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const previous = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ ...manualAppPrerequisites(), signing: previous.signing }));
+  const application = {
+    bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0',
+    versionCode: 1000001, product: 'default', buildMode: 'release'
+  };
+  await writeFile(join(fixture.root, 'AppScope', 'app.json5'), JSON.stringify({ app: application }));
+  const bytes = makeApp();
+  const comment = Buffer.from('synthetic signature fixture, not an SDK signature');
+  const signedApp = Buffer.concat([bytes, comment]);
+  signedApp.writeUInt16LE(comment.length, bytes.length - 2);
+  const inputPath = join(fixture.root, 'input.app');
+  await writeFile(inputPath, bytes);
+  adapter.input.identity.releaseTag = 'v0.1.0';
+  adapter.input.artifact = {
+    role: 'app', path: inputPath, fileName: 'input.app', byteLength: bytes.length, sha256: digest(bytes)
+  };
+  adapter.input.binding.expectedProfileSha256 = 'f'.repeat(64);
+  adapter.input.outputPath = join(fixture.root, '.release-output', 'signed', 'OrcaSQL.app');
+  adapter.input.appRelease = { buildManifestPath: 'build-manifest.json' };
+  await writeFile(join(fixture.root, 'build-manifest.json'), JSON.stringify(createAppManifest({
+    identity: adapter.input.identity, application, artifact: adapter.input.artifact, signature: null
+  })));
+  adapter.spawnSync = (_file, args) => {
+    fixture.effects.push('process');
+    assert.equal(args[0].endsWith('.app'), true);
+    writeFileSync(args[0], signedApp);
+    return { status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+  };
+  adapter.provider.inspectSignature = ({ artifact }) => ({
+    state: artifact.path.endsWith('input.app') ? 'unsigned' : 'signed',
+    sha256: artifact.sha256, signerSha256: signer, profileSha256: 'f'.repeat(64),
+    verifier: 'harmonyos-hap-sign-tool-6.1.1.125'
+  });
+  return { ...fixture, signedApp };
 }
 
 function digest(bytes) {

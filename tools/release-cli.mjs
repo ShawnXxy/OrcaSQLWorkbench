@@ -6,6 +6,7 @@ const OPERATIONS = new Map([
   ['setup-harmonyos', { capability: 'hostedCiReady',
     providers: ['local-approved-archive-v1', 'approved-public-https-archive-v1'] }],
   ['build-unsigned', { capability: 'hostedCiReady', providers: ['guarded-windows-unsigned-v1'] }],
+  ['build-app', { capability: 'appBuildReady', providers: ['installed-deveco-app-v1'] }],
   ['set-app-version', { capability: 'tagVersionReady', providers: ['approved-explicit-version-mapping-v1'] }],
   ['release-har', { capability: 'harReleaseReady', providers: ['github-rest-draft-har-v1'] }],
   ['materialize-signing', { capability: 'signingReady' }],
@@ -114,9 +115,39 @@ export async function main(argv, environment, output = process.stdout, errors = 
     output.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (error) {
-    errors.write(`${error instanceof Error ? error.message : 'release operation failed'}\n`);
+    errors.write(formatReleaseFailure(error));
     return 1;
   }
+}
+
+export function formatReleaseFailure(error) {
+  const pending = [error];
+  const seen = new Set();
+  let cleanupRequired = false;
+  let message = 'release operation failed';
+  try {
+    if (error instanceof Error) message = error.message;
+    while (pending.length && seen.size < 64) {
+      const current = pending.pop();
+      if (current === null || typeof current !== 'object' || seen.has(current)) continue;
+      seen.add(current);
+      if (Object.getOwnPropertyDescriptor(current, 'code')?.value === 'RELEASE_CLEANUP_FAILED') {
+        cleanupRequired = true;
+        break;
+      }
+      const nested = Object.getOwnPropertyDescriptor(current, 'errors')?.value;
+      if (current instanceof AggregateError && Array.isArray(nested)) {
+        for (let index = 0; index < Math.min(nested.length, 32); index++) {
+          pending.push(Object.getOwnPropertyDescriptor(nested, String(index))?.value);
+        }
+      }
+      pending.push(Object.getOwnPropertyDescriptor(current, 'cause')?.value);
+    }
+  } catch {
+    cleanupRequired = true;
+    message = 'release failure metadata is unreadable; inspect local cleanup state';
+  }
+  return `${cleanupRequired ? 'ORCASQL_RELEASE_CLEANUP_REQUIRED\n' : ''}${message}\n`;
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

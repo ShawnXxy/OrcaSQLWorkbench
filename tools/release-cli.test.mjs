@@ -7,13 +7,23 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inspectReleaseImplementation, main, runReleaseCli } from './release-cli.mjs';
+import * as releaseCli from './release-cli.mjs';
+import { ReleaseOperationError } from './release-credentials.mjs';
 import { run as setAppVersion } from './set-app-version.mjs';
 
 const tools = fileURLToPath(new URL('.', import.meta.url));
 const releaseOperations = [
-  'setup-harmonyos', 'build-unsigned', 'set-app-version', 'release-har',
+  'setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version', 'release-har',
   'materialize-signing', 'run-fallback-signing', 'agc-publish'
 ];
+
+test('CLI cleanup status survives aggregated errors without requiring raw diagnostic parsing', () => {
+  const cleanup = new ReleaseOperationError('RELEASE_CLEANUP_FAILED', 'Private workspace cleanup failed');
+  const failure = new AggregateError([new Error('Signing failed'), cleanup], 'APP signing failed');
+  assert.match(releaseCli.formatReleaseFailure(failure), /^ORCASQL_RELEASE_CLEANUP_REQUIRED\n/);
+  assert.match(releaseCli.formatReleaseFailure(cleanup), /^ORCASQL_RELEASE_CLEANUP_REQUIRED\n/);
+  assert.doesNotMatch(releaseCli.formatReleaseFailure(new Error('Ordinary failure')), /ORCASQL_RELEASE_CLEANUP_REQUIRED/);
+});
 
 test('importing the CLI, IO helper and all operations does not read secrets, access files, spawn, or fetch', () => {
   const script = `
@@ -51,7 +61,7 @@ test('importing the CLI, IO helper and all operations does not read secrets, acc
 test('blocked CLI calls do not construct adapters or read input documents', async (t) => {
   const root = await fixture(t, false);
   let effects = 0;
-  for (const operation of ['setup-harmonyos', 'build-unsigned', 'set-app-version', 'release-har']) {
+  for (const operation of ['setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version', 'release-har']) {
     await assert.rejects(runReleaseCli({ root, argv: [operation, '--input', '../secret.json'] },
       () => { effects += 1; }), /is required for release activation/);
   }
@@ -220,7 +230,7 @@ test('setup command forwarding is lazy and cannot duplicate input-file arguments
 test('read-only code inspection reports missing bindings independently of owner approval', async () => {
   const inspection = await inspectReleaseImplementation();
   assert.equal(inspection.schemaVersion, 1);
-  assert.equal(inspection.operations.length, 7);
+  assert.equal(inspection.operations.length, 8);
   assert.deepEqual(inspection.operations.map((operation) => operation.operation), releaseOperations);
   for (const operation of inspection.operations) {
     assert.equal(typeof operation.module, 'string');

@@ -25,7 +25,7 @@ const PROVIDER_FAILURES = new Map(Object.entries({
   RELEASE_ROOT_MISMATCH: 'Release adapter root must match the admitted repository',
   RELEASE_IDENTITY_INVALID: 'The release identity is invalid',
   RELEASE_IDENTITY_CHANGED: 'The release identity differs from the requested annotated tag',
-  RELEASE_ARTIFACT_INVALID: 'Release artifact must be a nonempty regular HAP with a valid identity',
+  RELEASE_ARTIFACT_INVALID: 'Release artifact must be a nonempty regular HAP or APP with a valid identity',
   RELEASE_ARTIFACT_CHANGED: 'Release artifact differs from its expected identity',
   RELEASE_ARTIFACT_IO: 'Cannot read the regular release artifact',
   RELEASE_ARTIFACT_TOO_LARGE: 'Release artifact exceeds its applicable size limit',
@@ -45,7 +45,7 @@ const PROVIDER_FAILURES = new Map(Object.entries({
   RELEASE_EVIDENCE_REQUIRED: 'Executed campaign and matching signed-smoke evidence are required before publication',
   RELEASE_SDK_UNSUPPORTED: 'Configured SDK tools do not match the supported signing contract',
   RELEASE_FALLBACK_REFUSED: 'The approved pre-signing fallback condition was not confirmed',
-  RELEASE_UNSIGNED_LAYOUT_INVALID: 'Unsigned HAP does not have a valid unambiguous ZIP envelope',
+  RELEASE_UNSIGNED_LAYOUT_INVALID: 'Unsigned package does not have a valid unambiguous ZIP envelope',
   RELEASE_PRIMARY_UNAVAILABLE: 'Primary signing is unavailable without an approved fallback trigger',
   RELEASE_AUTH_INVALID: 'AppGallery authentication returned an invalid token or expiry',
   RELEASE_AUTH_EXPIRED: 'AppGallery token expired; no further request was sent',
@@ -184,13 +184,14 @@ export function sameIdentity(expected, actual) {
 
 export function validateArtifact(artifact) {
   requireRelease(artifact !== null && typeof artifact === 'object' &&
-    artifact.role === 'hap' && typeof artifact.path === 'string' && isAbsolute(artifact.path) &&
+    ['hap', 'app'].includes(artifact.role) && typeof artifact.path === 'string' && isAbsolute(artifact.path) &&
     FILE_NAME.test(artifact.fileName) && basename(artifact.path) === artifact.fileName &&
+    artifact.fileName.endsWith(`.${artifact.role}`) &&
     DIGEST.test(artifact.sha256) && Number.isSafeInteger(artifact.byteLength) &&
     artifact.byteLength > 0,
-  'RELEASE_ARTIFACT_INVALID', 'A regular HAP path, file name, byte length, and SHA-256 are required');
+  'RELEASE_ARTIFACT_INVALID', 'A matching HAP or APP path, file name, byte length, and SHA-256 are required');
   return {
-    role: 'hap', path: artifact.path, fileName: artifact.fileName,
+    role: artifact.role, path: artifact.path, fileName: artifact.fileName,
     byteLength: artifact.byteLength, sha256: artifact.sha256
   };
 }
@@ -289,6 +290,15 @@ async function regularArtifactSnapshot(path, expected, fs, maximumBytes) {
 
 export async function hashRegularArtifact(path, expected, fs = filesystem, maximumBytes = Number.MAX_SAFE_INTEGER) {
   return readRegularArtifact(path, expected, fs, maximumBytes);
+}
+
+export async function readSigningArtifactBytes(artifact, fs = filesystem) {
+  validateArtifact(artifact);
+  boundedInteger(artifact.byteLength, 1, MAX_SIGNING_ARTIFACT_BYTES, 'Signing artifact bytes');
+  const bytes = Buffer.alloc(artifact.byteLength);
+  await readRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES,
+    (chunk, offset) => { bytes.set(chunk, offset); });
+  return bytes;
 }
 
 async function readRegularArtifact(path, expected, fs, maximumBytes, consume) {
@@ -685,7 +695,7 @@ export function inspectBoundedProcess(command, limits, inspect, invoke = spawnSy
   }
 }
 
-export function validateSignature(signature, artifact, expectedSigner, state) {
+export function validateSignature(signature, artifact, expectedSigner, state, expectedProfile) {
   const observedState = signature?.state;
   requireRelease(observedState === state, 'RELEASE_SIGNATURE_INVALID',
     'Signature verification did not match the expected state');
@@ -701,7 +711,13 @@ export function validateSignature(signature, artifact, expectedSigner, state) {
   const verifier = signature.verifier;
   requireRelease(typeof verifier === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(verifier),
     'RELEASE_SIGNATURE_INVALID', 'Signature verification did not identify a valid verifier');
-  return { state: observedState, sha256, signerSha256, verifier };
+  const result = { state: observedState, sha256, signerSha256, verifier };
+  if (artifact.role === 'app') {
+    requireRelease(DIGEST.test(expectedProfile) && signature.profileSha256 === expectedProfile,
+      'RELEASE_SIGNATURE_INVALID', 'APP signature verification must identify the approved Profile');
+    result.profileSha256 = expectedProfile;
+  }
+  return result;
 }
 
 export async function verifyPublicationEvidence(adapter, identity, artifact) {
@@ -893,72 +909,171 @@ async function outputParentChain(outputPath, fs, expected) {
 }
 
 export async function signVerifiedArtifact(adapter, contract, mechanism) {
-  await adapter.verifyRoot?.();
-  const { input, provider, fs = filesystem } = adapter;
-  const identity = validateIdentity(input.identity);
-  const artifact = await inspectSigningArtifact(input.artifact, fs);
-  const publishedPath = input.outputPath;
-  requireRelease(typeof publishedPath === 'string' && isAbsolute(publishedPath) &&
-    publishedPath !== artifact.path && basename(publishedPath).endsWith('.hap') &&
-    DIGEST.test(input.binding.expectedSignerSha256),
-  'RELEASE_INPUT_INVALID', 'A distinct HAP output and expected signer digest are required');
-  boundedInteger(input.limits?.processTimeoutMs, 1, 900_000, 'Process timeout');
-  boundedInteger(input.limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
-  requireProviderMethods(provider, ['resolveIdentity', 'inspectSignature', 'signCommand']);
-  const outputParents = await outputParentChain(publishedPath, fs);
-  await outputParentChain(publishedPath, fs, outputParents);
-  const execute = (command) => runBoundedProcess(command, input.limits, adapter.spawnSync);
-  await providerCall('Release identity resolution',
-    () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
-  await hashRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
-  await requireAbsent(publishedPath, fs);
-  await providerCall('Unsigned input inspection',
-    () => provider.inspectSignature({ artifact, execute }),
-    (value) => validateSignature(value, artifact, null, 'unsigned'));
-  await adapter.verifyRoot?.();
-  await outputParentChain(publishedPath, fs, outputParents);
-  const receipt = await withCredentialFiles({
-    temporaryDirectory: input.temporaryDirectory, files: input.credentials,
-    approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
-    fs, platform: adapter.platform, protectDirectory: adapter.protectDirectory
-  }, async ({ directory, credentialFiles, writePrivateFile }) => {
-    const inputPath = join(directory, 'input.hap');
-    const outputPath = join(directory, 'signed.hap');
-    await copySigningArtifact(artifact.path, inputPath, artifact, fs);
-    await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
-    const command = await providerCall('Signing command preparation',
-      () => provider.signCommand({
-        mechanism, inputPath, outputPath, credentialFiles, writePrivateFile, directory
-      }), validateProcessCommand);
+  let appWorkspace;
+  try {
+    return await sign();
+  } catch (error) {
+    if (appWorkspace) {
+      try { await appWorkspace.cleanup(); } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError],
+          'APP signing failed and output cleanup could not be confirmed; changed files were preserved.');
+      }
+    }
+    throw error;
+  }
+
+  async function sign() {
     await adapter.verifyRoot?.();
-    await outputParentChain(publishedPath, fs, outputParents);
-    execute(command);
-    const signed = await hashRegularArtifact(outputPath, undefined, fs, MAX_SIGNING_ARTIFACT_BYTES);
-    await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
-    const signature = await providerCall('Signed artifact verification',
-      () => provider.inspectSignature({ artifact: { ...signed, path: outputPath, role: 'hap' }, execute }),
-      (value) => validateSignature(value, signed, input.binding.expectedSignerSha256, 'signed'));
-    await hashRegularArtifact(outputPath, signed, fs, MAX_SIGNING_ARTIFACT_BYTES);
-    await hashRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
-    await providerCall('Release identity recheck',
-      () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
-    await adapter.verifyRoot?.();
-    await outputParentChain(publishedPath, fs, outputParents);
-    // A hard link is atomic and no-clobber; cross-volume promotion is deliberately rejected.
-    await fs.link(outputPath, publishedPath);
-    await adapter.verifyRoot?.();
-    await outputParentChain(publishedPath, fs, outputParents);
-    return {
-      status: 'signed', mechanism, identity,
-      artifact: { role: 'hap', path: publishedPath, ...signed, fileName: basename(publishedPath) },
-      signature: { state: 'signed', sha256: signed.sha256,
-        signerSha256: signature.signerSha256, verifier: signature.verifier }
+    const { input, provider, fs = filesystem } = adapter;
+    const identity = validateIdentity(input.identity);
+    const artifact = await inspectSigningArtifact(input.artifact, fs);
+    const publishedPath = input.outputPath;
+    requireRelease(typeof publishedPath === 'string' && isAbsolute(publishedPath) &&
+      publishedPath !== artifact.path && basename(publishedPath).endsWith(`.${artifact.role}`) &&
+      DIGEST.test(input.binding.expectedSignerSha256),
+    'RELEASE_INPUT_INVALID', 'A distinct matching output type and expected signer digest are required');
+    boundedInteger(input.limits?.processTimeoutMs, 1, 900_000, 'Process timeout');
+    boundedInteger(input.limits?.maximumOutputBytes, 1, 1024 * 1024, 'Process output');
+    requireProviderMethods(provider, ['resolveIdentity', 'inspectSignature', 'signCommand']);
+    const appContext = artifact.role === 'app' ? await readAppSigningContext(adapter, artifact, publishedPath) : null;
+    const outputParents = appContext ? null : await outputParentChain(publishedPath, fs);
+    const verifyOutput = async () => {
+      if (appContext) {
+        await appContext.verify();
+        if (appWorkspace) await appWorkspace.validate();
+      } else {
+        await outputParentChain(publishedPath, fs, outputParents);
+      }
     };
+    await verifyOutput();
+    const execute = (command) => runBoundedProcess(command, input.limits, adapter.spawnSync);
+    await providerCall('Release identity resolution',
+      () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
+    await hashRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+    await requireAbsent(publishedPath, fs);
+    await providerCall('Unsigned input inspection',
+      () => provider.inspectSignature({ artifact, application: appContext?.application, execute }),
+      (value) => validateSignature(value, artifact, null, 'unsigned'));
+    await adapter.verifyRoot?.();
+    await verifyOutput();
+    const receipt = await withCredentialFiles({
+      temporaryDirectory: input.temporaryDirectory, files: input.credentials,
+      approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
+      fs, platform: adapter.platform, protectDirectory: adapter.protectDirectory
+    }, async ({ directory, credentialFiles, writePrivateFile }) => {
+      const inputPath = join(directory, `input.${artifact.role}`);
+      const outputPath = join(directory, `signed.${artifact.role}`);
+      await copySigningArtifact(artifact.path, inputPath, artifact, fs);
+      await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+      const command = await providerCall('Signing command preparation',
+        () => provider.signCommand({
+          mechanism, inputPath, outputPath, credentialFiles, writePrivateFile, directory,
+          application: appContext?.application
+        }), validateProcessCommand);
+      await adapter.verifyRoot?.();
+      await verifyOutput();
+      execute(command);
+      const signed = { ...await hashRegularArtifact(outputPath, undefined, fs, MAX_SIGNING_ARTIFACT_BYTES),
+        role: artifact.role, path: outputPath };
+      await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+      const signature = await providerCall('Signed artifact verification',
+        () => provider.inspectSignature({ artifact: signed, application: appContext?.application, execute }),
+        (value) => validateSignature(value, signed, input.binding.expectedSignerSha256, 'signed',
+          input.binding.expectedProfileSha256));
+      await hashRegularArtifact(outputPath, signed, fs, MAX_SIGNING_ARTIFACT_BYTES);
+      await hashRegularArtifact(artifact.path, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+      await providerCall('Release identity recheck',
+        () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
+      await adapter.verifyRoot?.();
+      await verifyOutput();
+      const result = {
+        status: 'signed', mechanism, identity,
+        artifact: { role: artifact.role, path: publishedPath, fileName: basename(publishedPath),
+          byteLength: signed.byteLength, sha256: signed.sha256 },
+        signature: { state: 'signed', sha256: signed.sha256,
+          signerSha256: signature.signerSha256, verifier: signature.verifier }
+      };
+      if (appContext) {
+        const { createAppManifest, inspectAppArchive } = await import('./app-release-artifact.mjs');
+        const { extractArchiveWithCleanup } = await import('./release-io.mjs');
+        const bytes = await readSigningArtifactBytes(signed, fs);
+        inspectAppArchive(bytes, appContext.application);
+        const manifest = createAppManifest({ identity, application: appContext.application,
+          artifact: result.artifact, signature: {
+            state: 'signed', signerSha256: signature.signerSha256,
+            profileSha256: signature.profileSha256, verifier: signature.verifier
+          } });
+        const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+        appWorkspace = await extractArchiveWithCleanup(adapter.root, appContext.outputDirectory, [
+          { path: result.artifact.fileName, type: 'file', mode: 0o600, bytes },
+          { path: 'manifest.json', type: 'file', mode: 0o600, bytes: manifestBytes }
+        ], async () => { await adapter.verifyRoot?.(); await appContext.verify(); });
+        result.manifest = { fileName: 'manifest.json', byteLength: manifestBytes.length,
+          sha256: createHash('sha256').update(manifestBytes).digest('hex') };
+        result.signature.profileSha256 = signature.profileSha256;
+      } else {
+        // A hard link is atomic and no-clobber; cross-volume promotion is deliberately rejected.
+        await fs.link(outputPath, publishedPath);
+      }
+      await adapter.verifyRoot?.();
+      await verifyOutput();
+      return result;
+    });
+    await adapter.verifyRoot?.();
+    await verifyOutput();
+    await hashRegularArtifact(publishedPath, receipt.artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
+    if (appContext) {
+      await providerCall('Final release identity recheck',
+        () => provider.resolveIdentity(identity), (value) => sameIdentity(identity, value));
+    }
+    await adapter.verifyRoot?.();
+    await verifyOutput();
+    return receipt;
+  }
+}
+
+async function readAppSigningContext(adapter, artifact, publishedPath) {
+  const { root, input } = adapter;
+  requireRelease(input.appRelease && Object.keys(input.appRelease).length === 1 &&
+    typeof input.appRelease.buildManifestPath === 'string' && DIGEST.test(input.binding.expectedProfileSha256),
+  'RELEASE_INPUT_INVALID', 'APP signing requires a build manifest and expected Profile identity');
+  const { releaseConfigurationReadiness, parseJson5Document } = await import('./check-release-readiness.mjs');
+  const { readFileForReplacement, parseJsonDocument, relativePath, pathWithin } = await import('./release-io.mjs');
+  const { inspectAppArchive, validateAppManifest } = await import('./app-release-artifact.mjs');
+  const { run: resolveVersion } = await import('./set-app-version.mjs');
+  const outputDirectory = relativePath(relative(root, dirname(publishedPath)).replaceAll('\\', '/'));
+  requireRelease(outputDirectory.startsWith('.release-output/'), 'RELEASE_INPUT_INVALID',
+    'APP signing output must use a new .release-output subdirectory outside the Hvigor clean tree');
+  await pathWithin(root, outputDirectory, true);
+  await requireAbsent(dirname(publishedPath), adapter.fs);
+  const readiness = await releaseConfigurationReadiness(root);
+  requireRelease(readiness.violations.length === 0 && readiness.capabilities.appBuildReady === true,
+    'RELEASE_CONTRACT_INVALID', 'APP signing requires approved local APP identity and build contracts');
+  const snapshot = await readFileForReplacement(root, input.appRelease.buildManifestPath);
+  const manifest = validateAppManifest(parseJsonDocument(
+    new TextDecoder('utf-8', { fatal: true }).decode(snapshot.bytes), 'APP build manifest'), { signed: false });
+  sameIdentity(input.identity, manifest.identity);
+  const version = await resolveVersion({ root }, {
+    root, input: { schemaVersion: 1, tag: input.identity.releaseTag, checkOnly: true }
   });
-  await adapter.verifyRoot?.();
-  await outputParentChain(publishedPath, fs, outputParents);
-  await hashRegularArtifact(publishedPath, receipt.artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
-  await adapter.verifyRoot?.();
-  await outputParentChain(publishedPath, fs, outputParents);
-  return receipt;
+  const app = parseJson5Document(new TextDecoder('utf-8', { fatal: true })
+    .decode(readiness.appProfileSnapshot.bytes)).app;
+  requireRelease(['bundleName', 'vendor', 'versionName', 'versionCode']
+    .every((key) => manifest.application[key] === app[key]) &&
+    manifest.application.versionCode === version.versionCode && manifest.application.versionName === version.versionName &&
+    manifest.artifact.fileName === artifact.fileName && manifest.artifact.sha256 === artifact.sha256 &&
+    manifest.artifact.byteLength === artifact.byteLength,
+  'RELEASE_ARTIFACT_CHANGED', 'APP build manifest does not match the approved source, version and artifact');
+  const source = await readFileForReplacement(root, relativePath(relative(root, artifact.path).replaceAll('\\', '/')),
+    MAX_SIGNING_ARTIFACT_BYTES);
+  inspectAppArchive(source.bytes, manifest.application);
+  return {
+    application: manifest.application, outputDirectory,
+    verify: async () => {
+      await readiness.verifyPolicy();
+      await snapshot.verifyUnchanged();
+      await source.verifyUnchanged();
+      await pathWithin(root, outputDirectory, true);
+    }
+  };
 }

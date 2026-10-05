@@ -308,11 +308,12 @@ fail-closed activation lanes remain:
 
 | Capability | Activation/configuration scope when ready |
 |---|---|
+| `appBuildReady` | Installed Windows SDK APP build, independent of hosted acquisition; requires approved application identity, local build contract and version mapping |
 | `hostedCiReady` | Toolchain acquisition and native unsigned execution; the exact manual preflight workflow may exist while blocked |
 | `harReleaseReady` | Active `.github/workflows/release.yml`; requires hosted CI plus approved tag/version and GitHub Release contracts |
 | `signingReady` | Primary signing configuration and operations; operations also require `RELEASE_SIGNING_ENABLED === 'true'` |
 | `fallbackReady` | Fallback signing operations, also requiring `RELEASE_SIGNING_ENABLED === 'true'` |
-| `appGalleryReady` | Approved application vendor and publication operations; operations also require `RELEASE_AGC_ENABLED === 'true'` |
+| `appGalleryReady` | Approved AGC API publication operations; operations also require `RELEASE_AGC_ENABLED === 'true'`; application identity is approved separately |
 
 Version mutation operations are separately gated by the tag/version approval used by
 `harReleaseReady`. Explicitly classified offline tests, import-safe guarded source, and hard-disabled
@@ -331,13 +332,13 @@ demanding human certification; `--offline-only` never stamps completeness. See
 [the code gate contract](release/design.md#code-completeness-and-local-reproducibility).
 The remaining work below distinguishes implementation from external approval and executed evidence.
 
-**Phase 0 — external prerequisites (blocking, cannot be done from the repository):**
-register the AppGallery Connect app, obtain the signing certificate and profile, create an AGC
-API client, add the corresponding repository secrets, replace the placeholder
-`"vendor": "example"` in `AppScope/app.json5:4`, and set the `RELEASE_SIGNING_ENABLED` /
-`RELEASE_AGC_ENABLED` repository variables. The exact missing decisions and non-secret fields are
-recorded in [`release/release-prerequisites.md`](release/release-prerequisites.md); the repository
-guard rejects premature activation rather than supplying defaults.
+**External release prerequisites:** the manual APP route now has an approved app identity,
+preview mapping and primary-signing contract. Its local command still needs a reviewed committed
+candidate, the owner's annotated tag and original signing inputs, followed by actual acceptance
+and manual AGC processing. Automated upload separately requires a verified AGC client/API
+contract, credential provisioning and explicit enablement; local approval does not activate it.
+The exact records and remaining owner actions are in
+[`release/release-prerequisites.md`](release/release-prerequisites.md).
 
 <a id="r3"></a>**R3** — Establish an approved noninteractive distribution for the verified
 Command Line Tools / API-24 SDK set. The official-checksum-matching Windows `6.1.1.418` candidate
@@ -354,16 +355,19 @@ Real archive and runner verification remain distinct from fixture success.
 <a id="r6"></a>**R6** — Supply approved acquisition inputs and execute the implemented, master-only
 manual unsigned `build.yml`. It stops at readiness preflight while those inputs are missing.
 Native PR coverage remains separate. See [L26](#l26).
-<a id="r7"></a>**R7** — Approve the explicit tag/version mapping and exercise the implemented
-`tools/set-app-version.mjs`; current source versions remain unchanged. See [L27](#l27).
+<a id="r7"></a>**R7** — Create the owner-selected annotated release tag for the reviewed
+preview commit. The approved mapping and app manifest are now `0.1.0` / `1000001`;
+future releases need explicit increasing versionCode mappings. See [L27](#l27).
 <a id="r8"></a>**R8** — Exercise `tools/release-har.mjs` and the dormant `release.yml` draft-HAR
 path with approved real inputs; establish hosted/build/upload evidence and an authorized trigger.
-<a id="r9"></a>**R9** — Exercise the implemented guarded SDK primary signer with approved real
-credentials/profile/tool pins, then capture signed-artifact and device-smoke evidence.
+<a id="r9"></a>**R9** — Execute the implemented local APP build/shared signer with the owner's
+real release key and Profile, then capture signed-artifact and device-smoke evidence.
+The native synthetic APP-signing probe verifies SDK compatibility, not that release candidate.
 <a id="r10"></a>**R10** — Exercise the independently approved SDK fallback and its rechecked
 pre-signing missing-tool trigger; code exists, but actual fallback signing is not certified.
 <a id="r11"></a>**R11** — Complete the default AppGallery transport behind `tools/agc-publish.mjs`.
-Orchestration exists; HarmonyOS HAP/package support, remote digest/final-status schemas, and atomic
+Orchestration exists; the remote acceptance/upload contract for the shared signed APP artifact,
+remote digest/final-status schemas, and atomic
 same-tag idempotency/retry semantics remain explicit engineering blockers in
 `tools/release-credentials.mjs:inspectReleaseBindings`.
 <a id="r12"></a>**R12** — Add the approved AppGallery workflow operation and execute real
@@ -520,9 +524,9 @@ failure behavior, and the SQL-editor web bundle, but a change that breaks the Hv
 caught until someone runs the local full gate. See [R6](#r6).
 
 <a id="l27"></a>
-**L27 — The app version remains unchanged pending approved mapping.** `AppScope/app.json5`
-still pins `versionName 1.0.0` / `versionCode 1000000`; the implemented guarded
-`tools/set-app-version.mjs` has not changed production identities. See [R7](#r7).
+**L27 — Preview configuration is not a tagged release.** `AppScope/app.json5` now pins
+`versionName 0.1.0` / `versionCode 1000001`, with an explicit approved mapping. The reviewed
+candidate still needs its owner-created annotated tag and actual release execution. See [R7](#r7).
 
 <a id="l28"></a>
 **L28 — Hosted toolchain distribution is unverified.** The compatible Command Line Tools

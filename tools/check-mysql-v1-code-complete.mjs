@@ -25,6 +25,9 @@ const IMPLEMENTATIONS = [
   'tools/mysql-v1-hdc-install.mjs',
   'tools/setup-harmonyos.mjs',
   'tools/build-unsigned.mjs',
+  'tools/build-app.mjs',
+  'tools/app-release-artifact.mjs',
+  'tools/invoke-local-app-release.ps1',
   'tools/toolchain-zip.mjs',
   'tools/release-har.mjs',
   'tools/release-io.mjs',
@@ -64,6 +67,9 @@ const NODE_SUITES = [
   { path: 'tools/setup-harmonyos.test.mjs', sources: ['tools/setup-harmonyos.mjs'] },
   { path: 'tools/toolchain-zip.test.mjs', sources: ['tools/toolchain-zip.mjs'] },
   { path: 'tools/build-unsigned.test.mjs', sources: ['tools/build-unsigned.mjs'] },
+  { path: 'tools/build-app.test.mjs', sources: ['tools/build-app.mjs'] },
+  { path: 'tools/app-release-artifact.test.mjs', sources: ['tools/app-release-artifact.mjs'] },
+  { path: 'tools/invoke-local-app-release.test.mjs', sources: [] },
   { path: 'tools/release-har.test.mjs', sources: ['tools/release-har.mjs'] },
   { path: 'tools/release-io.test.mjs', sources: ['tools/release-io.mjs'] },
   { path: 'tools/release-cli.test.mjs', sources: ['tools/release-cli.mjs'] },
@@ -85,7 +91,8 @@ const PACKAGE_SCRIPTS = {
   'test:release-tools':
     'node --test --test-concurrency=1 tools/release-workflow.test.mjs tools/delivery-readiness.test.mjs ' +
     'tools/release-io.test.mjs tools/set-app-version.test.mjs tools/setup-harmonyos.test.mjs ' +
-    'tools/toolchain-zip.test.mjs tools/build-unsigned.test.mjs ' +
+    'tools/toolchain-zip.test.mjs tools/build-unsigned.test.mjs tools/build-app.test.mjs ' +
+    'tools/app-release-artifact.test.mjs tools/invoke-local-app-release.test.mjs ' +
     'tools/release-har.test.mjs tools/release-cli.test.mjs tools/release-credentials.test.mjs ' +
     'tools/sdk-signing-provider.test.mjs tools/materialize-signing.test.mjs ' +
     'tools/run-fallback-signing.test.mjs tools/agc-publish.test.mjs'
@@ -795,7 +802,7 @@ function inspectReleaseBindings(assessment, violations) {
     throw new Error('release binding assessment schema is invalid');
   }
   for (const operation of [
-    'setup-harmonyos', 'build-unsigned', 'release-har', 'set-app-version',
+    'setup-harmonyos', 'build-unsigned', 'build-app', 'release-har', 'set-app-version',
     'materialize-signing', 'run-fallback-signing', 'agc-publish'
   ]) {
     const records = assessment.operations.filter((record) => record.operation === operation);

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { run } from './run-fallback-signing.mjs';
+import { blockedReleasePrerequisites } from './toolchain-test-fixtures.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const enabled = { RELEASE_SIGNING_ENABLED: 'true' };
@@ -283,8 +284,7 @@ test('concurrent output creation is never overwritten or deleted by fallback pro
 async function fallbackFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-fallback-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const prerequisites = JSON.parse(await readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
+  const prerequisites = blockedReleasePrerequisites();
   Object.assign(prerequisites.signing, {
     approved: true, fallbackMechanism: 'fixture-fallback',
     fallbackTrigger: 'fixture-pre-sign-unavailable', references: ['offline-fixture-owner-contract']

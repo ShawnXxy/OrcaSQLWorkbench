@@ -16,6 +16,7 @@ import {
   checkMysqlV1CodeComplete
 } from './check-mysql-v1-code-complete.mjs';
 import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
+import { blockedReleasePrerequisites } from './toolchain-test-fixtures.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkerPath = join(repositoryRoot, 'tools', 'check-mysql-v1-code-complete.mjs');
@@ -50,6 +51,31 @@ test('unsigned build binding is required exactly once with an implemented provid
       assert.equal(bindingCheck.status, kind === 'valid' ? 'passed' : 'failed');
       if (kind !== 'valid') assert.match(bindingCheck.violations.join('\n'), /build-unsigned:/);
     });
+  }
+});
+
+test('local APP binding cannot be omitted, duplicated or left without a provider', async (t) => {
+  const root = await createRunnableFixture(t);
+  for (const kind of ['missing', 'duplicate', 'unbound', 'blocked']) {
+    const result = await checkMysqlV1CodeComplete({
+      root, offlineOnly: true,
+      async runCommand(check) {
+        const value = await successfulNodeCommand(check);
+        if (check.id === 'release-provider-bindings') {
+          const assessment = JSON.parse(value.stdout);
+          const binding = assessment.operations.find((record) => record.operation === 'build-app');
+          if (kind === 'missing') assessment.operations = assessment.operations.filter((record) => record !== binding);
+          if (kind === 'duplicate') assessment.operations.push({ ...binding });
+          if (kind === 'unbound') binding.providerIds = [];
+          if (kind === 'blocked') binding.implementationBlockers = ['LOCAL_APP_PROVIDER_REQUIRED'];
+          value.stdout = JSON.stringify(assessment);
+        }
+        return value;
+      }
+    });
+    const check = result.checks.find((value) => value.id === 'release-provider-bindings');
+    assert.equal(check.status, 'failed', kind);
+    assert.match(check.violations.join('\n'), /build-app:/);
   }
 });
 
@@ -800,7 +826,7 @@ test('ordinary behavioral execution is mandatory before the separate coverage pa
   assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
 });
 
-test('unsigned build and file-backed ZIP implementations require separate executable coverage', async (t) => {
+test('build and package implementations require separate executable coverage', async (t) => {
   const root = await createRunnableFixture(t);
   const commands = [];
   const result = await checkMysqlV1CodeComplete({
@@ -810,7 +836,7 @@ test('unsigned build and file-backed ZIP implementations require separate execut
       return successfulCommand(check);
     }
   });
-  for (const name of ['build-unsigned', 'toolchain-zip']) {
+  for (const name of ['build-unsigned', 'toolchain-zip', 'build-app', 'app-release-artifact']) {
     const ordinary = commands.find((check) => check.id === name);
     const coverage = commands.find((check) => check.id === `coverage-${name}`);
     assert(ordinary && coverage);
@@ -820,6 +846,10 @@ test('unsigned build and file-backed ZIP implementations require separate execut
     assert(commands.indexOf(ordinary) < commands.indexOf(coverage));
     assert.equal(result.checks.find((check) => check.id === `coverage-${name}`).status, 'passed');
   }
+  const launcher = commands.find((check) => check.id === 'invoke-local-app-release');
+  assert(launcher);
+  assert.deepEqual(launcher.sources, []);
+  assert.equal(commands.some((check) => check.id === 'coverage-invoke-local-app-release'), false);
 });
 
 test('HDC ordinary and coverage deadlines cover the observed runtime without raising other suites',
@@ -1070,7 +1100,7 @@ async function successfulNodeCommand(check) {
     return {
       status: 0, stderr: '', stdout: JSON.stringify({
         schemaVersion: 1,
-        operations: ['setup-harmonyos', 'build-unsigned', 'release-har', 'set-app-version',
+        operations: ['setup-harmonyos', 'build-unsigned', 'build-app', 'release-har', 'set-app-version',
           'materialize-signing', 'run-fallback-signing', 'agc-publish'].map((operation) =>
           ({ operation, providerIds: ['fixture-provider'], implementationBlockers: [] }))
       })
@@ -1215,11 +1245,14 @@ async function createScaffold(t) {
   for (const path of [
     'AppScope/app.json5',
     'build-profile.json5',
-    'docs/release/release-prerequisites.json',
     'docs/release/toolchain-evidence.json'
   ]) {
     await writeFixture(root, path, await readFile(join(repositoryRoot, path), 'utf8'));
   }
+  const appProfile = JSON.parse(await readFile(join(root, 'AppScope', 'app.json5'), 'utf8'));
+  appProfile.app.vendor = 'example';
+  await writeFixture(root, 'AppScope/app.json5', JSON.stringify(appProfile));
+  await writeFixture(root, 'docs/release/release-prerequisites.json', JSON.stringify(blockedReleasePrerequisites()));
   await mkdir(join(root, '.github', 'workflows'), { recursive: true });
   await mkdir(join(root, 'tools'), { recursive: true });
   await writeFixture(root, '.gitignore', '**/build\n**/.test\n');
