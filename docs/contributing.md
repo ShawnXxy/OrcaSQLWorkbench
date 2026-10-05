@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-04 |
+| **Last updated** | 2026-10-05 |
 
 ---
 
@@ -13,7 +13,7 @@
 | Tool | Version | Why |
 |---|---|---|
 | **DevEco Studio** | **6.1.1.300** with HarmonyOS SDK **API 24 / 6.1.1** | Supplies the locally verified Hvigor, ArkTS compiler, and SDK. Hosted toolchain distribution remains [roadmap R3](roadmap.md#r3). |
-| **Node.js** | **≥ 22** | Runs the repository tooling in `tools/`. |
+| **Node.js** | **≥ 22.19.0** | Runs repository tooling, including the native incremental CRC32 used for streamed toolchain extraction. |
 | **Chromium** | Installed by the locked Playwright development dependency | Runs the SQL editor browser regressions in the standard local and CI gate. |
 
 The repository tooling runs on Node; the SQL editor browser tests also launch Chromium.
@@ -27,9 +27,10 @@ or an equivalent Command Line Tools installation. The verified local set is DevE
 `C:\Program Files\Huawei\DevEco Studio`. Set `DEVECO_SDK_HOME` when the SDK is outside that
 installation.
 
-Before running the editor tests or the local gate, restore the editor dependencies and browser:
+Before running the local gate, restore the locked root tooling, editor dependencies, and browser:
 
 ```powershell
+npm ci --ignore-scripts
 npm ci --prefix tools\sql-editor-web
 npm --prefix tools\sql-editor-web run install:browser
 ```
@@ -72,6 +73,26 @@ npm run build:core
 # Full application HAP
 npm run build:entry
 ```
+
+### Manual unsigned CI
+
+`.github/workflows/build.yml` accepts only manual dispatch from `master` on `windows-2022`.
+It checks hosted-toolchain readiness before acquisition and does not reference a GitHub
+Environment, signing Secrets, or AGC credentials. While acquisition is unapproved, the workflow
+stops at that preflight rather than creating an unsigned-success artifact.
+
+Once the toolchain contract is approved, `npm run build:unsigned-ci` uses
+`docs/release/hosted-build-input.json` to restore ohpm dependencies and clean-build a release HAR and
+unsigned HAP. It verifies the source commit/fingerprint and package structure before writing
+`build/ci-unsigned/manifest.json`. Only those two packages and the manifest are selected for
+artifact upload. This does not create a signed `.app`, run device tests, or publish an application.
+Failed restore/build/artifact steps remove the unchanged toolchain and owned output. Existing
+output directories and modified toolchain files are preserved rather than deleted.
+
+The workflow separately provisions Temurin `21.0.8+9`; the CLI archive contains no Java runtime.
+This unsigned Java choice does not change the existing SDK signing provider's runtime contract.
+See [toolchain evidence](release/toolchain-evidence.md#inspected-windows-cli-candidate-2026-10-05)
+for the inspected archive and the unresolved automatic-download requirement.
 
 > **Use the real compiler, not just the editor.** The VS Code / DevEco language service misses
 > several ArkTS restrictions that Hvigor rejects. A change that looks clean in the editor can still
@@ -122,6 +143,8 @@ No private signing configuration is automatically read during local builds.
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run test:release-tools` | Serial policy/delivery, setup/archive, version/HAR, SDK-signing/fallback, and publication-orchestration fixtures; no real signing or publication | No |
+| `npm run test:toolchain-zip` | File-backed ZIP64, path, size, CRC32, download, timeout, and cleanup fixtures; no downloaded executable runs | No |
+| `npm run build:unsigned-ci` | Approved toolchain setup, dependency restore, unsigned HAR/HAP build, and artifact manifest; fails while hosted prerequisites remain unapproved | Yes |
 | `npm run test:mysql-v1-campaign` | Campaign receipt/source/timeout tests and independently admitted HDC-install boundary tests | No |
 | `npm run test:mysql-v1-verifiers` | Bounded local evidence-input, FileSink audit, and concrete migration-comparison tests | No |
 | `npm run mysql:v1:campaign -- --list-scenarios` | Lists the 20 implemented assertion/dispatch contracts and their native support and default-runner blockers | No |
@@ -237,10 +260,10 @@ Explicitly classified offline tests, import-safe guarded source, and hard-disabl
 be added before external approval. Activating an operation still requires its approved capability
 and exact enablement flag where applicable; unknown executable paths remain rejected. See
 [release design](release/design.md#dormant-implementation-and-operation-activation).
-**CI does not compile ArkTS and does not run the Hypium tests** — that remains
-[roadmap R3–R6](roadmap.md#r3) and [L26](roadmap.md#l26). Core-only changes do trigger the fast
-Node gate. Until the dormant hosted jobs are approved and exercised, run `npm run check` locally
-before pushing.
+**PR CI does not compile ArkTS or run Hypium.** The manual unsigned workflow exists but cannot
+acquire tools while its hosted prerequisites are unapproved; no hosted-native result is implied.
+Those remaining inputs and execution evidence are [roadmap R3–R6](roadmap.md#r3).
+Core-only changes still trigger the fast Node gate. Run `npm run check` locally before pushing.
 
 > `hvigorw test` exits 0 and prints `BUILD SUCCESSFUL` even when assertions fail. That is why
 > `test:ohos` goes through [`tools/run-ohos-tests.mjs`](../tools/run-ohos-tests.mjs) and the shared

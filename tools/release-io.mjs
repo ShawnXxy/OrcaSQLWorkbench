@@ -556,6 +556,27 @@ export async function extractArchiveWithCleanup(root, destination, entries, veri
   }
 }
 
+export async function createExclusiveDirectory(root, destination, verifyRoot) {
+  const directories = [];
+  let path;
+  try {
+    path = await createPrivateDirectory(root, destination, directories, verifyRoot);
+  } catch (error) {
+    try {
+      await removeCreatedDirectories(directories);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'directory creation and cleanup failed');
+    }
+    throw error;
+  }
+  let cleanupResult;
+  return Object.freeze({
+    path,
+    validate: () => validateDirectoryChain(directories),
+    cleanup: () => (cleanupResult ??= removeCreatedDirectories(directories))
+  });
+}
+
 async function createPrivateDirectory(root, destination, directories, verifyRoot) {
   await verifyRoot?.();
   const target = await pathWithin(root, destination, true);

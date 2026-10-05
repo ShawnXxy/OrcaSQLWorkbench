@@ -227,6 +227,41 @@ export function isDormantReleaseWorkflow(content) {
     (!Object.hasOwn(job, 'permissions') || emptyObject(job.permissions)));
 }
 
+export function isGuardedUnsignedWorkflow(content) {
+  const source = content.replaceAll('\r\n', '\n').trim();
+  let workflow;
+  try { workflow = JSON.parse(source); } catch { return false; }
+  if (JSON.stringify(workflow, null, 2) !== source || !isObject(workflow) ||
+      Object.keys(workflow).some((key) => !['name', 'on', 'permissions', 'jobs'].includes(key)) ||
+      JSON.stringify(workflow.on) !== '{"workflow_dispatch":null}' ||
+      JSON.stringify(workflow.permissions) !== '{"contents":"read"}' ||
+      !isObject(workflow.jobs) || Object.keys(workflow.jobs).join() !== 'unsigned-build') return false;
+  const job = workflow.jobs['unsigned-build'];
+  if (!isObject(job) || Object.keys(job).some((key) =>
+    !['if', 'runs-on', 'timeout-minutes', 'steps'].includes(key)) ||
+      job.if !== "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'" ||
+      job['runs-on'] !== 'windows-2022' || job['timeout-minutes'] !== 60 ||
+      !Array.isArray(job.steps)) return false;
+  const expected = [
+    { uses: 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+      with: { 'persist-credentials': false } },
+    { uses: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020',
+      with: { 'node-version': 22 } },
+    { name: 'Require approved toolchain acquisition before setup',
+      shell: 'pwsh', run: 'node tools/check-release-readiness.mjs --require-hosted-ci-ready' },
+    { name: 'Restore locked tooling without lifecycle scripts',
+      shell: 'pwsh', run: 'npm ci --ignore-scripts --no-audit --no-fund' },
+    { uses: 'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3',
+      with: { distribution: 'temurin', 'java-version': '21.0.8+9' } },
+    { name: 'Build unsigned HAR and HAP', shell: 'pwsh', run: 'npm run build:unsigned-ci' },
+    { uses: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+      with: { name: 'orcasql-unsigned',
+        path: 'build/ci-unsigned/orcasql_core.har\nbuild/ci-unsigned/entry-default-unsigned.hap\nbuild/ci-unsigned/manifest.json',
+        'if-no-files-found': 'error', 'retention-days': 7 } }
+  ];
+  return JSON.stringify(job.steps) === JSON.stringify(expected);
+}
+
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

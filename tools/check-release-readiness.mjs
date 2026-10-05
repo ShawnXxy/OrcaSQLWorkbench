@@ -6,6 +6,7 @@ import { deliveryReadiness } from './delivery-readiness.mjs';
 import { parseJsonDocument, readFileForReplacement, readFileWithin } from './release-io.mjs';
 import {
   isDormantReleaseWorkflow,
+  isGuardedUnsignedWorkflow,
   RELEASE_ENABLEMENT,
   releaseSourceViolation
 } from './release-policy.mjs';
@@ -82,10 +83,20 @@ const REVIEWED_TOOL_PATHS = new Set([
   'release-io.test.mjs',
   'sdk-signing-provider.mjs',
   'sdk-signing-provider.test.mjs',
+  'toolchain-zip.mjs',
+  'toolchain-zip.test.mjs',
+  'toolchain-test-fixtures.mjs',
   'verify-mysql-v1-migration.mjs',
   'verify-mysql-v1-migration.test.mjs'
 ]);
 const PLANNED_RELEASE_TOOLS = new Map([
+  ['build-unsigned.mjs', {
+    kind: 'guarded-source',
+    capability: 'hostedCiReady'
+  }],
+  ['build-unsigned.test.mjs', {
+    kind: 'offline-test'
+  }],
   ['agc-publish.mjs', {
     kind: 'guarded-source',
     capability: 'appGalleryReady'
@@ -345,7 +356,8 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     const planned = PLANNED_WORKFLOWS.get(name);
     if (planned !== undefined) {
       if (!capabilities[planned.readiness]) {
-        if (content !== null && !isDormantReleaseWorkflow(content)) {
+        if (content !== null && !isDormantReleaseWorkflow(content) &&
+            !(name === 'build.yml' && isGuardedUnsignedWorkflow(content))) {
           violations.push(`${planned.message} unless explicitly dormant ` +
             '(canonical JSON, manual trigger, no credentials/expressions, all jobs if: false)');
         }

@@ -5,8 +5,8 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-10-04 |
-| **Status** | Local checks, dormant hosted templates, guarded version/HAR/SDK-signing operations, and separate code/delivery gates exist; hosted execution, physical certification, and publication are not established |
+| **Last updated** | 2026-10-05 |
+| **Status** | Local checks, a guarded manual unsigned workflow, a dormant HAR release template, guarded signing operations, and separate code/delivery gates exist; hosted acquisition/execution, physical certification, and publication are not established |
 
 This document describes the implemented automation and its current guards. Remaining engineering
 bindings, external inputs, activation, and executed certification belong in
@@ -16,14 +16,15 @@ bindings, external inputs, activation, and executed certification belong in
 
 ## 1. Pull-request automation
 
-Three workflows are active; two additional templates are explicitly dormant:
+Three check/review workflows run on their configured events. The manual unsigned build is
+preflight-gated, and the HAR publication template remains dormant:
 
 | Workflow | Trigger | Behavior |
 |---|---|---|
-| `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Sets up Node 22, installs the SQL-editor web dependencies, and runs `npm run check:sql-editor` |
+| `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Sets up Node 22, restores root/editor dependencies, and runs `npm run check:sql-editor` |
 | `.github/workflows/signing-secrets.yml` | All pull requests and pushes | Runs synthetic signing-guard tests and checks tracked signing material without accessing release secrets |
 | `.github/workflows/copilot-pr-review.yml` | Non-draft, same-repository pull requests when opened, marked ready, or reopened | Requests `copilot-pull-request-reviewer[bot]` through the GitHub API |
-| `.github/workflows/build.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved archive setup plus a bounded Hvigor build; its runner remains unconfigured |
+| `.github/workflows/build.yml` | Manual dispatch from `master` only | Uses `windows-2022`, checks hosted readiness before acquisition, provisions Java separately, and builds/uploads only unsigned HAR/HAP artifacts plus their manifest; unapproved acquisition stops execution |
 | `.github/workflows/release.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved version mapping, HAR build, and draft HAR reconciliation; no tag trigger or publication runs |
 
 `check:sql-editor` is the current repository gate:
@@ -83,15 +84,16 @@ check` is the full local gate: the fast Node gate, editor evidence validation, H
 builds, then both unit-test module suites.
 
 The verified version set, local command results, and unresolved hosted inputs are recorded in
-[`toolchain-evidence.md`](toolchain-evidence.md). The setup action and dormant hosted workflow are
-implemented; approved distribution, runner configuration, and actual hosted execution remain
+[`toolchain-evidence.md`](toolchain-evidence.md). The setup action and guarded unsigned workflow are
+implemented; approved acquisition and actual hosted execution remain
 [R3–R6](../roadmap.md#r3).
 
 `tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
 validate [`release-prerequisites.json`](release-prerequisites.json) and derive independent
 `hostedCiReady`, `harReleaseReady`, `signingReady`, `fallbackReady`, and `appGalleryReady`
 capabilities. These describe approval/configuration, not whether implementation files may exist.
-An active `build.yml` depends only on hosted CI readiness; an active `release.yml` depends on hosted
+Unsigned acquisition/build execution depends on hosted CI readiness; its exact preflight-only
+workflow shape may exist while readiness is false. An active `release.yml` depends on hosted
 CI plus the approved tag/version and GitHub Release contracts. Primary signing configuration and
 operation activation depend on `signingReady`, fallback activation depends on `fallbackReady`,
 and AppGallery activation plus the application vendor depend on `appGalleryReady`. A wholly
@@ -179,7 +181,7 @@ not run delivery certification or copy the ambient process environment:
 | Delivery field | Meaning |
 |---|---|
 | `configurationReady` | All five approval capabilities are true and configuration has no consistency violations |
-| `implementationAvailable` | Both dormant workflows, the setup action, the release CLI, all six operations, and their required runtime/checker helpers exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
+| `implementationAvailable` | The declared delivery workflows, setup action, release operations, and required runtime/checker helpers exist locally and as non-empty regular Git blobs in the commit peeled from the annotated `MYSQL_V1_TAG` |
 | `certificationComplete` | The existing MySQL v1 evidence CLI passes with `--require-executed --require-signed-smoke --require-appgallery-publication`, with repository identity unchanged throughout verification |
 | `deliveryReady` | All three conditions above hold |
 | `implementationBlockers`, `certificationBlockers` | Missing delivery sources and authoritative certification failure diagnostics, separate from configuration violations |
@@ -322,7 +324,7 @@ not a new delivery capability or a signing flag. Hosted CI and HAR operations re
 approval predicates. An unconfigured sibling lane does not prevent an otherwise approved operation.
 The policy helper is infrastructure, not a publisher, signer, version mutator, or delivery proof.
 
-The two active workflows remain baseline-allowed. Only the classified `build.yml` and
+The check/review workflows remain baseline-allowed. Only the classified `build.yml` and
 `release.yml` names have a dormant-workflow exception: their contents must be canonical JSON
 (`JSON.stringify(document, null, 2)`, with LF or CRLF) in the YAML file, with only `name`, `on`,
 `permissions`, and `jobs` at the top level. The trigger is only `workflow_dispatch` with a `null` or
@@ -332,13 +334,20 @@ This deliberately narrow representation avoids guessing about YAML aliases, dupl
 conditional expressions. Making a job active restores the existing per-workflow readiness
 requirement; the dormant exception is not operational approval.
 
+There is one additional exact-shape exception for `build.yml`:
+`isGuardedUnsignedWorkflow` admits only the canonical, master-only manual Windows workflow.
+The readiness step precedes dependency installation, toolchain acquisition, and native execution.
+It permits no environment bindings, secrets, changed checkout ref, skipped preflight, or arbitrary
+upload path. This exception does not change `hostedConfigurationReady`; the CLI operation is also
+guarded by `hostedCiReady`.
+
 Unknown workflows and executable `.mjs` tools are rejected even after all capabilities become ready.
 Adding classified dormant files never changes any readiness capability. The generic readiness
 command checks consistency while safely blocked; `check:mysql-v1-delivery-ready` additionally
 requires the delivery closure contract above. The fast CI workflow runs the generic contract for
 every guarded path.
 
-CI does not currently:
+No hosted execution of the manual native workflow is recorded. PR CI does not:
 
 - compile the `entry` HAP or `orcasql_core` HAR;
 - run either module's ArkTS/Hypium tests;
@@ -358,18 +367,28 @@ separately from configuration approval. The available implementations are:
 | Operation | Implemented behavior and bound |
 |---|---|
 | `setup-harmonyos.mjs` | Approved local archive or exact public HTTPS acquisition, digest/layout/platform checks, bounded ZIP/TAR/gzip extraction, and optional build in the same resolved child environment; no authenticated acquisition, cache, or `GITHUB_ENV` persistence |
+| `build-unsigned.mjs` | Guarded setup followed by fixed ohpm/Hvigor commands, isolated child environment, unchanged source identity, unsigned HAP layout checks, and a HAR/HAP digest manifest; no signing, `.app` publication package, or AGC upload |
 | `set-app-version.mjs` | Approved explicit capture/literal mappings from an annotated tag; no guessed version arithmetic; per-file atomic replacement, lock, and error rollback |
 | `release-har.mjs` | Concrete public GitHub REST draft-HAR reconciliation with immutable tag/source and returned digest checks; conflicts, moved tags, and incompatible existing assets fail |
 | `materialize-signing.mjs` / `run-fallback-signing.mjs` | Lazy `harmonyos-sdk-hap-sign-tool-v1` composition through `sdk-signing-provider.mjs`; pinned API-24/JBR tool identities, private credential/argument files, artifact/certificate/profile verification, and an independently rechecked pre-signing missing-tool fallback |
 | `agc-publish.mjs` | Guarded publication orchestration, digest/status verification, bounded retry/polling, deduplication, and conflict handling through a provider; no complete default AppGallery wire binding |
 
-Archive processing is bounded to 512 MiB and excludes ZIP64, PAX/extended TAR, links, and unsafe
-paths. The required `hvigorw`, `node`, and `ohpm` roles must name distinct archive-relative file
+Ordinary release-artifact processing retains its 512 MiB/non-ZIP64 limits.
+Toolchain contracts may explicitly select `storage: "file-backed-zip-v1"` to use the locked
+`yauzl` reader in `toolchain-zip.mjs`. This path hashes an on-disk archive, validates ZIP64
+metadata before extraction, streams each member with size/CRC32 checks, and retains bounded
+metadata rather than whole archive/member buffers. Its maximum ceilings are 4 GiB archive,
+12 GiB expanded, 150,000 entries, and 512 MiB per member; the current candidate contract is
+tighter. Public downloads use bounded chunks, a timeout, and an exclusive staging file.
+Both paths reject links and unsafe names; toolchain members may contain ordinary spaces.
+Cleanup refuses modified or unidentifiable output rather than deleting unrelated data.
+
+The required `hvigorw`, `node`, and `ohpm` roles must name distinct archive-relative file
 paths, ignoring case under the portable archive rules; duplicates fail before archive acquisition
 or extraction. Linux/macOS runner contracts also require executable tool entries before extraction,
 even when no build is requested; Windows runners are exempt from this POSIX-bit check.
 This supported-input contract does not establish compatibility with an unverified real
-distribution. The setup action calls the same CLI; the dormant workflows name explicit
+distribution. The setup action calls the same CLI; workflows name explicit
 owner-provided non-secret input files. The exact input schemas, owner responsibilities, and
 operation sequence are documented in [`release-prerequisites.md`](release-prerequisites.md) and
 [`toolchain-evidence.md`](toolchain-evidence.md). Version updates are not a multi-file
@@ -394,13 +413,29 @@ remain checked during version changes; per-target custody still governs rollback
 independently owned root lock to be released when an app directory is displaced.
 
 Nested extraction destinations create and revalidate missing parents one component at a time.
+Both the buffered extractor and file-backed ZIP path share the same exclusive-directory ownership
+mechanism; existing parents are preserved, and replaced ancestors stop use or cleanup.
 Setup retains the extraction helper's identity-bound cleanup handle for later validation or build
 failures, including the extracted entries' identities and file digests. Setup checks the extracted
 tree before executing the optional build; cleanup refuses changed ownership or unrelated entries
 instead of recursively deleting foreign data. Only newly created empty parents are removed during
 rollback. The bounded manifest counts files and explicit/implicit directories against the
-100,000-entry limit, and validation streams directory membership. These checks detect observed
-filesystem changes, not an atomic OS execution lock.
+selected extractor's entry limit, and validation streams directory membership. File-backed ZIP
+preflight includes implicit ancestors in this budget and rejects inconsistent path casing before
+creating the destination. These checks detect observed filesystem changes, not an atomic OS
+execution lock.
+If downloaded-archive cleanup fails after extraction, setup cleans the owned extraction before
+rejecting and preserves each failure if cleanup also fails. ZIP descriptor closure completes before
+the extraction result is returned or a staging archive is removed.
+Download ownership comes from the exclusive creation handle, not a later pathname lookup.
+The downloader returns identity-bound validation/cleanup, and extraction checks that same identity
+before opening the archive. A replaced staging path is preserved, even if its bytes are identical.
+`build-unsigned` retains the setup cleanup handle and removes the unchanged toolchain before
+returning a successful artifact report. Failed builds clean the unchanged toolchain and owned
+staging output. Toolchain cleanup is attempted at most once; its failure rejects the build and
+rolls back unchanged output. Modified or foreign entries are preserved with an explicit cleanup
+error. Artifact staging reuses the buffered
+extractor's ownership checks and total 512-MiB output budget, including the manifest.
 Launch exceptions and nonzero build exits use controlled diagnostics before cleanup.
 HTTPS acquisition rejects trailing-dot hostnames, `localhost`, and its subdomains without
 rewriting the approved URL.

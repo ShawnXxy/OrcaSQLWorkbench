@@ -11,11 +11,11 @@ import { run as setAppVersion } from './set-app-version.mjs';
 
 const tools = fileURLToPath(new URL('.', import.meta.url));
 const releaseOperations = [
-  'setup-harmonyos', 'set-app-version', 'release-har',
+  'setup-harmonyos', 'build-unsigned', 'set-app-version', 'release-har',
   'materialize-signing', 'run-fallback-signing', 'agc-publish'
 ];
 
-test('importing the CLI, IO helper and all six operations does not read secrets, access files, spawn, or fetch', () => {
+test('importing the CLI, IO helper and all operations does not read secrets, access files, spawn, or fetch', () => {
   const script = `
     import assert from 'node:assert/strict';
     import fs from 'node:fs';
@@ -51,7 +51,7 @@ test('importing the CLI, IO helper and all six operations does not read secrets,
 test('blocked CLI calls do not construct adapters or read input documents', async (t) => {
   const root = await fixture(t, false);
   let effects = 0;
-  for (const operation of ['setup-harmonyos', 'set-app-version', 'release-har']) {
+  for (const operation of ['setup-harmonyos', 'build-unsigned', 'set-app-version', 'release-har']) {
     await assert.rejects(runReleaseCli({ root, argv: [operation, '--input', '../secret.json'] },
       () => { effects += 1; }), /is required for release activation/);
   }
@@ -220,7 +220,7 @@ test('setup command forwarding is lazy and cannot duplicate input-file arguments
 test('read-only code inspection reports missing bindings independently of owner approval', async () => {
   const inspection = await inspectReleaseImplementation();
   assert.equal(inspection.schemaVersion, 1);
-  assert.equal(inspection.operations.length, 6);
+  assert.equal(inspection.operations.length, 7);
   assert.deepEqual(inspection.operations.map((operation) => operation.operation), releaseOperations);
   for (const operation of inspection.operations) {
     assert.equal(typeof operation.module, 'string');

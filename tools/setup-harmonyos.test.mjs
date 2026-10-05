@@ -11,14 +11,15 @@ import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { run } from './setup-harmonyos.mjs';
 import { sha256 } from './release-io.mjs';
-import { isDormantReleaseWorkflow, releaseSourceViolation } from './release-policy.mjs';
+import { makeZip } from './toolchain-test-fixtures.mjs';
+import { isDormantReleaseWorkflow, isGuardedUnsignedWorkflow, releaseSourceViolation } from './release-policy.mjs';
 
-test('keeps workflows canonical/dormant and setup source guarded', async () => {
-  for (const name of ['build', 'release']) {
-    const content = await fs.readFile(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
-    assert.equal(isDormantReleaseWorkflow(content), true);
-    assert.doesNotMatch(content, /\$\{\{|"(?:secrets|environment|env)"/);
-  }
+test('keeps unsigned build preflight guarded and publishing dormant', async () => {
+  const build = await fs.readFile(new URL('../.github/workflows/build.yml', import.meta.url), 'utf8');
+  assert.equal(isGuardedUnsignedWorkflow(build), true);
+  const release = await fs.readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  assert.equal(isDormantReleaseWorkflow(release), true);
+  assert.doesNotMatch(build + release, /\$\{\{|"secrets"|"environment"/);
   assert.equal(releaseSourceViolation(await fs.readFile(new URL('./setup-harmonyos.mjs', import.meta.url),
     'utf8'), 'hostedCiReady'), null);
   const action = JSON.parse(await fs.readFile(new URL('../.github/actions/setup-harmonyos/action.yml',
@@ -89,6 +90,223 @@ test('verifies and installs an approved preprovisioned archive without executing
   assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
   await assert.rejects(fixture.run(), { code: 'EEXIST' });
   assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+});
+
+test('file-backed public ZIP64 setup installs tools and removes its owned download', async (t) => {
+  const fixture = await fileBackedPublicFixture(t);
+  const result = await fixture.run({ fetch: async () => new Response(fixture.bytes) });
+  assert.equal(result.archiveSha256, sha256(fixture.bytes));
+  assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+  assert.equal(typeof result.verifyToolchain, 'function');
+  assert.equal(Object.keys(result).includes('verifyToolchain'), false);
+  await result.verifyToolchain();
+  await assert.rejects(fs.stat(join(fixture.root, 'download.zip')), { code: 'ENOENT' });
+});
+
+test('failed download-staging cleanup removes an already-extracted toolchain', async (t) => {
+  const fixture = await fileBackedPublicFixture(t);
+  const download = join(fixture.root, 'download.zip');
+  const unlink = nativeFs.promises.unlink;
+  const stagingFailure = new Error('synthetic staging cleanup failure');
+  nativeFs.promises.unlink = async (path) => {
+    if (path === download) throw stagingFailure;
+    return unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }),
+      (error) => error === stagingFailure);
+  } finally {
+    nativeFs.promises.unlink = unlink;
+    syncBuiltinESMExports();
+  }
+  await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readFile(download), fixture.bytes);
+});
+
+test('post-extraction staging inspection failures remove only the owned extraction', async (t) => {
+  for (const kind of ['stat-error', 'replacement']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await fileBackedPublicFixture(subtest);
+      const download = join(fixture.root, 'download.zip');
+      const moved = join(fixture.root, 'retained-download.zip');
+      const openSync = nativeFs.openSync;
+      const close = nativeFs.close;
+      const lstat = nativeFs.promises.lstat;
+      let descriptor;
+      let closed = false;
+      let injected = false;
+      nativeFs.openSync = (...args) => {
+        const fd = openSync(...args);
+        if (args[0] === download) descriptor = fd;
+        return fd;
+      };
+      nativeFs.close = (fd, callback) => close(fd, (error) => {
+        if (!error && fd === descriptor) closed = true;
+        callback(error);
+      });
+      nativeFs.promises.lstat = async (path, ...args) => {
+        if (path === download && closed && !injected) {
+          injected = true;
+          if (kind === 'stat-error') throw new Error('synthetic staging inspection failure');
+          await fs.rename(download, moved);
+          await fs.writeFile(download, 'foreign download');
+        }
+        return lstat(path, ...args);
+      };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }),
+          kind === 'stat-error' ? /staging inspection failure/ : /identity or contents changed/);
+        assert.equal(injected, true);
+      } finally {
+        nativeFs.openSync = openSync;
+        nativeFs.close = close;
+        nativeFs.promises.lstat = lstat;
+        syncBuiltinESMExports();
+      }
+      await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+      if (kind === 'replacement') {
+        assert.equal(await fs.readFile(download, 'utf8'), 'foreign download');
+        assert.deepEqual(await fs.readFile(moved), fixture.bytes);
+      } else {
+        assert.deepEqual(await fs.readFile(download), fixture.bytes);
+      }
+    });
+  }
+});
+
+test('staging and extraction cleanup failures are both reported without deleting changed files', async (t) => {
+  const fixture = await fileBackedPublicFixture(t);
+  const download = join(fixture.root, 'download.zip');
+  const installedNode = join(fixture.root, 'installed', 'tool', 'node.exe');
+  const unlink = nativeFs.promises.unlink;
+  const stagingFailure = new Error('synthetic staging cleanup failure');
+  nativeFs.promises.unlink = async (path) => {
+    if (path === download) {
+      await fs.writeFile(installedNode, 'foreign contents');
+      throw stagingFailure;
+    }
+    return unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }), (error) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.errors[0], stagingFailure);
+      assert.match(error.errors[1].message, /contents changed/);
+      return true;
+    });
+  } finally {
+    nativeFs.promises.unlink = unlink;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await fs.readFile(installedNode, 'utf8'), 'foreign contents');
+  assert.deepEqual(await fs.readFile(download), fixture.bytes);
+});
+
+test('staging cleanup failure cannot hide the original ZIP extraction failure', async (t) => {
+  const fixture = await fileBackedPublicFixture(t);
+  fixture.bytes = Buffer.from('invalid synthetic ZIP');
+  fixture.record.hostedSetup.archive.sha256 = sha256(fixture.bytes);
+  fixture.record.hostedSetup.archive.maximumBytes = fixture.bytes.length;
+  await fixture.save();
+  const download = join(fixture.root, 'download.zip');
+  const unlink = nativeFs.promises.unlink;
+  const stagingFailure = new Error('synthetic staging cleanup failure');
+  nativeFs.promises.unlink = async (path) => {
+    if (path === download) throw stagingFailure;
+    return unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }), (error) => {
+      assert(error instanceof AggregateError);
+      assert.match(error.errors[0].message, /Toolchain ZIP failed/);
+      assert.equal(error.errors[1], stagingFailure);
+      return true;
+    });
+  } finally {
+    nativeFs.promises.unlink = unlink;
+    syncBuiltinESMExports();
+  }
+  await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readFile(download), fixture.bytes);
+});
+
+test('download handoff never adopts a replacement inserted while the created handle closes', async (t) => {
+  for (const replacementBytes of ['different', 'identical']) {
+    await t.test(replacementBytes, async (subtest) => {
+      const fixture = await fileBackedPublicFixture(subtest);
+      const download = join(fixture.root, 'download.zip');
+      const retained = join(fixture.root, 'retained-download.zip');
+      const replacement = replacementBytes === 'identical' ? fixture.bytes : Buffer.from('foreign download');
+      const open = nativeFs.promises.open;
+      let replaced = false;
+      nativeFs.promises.open = async (...args) => {
+        const handle = await open(...args);
+        if (args[0] === download && args[1] === 'wx') {
+          const close = handle.close.bind(handle);
+          handle.close = async () => {
+            await close();
+            await fs.rename(download, retained);
+            await fs.writeFile(download, replacement);
+            replaced = true;
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }));
+        assert.equal(replaced, true);
+      } finally {
+        nativeFs.promises.open = open;
+        syncBuiltinESMExports();
+      }
+      assert.deepEqual(await fs.readFile(download), replacement);
+      assert.deepEqual(await fs.readFile(retained), fixture.bytes);
+      await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
+    });
+  }
+});
+
+test('failed post-download verification still cleans the file owned by the downloader', async (t) => {
+  const fixture = await fileBackedPublicFixture(t);
+  const download = join(fixture.root, 'download.zip');
+  const open = nativeFs.promises.open;
+  const lstat = nativeFs.promises.lstat;
+  let closed = false;
+  let failed = false;
+  nativeFs.promises.open = async (...args) => {
+    const handle = await open(...args);
+    if (args[0] === download && args[1] === 'wx') {
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        closed = true;
+      };
+    }
+    return handle;
+  };
+  nativeFs.promises.lstat = async (path, ...args) => {
+    if (path === download && closed && !failed) {
+      failed = true;
+      throw new Error('synthetic post-download stat failure');
+    }
+    return lstat(path, ...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fixture.run({ fetch: async () => new Response(fixture.bytes) }));
+    assert.equal(failed, true);
+  } finally {
+    nativeFs.promises.open = open;
+    nativeFs.promises.lstat = lstat;
+    syncBuiltinESMExports();
+  }
+  await assert.rejects(fs.stat(download), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
 });
 
 test('installs and resolves the approved toolchain under missing nested destination parents', async (t) => {
@@ -919,6 +1137,26 @@ function assertControlledBuildFailure(error, forbidden, status) {
     `Hvigor command failed (exit ${status}); inspect protected runner diagnostics`);
   assert.equal(error.cause, undefined);
   assert.equal(error.stack, `Error: ${error.message}`);
+}
+
+async function fileBackedPublicFixture(t) {
+  const fixture = await setupFixture(t);
+  fixture.bytes = makeZip([
+    { name: 'tool/hvigorw.bat', data: 'synthetic-hvigor', mode: 0o100700 },
+    { name: 'tool/node.exe', data: 'synthetic-node', mode: 0o100700 },
+    { name: 'tool/ohpm.bat', data: 'synthetic-ohpm', mode: 0o100700 },
+    { name: 'sdk/default/file', data: 'synthetic-sdk' }
+  ], true);
+  fixture.record.hostedSetup.access.mode = 'approved-public-url';
+  fixture.record.hostedSetup.archive = {
+    storage: 'file-backed-zip-v1', format: 'zip', sha256: sha256(fixture.bytes),
+    maximumBytes: fixture.bytes.length, maximumEntries: 20, maximumExpandedBytes: 65536, maximumEntryBytes: 4096,
+    downloadUrl: 'https://download.invalid/toolchain.zip', requestTimeoutMs: 1000
+  };
+  delete fixture.input.archivePath;
+  fixture.input.downloadPath = 'download.zip';
+  await fixture.save();
+  return fixture;
 }
 
 async function setupFixture(t, { modes = {} } = {}) {

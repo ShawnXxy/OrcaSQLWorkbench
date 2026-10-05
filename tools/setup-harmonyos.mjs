@@ -36,7 +36,14 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   if (!/^[0-9a-f]{64}$/.test(archive.sha256)) {
     throw new Error('approved archive SHA-256 is required');
   }
-  integer(archive.maximumBytes, 'archive size limit', 512 * 1024 * 1024);
+  const fileBacked = archive.storage === 'file-backed-zip-v1';
+  if (archive.storage !== undefined && !fileBacked) throw new Error('unsupported toolchain archive storage');
+  if (fileBacked) {
+    const { toolchainZipLimits } = await import('./toolchain-zip.mjs');
+    toolchainZipLimits(archive);
+  } else {
+    integer(archive.maximumBytes, 'archive size limit', 512 * 1024 * 1024);
+  }
   const toolRoles = ['hvigorw', 'node', 'ohpm'];
   for (const key of [...toolRoles, 'sdk']) relativePath(layout[key]);
   if (new Set(toolRoles.map((key) => layout[key].toLowerCase())).size !== toolRoles.length) {
@@ -57,39 +64,35 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     };
   }
   await operations.verifyRoot();
-  const bytes = access.mode === 'preprovisioned-local'
-    ? (await readFileWithin(root, input.archivePath, archive.maximumBytes)).bytes
-    : await acquirePublicArchive();
-  if (sha256(bytes) !== archive.sha256) throw new Error('approved archive SHA-256 mismatch');
-  const entries = inspectArchive(bytes, archive);
-  for (const key of toolRoles) {
-    const entry = entries.find((value) => value.path === layout[key] && value.type === 'file');
-    if (!entry || entry.bytes.length === 0) {
-      throw new Error(`approved layout is missing ${key}`);
-    }
-    if (runner.platform !== 'win32' && (entry.mode & 0o100) === 0) {
-      throw new Error(`approved layout ${key} must be executable on the POSIX runner`);
-    }
+  let extraction;
+  if (fileBacked) {
+    extraction = await installFileBacked();
+  } else {
+    const bytes = access.mode === 'preprovisioned-local'
+      ? (await readFileWithin(root, input.archivePath, archive.maximumBytes)).bytes
+      : await acquirePublicArchive();
+    if (sha256(bytes) !== archive.sha256) throw new Error('approved archive SHA-256 mismatch');
+    const entries = inspectArchive(bytes, archive);
+    verifyLayout(entries.map((entry) => ({ ...entry, byteLength: entry.bytes.length })));
+    extraction = await extractArchiveWithCleanup(root, input.destination, entries, operations.verifyRoot);
   }
-  if (!entries.some((entry) => entry.path.startsWith(`${layout.sdk}/`) && entry.type === 'file')) {
-    throw new Error('approved layout is missing SDK contents');
-  }
-  const extraction = await extractArchiveWithCleanup(root, input.destination, entries, operations.verifyRoot);
   const destination = extraction.path;
   try {
+    if (fileBacked) verifyLayout(extraction.entries);
     const hvigorw = await pathWithin(destination, layout.hvigorw);
     const node = await pathWithin(destination, layout.node);
     const ohpm = await pathWithin(destination, layout.ohpm);
     const sdk = await pathWithin(destination, layout.sdk);
     if (!(await fs.lstat(sdk)).isDirectory()) throw new Error('approved SDK path is not a directory');
     const childEnvironment = {};
-    for (const name of ['PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME']) {
+    for (const name of ['PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME', 'JAVA_HOME']) {
       if (typeof environment[name] === 'string') childEnvironment[name] = environment[name];
     }
     childEnvironment.PATH = [dirname(node), dirname(ohpm), childEnvironment.PATH]
       .filter(Boolean).join(delimiter);
     childEnvironment.HARMONYOS_HVIGORW = hvigorw;
     childEnvironment.DEVECO_SDK_HOME = sdk;
+    childEnvironment.DEVECO_NODE_HOME = dirname(node);
     let build = null;
     if (command !== undefined) {
       if (runtime.platform === 'win32' && /[%!\r\n]/.test(hvigorw)) {
@@ -126,7 +129,13 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
       build = { exitCode: status };
     }
     await extraction.validate();
-    return { archiveSha256: archive.sha256, destination, hvigorw, node, ohpm, sdk, build };
+    return Object.defineProperties(
+      { archiveSha256: archive.sha256, destination, hvigorw, node, ohpm, sdk, build },
+      {
+        verifyToolchain: { value: extraction.validate },
+        cleanupToolchain: { value: extraction.cleanup }
+      }
+    );
   } catch (error) {
     try {
       await extraction.cleanup();
@@ -134,6 +143,61 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
       throw new AggregateError([error, cleanup], 'toolchain setup and cleanup failed');
     }
     throw error;
+  }
+
+  function verifyLayout(entries) {
+    for (const key of toolRoles) {
+      const entry = entries.find((value) => value.path === layout[key] && value.type === 'file');
+      if (!entry || entry.byteLength === 0) throw new Error(`approved layout is missing ${key}`);
+      if (runner.platform !== 'win32' && (entry.mode & 0o100) === 0) {
+        throw new Error(`approved layout ${key} must be executable on the POSIX runner`);
+      }
+    }
+    if (!entries.some((entry) => entry.path.startsWith(`${layout.sdk}/`) && entry.type === 'file')) {
+      throw new Error('approved layout is missing SDK contents');
+    }
+  }
+
+  async function installFileBacked() {
+    const { downloadToolchainZip, extractToolchainZip } = await import('./toolchain-zip.mjs');
+    let archivePath = input.archivePath;
+    let downloaded;
+    let installed;
+    const failures = [];
+    try {
+      if (access.mode === 'approved-public-url') {
+        if (archivePath !== undefined) throw new Error('public acquisition does not accept a local override');
+        relativePath(input.downloadPath);
+        downloaded = await downloadToolchainZip({
+          root, destination: input.downloadPath, url: archive.downloadUrl, limits: archive,
+          requestTimeoutMs: archive.requestTimeoutMs, fetch: operations.fetch ?? fetch,
+          verifyRoot: operations.verifyRoot
+        });
+        await downloaded.validate();
+        archivePath = input.downloadPath;
+      }
+      installed = await extractToolchainZip({
+        root, archivePath, destination: input.destination, limits: archive, verifyRoot: operations.verifyRoot,
+        expectedArchiveIdentity: downloaded?.identity
+      });
+    } catch (error) {
+      failures.push(error);
+    }
+    if (downloaded) {
+      try {
+        await downloaded.cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) {
+      if (installed) {
+        try { await installed.cleanup(); } catch (error) { failures.push(error); }
+      }
+      if (failures.length === 1) throw failures[0];
+      throw new AggregateError(failures, 'Toolchain installation and cleanup failed.');
+    }
+    return installed;
   }
 
   function nonempty(value) {

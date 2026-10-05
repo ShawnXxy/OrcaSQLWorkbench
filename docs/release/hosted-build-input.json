@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "downloadPath": "build/harmonyos-toolchain.zip",
+  "destination": "build/harmonyos-toolchain",
+  "commandTimeoutMs": 1200000,
+  "maximumOutputBytes": 16777216
+}

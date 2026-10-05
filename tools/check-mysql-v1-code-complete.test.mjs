@@ -20,6 +20,39 @@ import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkerPath = join(repositoryRoot, 'tools', 'check-mysql-v1-code-complete.mjs');
 
+test('unsigned build binding is required exactly once with an implemented provider', async (t) => {
+  const root = await createRunnableFixture(t);
+  for (const kind of ['valid', 'missing', 'duplicate', 'unbound', 'blocked']) {
+    await t.test(kind, async () => {
+      const result = await checkMysqlV1CodeComplete({
+        root,
+        offlineOnly: true,
+        async runCommand(check) {
+          const value = await successfulNodeCommand(check);
+          if (check.id === 'release-provider-bindings') {
+            const assessment = JSON.parse(value.stdout);
+            const binding = assessment.operations.find((record) => record.operation === 'build-unsigned');
+            if (kind === 'missing') {
+              assessment.operations = assessment.operations.filter((record) => record !== binding);
+            } else if (kind === 'duplicate') {
+              assessment.operations.push({ ...binding });
+            } else if (kind === 'unbound') {
+              binding.providerIds = [];
+            } else if (kind === 'blocked') {
+              binding.implementationBlockers = ['UNSIGNED_PROVIDER_REQUIRED'];
+            }
+            value.stdout = JSON.stringify(assessment);
+          }
+          return value;
+        }
+      });
+      const bindingCheck = result.checks.find((check) => check.id === 'release-provider-bindings');
+      assert.equal(bindingCheck.status, kind === 'valid' ? 'passed' : 'failed');
+      if (kind !== 'valid') assert.match(bindingCheck.violations.join('\n'), /build-unsigned:/);
+    });
+  }
+});
+
 test('a consistent blocked scaffold is not code complete and does not launch native tools',
   async (t) => {
     const root = await createScaffold(t);
@@ -767,6 +800,28 @@ test('ordinary behavioral execution is mandatory before the separate coverage pa
   assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
 });
 
+test('unsigned build and file-backed ZIP implementations require separate executable coverage', async (t) => {
+  const root = await createRunnableFixture(t);
+  const commands = [];
+  const result = await checkMysqlV1CodeComplete({
+    root, offlineOnly: true,
+    runCommand(check) {
+      commands.push(check);
+      return successfulCommand(check);
+    }
+  });
+  for (const name of ['build-unsigned', 'toolchain-zip']) {
+    const ordinary = commands.find((check) => check.id === name);
+    const coverage = commands.find((check) => check.id === `coverage-${name}`);
+    assert(ordinary && coverage);
+    assert.deepEqual(ordinary.sources, []);
+    assert.deepEqual(coverage.sources, [`tools/${name}.mjs`]);
+    assert(coverage.args.includes('--experimental-test-coverage'));
+    assert(commands.indexOf(ordinary) < commands.indexOf(coverage));
+    assert.equal(result.checks.find((check) => check.id === `coverage-${name}`).status, 'passed');
+  }
+});
+
 test('HDC ordinary and coverage deadlines cover the observed runtime without raising other suites',
   async (t) => {
     const root = await createRunnableFixture(t);
@@ -1015,7 +1070,7 @@ async function successfulNodeCommand(check) {
     return {
       status: 0, stderr: '', stdout: JSON.stringify({
         schemaVersion: 1,
-        operations: ['setup-harmonyos', 'release-har', 'set-app-version',
+        operations: ['setup-harmonyos', 'build-unsigned', 'release-har', 'set-app-version',
           'materialize-signing', 'run-fallback-signing', 'agc-publish'].map((operation) =>
           ({ operation, providerIds: ['fixture-provider'], implementationBlockers: [] }))
       })

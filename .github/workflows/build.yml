@@ -1,20 +1,59 @@
 {
-  "name": "Dormant HarmonyOS build",
+  "name": "Manual unsigned HarmonyOS build",
   "on": {
     "workflow_dispatch": null
   },
-  "permissions": {},
+  "permissions": {
+    "contents": "read"
+  },
   "jobs": {
-    "hosted-build": {
-      "if": false,
-      "runs-on": "unconfigured-approved-runner",
+    "unsigned-build": {
+      "if": "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'",
+      "runs-on": "windows-2022",
+      "timeout-minutes": 60,
       "steps": [
         {
-          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262"
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "persist-credentials": false
+          }
         },
         {
-          "name": "Approved archive setup and bounded Hvigor command",
-          "run": "node tools/release-cli.mjs setup-harmonyos --input docs/release/hosted-build-input.json"
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": 22
+          }
+        },
+        {
+          "name": "Require approved toolchain acquisition before setup",
+          "shell": "pwsh",
+          "run": "node tools/check-release-readiness.mjs --require-hosted-ci-ready"
+        },
+        {
+          "name": "Restore locked tooling without lifecycle scripts",
+          "shell": "pwsh",
+          "run": "npm ci --ignore-scripts --no-audit --no-fund"
+        },
+        {
+          "uses": "actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3",
+          "with": {
+            "distribution": "temurin",
+            "java-version": "21.0.8+9"
+          }
+        },
+        {
+          "name": "Build unsigned HAR and HAP",
+          "shell": "pwsh",
+          "run": "npm run build:unsigned-ci"
+        },
+        {
+          "uses": "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "with": {
+            "name": "orcasql-unsigned",
+            "path": "build/ci-unsigned/orcasql_core.har\nbuild/ci-unsigned/entry-default-unsigned.hap\nbuild/ci-unsigned/manifest.json",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
         }
       ]
     }

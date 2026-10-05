@@ -301,14 +301,14 @@ listener. (The *editor* has its own theme setting; that is separate.)
 ### 4.6 Build & release
 
 [`release/design.md`](release/design.md) documents the current automation: three active check/review
-workflows, dormant `build.yml`/`release.yml`, a setup action, guarded operations, and the
+workflows, a preflight-gated manual unsigned `build.yml`, dormant `release.yml`, a setup action, guarded operations, and the
 independent-capability contract in `tools/check-release-readiness.mjs`. The checker permits the
 exact reviewed source/test/helper paths and rejects unknown executable tools and workflows. Its
 fail-closed activation lanes remain:
 
 | Capability | Activation/configuration scope when ready |
 |---|---|
-| `hostedCiReady` | Active `.github/workflows/build.yml` and hosted CI operations |
+| `hostedCiReady` | Toolchain acquisition and native unsigned execution; the exact manual preflight workflow may exist while blocked |
 | `harReleaseReady` | Active `.github/workflows/release.yml`; requires hosted CI plus approved tag/version and GitHub Release contracts |
 | `signingReady` | Primary signing configuration and operations; operations also require `RELEASE_SIGNING_ENABLED === 'true'` |
 | `fallbackReady` | Fallback signing operations, also requiring `RELEASE_SIGNING_ENABLED === 'true'` |
@@ -340,17 +340,20 @@ recorded in [`release/release-prerequisites.md`](release/release-prerequisites.m
 guard rejects premature activation rather than supplying defaults.
 
 <a id="r3"></a>**R3** — Establish an approved noninteractive distribution for the verified
-Command Line Tools `6.1.1.300` / SDK `6.1.1(24)` set. Redistribution permission, the exact archive
-URL and SHA-256, executable layout, hosted-runner choice, secret or public access, and fork access
-remain blocked in [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
+Command Line Tools / API-24 SDK set. The official-checksum-matching Windows `6.1.1.418` candidate
+has an inspected layout and retains SDK `6.1.1.125`; its recorded download requires a signed URL
+and cookie-free local probes returned HTTP 403. Approved noninteractive acquisition and
+distribution/access decisions remain blocked in
+[`release/toolchain-evidence.md`](release/toolchain-evidence.md#inspected-windows-cli-candidate-2026-10-05).
 <a id="r4"></a>**R4** — Validate the implemented `.github/actions/setup-harmonyos` and
 `tools/setup-harmonyos.mjs` with the approved real archive/layout and runner. Local/public-HTTPS
-acquisition and bounded extraction/build composition exist; authenticated acquisition, cache, and
-`GITHUB_ENV` persistence do not. Unsupported real archive formats/size need an explicit engineering
-change, not an approval override.
+acquisition and bounded extraction/build composition exist, including explicit file-backed ZIP64
+toolchain support. Authenticated acquisition, cache, and `GITHUB_ENV` persistence do not.
+Real archive and runner verification remain distinct from fixture success.
 <a id="r5"></a>**R5** — Toolchain spike: confirm hvigor builds headlessly on a GitHub-hosted runner.
-<a id="r6"></a>**R6** — Approve and activate the implemented, manual-only `build.yml` template
-with a real runner and intended PR coverage; all jobs currently remain `if: false`. See [L26](#l26).
+<a id="r6"></a>**R6** — Supply approved acquisition inputs and execute the implemented, master-only
+manual unsigned `build.yml`. It stops at readiness preflight while those inputs are missing.
+Native PR coverage remains separate. See [L26](#l26).
 <a id="r7"></a>**R7** — Approve the explicit tag/version mapping and exercise the implemented
 `tools/set-app-version.mjs`; current source versions remain unchanged. See [L27](#l27).
 <a id="r8"></a>**R8** — Exercise `tools/release-har.mjs` and the dormant `release.yml` draft-HAR
