@@ -139,6 +139,77 @@ test('launcher accepts both output channels at their exact character limit', asy
   assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
 });
 
+test('failed private reads register partial buffers for the actual launcher cleanup', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'orcasql-private-read-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const script = join(directory, 'read-failure.ps1');
+  await writeFile(script, `
+param([string]$SourcePath)
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+public sealed class FixtureReadFailureStream : MemoryStream {
+  private readonly string kind;
+  private int reads;
+  public byte[] CapturedBuffer { get; private set; }
+  public bool WasDisposed { get; private set; }
+  public FixtureReadFailureStream(string kind) : base(System.Text.Encoding.ASCII.GetBytes("synthetic private bytes")) {
+    this.kind = kind;
+  }
+  public override long Length { get { return base.Length + (kind == "length" && reads > 0 ? 1 : 0); } }
+  public override int Read(byte[] buffer, int offset, int count) {
+    if (reads++ == 0) {
+      CapturedBuffer = buffer;
+      return base.Read(buffer, offset, kind == "length" ? count : Math.Min(count, 3));
+    }
+    if (kind == "throw") throw new IOException("synthetic read failure");
+    return 0;
+  }
+  protected override void Dispose(bool disposing) { WasDisposed = true; base.Dispose(disposing); }
+}
+'@
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($SourcePath, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'Launcher syntax is invalid.' }
+$definition = $ast.Find({ param($node)
+  $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Read-PrivateBytes'
+}, $true)
+$assignment = $definition.Body.EndBlock.Statements[0]
+if ($assignment.Left.Extent.Text -ne '$stream') { throw 'Reader stream seam changed.' }
+$offset = $assignment.Right.Extent.StartOffset - $definition.Extent.StartOffset
+$reader = $definition.Extent.Text.Remove($offset, $assignment.Right.Extent.Text.Length).
+  Insert($offset, '$script:fixtureStream')
+. ([scriptblock]::Create($reader))
+$main = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] })[-1]
+$cleanup = [scriptblock]::Create(($main.Finally.Statements | ForEach-Object { $_.Extent.Text }) -join [Environment]::NewLine)
+$results = @(foreach ($kind in @('throw', 'eof', 'length')) {
+  $privateBuffers = [Collections.Generic.List[byte[]]]::new()
+  $secretValues = @{}
+  $passwords = @()
+  $requestStreams = @()
+  $script:fixtureStream = [FixtureReadFailureStream]::new($kind)
+  $failed = $false
+  try { $null = Read-PrivateBytes 'synthetic' } catch { $failed = $true }
+  $hadBytes = @($fixtureStream.CapturedBuffer | Where-Object { $_ -ne 0 }).Count -gt 0
+  $registered = $privateBuffers.Count
+  . $cleanup
+  @{ kind = $kind; failed = $failed; hadBytes = $hadBytes; registered = $registered
+     wiped = (@($fixtureStream.CapturedBuffer | Where-Object { $_ -ne 0 }).Count -eq 0)
+     disposed = $fixtureStream.WasDisposed }
+})
+ConvertTo-Json -InputObject $results -Compress
+`);
+  const result = spawnSync(pwsh, ['-NoProfile', '-File', script, launcher], {
+    encoding: 'utf8', timeout: 30_000, windowsHide: true
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), ['throw', 'eof', 'length'].map((kind) => ({
+    kind, failed: true, hadBytes: true, registered: 1, wiped: true, disposed: true
+  })));
+});
+
 async function runPathChecks(t, body, cases = []) {
   const directory = await mkdtemp(join(tmpdir(), 'orcasql-release-paths-'));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));

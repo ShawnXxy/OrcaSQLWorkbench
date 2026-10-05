@@ -141,6 +141,8 @@ input. Only the signing child receives the existing five `HARMONYOS_*` values an
 process-local enablement flag. It does not load the private IDE backup, mutate the parent's
 environment, install tools, or upload anything. Per-file local inputs are capped at 22,500 bytes
 for the Windows environment transport; the shared provider's own bounds still apply.
+Owned input byte buffers are registered for wiping before the first stream read, so partial
+reads, I/O exceptions and final-length failures follow the same outer cleanup path.
 Non-secret request files use create-new, delete-on-close handles; the reusable request parent
 contains no persisted credentials.
 The CLI emits a fixed `ORCASQL_RELEASE_CLEANUP_REQUIRED` failure marker for private-cleanup

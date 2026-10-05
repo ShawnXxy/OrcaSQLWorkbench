@@ -158,6 +158,7 @@ function Read-PrivateBytes([string]$Path) {
             throw 'A signing file exceeds the local environment handoff limit (22500 bytes).'
         }
         $bytes = [byte[]]::new([int]$stream.Length)
+        $privateBuffers.Add($bytes)
         $offset = 0
         while ($offset -lt $bytes.Length) {
             $count = $stream.Read($bytes, $offset, $bytes.Length - $offset)
@@ -165,7 +166,6 @@ function Read-PrivateBytes([string]$Path) {
             $offset += $count
         }
         if ($stream.Length -ne $bytes.Length) { throw 'A signing file changed during its bounded read.' }
-        $privateBuffers.Add($bytes)
         return ,$bytes
     } finally { $stream.Dispose() }
 }
