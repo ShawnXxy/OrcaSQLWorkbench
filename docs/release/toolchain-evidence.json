@@ -89,5 +89,37 @@
     "runnerOs",
     "repositorySecretOrPublicAccess",
     "forkPullRequestAccessModel"
-  ]
+  ],
+  "hostedSetup": {
+    "schemaVersion": 1,
+    "access": {
+      "mode": "approved-public-url",
+      "redistributionApproved": false,
+      "approvalReference": null,
+      "forkPolicy": "Manual master-only unsigned builds; no PR or fork execution"
+    },
+    "runner": {
+      "platform": "win32",
+      "arch": "x64",
+      "label": "windows-2022",
+      "approvalReference": "User-approved manual Windows unsigned CI scope, 2026-10-05"
+    },
+    "layout": {
+      "hvigorw": "command-line-tools/bin/hvigorw.bat",
+      "node": "command-line-tools/tool/node/node.exe",
+      "ohpm": "command-line-tools/bin/ohpm.bat",
+      "sdk": "command-line-tools/sdk"
+    },
+    "archive": {
+      "format": "zip",
+      "storage": "file-backed-zip-v1",
+      "sha256": "13338f9d313db76831a51be6ccbe4ba8c3340ea311431b3ca7fa4328d038c62f",
+      "maximumBytes": 3221225472,
+      "maximumEntries": 130000,
+      "maximumExpandedBytes": 9663676416,
+      "maximumEntryBytes": 268435456,
+      "downloadUrl": null,
+      "requestTimeoutMs": 1800000
+    }
+  }
 }

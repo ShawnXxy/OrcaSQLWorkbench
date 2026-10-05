@@ -15,7 +15,7 @@ The existing `officialCompatibility` record reports Command Line Tools `6.1.1.30
 Node.js `18.20.1`, citing the following Huawei sources. It distinguishes the earlier
 `6.1.0.816` / API-23 set from the intended API-24 target. These are preserved **historical
 reported facts**, not a new verification of the selected archive or current provider policy.
-The repository tools require a separate Node.js version of at least 22.
+The repository tools now require a separate Node.js version of at least 22.19.0.
 
 Original source references:
 
@@ -89,9 +89,53 @@ material/access policy and supplies genuine signature/device evidence through th
 [release prerequisite fields](release-prerequisites.md#release-and-provider-ownership).
 Neither an implementation inventory nor this read-only reference replaces that certification.
 
+## Inspected Windows CLI candidate (2026-10-05)
+
+The local `commandline-tools-windows-x64-6.1.1.418.zip` matches the SHA-256 copied from its row on
+the [official download page](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos).
+Reading the archive is not a hosted build or an approval to mirror the toolchain.
+
+| Observed property | Value |
+|---|---|
+| Archive SHA-256 | `13338f9d313db76831a51be6ccbe4ba8c3340ea311431b3ca7fa4328d038c62f` |
+| Archive / expanded bytes | `2600751070` / `7568546222` |
+| ZIP entries | `102224`; ZIP64 end record and locator are present |
+| CLI / Hvigor / ohpm | `6.1.1.418` / `6.24.5` / `6.1.2.285` |
+| SDK | `6.1.1.125`, API 24 |
+| HAP signing JAR | Matches the existing `2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7` pin |
+| Java runtime | No `java.exe` or `java` executable was found in the archive |
+
+The recorded browser download origin is Huawei's content CDN with a signed query string.
+Two local cookie-free GET probes returned HTTP 403, including a request with a browser-style
+User-Agent and the official site's Referer. This does not establish what a GitHub-hosted runner
+will observe. The signed query is not committed, and no browser cookies or account credentials
+are reused. An approved noninteractive acquisition route remains unresolved.
+
+`hostedSetup` now records the inspected layout and conservative file-backed bounds for this
+candidate. `archive.downloadUrl` and `access.approvalReference` remain null,
+`access.redistributionApproved` remains false, and `hostedConfigurationReady` remains false.
+The manual `windows-2022` workflow can run its preflight, but it cannot download or execute this
+unapproved toolchain. It separately selects Temurin `21.0.8+9` for unsigned builds; that selection
+does not certify the separate signing provider or overwrite the earlier local Studio evidence.
+
+### Local candidate build observation
+
+On 2026-10-05, the checksum-matching archive was extracted to an isolated local directory and used
+for clean `assembleHar` and `assembleHap` release-mode builds. Both commands completed successfully;
+the HAP passed the unsigned-layout check and `build-profile.json5` retained an empty
+`signingConfigs` array. The run used the existing local JBR `21.0.8` and already-restored project
+dependencies, not a fresh hosted machine or the workflow's Temurin runtime.
+
+Archive extraction and its first integrity pass took approximately 24 minutes on this Windows
+machine, with peak Node RSS below 400 MiB. Subsequent integrity checks reuse verified digests
+only while file identity, size, mode, link count, and modification/change times remain unchanged;
+changed metadata causes a new content hash. The archive and installed DevEco Studio were not
+modified. These observations establish local CLI compatibility, not hosted-download availability
+or publication readiness.
+
 ## Hosted owner handoff
 
-The seven names below are the exact entries of
+The seven names below are the existing entries of
 `toolchain-evidence.json.unresolvedHostedInputs[]`. They are unresolved-input identifiers, **not
 seven value properties already present in that JSON document**. Record non-secret source/date and
 owner decisions in this existing evidence document and the implemented setup configuration
@@ -118,10 +162,10 @@ provenance, rather than reusing a local observation.
 ### Confirmed setup-consumer inputs
 
 The hosted implementation owner confirmed the following setup contract. These are integration
-dependencies: the reviewed source/tests must be present before using the commands. No setup was
-run for this handoff. The unapproved committed JSON currently has **no `hostedSetup` object**; this
-documentation does not add or approve one. The implemented consumer reads this named contract,
-not arbitrary top-level properties named after `unresolvedHostedInputs[]`.
+dependencies: the reviewed source/tests must be present before using the commands. The current
+`hostedSetup` object contains inspected candidate metadata, not a completed acquisition approval.
+The implemented consumer reads this named contract, not arbitrary top-level properties named
+after `unresolvedHostedInputs[]`.
 
 After owner review, the consumer's non-secret configuration is under
 `toolchain-evidence.json.hostedSetup`:
@@ -131,12 +175,13 @@ After owner review, the consumer's non-secret configuration is under
 | Distribution/legal and repository security owners | `schemaVersion`, `access.mode`, `access.redistributionApproved`, `access.approvalReference`, `access.forkPolicy` | Schema version `1`; select `preprovisioned-local` or `approved-public-url`. The permission flag and references must reflect actual scoped approval. Approve a concrete fork policy, not an assumption that secrets are available. |
 | CI administrator | `runner.platform`, `runner.arch`, `runner.label`, `runner.approvalReference` | Supported platform values are `win32`, `linux`, `darwin`; architectures are `x64`, `arm64`. Select the real approved runner and retain its execution evidence separately. |
 | Build/toolchain owner | `layout.hvigorw`, `layout.node`, `layout.ohpm`, `layout.sdk` | Exact safe archive-relative paths observed in the approved archive. The three tool paths must be distinct even without case, and Linux/macOS archives must preserve their executable bits. A successful local Studio lookup is not this layout evidence. |
-| Supply-chain and build owners | `archive.sha256`, `archive.format`, `archive.maximumBytes`, `archive.maximumEntries`, `archive.maximumExpandedBytes`, `archive.maximumEntryBytes` | Trusted archive digest, format `zip`, `tar` or `tar.gz`, and explicit acquisition/extraction bounds appropriate to the selected archive. The selected distribution must fit the implementation's supported limits. |
+| Supply-chain and build owners | `archive.sha256`, `archive.format`, optional `archive.storage`, `archive.maximumBytes`, `archive.maximumEntries`, `archive.maximumExpandedBytes`, `archive.maximumEntryBytes` | Trusted archive digest and explicit limits. `storage: "file-backed-zip-v1"` selects streamed ZIP/ZIP64 processing; omitting it retains the existing bounded in-memory ZIP/TAR/gzip path. |
 | Public-distribution/network owner, public mode only | `archive.downloadUrl`, `archive.requestTimeoutMs` | Approved exact public HTTPS URL and bounded timeout. The implemented route does not accept authentication, redirects, query strings or signed URLs. An inaccessible or unsupported source is not fixed by marking it approved. |
 
 The invocation input is a separate non-secret, repository-relative JSON file named by `--input`.
 Its exact fields are `schemaVersion: 1`, `archivePath` (repository-relative staged file for local
-mode only), `destination` (repository-relative, exclusive new directory), optional `hvigorArgs`,
+mode only), `downloadPath` (exclusive repository-relative staging file for public file-backed
+downloads), `destination` (repository-relative, exclusive new directory), optional `hvigorArgs`,
 and `commandTimeoutMs` / `maximumOutputBytes` required when running Hvigor arguments. The owner
 selects those paths; do not commit a private absolute staging path or an archive-access secret.
 
@@ -159,10 +204,12 @@ The inspector identifies `local-approved-archive-v1` and `approved-public-https-
 as implemented setup providers. Local mode starts with already staged bytes: acquisition and
 authorized staging are still a separate responsibility. Public mode performs a bounded exact
 HTTPS GET and verifies SHA-256 before extraction. Neither provider ID certifies the chosen
-Huawei archive, compatibility or a hosted run. The implementation currently caps archive bytes
-at 512 MiB and excludes ZIP64, PAX and linked archive entries; an incompatible distribution or
-private/redirecting download path remains an engineering integration constraint, not a reason to
-weaken integrity checks or fabricate provider evidence.
+Huawei archive, compatibility or a hosted run. The original in-memory path retains its
+512-MiB/non-ZIP64 limits. File-backed ZIP contracts permit up to 4 GiB compressed, 12 GiB expanded,
+150,000 entries and 512 MiB per member, with stricter per-archive settings. This path uses bounded
+download chunks and streams members to disk, checks CRC32 and file identities, and rejects links,
+traversal and case-colliding names. A private/redirecting download route remains unsupported;
+larger bounds do not grant acquisition permission.
 
 ### Verification and ordering
 

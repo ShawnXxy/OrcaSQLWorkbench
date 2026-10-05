@@ -22,6 +22,8 @@ const DELIVERY_SOURCES = [
   'tools/release-credentials.mjs',
   'tools/sdk-signing-provider.mjs',
   'tools/setup-harmonyos.mjs',
+  'tools/build-unsigned.mjs',
+  'tools/toolchain-zip.mjs',
   'tools/run-hvigor.mjs',
   'tools/set-app-version.mjs',
   'tools/release-har.mjs',

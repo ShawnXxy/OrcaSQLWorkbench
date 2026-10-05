@@ -5,6 +5,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OPERATIONS = new Map([
   ['setup-harmonyos', { capability: 'hostedCiReady',
     providers: ['local-approved-archive-v1', 'approved-public-https-archive-v1'] }],
+  ['build-unsigned', { capability: 'hostedCiReady', providers: ['guarded-windows-unsigned-v1'] }],
   ['set-app-version', { capability: 'tagVersionReady', providers: ['approved-explicit-version-mapping-v1'] }],
   ['release-har', { capability: 'harReleaseReady', providers: ['github-rest-draft-har-v1'] }],
   ['materialize-signing', { capability: 'signingReady' }],

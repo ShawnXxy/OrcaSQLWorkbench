@@ -121,7 +121,7 @@ flowchart LR
 
 ## 快速开始
 
-前置条件：**DevEco Studio**（含 HarmonyOS SDK，API 24 / 6.1.1）与 **Node.js ≥ 22**。
+前置条件：**DevEco Studio**（含 HarmonyOS SDK，API 24 / 6.1.1）与 **Node.js ≥ 22.19.0**。
 
 ```powershell
 # 静态检查（架构守卫 + web 侧编辑器构建产物检查）

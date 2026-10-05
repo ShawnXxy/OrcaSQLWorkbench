@@ -31,6 +31,7 @@ const sources = new Map([
     '    - run: node tools/release-cli.mjs setup-harmonyos\n      shell: bash\n'],
   ...[
     ['setup-harmonyos', 'hostedCiReady'],
+    ['build-unsigned', 'hostedCiReady'],
     ['set-app-version', 'tagVersionReady'],
     ['release-har', 'harReleaseReady'],
     ['materialize-signing', 'signingReady'],
@@ -44,7 +45,7 @@ const sources = new Map([
   ]),
   ...[
     'release-cli', 'release-policy', 'release-io', 'release-credentials',
-    'sdk-signing-provider', 'run-hvigor', 'check-release-readiness',
+    'sdk-signing-provider', 'toolchain-zip', 'run-hvigor', 'check-release-readiness',
     'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence', 'mysql-v1-evidence-input'
   ].map((name) => [`tools/${name}.mjs`, '// Availability fixture, not behavioral proof.\n'])
 ]);

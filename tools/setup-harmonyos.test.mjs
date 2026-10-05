@@ -11,14 +11,15 @@ import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import { run } from './setup-harmonyos.mjs';
 import { sha256 } from './release-io.mjs';
-import { isDormantReleaseWorkflow, releaseSourceViolation } from './release-policy.mjs';
+import { makeZip } from './toolchain-test-fixtures.mjs';
+import { isDormantReleaseWorkflow, isGuardedUnsignedWorkflow, releaseSourceViolation } from './release-policy.mjs';
 
-test('keeps workflows canonical/dormant and setup source guarded', async () => {
-  for (const name of ['build', 'release']) {
-    const content = await fs.readFile(new URL(`../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
-    assert.equal(isDormantReleaseWorkflow(content), true);
-    assert.doesNotMatch(content, /\$\{\{|"(?:secrets|environment|env)"/);
-  }
+test('keeps unsigned build preflight guarded and publishing dormant', async () => {
+  const build = await fs.readFile(new URL('../.github/workflows/build.yml', import.meta.url), 'utf8');
+  assert.equal(isGuardedUnsignedWorkflow(build), true);
+  const release = await fs.readFile(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  assert.equal(isDormantReleaseWorkflow(release), true);
+  assert.doesNotMatch(build + release, /\$\{\{|"secrets"|"environment"/);
   assert.equal(releaseSourceViolation(await fs.readFile(new URL('./setup-harmonyos.mjs', import.meta.url),
     'utf8'), 'hostedCiReady'), null);
   const action = JSON.parse(await fs.readFile(new URL('../.github/actions/setup-harmonyos/action.yml',
@@ -89,6 +90,32 @@ test('verifies and installs an approved preprovisioned archive without executing
   assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
   await assert.rejects(fixture.run(), { code: 'EEXIST' });
   assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+});
+
+test('file-backed public ZIP64 setup installs tools and removes its owned download', async (t) => {
+  const fixture = await setupFixture(t);
+  const bytes = makeZip([
+    { name: 'tool/hvigorw.bat', data: 'synthetic-hvigor', mode: 0o100700 },
+    { name: 'tool/node.exe', data: 'synthetic-node', mode: 0o100700 },
+    { name: 'tool/ohpm.bat', data: 'synthetic-ohpm', mode: 0o100700 },
+    { name: 'sdk/default/file', data: 'synthetic-sdk' }
+  ], true);
+  fixture.record.hostedSetup.access.mode = 'approved-public-url';
+  fixture.record.hostedSetup.archive = {
+    storage: 'file-backed-zip-v1', format: 'zip', sha256: sha256(bytes),
+    maximumBytes: bytes.length, maximumEntries: 20, maximumExpandedBytes: 65536, maximumEntryBytes: 4096,
+    downloadUrl: 'https://download.invalid/toolchain.zip', requestTimeoutMs: 1000
+  };
+  delete fixture.input.archivePath;
+  fixture.input.downloadPath = 'download.zip';
+  await fixture.save();
+  const result = await fixture.run({ fetch: async () => new Response(bytes) });
+  assert.equal(result.archiveSha256, sha256(bytes));
+  assert.equal(await fs.readFile(result.node, 'utf8'), 'synthetic-node');
+  assert.equal(typeof result.verifyToolchain, 'function');
+  assert.equal(Object.keys(result).includes('verifyToolchain'), false);
+  await result.verifyToolchain();
+  await assert.rejects(fs.stat(join(fixture.root, 'download.zip')), { code: 'ENOENT' });
 });
 
 test('installs and resolves the approved toolchain under missing nested destination parents', async (t) => {

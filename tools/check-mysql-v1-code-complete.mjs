@@ -24,6 +24,8 @@ const IMPLEMENTATIONS = [
   'tools/mysql-v1-verifier-test-fixtures.mjs',
   'tools/mysql-v1-hdc-install.mjs',
   'tools/setup-harmonyos.mjs',
+  'tools/build-unsigned.mjs',
+  'tools/toolchain-zip.mjs',
   'tools/release-har.mjs',
   'tools/release-io.mjs',
   'tools/release-cli.mjs',
@@ -60,6 +62,8 @@ const NODE_SUITES = [
   { path: 'tools/audit-mysql-v1-logs.test.mjs', sources: ['tools/audit-mysql-v1-logs.mjs'] },
   { path: 'tools/verify-mysql-v1-migration.test.mjs', sources: ['tools/verify-mysql-v1-migration.mjs'] },
   { path: 'tools/setup-harmonyos.test.mjs', sources: ['tools/setup-harmonyos.mjs'] },
+  { path: 'tools/toolchain-zip.test.mjs', sources: ['tools/toolchain-zip.mjs'] },
+  { path: 'tools/build-unsigned.test.mjs', sources: ['tools/build-unsigned.mjs'] },
   { path: 'tools/release-har.test.mjs', sources: ['tools/release-har.mjs'] },
   { path: 'tools/release-io.test.mjs', sources: ['tools/release-io.mjs'] },
   { path: 'tools/release-cli.test.mjs', sources: ['tools/release-cli.mjs'] },
@@ -81,6 +85,7 @@ const PACKAGE_SCRIPTS = {
   'test:release-tools':
     'node --test --test-concurrency=1 tools/release-workflow.test.mjs tools/delivery-readiness.test.mjs ' +
     'tools/release-io.test.mjs tools/set-app-version.test.mjs tools/setup-harmonyos.test.mjs ' +
+    'tools/toolchain-zip.test.mjs tools/build-unsigned.test.mjs ' +
     'tools/release-har.test.mjs tools/release-cli.test.mjs tools/release-credentials.test.mjs ' +
     'tools/sdk-signing-provider.test.mjs tools/materialize-signing.test.mjs ' +
     'tools/run-fallback-signing.test.mjs tools/agc-publish.test.mjs'

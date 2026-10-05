@@ -767,6 +767,28 @@ test('ordinary behavioral execution is mandatory before the separate coverage pa
   assert.equal(result.checks.indexOf(behavior) < result.checks.indexOf(coverage), true);
 });
 
+test('unsigned build and file-backed ZIP implementations require separate executable coverage', async (t) => {
+  const root = await createRunnableFixture(t);
+  const commands = [];
+  const result = await checkMysqlV1CodeComplete({
+    root, offlineOnly: true,
+    runCommand(check) {
+      commands.push(check);
+      return successfulCommand(check);
+    }
+  });
+  for (const name of ['build-unsigned', 'toolchain-zip']) {
+    const ordinary = commands.find((check) => check.id === name);
+    const coverage = commands.find((check) => check.id === `coverage-${name}`);
+    assert(ordinary && coverage);
+    assert.deepEqual(ordinary.sources, []);
+    assert.deepEqual(coverage.sources, [`tools/${name}.mjs`]);
+    assert(coverage.args.includes('--experimental-test-coverage'));
+    assert(commands.indexOf(ordinary) < commands.indexOf(coverage));
+    assert.equal(result.checks.find((check) => check.id === `coverage-${name}`).status, 'passed');
+  }
+});
+
 test('HDC ordinary and coverage deadlines cover the observed runtime without raising other suites',
   async (t) => {
     const root = await createRunnableFixture(t);

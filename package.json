@@ -22,6 +22,8 @@
     "audit:mysql-v1-logs": "node tools/audit-mysql-v1-logs.mjs",
     "verify:mysql-v1-migration": "node tools/verify-mysql-v1-migration.mjs",
     "setup:hosted": "node tools/release-cli.mjs setup-harmonyos",
+    "build:unsigned-ci": "node tools/release-cli.mjs build-unsigned --input docs/release/hosted-build-input.json",
+    "test:toolchain-zip": "node --test tools/toolchain-zip.test.mjs",
     "release:set-version": "node tools/release-cli.mjs set-app-version",
     "release:har": "node tools/release-cli.mjs release-har",
     "release:sign": "node tools/release-cli.mjs materialize-signing",
@@ -33,7 +35,7 @@
     "check:ohos-tests": "node --test tools/check-ohos-test-layout.test.mjs && node tools/check-ohos-test-layout.mjs",
     "test:hvigor-runner": "node --test tools/run-hvigor.test.mjs",
     "test:ohos-runner": "node --test tools/run-ohos-tests.test.mjs",
-    "test:release-tools": "node --test --test-concurrency=1 tools/release-workflow.test.mjs tools/delivery-readiness.test.mjs tools/release-io.test.mjs tools/set-app-version.test.mjs tools/setup-harmonyos.test.mjs tools/release-har.test.mjs tools/release-cli.test.mjs tools/release-credentials.test.mjs tools/sdk-signing-provider.test.mjs tools/materialize-signing.test.mjs tools/run-fallback-signing.test.mjs tools/agc-publish.test.mjs",
+    "test:release-tools": "node --test --test-concurrency=1 tools/release-workflow.test.mjs tools/delivery-readiness.test.mjs tools/release-io.test.mjs tools/set-app-version.test.mjs tools/setup-harmonyos.test.mjs tools/toolchain-zip.test.mjs tools/build-unsigned.test.mjs tools/release-har.test.mjs tools/release-cli.test.mjs tools/release-credentials.test.mjs tools/sdk-signing-provider.test.mjs tools/materialize-signing.test.mjs tools/run-fallback-signing.test.mjs tools/agc-publish.test.mjs",
     "test:ohos": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs",
     "test:ohos:core": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs orcasql_core",
     "test:ohos:entry": "npm run check:ohos-tests && node tools/run-ohos-tests.mjs entry",
@@ -47,9 +49,12 @@
     "check": "npm run check:sql-editor && npm run check:editor-evidence && npm run build:core && npm run build:entry && npm run build:ohos-test && npm run test:ohos"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "@deveco-codegenie/mcp": "^0.2.6"
+  },
+  "devDependencies": {
+    "yauzl": "3.4.0"
   }
 }
