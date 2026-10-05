@@ -795,7 +795,7 @@ function inspectReleaseBindings(assessment, violations) {
     throw new Error('release binding assessment schema is invalid');
   }
   for (const operation of [
-    'setup-harmonyos', 'release-har', 'set-app-version',
+    'setup-harmonyos', 'build-unsigned', 'release-har', 'set-app-version',
     'materialize-signing', 'run-fallback-signing', 'agc-publish'
   ]) {
     const records = assessment.operations.filter((record) => record.operation === operation);

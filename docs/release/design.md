@@ -420,8 +420,10 @@ failures, including the extracted entries' identities and file digests. Setup ch
 tree before executing the optional build; cleanup refuses changed ownership or unrelated entries
 instead of recursively deleting foreign data. Only newly created empty parents are removed during
 rollback. The bounded manifest counts files and explicit/implicit directories against the
-selected extractor's entry limit, and validation streams directory membership. These checks detect observed
-filesystem changes, not an atomic OS execution lock.
+selected extractor's entry limit, and validation streams directory membership. File-backed ZIP
+preflight includes implicit ancestors in this budget and rejects inconsistent path casing before
+creating the destination. These checks detect observed filesystem changes, not an atomic OS
+execution lock.
 If downloaded-archive cleanup fails after extraction, setup cleans the owned extraction before
 rejecting and preserves each failure if cleanup also fails. ZIP descriptor closure completes before
 the extraction result is returned or a staging archive is removed.

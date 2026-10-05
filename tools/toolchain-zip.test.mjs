@@ -119,12 +119,55 @@ test('rejects unsafe, case-colliding, linked, and encrypted members before creat
     [{ name: '../escape' }], [{ name: 'a\\escape' }], [{ name: 'C:/escape' }],
     [{ name: 'a/NUL.txt' }], [{ name: '/root' }], [{ name: 'a./file' }],
     [{ name: 'a' }, { name: 'A' }], [{ name: 'a' }, { name: 'a/file' }],
+    [{ name: 'a/file' }, { name: 'a' }],
+    [{ name: 'a/', data: '', mode: 0o040700 }, { name: 'a/', data: '', mode: 0o040700 }],
     [{ name: 'symbolic', mode: 0o120777 }], [{ name: 'encrypted', flags: 1 }]
   ]) {
     const fixture = await archiveFixture(t, entries);
     await assert.rejects(fixture.extract());
     await assert.rejects(stat(join(fixture.root, 'installed')), { code: 'ENOENT' });
   }
+});
+
+test('rejects implicit ancestor case collisions before creating a destination', async (t) => {
+  for (const names of [
+    ['A/x', 'a/y'], ['tools/A/x', 'tools/a/y'], ['A/', 'a/y'], ['a/x', 'A/']
+  ]) {
+    await t.test(names.join(', '), async (subtest) => {
+      const fixture = await archiveFixture(subtest, names.map((name) =>
+        ({ name, data: '', mode: name.endsWith('/') ? 0o040700 : 0o100600 })), true);
+      await assertRejectedBeforeDestination(fixture);
+    });
+  }
+});
+
+test('implicit directories and files share the manifest entry limit without leaking a workspace', async (t) => {
+  for (const { names, maximumEntries } of [
+    { names: ['a/b'], maximumEntries: 1 },
+    { names: ['a/b/c'], maximumEntries: 2 },
+    { names: ['a/x', 'a/y'], maximumEntries: 2 },
+    { names: ['a/b/'], maximumEntries: 1 }
+  ]) {
+    await t.test(names.join(', '), async (subtest) => {
+      const fixture = await archiveFixture(subtest, names.map((name) =>
+        ({ name, data: '', mode: name.endsWith('/') ? 0o040700 : 0o100600 })), true);
+      fixture.limits.maximumEntries = maximumEntries;
+      await assertRejectedBeforeDestination(fixture);
+    });
+  }
+});
+
+test('accepts a manifest at its exact limit with explicit directories after their children', async (t) => {
+  const fixture = await archiveFixture(t, [
+    { name: 'a/b/c', data: 'fixture' }, { name: 'a/', data: '', mode: 0o040700 },
+    { name: 'a/b/', data: '', mode: 0o040700 }
+  ], true);
+  fixture.limits.maximumEntries = 3;
+  const result = await fixture.extract();
+  assert.equal(await readFile(join(result.path, 'a', 'b', 'c'), 'utf8'), 'fixture');
+  await result.validate();
+  await result.cleanup();
+  await assert.rejects(stat(result.path), { code: 'ENOENT' });
 });
 
 test('rejects archive digest, compressed size, entry count and expansion-limit violations', async (t) => {
@@ -356,6 +399,25 @@ async function temporaryRoot(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-toolchain-zip-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
   return root;
+}
+
+async function assertRejectedBeforeDestination(fixture) {
+  const destination = join(fixture.root, 'installed');
+  const originalMkdir = nativeFs.promises.mkdir;
+  let creationAttempted = false;
+  nativeFs.promises.mkdir = (...args) => {
+    if (args[0] === destination) creationAttempted = true;
+    return originalMkdir(...args);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fixture.extract());
+    assert.equal(creationAttempted, false);
+  } finally {
+    nativeFs.promises.mkdir = originalMkdir;
+    syncBuiltinESMExports();
+  }
+  await assert.rejects(stat(destination), { code: 'ENOENT' });
 }
 
 async function archiveFixture(t, entries, zip64 = false) {

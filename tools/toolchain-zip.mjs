@@ -194,6 +194,7 @@ export async function extractToolchainZip({
       const parts = entry.path.split('/');
       await ensureDirectories(entry.type === 'directory' ? parts : parts.slice(0, -1));
       if (entry.type === 'directory') continue;
+      if (manifest.size >= bounds.maximumEntries) throw new Error('Toolchain filesystem entry limit exceeded.');
       await assertParents(entry.path);
       const path = join(target, ...parts);
       const handle = await fs.open(path, constants.O_WRONLY | constants.O_CREAT |
@@ -392,9 +393,29 @@ async function readEntries(zip, limits) {
         integer(entry.compressedSize, 'toolchain compressed member size', limits.maximumBytes, 0);
         if (directory && entry.uncompressedSize !== 0) throw new Error('Nonempty ZIP directory.');
         expanded += entry.uncompressedSize;
-        if (expanded > limits.maximumExpandedBytes || entries.length >= limits.maximumEntries ||
-            paths.has(path.toLowerCase())) throw new Error('Toolchain ZIP bounds or path uniqueness failed.');
-        paths.set(path.toLowerCase(), directory ? 'directory' : 'file');
+        if (expanded > limits.maximumExpandedBytes || entries.length >= limits.maximumEntries) {
+          throw new Error('Toolchain ZIP bounds exceeded.');
+        }
+        const parts = path.split('/');
+        for (let length = 1; length <= parts.length; length++) {
+          const current = parts.slice(0, length).join('/');
+          const key = current.toLowerCase();
+          const explicit = length === parts.length;
+          const type = !explicit || directory ? 'directory' : 'file';
+          const existing = paths.get(key);
+          if (existing && (existing.path !== current || existing.type !== type ||
+              (explicit && existing.explicit))) {
+            throw new Error('Toolchain ZIP path uniqueness or casing failed.');
+          }
+          if (!existing) {
+            if (paths.size >= limits.maximumEntries) {
+              throw new Error('Toolchain filesystem entry limit exceeded.');
+            }
+            paths.set(key, { path: current, type, explicit });
+          } else if (explicit) {
+            existing.explicit = true;
+          }
+        }
         entries.push({ path, type: directory ? 'directory' : 'file', size: entry.uncompressedSize,
           mode: (mode & 0o100) ? 0o700 : 0o600, source: entry });
         zip.readEntry();
@@ -403,12 +424,6 @@ async function readEntries(zip, limits) {
     zip.readEntry();
   });
   if (entries.length !== zip.entryCount || !entries.length) throw new Error('ZIP entry count mismatch.');
-  for (const path of paths.keys()) {
-    const parts = path.split('/');
-    while (parts.pop() && parts.length) {
-      if (paths.get(parts.join('/')) === 'file') throw new Error('ZIP file is an ancestor directory.');
-    }
-  }
   return entries;
 }
 
