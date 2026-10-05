@@ -162,7 +162,9 @@ The last command is optional; its operator-created, non-secret input is
 changing files or creating the tag.
 
 Keep the existing release `.p12`, `.cer` certificate chain, and `.p7b` Profile outside the
-repository. Supply their actual paths and key alias in your own terminal; the paths below
+repository. Containment uses relative paths, including filesystem-root and UNC-root checkouts;
+adding a trailing separator does not make a repository-contained signing file external.
+Supply their actual paths and key alias in your own terminal; the paths below
 are examples, not directories created by the command:
 
 ```powershell

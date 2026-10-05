@@ -20,6 +20,13 @@ $passwords = [Collections.Generic.List[Security.SecureString]]::new()
 $stage = 'preflight'
 $exitCode = 0
 
+function Test-PathWithinRepository([string]$Repository, [string]$Path) {
+    $relative = [IO.Path]::GetRelativePath($Repository, $Path)
+    return (-not [IO.Path]::IsPathRooted($relative) -and $relative -ne '..' -and
+        -not $relative.StartsWith('..' + [IO.Path]::DirectorySeparatorChar, [StringComparison]::Ordinal) -and
+        -not $relative.StartsWith('..' + [IO.Path]::AltDirectorySeparatorChar, [StringComparison]::Ordinal))
+}
+
 function Get-CanonicalPath([string]$Path, [switch]$PrivateFile) {
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path))
     $item = Get-Item -LiteralPath $full -Force
@@ -32,7 +39,7 @@ function Get-CanonicalPath([string]$Path, [switch]$PrivateFile) {
     }
     if ($PrivateFile) {
         if ($item -isnot [IO.FileInfo] -or
-            $full.StartsWith($RepositoryRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            (Test-PathWithinRepository -Repository $RepositoryRoot -Path $full)) {
             throw 'Signing files must be regular files outside the repository.'
         }
     }

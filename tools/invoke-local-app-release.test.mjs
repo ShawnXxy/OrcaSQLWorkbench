@@ -61,6 +61,48 @@ test('a trailing repository separator cannot admit private signing files inside 
   await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
 });
 
+test('a filesystem-root checkout rejects signing files beneath that root', async (t) => {
+  const result = await runPathChecks(t, `
+$RepositoryRoot = [IO.Path]::GetPathRoot($FixtureFile)
+$accepted = $true
+try { $null = Get-CanonicalPath $FixtureFile -PrivateFile } catch {
+  if ($_.Exception.Message -ne 'Signing files must be regular files outside the repository.') { throw }
+  $accepted = $false
+}
+@{ accepted = $accepted } | ConvertTo-Json -Compress
+`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).accepted, false);
+});
+
+test('repository containment handles native roots, siblings and Windows UNC or cross-volume paths', async (t) => {
+  const cases = process.platform === 'win32' ? [
+    { root: 'C:\\', path: 'C:\\keys\\release.p12', inside: true },
+    { root: 'C:\\repo\\', path: 'C:\\repo\\keys\\release.p12', inside: true },
+    { root: 'C:\\repo', path: 'C:\\repo-keys\\release.p12', inside: false },
+    { root: 'C:\\repo', path: 'C:\\repo', inside: true },
+    { root: 'C:\\', path: 'D:\\keys\\release.p12', inside: false },
+    { root: '\\\\fixture.invalid\\share\\', path: '\\\\fixture.invalid\\share\\keys\\release.p12', inside: true },
+    { root: '\\\\fixture.invalid\\share', path: '\\\\fixture.invalid\\share\\keys\\release.p12', inside: true },
+    { root: '\\\\fixture.invalid\\share\\', path: '\\\\fixture.invalid\\other\\release.p12', inside: false }
+  ] : [
+    { root: '/', path: '/keys/release.p12', inside: true },
+    { root: '/repo/', path: '/repo/keys/release.p12', inside: true },
+    { root: '/repo', path: '/repo-keys/release.p12', inside: false },
+    { root: '/repo', path: '/repo', inside: true },
+    { root: '/repo', path: '/keys/release.p12', inside: false }
+  ];
+  const result = await runPathChecks(t, `
+$cases = ConvertFrom-Json -InputObject $CasesJson
+$observed = @(foreach ($case in $cases) {
+  Test-PathWithinRepository -Repository $case.root -Path $case.path
+})
+ConvertTo-Json -InputObject $observed -Compress
+`, cases);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), cases.map((entry) => entry.inside));
+});
+
 test('a cleanup failure warns that private signing files may remain without echoing child diagnostics', async (t) => {
   const fixture = await launcherFixture(t, 'cleanup-failure');
   const result = fixture.run();
@@ -97,6 +139,32 @@ test('launcher accepts both output channels at their exact character limit', asy
   assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
 });
 
+async function runPathChecks(t, body, cases = []) {
+  const directory = await mkdtemp(join(tmpdir(), 'orcasql-release-paths-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
+  const file = join(directory, 'synthetic.p12');
+  await writeFile(file, 'synthetic path fixture, not a keystore');
+  const script = join(directory, 'paths.ps1');
+  await writeFile(script, `
+param([string]$SourcePath, [string]$FixtureFile, [string]$CasesJson)
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($SourcePath, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'Launcher syntax is invalid.' }
+foreach ($name in @('Test-PathWithinRepository', 'Get-CanonicalPath')) {
+  $definition = $ast.Find({ param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+  }, $true)
+  if ($null -ne $definition) { . ([scriptblock]::Create($definition.Extent.Text)) }
+}
+${body}
+`);
+  return spawnSync(pwsh, ['-NoProfile', '-File', script, launcher, file, JSON.stringify(cases)], {
+    encoding: 'utf8', timeout: 30_000, windowsHide: true
+  });
+}
+
 async function launcherFixture(t, mode = 'success') {
   const directory = await mkdtemp(join(tmpdir(), 'orcasql-local-launcher-'));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
@@ -119,6 +187,7 @@ async function launcherFixture(t, mode = 'success') {
     'jbr/bin/java.exe', 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar']) {
     await save(join(home, ...path.split('/')), 'synthetic tool, not executable');
   }
+
   await save(join(credentials, 'keystore.p12'), 'synthetic-keystore');
   await save(join(credentials, 'profile.p7b'), 'synthetic-profile');
   const quote = (value) => `'${value.replaceAll("'", "''")}'`;
