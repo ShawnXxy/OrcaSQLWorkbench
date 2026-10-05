@@ -93,6 +93,25 @@ test('SDK composition preserves the admitted root checkpoint without executing o
   assert.deepEqual(fixture.secretReads, []);
 });
 
+test('SDK fingerprint subprocess receives the explicitly selected Git executable', async (t) => {
+  const fixture = await sdkFixture(t);
+  const original = fixture.adapter.sdkEffects.spawnSync;
+  let fingerprintCalls = 0;
+  fixture.adapter.sdkEffects.spawnSync = (file, args, options) => {
+    if (file === process.execPath) {
+      fingerprintCalls++;
+      assert.equal(args.at(-1), fixture.adapter.input.gitPath);
+      assert.equal(options.env.PATH, dirname(fixture.adapter.input.gitPath));
+    }
+    return original(file, args, options);
+  };
+  const adapter = createSdkSigningAdapter(fixture.adapter);
+  assert.deepEqual(await adapter.provider.resolveIdentity(fixture.adapter.input.identity),
+    fixture.adapter.input.identity);
+  assert.equal(fingerprintCalls, 1);
+  assert.equal(fixture.secretReads.length, 0);
+});
+
 test('default SDK binding drives actual command builders, identity resolution, result parsing and cleanup with low-level offline effects', async (t) => {
   const fixture = await sdkFixture(t);
   assert.equal(fixture.adapter.provider, undefined);

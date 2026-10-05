@@ -70,18 +70,20 @@ export const run = defineReleaseOperation('appBuildReady', async (adapter) => {
   childEnvironment.JAVA_HOME = dirname(dirname(toolchain.java));
   childEnvironment.DEVECO_NODE_HOME = dirname(toolchain.node);
   childEnvironment.DEVECO_SDK_HOME = toolchain.sdk;
-  const git = (args) => new TextDecoder('utf-8', { fatal: true }).decode(
+  const runGit = (args, options = {}) =>
     (operations.execFileSync ?? execFileSync)(toolchain.git, ['--no-pager', ...args], {
+      maxBuffer: 4 * 1024 * 1024, ...options,
       cwd: root, env: childEnvironment, stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true
-    })).trim();
+      timeout: 30_000, windowsHide: true
+    });
+  const git = (args) => new TextDecoder('utf-8', { fatal: true }).decode(runGit(args)).trim();
   const sourceCommit = git(['rev-parse', '--verify', 'HEAD']);
   const tagObject = git(['rev-parse', '--verify', `refs/tags/${input.tag}^{tag}`]);
   if (git(['rev-parse', '--verify', `${tagObject}^{commit}`]) !== sourceCommit) {
     throw new Error('Local APP annotated tag must identify the current commit.');
   }
-  const sourceFingerprint = computeProductionSourceFingerprint(root);
-  const committedFingerprint = computeProductionSourceFingerprintAtCommit(root, sourceCommit);
+  const sourceFingerprint = computeProductionSourceFingerprint(root, runGit);
+  const committedFingerprint = computeProductionSourceFingerprintAtCommit(root, sourceCommit, runGit);
   const identity = { releaseTag: input.tag, tagObject, sourceCommit, sourceFingerprint };
   await verifySource();
   const destination = await pathWithin(root, input.destination, true);
@@ -164,7 +166,7 @@ export const run = defineReleaseOperation('appBuildReady', async (adapter) => {
     if (git(['status', '--porcelain=v1', '-z', '--untracked-files=normal']) !== '' ||
         git(['rev-parse', '--verify', 'HEAD']) !== sourceCommit ||
         git(['rev-parse', '--verify', `refs/tags/${input.tag}^{tag}`]) !== tagObject ||
-        computeProductionSourceFingerprint(root) !== sourceFingerprint ||
+        computeProductionSourceFingerprint(root, runGit) !== sourceFingerprint ||
         committedFingerprint !== sourceFingerprint) {
       throw new Error('Local APP requires a clean, unchanged checkout and annotated tag.');
     }

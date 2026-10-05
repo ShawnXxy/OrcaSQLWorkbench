@@ -48,10 +48,11 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
-export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT) {
+export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT, runGit) {
   const root = resolve(repositoryRoot);
-  assertNoUntrackedProductionFiles(root);
-  const entries = trackedEntries(root)
+  const git = gitRunner(root, runGit);
+  assertNoUntrackedProductionFiles(git);
+  const entries = trackedEntries(git)
     .map((entry) => ({ ...entry, path: normalizeRepositoryPath(entry.path) }))
     .filter((entry) => isProductionSourcePath(entry.path))
     .sort(compareEntries);
@@ -67,9 +68,16 @@ export function computeProductionSourceFingerprint(repositoryRoot = DEFAULT_ROOT
   });
 }
 
-function assertNoUntrackedProductionFiles(root) {
-  const output = execFileSync('git', ['ls-files', '--others', '-z'], {
-    cwd: root,
+function gitRunner(root, runGit) {
+  if (runGit === undefined) {
+    return (args, options) => execFileSync('git', args, { ...options, cwd: root });
+  }
+  if (typeof runGit !== 'function') throw new TypeError('fingerprint Git runner must be a function');
+  return runGit;
+}
+
+function assertNoUntrackedProductionFiles(git) {
+  const output = git(['ls-files', '--others', '-z'], {
     encoding: 'buffer',
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true
@@ -86,27 +94,26 @@ function assertNoUntrackedProductionFiles(root) {
   }
 }
 
-export function computeProductionSourceFingerprintAtCommit(repositoryRoot, commit) {
+export function computeProductionSourceFingerprintAtCommit(repositoryRoot, commit, runGit) {
   if (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit)) {
     throw new Error('commit must be exactly 40 lowercase hexadecimal characters');
   }
   const root = resolve(repositoryRoot);
-  const resolvedCommit = execFileSync(
-    'git',
+  const git = gitRunner(root, runGit);
+  const resolvedCommit = git(
     ['rev-parse', '--verify', `${commit}^{commit}`],
-    { cwd: root, encoding: 'utf8', windowsHide: true }
+    { encoding: 'utf8', windowsHide: true }
   ).trim();
   if (resolvedCommit !== commit) {
     throw new Error(`commit does not resolve to the expected object: ${commit}`);
   }
-  const entries = commitEntries(root, commit)
+  const entries = commitEntries(git, commit)
     .map((entry) => ({ ...entry, path: normalizeRepositoryPath(entry.path) }))
     .filter((entry) => isProductionSourcePath(entry.path))
     .sort(compareEntries);
   return hashProductionFiles(entries, (entry) => {
     assertRegularGitMode(entry);
-    return execFileSync('git', ['show', `${commit}:${entry.path}`], {
-      cwd: root,
+    return git(['show', `${commit}:${entry.path}`], {
       encoding: 'buffer',
       maxBuffer: 512 * 1024 * 1024,
       windowsHide: true
@@ -188,9 +195,8 @@ function decodeProductionText(path, rawContent) {
   }
 }
 
-function trackedEntries(root) {
-  const output = execFileSync('git', ['ls-files', '--stage', '-z'], {
-    cwd: root,
+function trackedEntries(git) {
+  const output = git(['ls-files', '--stage', '-z'], {
     encoding: 'buffer',
     windowsHide: true
   });
@@ -201,12 +207,10 @@ function trackedEntries(root) {
   return parseGitEntries(output, 'index');
 }
 
-function commitEntries(root, commit) {
-  const output = execFileSync(
-    'git',
+function commitEntries(git, commit) {
+  const output = git(
     ['ls-tree', '-r', '-z', commit],
     {
-      cwd: root,
       encoding: 'buffer',
       maxBuffer: 64 * 1024 * 1024,
       windowsHide: true

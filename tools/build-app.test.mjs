@@ -37,6 +37,26 @@ test('local APP build works while hosted acquisition is blocked and never forwar
   ]);
 });
 
+test('all local APP fingerprint queries use the selected Git runner and sanitized environment', async (t) => {
+  const fixture = await buildFixture(t);
+  const result = await fixture.run();
+  assert.equal(result.artifact.role, 'app');
+  for (const command of ['ls-files', 'ls-tree', 'show']) {
+    assert(fixture.gitCalls.some((call) => call.args.includes(command)), `${command} bypassed the selected runner`);
+  }
+  for (const call of fixture.gitCalls) {
+    assert.equal(call.file, fixture.input.toolchain.git);
+    assert.equal(call.options.cwd, fixture.root);
+    assert.equal(call.options.timeout, 30_000);
+    assert.equal(call.options.env.HARMONYOS_STORE_PASSWORD, undefined);
+    assert.equal(call.options.env.RELEASE_SIGNING_ENABLED, undefined);
+    assert.equal(call.options.env.GITHUB_TOKEN, undefined);
+    assert.equal(call.options.env, fixture.gitCalls[0].options.env);
+    assert.equal(call.options.env.DEVECO_SDK_HOME, fixture.input.toolchain.sdk);
+    assert.equal(call.options.env.PATH, fixture.commands[0].options.env.PATH);
+  }
+});
+
 test('local APP delivery remains outside the Hvigor clean tree across repeated builds', async (t) => {
   const fixture = await buildFixture(t);
   const first = await fixture.run();
@@ -56,7 +76,7 @@ test('one release hashes its immutable Git commit once while retaining live sour
   const original = nativeChildProcess.execFileSync;
   let scans = 0;
   nativeChildProcess.execFileSync = (file, args, options) => {
-    if (options?.cwd === fixture.root && args[0] === 'ls-tree') scans++;
+    if (options?.cwd === fixture.root && args.includes('ls-tree')) scans++;
     return original(file, args, options);
   };
   syncBuiltinESMExports();
@@ -171,13 +191,14 @@ async function buildFixture(t) {
   git(['tag', '-a', 'v0.1.0', '-m', 'synthetic fixture']);
   const input = { schemaVersion: 1, tag: 'v0.1.0', toolchain,
     destination: '.release-output/v0.1.0/unsigned', commandTimeoutMs: 5000, maximumOutputBytes: 65536 };
-  const fixture = { root, input, git, commands: [], outputKind: 'valid',
+  const fixture = { root, input, git, commands: [], gitCalls: [], outputKind: 'valid',
     nativeOutput: join(root, 'build', 'outputs', 'default', 'OrcaSQL-default-unsigned.app') };
   fixture.run = () => run({ root, environment: {} }, () => ({
     root, input, platform: 'win32',
     environment: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
       HARMONYOS_STORE_PASSWORD: 'synthetic-private', RELEASE_SIGNING_ENABLED: 'true', GITHUB_TOKEN: 'synthetic' },
-    execFileSync(_file, args, options) {
+    execFileSync(file, args, options) {
+      fixture.gitCalls.push({ file, args, options });
       return execFileSync('git', args, { ...options, env: gitEnvironment });
     },
     spawnSync(file, args, options) {

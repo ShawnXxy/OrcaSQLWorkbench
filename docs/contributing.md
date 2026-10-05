@@ -176,6 +176,8 @@ npm run release:app:local -- `
 
 `-DevEcoHome` defaults to `C:\Program Files\Huawei\DevEco Studio`; override it for another
 installation. `-NodePath` and `-GitPath` can explicitly select the host executables.
+The selected Git executable is also used for working-tree and commit fingerprints, so
+`-GitPath` does not depend on finding another Git installation on `PATH`.
 The launcher builds before prompting for the two original passwords with masked input.
 Do not pass passwords as arguments or paste them into chat. The IDE backup's encrypted
 password representation is not an original password.
@@ -203,6 +205,9 @@ can leave material requiring operator inspection.
 If the launcher reports that private signing files may remain, inspect the `orcasql-signing-*`
 workspace in the configured temporary directory before retrying; an ordinary build failure
 and an unconfirmed credential cleanup are different outcomes.
+The launcher drains stdout and stderr in bounded chunks, retaining at most 1,048,576 UTF-16
+code units per channel. Exceeding either limit stops the owned child process tree and reports
+that private cleanup may require inspection; it does not echo the oversized child output.
 
 For a no-secret development package only, `npm run build:app:release` invokes Hvigor
 directly. Its unsigned `.app` is **not** the verified signed delivery above.

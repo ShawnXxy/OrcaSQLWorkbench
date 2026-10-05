@@ -70,6 +70,33 @@ test('a cleanup failure warns that private signing files may remain without echo
   assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
 });
 
+test('launcher enforces each output limit while a newline-free signing child is still running', async (t) => {
+  for (const channel of ['stdout', 'stderr']) {
+    await t.test(channel, async (subtest) => {
+      const fixture = await launcherFixture(subtest, `overflow-${channel}`);
+      const result = fixture.run();
+      assert.equal(result.error, undefined);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Release child output limit exceeded/);
+      assert.match(result.stderr, /Private signing files may remain/);
+      assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|synthetic-keystore/);
+      await assert.rejects(readFile(join(fixture.root, '.release-output', 'overflow-completed')), { code: 'ENOENT' });
+      const child = JSON.parse(await readFile(join(fixture.root, '.release-output', 'overflow-child.json')));
+      assert.throws(() => process.kill(child.pid, 0), { code: 'ESRCH' });
+      assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+    });
+  }
+});
+
+test('launcher accepts both output channels at their exact character limit', async (t) => {
+  const fixture = await launcherFixture(t, 'exact-output-limit');
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /parent-environment-preserved/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|synthetic-keystore/);
+  assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+});
+
 async function launcherFixture(t, mode = 'success') {
   const directory = await mkdtemp(join(tmpdir(), 'orcasql-local-launcher-'));
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
@@ -143,6 +170,14 @@ observed.push({stage,secrets,enabled:process.env.RELEASE_SIGNING_ENABLED,
     process.env.HARMONYOS_KEY_PASSWORD === ${JSON.stringify(canary)} &&
     Buffer.from(process.env.HARMONYOS_KEYSTORE_BASE64,'base64').toString() === 'synthetic-keystore'});
 fs.writeFileSync(record,JSON.stringify(observed));
+if (stage === 'materialize-signing' && ${JSON.stringify(mode)}.startsWith('overflow-')) {
+  fs.writeFileSync(path.join(directory,'overflow-child.json'), JSON.stringify({pid:process.pid}));
+  const stream = ${JSON.stringify(mode)} === 'overflow-stdout' ? process.stdout : process.stderr;
+  stream.write(${JSON.stringify(canary)} + 'x'.repeat(1048577 - ${JSON.stringify(canary)}.length));
+  await new Promise(resolve => setTimeout(resolve, 8000));
+  fs.writeFileSync(path.join(directory,'overflow-completed'), 'normal exit was reached');
+  process.exit(0);
+}
 if ((stage==='build-app' && ${JSON.stringify(mode)}==='build-failure') ||
     (stage==='materialize-signing' && ['sign-failure','cleanup-failure'].includes(${JSON.stringify(mode)}))) {
   if (${JSON.stringify(mode)} === 'cleanup-failure') console.error('ORCASQL_RELEASE_CLEANUP_REQUIRED');
@@ -160,8 +195,12 @@ if(stage==='build-app') {
 } else {
   fs.mkdirSync(path.dirname(input.outputPath),{recursive:true}); fs.writeFileSync(input.outputPath,'signed fixture');
   fs.writeFileSync(path.join(path.dirname(input.outputPath),'manifest.json'),'{}');
-  console.log(JSON.stringify({status:'signed',identity,artifact:{...input.artifact,path:input.outputPath,role:'app'},
-    manifest:{fileName:'manifest.json',byteLength:2,sha256:'e'.repeat(64)}}));
+  const receipt=JSON.stringify({status:'signed',identity,artifact:{...input.artifact,path:input.outputPath,role:'app'},
+    manifest:{fileName:'manifest.json',byteLength:2,sha256:'e'.repeat(64)}});
+  if (${JSON.stringify(mode)} === 'exact-output-limit') {
+    process.stderr.write('e'.repeat(1048576));
+    process.stdout.write(receipt + ' '.repeat(1048576 - receipt.length));
+  } else console.log(receipt);
 }
 `);
   return { root, prompts, run: () => spawnSync(pwsh, ['-NoProfile', '-File', wrapper], {

@@ -74,15 +74,43 @@ function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$J
     $process = [Diagnostics.Process]::new()
     $process.StartInfo = $start
     $started = $false
+    $outputLimitExceeded = $false
+    $streams = @()
     try {
         if (-not $process.Start()) { throw 'The local release child could not start.' }
         $started = $true
-        $stdout = $process.StandardOutput.ReadToEndAsync()
-        $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(3600000)) { throw 'The local release child exceeded its deadline.' }
-        $text = $stdout.GetAwaiter().GetResult()
-        $errorText = $stderr.GetAwaiter().GetResult()
-        if ($process.ExitCode -ne 0 -or $text.Length -gt 1048576 -or $errorText.Length -gt 1048576) {
+        foreach ($reader in @($process.StandardOutput, $process.StandardError)) {
+            $buffer = [char[]]::new(4096)
+            $streams += @{
+                Reader = $reader; Buffer = $buffer; Text = [Text.StringBuilder]::new()
+                Pending = $reader.ReadAsync($buffer, 0, $buffer.Length); End = $false
+            }
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $process.HasExited -or @($streams | Where-Object { -not $_.End }).Count -gt 0) {
+            if ($clock.ElapsedMilliseconds -ge 3600000) { throw 'The local release child exceeded its deadline.' }
+            foreach ($stream in $streams) {
+                if ($stream.End -or -not $stream.Pending.IsCompleted) { continue }
+                $count = $stream.Pending.GetAwaiter().GetResult()
+                if ($count -eq 0) {
+                    $stream.End = $true
+                    continue
+                }
+                if ($count -gt 1048576 - $stream.Text.Length) {
+                    $outputLimitExceeded = $true
+                    throw 'Release child output limit exceeded.'
+                }
+                [void]$stream.Text.Append($stream.Buffer, 0, $count)
+                $stream.Pending = $stream.Reader.ReadAsync($stream.Buffer, 0, $stream.Buffer.Length)
+            }
+            $pending = [Threading.Tasks.Task[]]@($streams |
+                Where-Object { -not $_.End } | ForEach-Object { $_.Pending })
+            if ($pending.Length -gt 0) { [void][Threading.Tasks.Task]::WaitAny($pending, 50) }
+            elseif (-not $process.HasExited) { [void]$process.WaitForExit(50) }
+        }
+        $text = $streams[0].Text.ToString()
+        $errorText = $streams[1].Text.ToString()
+        if ($process.ExitCode -ne 0) {
             if ([regex]::IsMatch($errorText, '(?m)^ORCASQL_RELEASE_CLEANUP_REQUIRED\r?$')) {
                 [Console]::Error.WriteLine('Private signing files may remain. Inspect orcasql-signing-* in the configured temporary directory before retrying.')
             }
@@ -90,15 +118,29 @@ function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$J
         }
         if ($Json) { return ConvertFrom-Json -InputObject $text -Depth 30 }
     } finally {
-        if ($started -and -not $process.HasExited) {
-            # Allow the bounded child to finish its own credential cleanup after an interrupted wait.
-            if (-not $process.WaitForExit(900000)) {
-                $process.Kill($true)
-                [Console]::Error.WriteLine('Release child terminated. Private-workspace cleanup requires operator inspection.')
+        try {
+            if ($outputLimitExceeded) {
+                [Console]::Error.WriteLine('Release child output limit exceeded; refusing its result.')
+                [Console]::Error.WriteLine('Private signing files may remain. Inspect orcasql-signing-* in the configured temporary directory before retrying.')
+            }
+            if ($started -and -not $process.HasExited) {
+                # An exceeded output budget stops immediately; other interruptions retain the cleanup grace.
+                if ($outputLimitExceeded -or -not $process.WaitForExit(900000)) {
+                    try { $process.Kill($true) } catch { if (-not $process.HasExited) { throw } }
+                    if (-not $process.WaitForExit(5000)) { throw 'Release child termination could not be confirmed.' }
+                    if (-not $outputLimitExceeded) {
+                        [Console]::Error.WriteLine('Release child terminated. Private-workspace cleanup requires operator inspection.')
+                    }
+                }
+            }
+        } finally {
+            $start.Environment.Clear()
+            $process.Dispose()
+            foreach ($stream in $streams) {
+                [Array]::Clear($stream.Buffer, 0, $stream.Buffer.Length)
+                [void]$stream.Text.Clear()
             }
         }
-        $start.Environment.Clear()
-        $process.Dispose()
     }
 }
 

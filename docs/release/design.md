@@ -114,6 +114,9 @@ tag, verifies SDK metadata and policy/profile snapshots, rejects stale or ambigu
 and validates the actual APP before returning its manifest.
 The immutable commit fingerprint is computed once per invocation. Live HEAD/tag references,
 working-tree contents and policy/profile snapshots are still rechecked at each guarded step.
+Both fingerprint helpers accept a caller-bound Git runner. APP building uses the same selected
+executable and filtered process environment for those queries as for its other Git checks;
+the SDK fingerprint subprocess also receives the selected executable explicitly.
 
 `app-release-artifact.mjs` checks the APP's `pack.info`, package inventory and embedded
 module descriptors against bundle/vendor/version, API 24, release mode and tablet/2in1 scope.
@@ -141,6 +144,10 @@ contains no persisted credentials.
 The CLI emits a fixed `ORCASQL_RELEASE_CLEANUP_REQUIRED` failure marker for private-cleanup
 errors, including aggregated errors. The launcher turns that marker into an operator-inspection
 warning without echoing raw child diagnostics.
+Launcher output is drained concurrently in fixed-size chunks, with a 1,048,576-UTF-16-code-unit
+limit on each channel before appending to its buffer. Overflow terminates the owned child tree,
+confirms its exit, and warns that private signing files may remain. Newline-free output cannot
+bypass the limit; ordinary bounded failures retain their sanitized cleanup signal.
 
 Manual packages live under ignored `.release-output/`, outside the project `build` directory
 removed by Hvigor clean. A destination must be new; owned APP/manifest staging reuses the existing

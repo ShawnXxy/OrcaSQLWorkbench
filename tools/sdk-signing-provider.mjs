@@ -17,7 +17,10 @@ const DIGEST = /^(?!0{64}$)[a-f0-9]{64}$/;
 const FINGERPRINT_MODULE = new URL('./source-fingerprint.mjs', import.meta.url).href;
 const FINGERPRINT_SCRIPT =
   `import { computeProductionSourceFingerprintAtCommit } from ${JSON.stringify(FINGERPRINT_MODULE)};` +
-  'process.stdout.write(computeProductionSourceFingerprintAtCommit(process.argv[1], process.argv[2]));';
+  'import { execFileSync } from "node:child_process";' +
+  'const runGit = (args, options) => execFileSync(process.argv[3], args,' +
+  '{ ...options, cwd: process.argv[1], env: process.env });' +
+  'process.stdout.write(computeProductionSourceFingerprintAtCommit(process.argv[1], process.argv[2], runGit));';
 
 export function validateSdkFallbackContract(contract, input) {
   const nonEmpty = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -81,7 +84,7 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
         if (fingerprint?.sourceCommit !== sourceCommit) {
           const sourceFingerprint = inspectBoundedProcess({
             file: process.execPath,
-            args: ['--input-type=module', '-e', FINGERPRINT_SCRIPT, root, sourceCommit],
+            args: ['--input-type=module', '-e', FINGERPRINT_SCRIPT, root, sourceCommit, input.gitPath],
             cwd: root, environment: executionEnvironment
           }, input.limits, ({ stdout }) => parseHex(stdout, 64), invoke);
           fingerprint = { sourceCommit, sourceFingerprint };
