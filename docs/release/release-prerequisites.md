@@ -4,8 +4,8 @@
 |---|---|
 | **Scope** | Human/external decisions, their existing record fields, and the evidence needed to activate and certify each release lane |
 | **Machine-readable record** | [`release-prerequisites.json`](release-prerequisites.json) |
-| **Last reviewed** | 2026-09-20 |
-| **Status** | Preparation only; no hosted, lab, signing, or publication approval or execution is supplied by this handoff |
+| **Last reviewed** | 2026-10-05 |
+| **Status** | Local APP identity/build, preview version mapping and primary-signing configuration are approved; hosted acquisition, fallback, AGC API publication and executed certification remain blocked |
 
 This record contains no credentials or signing material. Empty and `null` fields in the
 machine-readable records are unresolved inputs, not defaults. Assign the accountable roles below
@@ -18,6 +18,26 @@ This is the owner handoff for the existing [acceptance contract](mysql-v1-accept
 [artifact store](artifact-storage.md), not a second campaign or implementation backlog.
 Implementation status belongs in [current release design](design.md); unfinished engineering
 belongs in [the roadmap](../roadmap.md#46-build--release).
+
+## Manual preview configuration
+
+The owner-approved local route uses the installed Windows API-24 toolchain and manual AGC upload.
+`applicationIdentity` records `dev.orcas.orcasql` / `Orcas` / APP independently of the still-disabled
+AGC API contract. `localAppBuild` records SDK `6.1.1.125`, product `default`, and release mode.
+The preview mapping is `v0.1.0` -> `0.1.0` / versionCode `1000001`; later releases need explicit
+increasing mappings up to `2147483647`, and the core package version remains independent.
+
+Primary signing is approved for the existing SDK provider, using the five recorded secret names
+and private temporary-file/verification procedures. This authorizes the guarded local operation;
+it does not record a real release-key signature or enable fallback, hosted downloads, GitHub Release
+or AGC publication. Public `build-profile.json5` remains unsigned. The local command prompts for
+original passwords only in the operator's terminal, never in tracked files or chat.
+
+The operator must select a clean reviewed commit, create its matching annotated tag and provide
+the existing release keystore/certificate/Profile. No tag or real release signature has been
+created by this configuration change. APP and Profile checks, output/secret handling and manual
+upload steps are in [contributing](../contributing.md#local-app-release-with-manual-agc-upload).
+All physical acceptance and marketplace requirements below remain independent.
 
 ## Current evidence and its limits
 

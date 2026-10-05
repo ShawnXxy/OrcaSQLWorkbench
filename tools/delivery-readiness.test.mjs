@@ -32,6 +32,7 @@ const sources = new Map([
   ...[
     ['setup-harmonyos', 'hostedCiReady'],
     ['build-unsigned', 'hostedCiReady'],
+    ['build-app', 'appBuildReady'],
     ['set-app-version', 'tagVersionReady'],
     ['release-har', 'harReleaseReady'],
     ['materialize-signing', 'signingReady'],
@@ -45,9 +46,10 @@ const sources = new Map([
   ]),
   ...[
     'release-cli', 'release-policy', 'release-io', 'release-credentials',
-    'sdk-signing-provider', 'toolchain-zip', 'run-hvigor', 'check-release-readiness',
+    'sdk-signing-provider', 'toolchain-zip', 'app-release-artifact', 'run-hvigor', 'check-release-readiness',
     'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence', 'mysql-v1-evidence-input'
-  ].map((name) => [`tools/${name}.mjs`, '// Availability fixture, not behavioral proof.\n'])
+  ].map((name) => [`tools/${name}.mjs`, '// Availability fixture, not behavioral proof.\n']),
+  ['tools/invoke-local-app-release.ps1', '# Availability fixture, not behavioral proof.\n']
 ]);
 
 test('repository entry points do not supply approvals, tagged availability, or executed certification',

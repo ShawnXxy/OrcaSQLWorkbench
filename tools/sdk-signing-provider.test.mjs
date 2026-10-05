@@ -11,6 +11,7 @@ import { run as primary } from './materialize-signing.mjs';
 import { run as fallback } from './run-fallback-signing.mjs';
 import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
 import { inspectBoundedProcess, ReleaseOperationError } from './release-credentials.mjs';
+import { blockedReleasePrerequisites, makeApp } from './toolchain-test-fixtures.mjs';
 import {
   assertUnsignedZipLayout, createSdkSigningAdapter, inspectSdkSignature,
   SDK_MISSING_TRIGGER, SDK_SIGNING_PROVIDER_ID
@@ -27,6 +28,48 @@ const unsignedLog = [
   '09-20 22:00:00.004  ERROR - Write certificate chain error',
   '09-20 22:00:00.005  INFO - verify-app failed'
 ].join('\n') + '\n';
+
+test('pinned SDK inspection verifies APP metadata as well as its signature state', async (t) => {
+  const fixture = await sdkFixture(t);
+  const input = fixture.adapter.input;
+  const bytes = makeApp();
+  const path = join(fixture.root, 'input.app');
+  await fs.writeFile(path, bytes);
+  const artifact = { role: 'app', path, fileName: 'input.app', byteLength: bytes.length, sha256: digest(bytes) };
+  const application = {
+    bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0',
+    versionCode: 1000001, product: 'default', buildMode: 'release'
+  };
+  const inspect = (expected = application) => inspectSdkSignature({
+    artifact, application: expected, sdk: input.sdk, binding: input.binding,
+    temporaryDirectory: fixture.temporaryDirectory, limits: input.limits, effects: fixture.adapter.sdkEffects
+  });
+  assert.equal((await inspect()).state, 'unsigned');
+  fixture.forceSigned = true;
+  const verified = await inspect();
+  assert.equal(verified.state, 'signed');
+  assert.equal(verified.profileSha256, input.binding.expectedProfileSha256);
+  await assert.rejects(inspect({ ...application, versionCode: 1000002 }));
+  fixture.falseSuccess = true;
+  await assert.rejects(inspect());
+});
+
+test('APP signature verification rejects a validly signed Profile for another bundle', async (t) => {
+  const fixture = await sdkFixture(t);
+  const input = fixture.adapter.input;
+  const bytes = makeApp();
+  const path = join(fixture.root, 'input.app');
+  await fs.writeFile(path, bytes);
+  fixture.forceSigned = true;
+  fixture.profileBundle = 'dev.example.other';
+  await assert.rejects(inspectSdkSignature({
+    artifact: { role: 'app', path, fileName: 'input.app', byteLength: bytes.length, sha256: digest(bytes) },
+    application: { bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0',
+      versionCode: 1000001, product: 'default', buildMode: 'release' },
+    sdk: input.sdk, binding: input.binding, temporaryDirectory: fixture.temporaryDirectory,
+    limits: input.limits, effects: fixture.adapter.sdkEffects
+  }), { code: 'RELEASE_SIGNATURE_INVALID' });
+});
 
 test('default SDK composition is lazy and cannot inspect input or secrets before the operation guard', async () => {
   const adapter = new Proxy({}, { get() { assert.fail('disabled SDK construction'); } });
@@ -150,8 +193,7 @@ test('default SDK fallback rejects fallback-only approval before any credential 
   const fixture = await sdkFixture(t);
   const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
   const document = JSON.parse(await fs.readFile(path, 'utf8'));
-  const blocked = JSON.parse(await fs.readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8')).signing;
+  const blocked = blockedReleasePrerequisites().signing;
   document.signing = {
     ...blocked, approved: true, fallbackMechanism: 'fixture-fallback',
     fallbackTrigger: SDK_MISSING_TRIGGER, references: ['offline-fixture-owner-contract']
@@ -432,8 +474,7 @@ test('bounded output inspection returns only parsed results and wipes raw buffer
 
 async function sdkFixture(t) {
   const root = await temporaryRoot(t);
-  const prerequisites = JSON.parse(await fs.readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
+  const prerequisites = blockedReleasePrerequisites();
   const credentialNames = {
     storeFile: 'FIXTURE_STORE', storePassword: 'FIXTURE_STORE_PASSWORD', keyPassword: 'FIXTURE_KEY_PASSWORD',
     certpath: 'FIXTURE_CERTIFICATE', profile: 'FIXTURE_PROFILE'
@@ -532,6 +573,19 @@ async function sdkFixture(t) {
           assert.equal(decoded[decoded.indexOf('-keyPwd') + 1], values.FIXTURE_KEY_PASSWORD);
           writeFileSync(decoded[decoded.indexOf('-outFile') + 1], signedBytes);
           return output('fixture signing success');
+        }
+        if (args[2] === 'verify-profile') {
+          writeFileSync(args[args.indexOf('-outFile') + 1], JSON.stringify({
+            verifiedPassed: true, message: 'OK', content: {
+              type: 'release', 'distribution-type': 'app_gallery',
+              validity: { 'not-before': 1700000000, 'not-after': 2100000000 },
+              'bundle-info': {
+                'bundle-name': fixture.profileBundle ?? 'dev.orcas.orcasql',
+                'distribution-certificate': '-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n'
+              }
+            }
+          }));
+          return output('fixture Profile verification');
         }
         assert.equal(args[2], 'verify-app');
         fixture.events.push('verify');

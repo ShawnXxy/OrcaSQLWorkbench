@@ -6,7 +6,7 @@
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
 | **Last updated** | 2026-10-05 |
-| **Status** | Local checks, a guarded manual unsigned workflow, a dormant HAR release template, guarded signing operations, and separate code/delivery gates exist; hosted acquisition/execution, physical certification, and publication are not established |
+| **Status** | Local source-bound APP build and shared HAP/APP signing with manual AGC handoff are implemented; hosted acquisition/execution, real release signing, physical certification and publication remain unestablished |
 
 This document describes the implemented automation and its current guards. Remaining engineering
 bindings, external inputs, activation, and executed certification belong in
@@ -90,16 +90,71 @@ implemented; approved acquisition and actual hosted execution remain
 
 `tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
 validate [`release-prerequisites.json`](release-prerequisites.json) and derive independent
-`hostedCiReady`, `harReleaseReady`, `signingReady`, `fallbackReady`, and `appGalleryReady`
+`appBuildReady`, `hostedCiReady`, `harReleaseReady`, `signingReady`, `fallbackReady`, and `appGalleryReady`
 capabilities. These describe approval/configuration, not whether implementation files may exist.
 Unsigned acquisition/build execution depends on hosted CI readiness; its exact preflight-only
 workflow shape may exist while readiness is false. An active `release.yml` depends on hosted
 CI plus the approved tag/version and GitHub Release contracts. Primary signing configuration and
 operation activation depend on `signingReady`, fallback activation depends on `fallbackReady`,
-and AppGallery activation plus the application vendor depend on `appGalleryReady`. A wholly
+and AppGallery activation depends on `appGalleryReady`. The independent `applicationIdentity`
+record binds the application bundle/vendor and APP artifact type without enabling upload.
+`appBuildReady` additionally requires the approved local Windows SDK contract and version policy.
+When an AGC contract is approved, its vendor/artifact type must agree with that identity.
+Legacy records without the new local identity retain their existing HAP/vendor rules. A wholly
 unconfigured primary or fallback signing lane stays blocked without invalidating its complete
 sibling. Shared signing references are required by either ready lane without activating the other;
 a partially configured lane remains a consistency violation.
+
+### Local APP packaging and shared signing
+
+`build-app.mjs` is the guarded `appBuildReady` operation. It uses explicit installed-tool paths,
+the existing Hvigor wrapper, a fixed `default`/`release` clean APP build, and an allowlisted child
+environment without signing secrets. It requires a clean checkout at the requested annotated
+tag, verifies SDK metadata and policy/profile snapshots, rejects stale or ambiguous native output,
+and validates the actual APP before returning its manifest.
+The immutable commit fingerprint is computed once per invocation. Live HEAD/tag references,
+working-tree contents and policy/profile snapshots are still rechecked at each guarded step.
+
+`app-release-artifact.mjs` checks the APP's `pack.info`, package inventory and embedded
+module descriptors against bundle/vendor/version, API 24, release mode and tablet/2in1 scope.
+The outer archive and nested modules share bounded entry/expanded-byte budgets. Duplicate JSON
+keys, undeclared packages and inconsistent module metadata are errors.
+Source fingerprints exclude version/vendor/signing configuration; those fields are independently
+bound and rechecked rather than inferred from a matching fingerprint.
+
+`materialize-signing` reuses the existing SDK provider and private credential lifecycle for
+explicit HAP and APP artifact roles. HAP receipts retain their prior shape. APP input additionally
+requires the unsigned build manifest; signed APP delivery includes a matching `manifest.json`.
+The SDK verifies the signature and exports the certificate/Profile. APP verification also invokes
+`verify-profile`, requires a currently valid `release` / `app_gallery` Profile for the approved
+bundle, and checks its distribution certificate identity. Generic successful process exits or
+matching file extensions are not enough.
+
+`invoke-local-app-release.ps1` is a PowerShell 7.2+ input adapter, not another signing implementation.
+It builds first, checks signing readiness, then reads original passwords through masked terminal
+input. Only the signing child receives the existing five `HARMONYOS_*` values and the exact
+process-local enablement flag. It does not load the private IDE backup, mutate the parent's
+environment, install tools, or upload anything. Per-file local inputs are capped at 22,500 bytes
+for the Windows environment transport; the shared provider's own bounds still apply.
+Non-secret request files use create-new, delete-on-close handles; the reusable request parent
+contains no persisted credentials.
+The CLI emits a fixed `ORCASQL_RELEASE_CLEANUP_REQUIRED` failure marker for private-cleanup
+errors, including aggregated errors. The launcher turns that marker into an operator-inspection
+warning without echoing raw child diagnostics.
+
+Manual packages live under ignored `.release-output/`, outside the project `build` directory
+removed by Hvigor clean. A destination must be new; owned APP/manifest staging reuses the existing
+identity-bound extractor and rollback behavior. Changed or foreign content is preserved with
+an explicit failure. The manifest carries source/tag identities, app version, file bytes/digest
+and verified signer/Profile identities, never private material or machine paths.
+Unsigned and signed stages remain distinct, and `published` stays false.
+
+The installed SDK produced an unsigned preview APP on 2026-10-05. A separate disposable
+certificate-chain/Profile probe exercised native APP signing, APP/Profile verification and the
+production SDK inspection adapter. Those results establish the tested SDK behavior with synthetic
+material, not successful signing with the owner's release key, AGC acceptance or device certification.
+The operational command and prerequisites are in
+[contributing](../contributing.md#local-app-release-with-manual-agc-upload).
 
 ### Code completeness and local reproducibility
 
@@ -368,9 +423,10 @@ separately from configuration approval. The available implementations are:
 |---|---|
 | `setup-harmonyos.mjs` | Approved local archive or exact public HTTPS acquisition, digest/layout/platform checks, bounded ZIP/TAR/gzip extraction, and optional build in the same resolved child environment; no authenticated acquisition, cache, or `GITHUB_ENV` persistence |
 | `build-unsigned.mjs` | Guarded setup followed by fixed ohpm/Hvigor commands, isolated child environment, unchanged source identity, unsigned HAP layout checks, and a HAR/HAP digest manifest; no signing, `.app` publication package, or AGC upload |
+| `build-app.mjs` | Installed Windows SDK, clean annotated source, fixed unsigned release APP build, package/metadata checks and a source-bound manifest; no hosted acquisition or credentials |
 | `set-app-version.mjs` | Approved explicit capture/literal mappings from an annotated tag; no guessed version arithmetic; per-file atomic replacement, lock, and error rollback |
 | `release-har.mjs` | Concrete public GitHub REST draft-HAR reconciliation with immutable tag/source and returned digest checks; conflicts, moved tags, and incompatible existing assets fail |
-| `materialize-signing.mjs` / `run-fallback-signing.mjs` | Lazy `harmonyos-sdk-hap-sign-tool-v1` composition through `sdk-signing-provider.mjs`; pinned API-24/JBR tool identities, private credential/argument files, artifact/certificate/profile verification, and an independently rechecked pre-signing missing-tool fallback |
+| `materialize-signing.mjs` / `run-fallback-signing.mjs` | Shared HAP/APP SDK signing with pinned API-24/JBR identities, private credential files, certificate/Profile verification, APP manifests and independently guarded fallback |
 | `agc-publish.mjs` | Guarded publication orchestration, digest/status verification, bounded retry/polling, deduplication, and conflict handling through a provider; no complete default AppGallery wire binding |
 
 Ordinary release-artifact processing retains its 512 MiB/non-ZIP64 limits.

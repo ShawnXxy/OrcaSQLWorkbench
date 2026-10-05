@@ -12,6 +12,7 @@ export const RELEASE_ENABLEMENT = Object.freeze({
 });
 
 const OPERATION_VARIABLES = new Map([
+  ['appBuildReady', null],
   ['hostedCiReady', null],
   ['harReleaseReady', null],
   ['tagVersionReady', null],

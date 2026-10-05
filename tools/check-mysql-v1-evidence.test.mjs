@@ -2314,7 +2314,7 @@ async function createCertifiedCliFixture(t, name) {
   await mkdir(join(fixture.root, 'tools'), { recursive: true });
   for (const tool of [
     'release-cli', 'release-policy', 'release-io', 'release-credentials',
-    'sdk-signing-provider', 'setup-harmonyos', 'build-unsigned', 'toolchain-zip',
+    'sdk-signing-provider', 'setup-harmonyos', 'build-unsigned', 'build-app', 'app-release-artifact', 'toolchain-zip',
     'run-hvigor', 'set-app-version',
     'release-har', 'materialize-signing', 'run-fallback-signing', 'agc-publish',
     'check-release-readiness', 'delivery-readiness', 'source-fingerprint', 'check-mysql-v1-evidence',
@@ -2323,6 +2323,7 @@ async function createCertifiedCliFixture(t, name) {
     await writeFile(join(fixture.root, 'tools', `${tool}.mjs`),
       'export async function run(adapter) { return adapter.execute(); }\n');
   }
+  await writeFile(join(fixture.root, 'tools', 'invoke-local-app-release.ps1'), '# Synthetic availability fixture.\n');
   fixture.campaign.signedRuns = await createPassingSignedRuns(fixture);
   fixture.campaign.publicationRuns = [
     await createPublicationRun(fixture, fixture.campaign.signedRuns[0], 'cli-publication')

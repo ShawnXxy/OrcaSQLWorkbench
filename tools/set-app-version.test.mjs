@@ -5,9 +5,24 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { run } from './set-app-version.mjs';
 import { parseJson5Document } from './check-release-readiness.mjs';
 import { releaseSourceViolation } from './release-policy.mjs';
+
+test('approved preview version resolves without mutating the working tree', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const path = join(root, 'AppScope', 'app.json5');
+  const before = await fs.readFile(path);
+  const result = await run({ root }, {
+    root, input: { schemaVersion: 1, tag: 'v0.1.0', checkOnly: true }
+  });
+  assert.deepEqual(result, {
+    tag: 'v0.1.0', versionName: '0.1.0', versionCode: 1000001, prerelease: false,
+    corePackageVersion: null, changed: []
+  });
+  assert.deepEqual(await fs.readFile(path), before);
+});
 
 test('is canonical guarded source and rejects blocked runs before lazy factory access', async (t) => {
   const source = await fs.readFile(new URL('./set-app-version.mjs', import.meta.url), 'utf8');

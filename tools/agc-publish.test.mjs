@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { run } from './agc-publish.mjs';
+import { blockedReleasePrerequisites } from './toolchain-test-fixtures.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const enabled = { RELEASE_AGC_ENABLED: 'true' };
@@ -1419,8 +1420,7 @@ async function publicationFixture(t, { realTimers = false } = {}) {
   if (!realTimers) t.mock.timers.enable({ apis: ['setTimeout'] });
   const root = await mkdtemp(join(tmpdir(), 'orcasql-publication-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const prerequisites = JSON.parse(await readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8'));
+  const prerequisites = blockedReleasePrerequisites();
   const contract = {
     approved: true, applicationId: 'fixture-app', vendor: 'fixture-owner', destination: 'fixture-track',
     acceptedArtifactType: 'hap', secretNames: ['FIXTURE_AGC_CREDENTIAL'], clientIdentity: 'fixture-client',

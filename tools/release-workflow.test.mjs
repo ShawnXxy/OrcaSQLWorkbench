@@ -9,6 +9,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document, releaseConfigurationReadiness, releaseReadiness } from './check-release-readiness.mjs';
 import { defineReleaseOperation } from './release-policy.mjs';
+import { blockedReleasePrerequisites } from './toolchain-test-fixtures.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const checkerPath = join(repoRoot, 'tools', 'check-release-readiness.mjs');
@@ -792,12 +793,86 @@ test('activates version mutation only from its own approved policy', async (t) =
   const readiness = await releaseReadiness(root);
   assert.equal(readiness.tagVersionReady, true);
   assert.deepEqual(readiness.capabilities, {
+    appBuildReady: false,
     hostedCiReady: false,
     harReleaseReady: false,
     signingReady: false,
     fallbackReady: false,
     appGalleryReady: false
   });
+});
+
+test('manual APP readiness does not enable hosted acquisition or AGC', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveManualApp(root);
+  const readiness = await releaseConfigurationReadiness(root);
+  assert.deepEqual(readiness.violations, []);
+  assert.equal(readiness.tagVersionReady, true);
+  assert.equal(readiness.capabilities.appBuildReady, true);
+  for (const capability of ['hostedCiReady', 'harReleaseReady', 'signingReady', 'fallbackReady', 'appGalleryReady']) {
+    assert.equal(readiness.capabilities[capability], false);
+  }
+  const run = defineReleaseOperation('appBuildReady', (adapter) => adapter.perform());
+  assert.equal(await run({ root }, { root, perform: () => 'local APP build' }), 'local APP build');
+});
+
+test('manual APP approval fails closed before adapter access', async (t) => {
+  for (const [label, change] of [
+    ['unapproved identity', (value) => { value.applicationIdentity.approved = false; }],
+    ['missing bundle', (value) => { delete value.applicationIdentity.bundleName; }],
+    ['different bundle', (value) => { value.applicationIdentity.bundleName = 'dev.example.other'; }],
+    ['wrong artifact', (value) => { value.applicationIdentity.artifactType = 'hap'; }],
+    ['unapproved build', (value) => { value.localAppBuild.approved = false; }],
+    ['missing build references', (value) => { value.localAppBuild.references = []; }],
+    ['wrong source', (value) => { value.localAppBuild.source = 'unapproved-download'; }],
+    ['wrong platform', (value) => { value.localAppBuild.platform = 'linux'; }],
+    ['wrong SDK', (value) => { value.localAppBuild.sdkVersion = 'unknown'; }],
+    ['wrong API', (value) => { value.localAppBuild.apiLevel = 25; }],
+    ['wrong product', (value) => { value.localAppBuild.product = 'unknown'; }],
+    ['debug build', (value) => { value.localAppBuild.buildMode = 'debug'; }],
+    ['unapproved version', (value) => { value.tagVersionPolicy.approved = false; }]
+  ]) {
+    await t.test(label, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveManualApp(root);
+      const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+      const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+      change(prerequisites);
+      await writeFile(path, JSON.stringify(prerequisites));
+      let reads = 0;
+      const run = defineReleaseOperation('appBuildReady', async (adapter) => adapter());
+      await assert.rejects(run({ root }, () => { reads++; return { root }; }),
+        /release activation|application identity|local APP build/i);
+      assert.equal(reads, 0);
+    });
+  }
+});
+
+test('manual application identity must agree with any approved AGC identity', async (t) => {
+  const root = await createBlockedFixture(t);
+  await approveManualApp(root);
+  await approveAppGallery(root);
+  const readiness = await releaseConfigurationReadiness(root);
+  assert.match(readiness.violations.join('\n'), /AppGallery.*application identity/);
+});
+
+test('manual APP readiness retains the application and policy snapshots', async (t) => {
+  for (const field of ['vendor', 'versionName', 'versionCode', 'policy']) {
+    await t.test(field, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveManualApp(root);
+      const readiness = await releaseConfigurationReadiness(root);
+      assert.equal(readiness.capabilities.appBuildReady, true);
+      const path = field === 'policy'
+        ? join(root, 'docs', 'release', 'release-prerequisites.json')
+        : join(root, 'AppScope', 'app.json5');
+      const document = JSON.parse(await readFile(path, 'utf8'));
+      if (field === 'policy') document.localAppBuild.approved = false;
+      else document.app[field] = field === 'versionCode' ? 1000002 : 'changed';
+      await writeFile(path, JSON.stringify(document));
+      await assert.rejects(readiness.verifyPolicy(), /changed/);
+    });
+  }
 });
 
 test('rejects malformed approved policy before sensitive operations', async (t) => {
@@ -960,11 +1035,14 @@ test('rejects callback breakouts that still form syntactically valid ES modules'
   }
 });
 
-test('keeps every current delivery requirement fail-closed', () => {
+test('admits approved local configuration while remote delivery requirements remain fail-closed', () => {
+  for (const flag of ['--require-app-build-ready', '--require-signing-ready']) {
+    const result = runChecker(repoRoot, repoRoot, [flag]);
+    assert.equal(result.status, 0, result.stderr);
+  }
   const requirements = [
     ['--require-hosted-ci-ready', 'hostedCiReady'],
     ['--require-har-release-ready', 'harReleaseReady'],
-    ['--require-signing-ready', 'signingReady'],
     ['--require-fallback-ready', 'fallbackReady'],
     ['--require-appgallery-ready', 'appGalleryReady'],
     ['--require-delivery-ready', 'deliveryReady']
@@ -977,9 +1055,9 @@ test('keeps every current delivery requirement fail-closed', () => {
   }
 });
 
-test('blocks real-repository sensitive operations even when both flags are true', async () => {
+test('blocks unapproved real-repository fallback and publication even when both flags are true', async () => {
   const effects = [];
-  for (const capability of ['signingReady', 'fallbackReady', 'appGalleryReady']) {
+  for (const capability of ['fallbackReady', 'appGalleryReady']) {
     const run = defineReleaseOperation(capability, (adapter) => adapter.perform());
     await assert.rejects(run({
       root: repoRoot,
@@ -1443,7 +1521,9 @@ test('approved configuration permits each lane but cannot prove delivery', async
 
   const readiness = await releaseReadiness(root);
   assert.deepEqual(readiness.violations, []);
-  assert.ok(Object.values(readiness.capabilities).every((value) => value === true));
+  assert.equal(readiness.capabilities.appBuildReady, false);
+  assert.ok(Object.entries(readiness.capabilities).filter(([key]) => key !== 'appBuildReady')
+    .every(([, value]) => value === true));
   assert.equal(readiness.delivery.configurationReady, true);
   assert.equal(readiness.delivery.implementationAvailable, false);
   assert.equal(readiness.delivery.certificationComplete, false);
@@ -1668,8 +1748,7 @@ async function createBlockedFixture(t) {
 
   await writeFixture(root, 'docs/release/toolchain-evidence.json',
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }, null, 2) + '\n');
-  const prerequisites = await readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'), 'utf8');
+  const prerequisites = JSON.stringify(blockedReleasePrerequisites(), null, 2);
   await writeFixture(root, 'docs/release/release-prerequisites.json', prerequisites);
   await writeFixture(root, 'AppScope/app.json5',
     '{ "app": { "vendor": "example" } }\n');
@@ -1698,6 +1777,31 @@ async function approveDraftRelease(root) {
     references: ['test-only']
   };
   await writeFile(prerequisitesPath, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
+}
+
+async function approveManualApp(root) {
+  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisites = JSON.parse(await readFile(path, 'utf8'));
+  prerequisites.applicationIdentity = {
+    approved: true, bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', artifactType: 'app',
+    references: ['synthetic manual application approval']
+  };
+  prerequisites.localAppBuild = {
+    approved: true, source: 'installed-deveco', platform: 'win32',
+    sdkVersion: '6.1.1.125', apiLevel: 24, product: 'default', buildMode: 'release',
+    references: ['synthetic local build approval']
+  };
+  prerequisites.tagVersionPolicy = {
+    approved: true, tagPattern: '^v(?<versionName>0\\.1\\.0)$',
+    versionNameMapping: '{"capture":"versionName"}',
+    versionCodeMapping: '{"values":{"v0.1.0":1000001}}',
+    maximumVersionCode: 2147483647, preReleasePolicy: 'reject', updateCorePackageVersion: false,
+    references: ['synthetic explicit preview mapping']
+  };
+  await writeFile(path, JSON.stringify(prerequisites));
+  await writeFixture(root, 'AppScope/app.json5', JSON.stringify({
+    app: { bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0', versionCode: 1000001 }
+  }));
 }
 
 async function approveHostedCi(root) {

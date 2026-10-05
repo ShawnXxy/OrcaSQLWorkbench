@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import {
   boundedInteger, buildSdkSigningCommand, buildSdkVerificationCommand, hashRegularArtifact, hasProviderErrorCode,
   inspectBoundedProcess, ReleaseOperationError, requireAbsent, requireRelease,
+  readSigningArtifactBytes,
   sanitizeProviderError, SDK_SIGNING_PROVIDER_ID, validateArtifact, validateCredentialFiles, validateIdentity,
   withCredentialFiles
 } from './release-credentials.mjs';
@@ -118,14 +119,21 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
         }
         throw new ReleaseOperationError('RELEASE_FALLBACK_REFUSED', 'The primary signing tool is no longer missing');
       },
-      async inspectSignature({ artifact }) {
+      async inspectSignature({ artifact, application }) {
         return inspectSdkSignature({
-          artifact, sdk, binding: input.binding, temporaryDirectory: input.temporaryDirectory,
+          artifact, application, sdk, binding: input.binding, temporaryDirectory: input.temporaryDirectory,
           limits: input.limits, effects: sdkEffects
         });
       },
       async signCommand(staging) {
         await verifySdkTools(sdk, sdkEffects);
+        if (input.artifact.role === 'app') {
+          await inspectSdkAppProfile({
+            path: staging.credentialFiles.get(sdk.credentialNames.profile),
+            application: staging.application, directory: staging.directory, sdk,
+            binding: input.binding, limits: input.limits, effects: sdkEffects
+          });
+        }
         return buildSdkSigningCommand({ ...staging, sdk, fs, hashTool: sdkEffects.hashTool });
       }
     }
@@ -164,12 +172,16 @@ function parseHex(bytes, length) {
 }
 
 export async function inspectSdkSignature({
-  artifact, sdk, binding, temporaryDirectory, limits, effects = {}
+  artifact, application, sdk, binding, temporaryDirectory, limits, effects = {}
 }) {
   validateArtifact(artifact);
   const fs = effects.fs ?? filesystem;
   await verifySdkRuntime(sdk, limits, effects, dirname(artifact.path));
   await hashRegularArtifact(artifact.path, artifact, fs);
+  if (artifact.role === 'app') {
+    const { inspectAppArchive } = await import('./app-release-artifact.mjs');
+    inspectAppArchive(await readSigningArtifactBytes(artifact, fs), application);
+  }
   return withCredentialFiles({
     temporaryDirectory, files: [], approvedNames: [], fs,
     platform: effects.platform, protectDirectory: effects.protectDirectory
@@ -228,17 +240,63 @@ export async function inspectSdkSignature({
       const profile = await hashRegularArtifact(profilePath, undefined, fs);
       requireRelease(profile.sha256 === binding.expectedProfileSha256,
         'RELEASE_SIGNATURE_INVALID', 'Verified profile bytes differ from the approved profile identity');
+      if (artifact.role === 'app') {
+        await inspectSdkAppProfile({ path: profilePath, application, directory, sdk, binding, limits, effects });
+      }
       await hashRegularArtifact(artifact.path, artifact, fs);
-      return {
+      const result = {
         state, sha256: artifact.sha256, signerSha256: binding.expectedSignerSha256,
         verifier: 'harmonyos-hap-sign-tool-6.1.1.125'
       };
+      if (artifact.role === 'app') result.profileSha256 = binding.expectedProfileSha256;
+      return result;
     } catch (error) {
       throw sanitizeProviderError(error, 'RELEASE_SIGNATURE_INVALID');
     } finally {
       chainBytes.fill(0);
     }
   });
+}
+
+async function inspectSdkAppProfile({ path, application, directory, sdk, binding, limits, effects }) {
+  const fs = effects.fs ?? filesystem;
+  const { parseJsonDocument } = await import('./release-io.mjs');
+  const before = await hashRegularArtifact(path, undefined, fs, 1024 * 1024);
+  requireRelease(before.sha256 === binding.expectedProfileSha256,
+    'RELEASE_SIGNATURE_INVALID', 'APP Profile differs from its approved identity');
+  const outputPath = join(directory, 'app-profile-verification.json');
+  await requireAbsent(outputPath, fs);
+  inspectBoundedProcess({
+    file: sdk.javaPath, args: ['-jar', sdk.signToolPath, 'verify-profile', '-inFile', path, '-outFile', outputPath],
+    cwd: directory, environment: []
+  }, limits, () => null, effects.spawnSync);
+  const output = await fs.lstat(outputPath);
+  requireRelease(output.isFile() && !output.isSymbolicLink() && output.nlink === 1 &&
+    output.size > 0 && output.size <= 1024 * 1024,
+  'RELEASE_SIGNATURE_INVALID', 'APP Profile verification must produce bounded JSON');
+  const bytes = await fs.readFile(outputPath);
+  try {
+    const verified = parseJsonDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'APP Profile verification');
+    const profile = verified.content;
+    const now = (effects.now ?? Date.now)() / 1000;
+    requireRelease(verified.verifiedPassed === true && profile?.type === 'release' &&
+      profile['distribution-type'] === 'app_gallery' &&
+      profile['bundle-info']?.['bundle-name'] === application.bundleName &&
+      Number.isSafeInteger(profile.validity?.['not-before']) &&
+      Number.isSafeInteger(profile.validity?.['not-after']) &&
+      profile.validity['not-before'] <= now && profile.validity['not-after'] > now,
+    'RELEASE_SIGNATURE_INVALID', 'APP Profile must be a valid release/app_gallery Profile for the approved bundle');
+    const certificate = (effects.parseCertificate ?? ((value) => new X509Certificate(value)))(
+      profile['bundle-info']['distribution-certificate']);
+    requireRelease(certificate.ca === false &&
+      createHash('sha256').update(certificate.raw).digest('hex') === binding.expectedSignerSha256,
+    'RELEASE_SIGNATURE_INVALID', 'APP Profile must bind the approved distribution certificate');
+    await hashRegularArtifact(path, before, fs, 1024 * 1024);
+  } catch (error) {
+    throw sanitizeProviderError(error, 'RELEASE_SIGNATURE_INVALID');
+  } finally {
+    bytes.fill(0);
+  }
 }
 
 export async function assertUnsignedZipLayout(path, fs = filesystem) {

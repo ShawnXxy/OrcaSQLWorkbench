@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { manualAppPrerequisites } from './toolchain-test-fixtures.mjs';
+
+const launcher = fileURLToPath(new URL('./invoke-local-app-release.ps1', import.meta.url));
+const pwsh = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
+const canary = 'fixture "quotes" \\slash @#$;&|()';
+
+test('local PowerShell handoff gives secrets only to the signing child and preserves the parent environment', async (t) => {
+  const fixture = await launcherFixture(t);
+  const result = fixture.run();
+  assert.equal(result.status, 0, result.stderr);
+  const observed = JSON.parse(await readFile(join(fixture.root, '.release-output', 'observed.json')));
+  assert.deepEqual(observed.map((item) => item.stage), ['build-app', 'materialize-signing']);
+  assert.deepEqual(observed[0].secrets, []);
+  assert.equal(observed[0].enabled, undefined);
+  assert.equal(observed[1].receivedExpected, true);
+  assert.equal(observed[1].secrets.length, 5);
+  assert.equal(observed[1].enabled, 'true');
+  assert.equal((await readFile(fixture.prompts, 'utf8')).trim().split('\n').length, 2);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|original-parent-secret/);
+  assert.match(result.stdout, /parent-environment-preserved/);
+  const requests = await readdir(join(fixture.root, '.release-output', 'requests'));
+  assert.deepEqual(requests, []);
+});
+
+test('failed build never prompts for passwords or starts signing', async (t) => {
+  const fixture = await launcherFixture(t, 'build-failure');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
+  const observed = JSON.parse(await readFile(join(fixture.root, '.release-output', 'observed.json')));
+  assert.deepEqual(observed.map((item) => item.stage), ['build-app']);
+  assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+});
+
+test('password cancellation and signing failures do not leak values or retain request files', async (t) => {
+  for (const mode of ['cancel', 'sign-failure']) {
+    await t.test(mode, async (subtest) => {
+      const fixture = await launcherFixture(subtest, mode);
+      const result = fixture.run();
+      assert.notEqual(result.status, 0);
+      assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|synthetic-keystore/);
+      const observed = JSON.parse(await readFile(join(fixture.root, '.release-output', 'observed.json')));
+      assert.equal(observed.filter((item) => item.stage === 'materialize-signing').length,
+        mode === 'cancel' ? 0 : 1);
+      assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+    });
+  }
+});
+
+test('a trailing repository separator cannot admit private signing files inside the checkout', async (t) => {
+  const fixture = await launcherFixture(t, 'inside-repository');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
+});
+
+test('a cleanup failure warns that private signing files may remain without echoing child diagnostics', async (t) => {
+  const fixture = await launcherFixture(t, 'cleanup-failure');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Private signing files may remain/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|synthetic-keystore/);
+  assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+});
+
+async function launcherFixture(t, mode = 'success') {
+  const directory = await mkdtemp(join(tmpdir(), 'orcasql-local-launcher-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
+  const root = join(directory, 'repo with spaces');
+  const home = join(directory, 'DevEco with spaces');
+  const credentials = mode === 'inside-repository' ? join(root, 'private inputs') : join(directory, 'private inputs');
+  const prompts = join(directory, 'prompts.txt');
+  const save = async (path, value) => {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, value);
+  };
+  const prerequisites = manualAppPrerequisites();
+  prerequisites.signing = {
+    approved: true, primaryMechanism: 'harmonyos-sdk-hap-sign-tool-v1',
+    references: ['synthetic-contract']
+  };
+  await save(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify(prerequisites));
+  await save(join(root, 'tools', 'check-release-readiness.mjs'), 'process.exit(0);\n');
+  for (const path of ['tools/hvigor/bin/hvigorw.bat', 'tools/node/node.exe', 'tools/ohpm/bin/ohpm.bat',
+    'jbr/bin/java.exe', 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar']) {
+    await save(join(home, ...path.split('/')), 'synthetic tool, not executable');
+  }
+  await save(join(credentials, 'keystore.p12'), 'synthetic-keystore');
+  await save(join(credentials, 'profile.p7b'), 'synthetic-profile');
+  const quote = (value) => `'${value.replaceAll("'", "''")}'`;
+  const wrapper = join(directory, 'run.ps1');
+  await save(wrapper, `
+$ErrorActionPreference = 'Stop'
+$rsa = [System.Security.Cryptography.RSA]::Create(2048)
+try {
+  $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=Local fixture', $rsa,
+    [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
+  $certificate = $request.CreateSelfSigned([DateTimeOffset]::UtcNow.AddDays(-1), [DateTimeOffset]::UtcNow.AddDays(1))
+  try {
+    [IO.File]::WriteAllBytes(${quote(join(credentials, 'certificate.cer'))},
+      $certificate.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+  } finally { $certificate.Dispose() }
+} finally { $rsa.Dispose() }
+function global:Read-Host {
+  param([string]$Prompt, [switch]$AsSecureString)
+  [IO.File]::AppendAllText(${quote(prompts)}, "prompt" + [Environment]::NewLine)
+  if (${quote(mode)} -eq 'cancel') { throw 'synthetic cancellation' }
+  return ConvertTo-SecureString ${quote(canary)} -AsPlainText -Force
+}
+$env:HARMONYOS_STORE_PASSWORD = 'original-parent-secret'
+$before = $env:HARMONYOS_STORE_PASSWORD
+$global:LASTEXITCODE = 0
+& ${quote(launcher)} -RepositoryRoot ${quote(mode === 'inside-repository' ? root + '/' : root)} -Tag 'v0.1.0' -DevEcoHome ${quote(home)} ` +
+    `-KeyStorePath ${quote(join(credentials, 'keystore.p12'))} -CertificatePath ${quote(join(credentials, 'certificate.cer'))} ` +
+    `-ProfilePath ${quote(join(credentials, 'profile.p7b'))} -KeyAlias 'fixture-key' -NodePath ${quote(process.execPath)} ` +
+    `-GitPath ${quote(process.execPath)}
+$resultCode = $LASTEXITCODE
+if ($env:HARMONYOS_STORE_PASSWORD -ne $before) { throw 'parent environment changed' }
+Write-Output 'parent-environment-preserved'
+if ($resultCode -ne 0) { exit $resultCode }
+`);
+  await save(join(root, 'tools', 'release-cli.mjs'), `
+import fs from 'node:fs';
+import path from 'node:path';
+const stage = process.argv[2];
+const file = process.argv[process.argv.indexOf('--input') + 1];
+const input = JSON.parse(fs.readFileSync(path.resolve(file),'utf8'));
+const directory = path.resolve('.release-output');
+fs.mkdirSync(directory,{recursive:true});
+const record = path.join(directory,'observed.json');
+const observed = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record)) : [];
+const secrets = Object.keys(process.env).filter(key=>key.startsWith('HARMONYOS_'));
+observed.push({stage,secrets,enabled:process.env.RELEASE_SIGNING_ENABLED,
+  receivedExpected: stage === 'materialize-signing' &&
+    process.env.HARMONYOS_STORE_PASSWORD === ${JSON.stringify(canary)} &&
+    process.env.HARMONYOS_KEY_PASSWORD === ${JSON.stringify(canary)} &&
+    Buffer.from(process.env.HARMONYOS_KEYSTORE_BASE64,'base64').toString() === 'synthetic-keystore'});
+fs.writeFileSync(record,JSON.stringify(observed));
+if ((stage==='build-app' && ${JSON.stringify(mode)}==='build-failure') ||
+    (stage==='materialize-signing' && ['sign-failure','cleanup-failure'].includes(${JSON.stringify(mode)}))) {
+  if (${JSON.stringify(mode)} === 'cleanup-failure') console.error('ORCASQL_RELEASE_CLEANUP_REQUIRED');
+  console.error(process.env.HARMONYOS_STORE_PASSWORD ?? 'synthetic build error'); process.exit(1);
+}
+const identity={releaseTag:'v0.1.0',tagObject:'a'.repeat(40),sourceCommit:'b'.repeat(40),sourceFingerprint:'c'.repeat(64)};
+const application={bundleName:'dev.orcas.orcasql',vendor:'Orcas',versionName:'0.1.0',versionCode:1000001,product:'default',buildMode:'release'};
+if(stage==='build-app') {
+  const destination=path.resolve(input.destination); fs.mkdirSync(destination,{recursive:true});
+  const artifact={role:'app',fileName:'OrcaSQL-0.1.0-unsigned.app',path:path.join(destination,'OrcaSQL-0.1.0-unsigned.app'),byteLength:7,sha256:'d'.repeat(64)};
+  fs.writeFileSync(artifact.path,'fixture');
+  fs.writeFileSync(path.join(destination,'manifest.json'),JSON.stringify({schemaVersion:1,identity,application,artifact,signature:null,published:false}));
+  console.log(JSON.stringify({schemaVersion:1,identity,application,artifact,signed:false,published:false,
+    manifestPath:path.join(destination,'manifest.json'),manifestRelativePath:input.destination+'/manifest.json'}));
+} else {
+  fs.mkdirSync(path.dirname(input.outputPath),{recursive:true}); fs.writeFileSync(input.outputPath,'signed fixture');
+  fs.writeFileSync(path.join(path.dirname(input.outputPath),'manifest.json'),'{}');
+  console.log(JSON.stringify({status:'signed',identity,artifact:{...input.artifact,path:input.outputPath,role:'app'},
+    manifest:{fileName:'manifest.json',byteLength:2,sha256:'e'.repeat(64)}}));
+}
+`);
+  return { root, prompts, run: () => spawnSync(pwsh, ['-NoProfile', '-File', wrapper], {
+    encoding: 'utf8', timeout: 30_000, windowsHide: true
+  }) };
+}

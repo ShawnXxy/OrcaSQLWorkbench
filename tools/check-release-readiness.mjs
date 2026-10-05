@@ -65,6 +65,10 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/test.mjs'
 ]);
 const REVIEWED_TOOL_PATHS = new Set([
+  'app-release-artifact.mjs',
+  'app-release-artifact.test.mjs',
+  'invoke-local-app-release.ps1',
+  'invoke-local-app-release.test.mjs',
   'audit-mysql-v1-logs.mjs',
   'audit-mysql-v1-logs.test.mjs',
   'mysql-v1-campaign.mjs',
@@ -90,6 +94,13 @@ const REVIEWED_TOOL_PATHS = new Set([
   'verify-mysql-v1-migration.test.mjs'
 ]);
 const PLANNED_RELEASE_TOOLS = new Map([
+  ['build-app.mjs', {
+    kind: 'guarded-source',
+    capability: 'appBuildReady'
+  }],
+  ['build-app.test.mjs', {
+    kind: 'offline-test'
+  }],
   ['build-unsigned.mjs', {
     kind: 'guarded-source',
     capability: 'hostedCiReady'
@@ -142,6 +153,7 @@ const PLANNED_RELEASE_TOOLS = new Map([
 ]);
 const IGNORED_TOOL_DIRECTORIES = new Set(['build', 'coverage', 'dist', 'node_modules']);
 const REQUIREMENT_FLAGS = new Map([
+  ['--require-app-build-ready', 'appBuildReady'],
   ['--require-hosted-ci-ready', 'hostedCiReady'],
   ['--require-har-release-ready', 'harReleaseReady'],
   ['--require-signing-ready', 'signingReady'],
@@ -180,6 +192,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   const profileSnapshots = [];
   const directorySnapshots = [];
   const blockedCapabilities = {
+    appBuildReady: false,
     hostedCiReady: false,
     harReleaseReady: false,
     signingReady: false,
@@ -332,10 +345,48 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     violations
   );
 
+  const applicationIdentity = objectValue(prerequisites.applicationIdentity);
+  let applicationIdentityReady = approvedSectionReady(applicationIdentity, [
+    ['bundleName', 'non-empty string'], ['vendor', 'non-empty string'],
+    ['artifactType', 'non-empty string'], ['references', 'non-empty string array']
+  ], 'application identity', violations);
+  if (applicationIdentityReady && (applicationIdentity.artifactType !== 'app' ||
+      !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(applicationIdentity.bundleName) ||
+      applicationIdentity.bundleName.length > 128 || applicationIdentity.vendor.length > 128 ||
+      /[\u0000-\u001f\u007f]/u.test(applicationIdentity.vendor))) {
+    violations.push('application identity: a supported bundleName, vendor and app artifactType are required');
+    applicationIdentityReady = false;
+  }
+  if (applicationIdentityReady && (appProfileValues?.bundleName !== applicationIdentity.bundleName ||
+      appProfileValues?.vendor !== applicationIdentity.vendor)) {
+    violations.push('application identity: AppScope/app.json5 must match the approved bundleName and vendor');
+    applicationIdentityReady = false;
+  }
+  if (applicationIdentity.approved === true && appGalleryReady &&
+      (appGallery.vendor !== applicationIdentity.vendor ||
+        appGallery.acceptedArtifactType !== applicationIdentity.artifactType)) {
+    violations.push('AppGallery contract must agree with the approved application identity');
+  }
+  const localAppBuild = objectValue(prerequisites.localAppBuild);
+  let localAppBuildReady = approvedSectionReady(localAppBuild, [
+    ['source', 'non-empty string'], ['platform', 'non-empty string'],
+    ['sdkVersion', 'non-empty string'], ['apiLevel', 'positive integer'],
+    ['product', 'non-empty string'], ['buildMode', 'non-empty string'],
+    ['references', 'non-empty string array']
+  ], 'local APP build', violations);
+  if (localAppBuildReady && (localAppBuild.source !== 'installed-deveco' ||
+      localAppBuild.platform !== 'win32' || localAppBuild.sdkVersion !== '6.1.1.125' ||
+      localAppBuild.apiLevel !== 24 || localAppBuild.product !== 'default' ||
+      localAppBuild.buildMode !== 'release')) {
+    violations.push('local APP build: the inspected Windows API-24 default release contract is required');
+    localAppBuildReady = false;
+  }
+  const appBuildReady = applicationIdentityReady && localAppBuildReady && tagVersionReady;
   const hostedCiReady = toolchain.hostedConfigurationReady === true;
   const harReleaseReady =
     hostedCiReady && tagVersionReady && githubReleaseReady;
   const capabilities = {
+    appBuildReady,
     hostedCiReady,
     harReleaseReady,
     signingReady,
@@ -412,7 +463,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
 
   if (appProfileValues !== null) {
     const vendor = appProfileValues.vendor;
-    if (!appGalleryReady && vendor !== 'example') {
+    if (!applicationIdentityReady && !appGalleryReady && vendor !== 'example') {
       violations.push(
         'AppScope/app.json5 vendor must remain "example" until the AppGallery owner value is approved');
     } else if (appGalleryReady && vendor !== appGallery.vendor) {

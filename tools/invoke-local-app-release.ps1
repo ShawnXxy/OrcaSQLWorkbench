@@ -1,0 +1,270 @@
+#Requires -Version 7.2
+[CmdletBinding()]
+param(
+    [string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent),
+    [Parameter(Mandatory)][ValidatePattern('^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')][string]$Tag,
+    [string]$DevEcoHome = 'C:\Program Files\Huawei\DevEco Studio',
+    [Parameter(Mandatory)][string]$KeyStorePath,
+    [Parameter(Mandatory)][string]$CertificatePath,
+    [Parameter(Mandatory)][string]$ProfilePath,
+    [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9._-]{1,128}$')][string]$KeyAlias,
+    [string]$NodePath = (Get-Command node -ErrorAction Stop).Source,
+    [string]$GitPath = (Get-Command git -ErrorAction Stop).Source
+)
+
+$ErrorActionPreference = 'Stop'
+$requestStreams = [Collections.Generic.List[IO.FileStream]]::new()
+$privateBuffers = [Collections.Generic.List[byte[]]]::new()
+$secretValues = @{}
+$passwords = [Collections.Generic.List[Security.SecureString]]::new()
+$stage = 'preflight'
+$exitCode = 0
+
+function Get-CanonicalPath([string]$Path, [switch]$PrivateFile) {
+    $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path))
+    $item = Get-Item -LiteralPath $full -Force
+    $current = $item
+    while ($null -ne $current) {
+        if (($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Local release paths must not traverse symbolic links or reparse points.'
+        }
+        $current = if ($current -is [IO.DirectoryInfo]) { $current.Parent } else { $current.Directory }
+    }
+    if ($PrivateFile) {
+        if ($item -isnot [IO.FileInfo] -or
+            $full.StartsWith($RepositoryRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Signing files must be regular files outside the repository.'
+        }
+    }
+    return $full
+}
+
+function New-Request([object]$Value) {
+    $path = Join-Path $requestRoot (([guid]::NewGuid().ToString('N')) + '.json')
+    $stream = [IO.FileStream]::new($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite,
+        ([IO.FileShare]::Read -bor [IO.FileShare]::Delete), 4096, [IO.FileOptions]::DeleteOnClose)
+    $requestStreams.Add($stream)
+    $bytes = [Text.UTF8Encoding]::new($false).GetBytes(($Value | ConvertTo-Json -Depth 30 -Compress))
+    $stream.Write($bytes, 0, $bytes.Length)
+    $stream.Flush($true)
+    return [IO.Path]::GetRelativePath($RepositoryRoot, $path).Replace('\', '/')
+}
+
+function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$Json) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $NodePath
+    $start.WorkingDirectory = $RepositoryRoot
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.Environment.Clear()
+    foreach ($name in @('PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME', 'USERPROFILE')) {
+        $value = [Environment]::GetEnvironmentVariable($name, 'Process')
+        if ($null -ne $value) { $start.Environment[$name] = $value }
+    }
+    foreach ($name in $Secrets.Keys) {
+        if ($Secrets[$name].Length -gt 30000) {
+            throw 'A signing value exceeds the supported per-variable environment limit.'
+        }
+        $start.Environment[$name] = $Secrets[$name]
+    }
+    if ($Secrets.Count -gt 0) { $start.Environment['RELEASE_SIGNING_ENABLED'] = 'true' }
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    $started = $false
+    try {
+        if (-not $process.Start()) { throw 'The local release child could not start.' }
+        $started = $true
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(3600000)) { throw 'The local release child exceeded its deadline.' }
+        $text = $stdout.GetAwaiter().GetResult()
+        $errorText = $stderr.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0 -or $text.Length -gt 1048576 -or $errorText.Length -gt 1048576) {
+            if ([regex]::IsMatch($errorText, '(?m)^ORCASQL_RELEASE_CLEANUP_REQUIRED\r?$')) {
+                [Console]::Error.WriteLine('Private signing files may remain. Inspect orcasql-signing-* in the configured temporary directory before retrying.')
+            }
+            throw "Local release $stage failed; child diagnostics are withheld."
+        }
+        if ($Json) { return ConvertFrom-Json -InputObject $text -Depth 30 }
+    } finally {
+        if ($started -and -not $process.HasExited) {
+            # Allow the bounded child to finish its own credential cleanup after an interrupted wait.
+            if (-not $process.WaitForExit(900000)) {
+                $process.Kill($true)
+                [Console]::Error.WriteLine('Release child terminated. Private-workspace cleanup requires operator inspection.')
+            }
+        }
+        $start.Environment.Clear()
+        $process.Dispose()
+    }
+}
+
+function Read-PrivateBytes([string]$Path) {
+    $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        if ($stream.Length -lt 1 -or $stream.Length -gt 22500) {
+            throw 'A signing file exceeds the local environment handoff limit (22500 bytes).'
+        }
+        $bytes = [byte[]]::new([int]$stream.Length)
+        $offset = 0
+        while ($offset -lt $bytes.Length) {
+            $count = $stream.Read($bytes, $offset, $bytes.Length - $offset)
+            if ($count -eq 0) { throw 'A signing file changed during its bounded read.' }
+            $offset += $count
+        }
+        if ($stream.Length -ne $bytes.Length) { throw 'A signing file changed during its bounded read.' }
+        $privateBuffers.Add($bytes)
+        return ,$bytes
+    } finally { $stream.Dispose() }
+}
+
+function Get-Digest([byte[]]$Bytes) {
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+}
+
+function Get-SignerDigest([byte[]]$Bytes) {
+    $pem = [Text.Encoding]::ASCII.GetString($Bytes)
+    $matches = [regex]::Matches($pem, '-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----')
+    $certificates = [Collections.Generic.List[Security.Cryptography.X509Certificates.X509Certificate2]]::new()
+    try {
+        if ($matches.Count -eq 0) {
+            $certificates.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($Bytes))
+        } else {
+            if ($matches.Count -gt 16) { throw 'Certificate chain exceeds its limit.' }
+            foreach ($match in $matches) {
+                $certificates.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new(
+                    [Convert]::FromBase64String($match.Groups[1].Value)))
+            }
+        }
+        $leaves = @($certificates | Where-Object {
+            $constraints = $_.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.19' }
+            $null -eq $constraints -or -not $constraints.CertificateAuthority
+        })
+        if ($leaves.Count -ne 1 -or $leaves[0].NotBefore.ToUniversalTime() -gt [DateTime]::UtcNow -or
+            $leaves[0].NotAfter.ToUniversalTime() -le [DateTime]::UtcNow) {
+            throw 'A single currently valid leaf signing certificate is required.'
+        }
+        return Get-Digest $leaves[0].RawData
+    } finally {
+        foreach ($certificate in $certificates) { $certificate.Dispose() }
+    }
+}
+
+try {
+    $RepositoryRoot = Get-CanonicalPath $RepositoryRoot
+    $NodePath = Get-CanonicalPath $NodePath
+    $GitPath = Get-CanonicalPath $GitPath
+    $DevEcoHome = Get-CanonicalPath $DevEcoHome
+    $KeyStorePath = Get-CanonicalPath $KeyStorePath -PrivateFile
+    $CertificatePath = Get-CanonicalPath $CertificatePath -PrivateFile
+    $ProfilePath = Get-CanonicalPath $ProfilePath -PrivateFile
+    $checker = Join-Path $RepositoryRoot 'tools/check-release-readiness.mjs'
+    $cli = Join-Path $RepositoryRoot 'tools/release-cli.mjs'
+    Invoke-Node -Arguments @($checker, '--require-app-build-ready')
+    $requestRoot = Join-Path $RepositoryRoot '.release-output/requests'
+    [IO.Directory]::CreateDirectory($requestRoot) | Out-Null
+    $requestRoot = Get-CanonicalPath $requestRoot
+    $toolchain = [ordered]@{
+        hvigorw = Join-Path $DevEcoHome 'tools/hvigor/bin/hvigorw.bat'
+        node = Join-Path $DevEcoHome 'tools/node/node.exe'
+        ohpm = Join-Path $DevEcoHome 'tools/ohpm/bin/ohpm.bat'
+        sdk = Join-Path $DevEcoHome 'sdk'
+        java = Join-Path $DevEcoHome 'jbr/bin/java.exe'
+        signTool = Join-Path $DevEcoHome 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar'
+        git = $GitPath
+    }
+    $buildInput = [ordered]@{
+        schemaVersion = 1; tag = $Tag; toolchain = $toolchain
+        destination = ".release-output/$Tag/unsigned"
+        commandTimeoutMs = 1200000; maximumOutputBytes = 16777216
+    }
+    $stage = 'build'
+    $buildRequest = New-Request $buildInput
+    $build = Invoke-Node -Arguments @($cli, 'build-app', '--input', $buildRequest) -Json
+    if ($build.signed -ne $false -or $build.published -ne $false -or $build.artifact.role -ne 'app') {
+        throw 'The local build returned an unexpected result.'
+    }
+    $stage = 'signing preflight'
+    Invoke-Node -Arguments @($checker, '--require-signing-ready')
+    $output = Join-Path $RepositoryRoot ".release-output/$Tag/signed/OrcaSQL-$($build.application.versionName).app"
+    if (Test-Path -LiteralPath (Split-Path $output -Parent)) { throw 'The signed output directory already exists.' }
+    $policy = Get-Content -LiteralPath (Join-Path $RepositoryRoot 'docs/release/release-prerequisites.json') -Raw |
+        ConvertFrom-Json -Depth 30
+    $store = Read-PrivateBytes $KeyStorePath
+    $certificate = Read-PrivateBytes $CertificatePath
+    $profile = Read-PrivateBytes $ProfilePath
+    $signerDigest = Get-SignerDigest $certificate
+    $names = [ordered]@{
+        storeFile = 'HARMONYOS_KEYSTORE_BASE64'; storePassword = 'HARMONYOS_STORE_PASSWORD'
+        keyPassword = 'HARMONYOS_KEY_PASSWORD'; certpath = 'HARMONYOS_CERT_BASE64'; profile = 'HARMONYOS_PROFILE_BASE64'
+    }
+    $secretValues[$names.storeFile] = [Convert]::ToBase64String($store)
+    $secretValues[$names.certpath] = [Convert]::ToBase64String($certificate)
+    $secretValues[$names.profile] = [Convert]::ToBase64String($profile)
+    $stage = 'password input'
+    foreach ($field in @('storePassword', 'keyPassword')) {
+        $secure = Read-Host -Prompt "Original $field (not the IDE encrypted value)" -AsSecureString
+        $passwords.Add($secure)
+        $plain = [Net.NetworkCredential]::new('', $secure).Password
+        if ($plain.Length -lt 1 -or $plain.Length -gt 4096 -or $plain -match '[^\x20-\x7e]') {
+            throw 'The current SDK binding requires a nonempty printable-ASCII password of at most 4096 characters.'
+        }
+        $secretValues[$names[$field]] = $plain
+        $plain = $null
+    }
+    $credentials = @(
+        @{ secretName = $names.storeFile; fileName = 'store.p12'; encoding = 'base64'; maximumBytes = 22500 }
+        @{ secretName = $names.storePassword; fileName = 'store-password.txt'; encoding = 'utf8'; maximumBytes = 4096 }
+        @{ secretName = $names.keyPassword; fileName = 'key-password.txt'; encoding = 'utf8'; maximumBytes = 4096 }
+        @{ secretName = $names.certpath; fileName = 'certificate.cer'; encoding = 'base64'; maximumBytes = 22500 }
+        @{ secretName = $names.profile; fileName = 'profile.p7b'; encoding = 'base64'; maximumBytes = 22500 }
+    )
+    $signInput = [ordered]@{
+        schemaVersion = 1; identity = $build.identity; artifact = $build.artifact; gitPath = $GitPath
+        appRelease = @{ buildManifestPath = $build.manifestRelativePath }
+        outputPath = $output; temporaryDirectory = [IO.Path]::GetTempPath()
+        binding = @{
+            providerId = 'harmonyos-sdk-hap-sign-tool-v1'; mechanism = $policy.signing.primaryMechanism
+            reference = $policy.signing.references[0]; expectedSignerSha256 = $signerDigest
+            expectedProfileSha256 = Get-Digest $profile
+        }
+        sdk = @{
+            toolchainVersion = '6.1.1.125'; apiLevel = 24; compatibleVersion = 24; keyAlias = $KeyAlias
+            javaPath = $toolchain.java; javaByteLength = (Get-Item -LiteralPath $toolchain.java).Length
+            javaSha256 = (Get-FileHash -LiteralPath $toolchain.java -Algorithm SHA256).Hash.ToLowerInvariant()
+            signToolPath = $toolchain.signTool; signToolByteLength = (Get-Item -LiteralPath $toolchain.signTool).Length
+            signToolSha256 = (Get-FileHash -LiteralPath $toolchain.signTool -Algorithm SHA256).Hash.ToLowerInvariant()
+            credentialNames = $names
+        }
+        credentials = $credentials; limits = @{ processTimeoutMs = 900000; maximumOutputBytes = 1048576 }
+    }
+    $stage = 'signing'
+    $signRequest = New-Request $signInput
+    $receipt = Invoke-Node -Arguments @($cli, 'materialize-signing', '--input', $signRequest) -Secrets $secretValues -Json
+    if ($receipt.status -ne 'signed' -or $receipt.artifact.role -ne 'app' -or $receipt.manifest.fileName -ne 'manifest.json') {
+        throw 'The signer did not return a verified APP and manifest.'
+    }
+    [ordered]@{
+        status = 'signed'; artifactPath = $receipt.artifact.path
+        manifestPath = Join-Path (Split-Path $receipt.artifact.path -Parent) 'manifest.json'
+        published = $false
+    } | ConvertTo-Json -Compress
+} catch {
+    [Console]::Error.WriteLine("Manual APP $stage did not complete. No automatic upload was attempted; sensitive diagnostics are withheld.")
+    $exitCode = 1
+} finally {
+    $plain = $null
+    $secretValues.Clear()
+    foreach ($password in $passwords) { $password.Dispose() }
+    foreach ($buffer in $privateBuffers) { [Array]::Clear($buffer, 0, $buffer.Length) }
+    foreach ($stream in $requestStreams) {
+        try { $stream.Dispose() } catch {
+            [Console]::Error.WriteLine('A local request file could not be cleaned; operator inspection is required.')
+            $exitCode = 1
+        }
+    }
+}
+if ($exitCode -ne 0) { exit $exitCode }
