@@ -180,6 +180,9 @@ npm run release:app:local -- `
 installation. `-NodePath` and `-GitPath` can explicitly select the host executables.
 The selected Git executable is also used for working-tree and commit fingerprints, so
 `-GitPath` does not depend on finding another Git installation on `PATH`.
+The shared Windows batch runner supplies `OS=Windows_NT` in its child environment so the
+installed OHPM launcher enables its required delayed expansion, even with a constrained
+release environment. The caller's environment is not changed.
 The launcher builds before prompting for the two original passwords with masked input.
 Do not pass passwords as arguments or paste them into chat. The IDE backup's encrypted
 password representation is not an original password.
@@ -197,6 +200,20 @@ Outputs are under `.release-output\v0.1.0\`:
 | `unsigned` | Unsigned APP plus a source/version-bound `manifest.json` with `signature: null` |
 | `signed` | `OrcaSQL-0.1.0.app` plus its digest, source identity, version and verified certificate/Profile manifest |
 | `..\requests` | Non-secret per-invocation JSON inputs; their open handles remove them on disposal |
+| `..\signing-temp` | Per-operation `orcasql-signing-*` private workspaces; original signing bytes, password files and SDK inputs are materialized here only during signing/verification, then removed |
+
+Developers keep supplying the original external file paths, including OneDrive Cloud Files
+placeholders; no manual copy or path migration is needed. Only documented Cloud Files reparse
+tags are permitted for these source inputs. Symbolic links, junctions, other reparse points
+and repository-contained source signing files remain rejected.
+The launcher checks that `.release-output/signing-temp/` is ignored by Git and contains no
+tracked files before reading signing bytes or asking for passwords. Linked output or temporary
+parents are rejected before child directories are created. Each temporary workspace
+is created exclusively with verified owner-only access; the shared signer writes ordinary
+private files from the original bytes rather than preserving cloud-file attributes.
+Original files are not changed. Temporary workspaces are removed after successful signing or
+handled failures; password cancellation creates no credential workspace. The empty
+`signing-temp` parent may remain. Never force-add this ignored directory to Git.
 
 This ignored output root is outside Hvigor's `build` tree so a subsequent `clean` does
 not remove retained release packages. Existing output directories are never overwritten.
@@ -207,7 +224,7 @@ before repeating the command; do not delete uncertain signing material to manufa
 Private signing workspaces use the existing restricted-ACL cleanup path. Forced OS termination
 can leave material requiring operator inspection.
 If the launcher reports that private signing files may remain, inspect the `orcasql-signing-*`
-workspace in the configured temporary directory before retrying; an ordinary build failure
+workspaces under `.release-output\signing-temp\` before retrying; an ordinary build failure
 and an unconfirmed credential cleanup are different outcomes.
 The launcher drains stdout and stderr in bounded chunks, retaining at most 1,048,576 UTF-16
 code units per channel. Exceeding either limit stops the owned child process tree and reports

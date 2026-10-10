@@ -1,15 +1,107 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { manualAppPrerequisites } from './toolchain-test-fixtures.mjs';
 
 const launcher = fileURLToPath(new URL('./invoke-local-app-release.ps1', import.meta.url));
 const pwsh = process.platform === 'win32' ? 'pwsh.exe' : 'pwsh';
 const canary = 'fixture "quotes" \\slash @#$;&|()';
+const credentialsModule = pathToFileURL(fileURLToPath(new URL('./release-credentials.mjs', import.meta.url))).href;
+
+test('local signing copies original inputs into ignored project workspaces and cleans them', async (t) => {
+  for (const mode of ['project-temp-success', 'project-temp-sign-failure']) {
+    await t.test(mode, async (subtest) => {
+      const fixture = await launcherFixture(subtest, mode);
+      const result = fixture.run();
+      assert.equal(result.status === 0, mode === 'project-temp-success', result.stderr);
+      const observed = JSON.parse(await readFile(join(fixture.root, '.release-output', 'observed.json')));
+      const signing = observed.find((entry) => entry.stage === 'materialize-signing');
+      assert.equal(signing.temporaryDirectory, join(fixture.root, '.release-output', 'signing-temp'));
+      assert.equal(signing.privateWorkspaceInProject, true);
+      assert.equal(signing.copiedInputsMatch, true);
+      assert.deepEqual(signing.credentialFiles.sort(),
+        ['store.p12', 'store-password.txt', 'key-password.txt', 'certificate.cer', 'profile.p7b'].sort());
+      assert.equal(signing.workspaceCleaned, true);
+      assert.deepEqual(await readdir(signing.temporaryDirectory), []);
+      assert.equal(await readFile(join(fixture.credentials, 'keystore.p12'), 'utf8'), 'synthetic-keystore');
+      assert.equal(await readFile(join(fixture.credentials, 'profile.p7b'), 'utf8'), 'synthetic-profile');
+      assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|synthetic-keystore|original-parent-secret/);
+    });
+  }
+});
+
+test('local signing refuses a project temporary directory that Git does not ignore', async (t) => {
+  const fixture = await launcherFixture(t, 'unignored-temp');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
+  await assert.rejects(readdir(join(fixture.root, '.release-output', 'signing-temp')), { code: 'ENOENT' });
+});
+
+test('local signing preserves and refuses previously tracked temporary files', async (t) => {
+  const fixture = await launcherFixture(t, 'tracked-temp');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
+  assert.equal(await readFile(join(fixture.root, '.release-output', 'signing-temp', 'known.txt'), 'utf8'),
+    'tracked fixture, not a credential');
+});
+
+test('local signing refuses a linked project temporary directory before password entry', {
+  skip: process.platform !== 'win32'
+}, async (t) => {
+  const fixture = await launcherFixture(t, 'linked-project-temp');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
+  assert.deepEqual(await readdir(fixture.linkedTarget), []);
+});
+
+test('local signing refuses a linked output ancestor before creating request or credential files', {
+  skip: process.platform !== 'win32'
+}, async (t) => {
+  const fixture = await launcherFixture(t, 'linked-output-parent');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  await assert.rejects(readFile(fixture.prompts), { code: 'ENOENT' });
+  assert.deepEqual(await readdir(fixture.linkedTarget), []);
+});
+
+test('cloud input classification allows only the documented Cloud Files reparse tags', async (t) => {
+  const cases = [
+    ...Array.from({ length: 16 }, (_, index) => ({ tag: 0x9000001a + index * 0x1000, cloud: true })),
+    ...[0, 0xa0000003, 0xa000000c, 0x9001001a, 0x9000001b].map((tag) => ({ tag, cloud: false }))
+  ];
+  const result = await runPathChecks(t, `
+$cases = ConvertFrom-Json -InputObject $CasesJson
+$observed = @(foreach ($case in $cases) { Test-CloudReparseTag $case.tag })
+ConvertTo-Json -InputObject $observed -Compress
+`, cases);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), cases.map((item) => item.cloud));
+});
+
+test('allowing cloud inputs still refuses an external junction ancestor', {
+  skip: process.platform !== 'win32'
+}, async (t) => {
+  const result = await runPathChecks(t, `
+$RepositoryRoot = Join-Path (Split-Path $FixtureFile -Parent) 'different-repository'
+$link = Join-Path (Split-Path $FixtureFile -Parent) 'source-junction'
+New-Item -Path $link -ItemType Junction -Target (Split-Path $FixtureFile -Parent) | Out-Null
+$tagMatches = (Get-PathReparseTag $link) -eq 0xA0000003L
+$accepted = $true
+try { $null = Get-CanonicalPath (Join-Path $link 'synthetic.p12') -PrivateFile -AllowCloudPlaceholders } catch {
+  $accepted = $false
+}
+@{ accepted = $accepted; tagMatches = $tagMatches } | ConvertTo-Json -Compress
+`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { accepted: false, tagMatches: true });
+});
 
 test('local PowerShell handoff gives secrets only to the signing child and preserves the parent environment', async (t) => {
   const fixture = await launcherFixture(t);
@@ -68,6 +160,7 @@ test('password cancellation and signing failures do not leak values or retain re
       assert.equal(observed.filter((item) => item.stage === 'materialize-signing').length,
         mode === 'cancel' ? 0 : 1);
       assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+      assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'signing-temp')), []);
     });
   }
 });
@@ -241,7 +334,7 @@ $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($SourcePath, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'Launcher syntax is invalid.' }
-foreach ($name in @('Test-PathWithinRepository', 'Get-CanonicalPath')) {
+foreach ($name in @('Test-PathWithinRepository', 'Test-CloudReparseTag', 'Get-PathReparseTag', 'Get-CanonicalPath')) {
   $definition = $ast.Find({ param($node)
     $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
   }, $true)
@@ -273,6 +366,9 @@ async function launcherFixture(t, mode = 'success') {
     references: ['synthetic-contract']
   };
   await save(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify(prerequisites));
+  await save(join(root, '.gitignore'), mode === 'unignored-temp' ? '*.p12\n*.p7b\n*.cer\n' : '/.release-output/\n');
+  const initialized = spawnSync('git', ['init', '--quiet', root], { encoding: 'utf8', windowsHide: true });
+  assert.equal(initialized.status, 0, initialized.stderr);
   await save(join(root, 'tools', 'check-release-readiness.mjs'), 'process.exit(0);\n');
   for (const path of ['tools/hvigor/bin/hvigorw.bat', 'tools/node/node.exe', 'tools/ohpm/bin/ohpm.bat',
     'jbr/bin/java.exe', 'sdk/default/openharmony/toolchains/lib/hap-sign-tool.jar']) {
@@ -312,7 +408,7 @@ $global:LASTEXITCODE = 0
 & ${quote(launcher)} -RepositoryRoot ${quote(mode === 'inside-repository' ? root + '/' : root)} -Tag 'v0.1.0' -DevEcoHome ${quote(home)} ` +
     `-KeyStorePath ${quote(join(credentials, 'keystore.p12'))} -CertificatePath ${quote(join(credentials, 'certificate.cer'))} ` +
     `-ProfilePath ${quote(join(credentials, 'profile.p7b'))} -KeyAlias 'fixture-key' -NodePath ${quote(process.execPath)} ` +
-    `-GitPath ${quote(process.execPath)}
+    `-GitPath (Get-Command git -ErrorAction Stop).Source
 $resultCode = $LASTEXITCODE
 if ($env:HARMONYOS_STORE_PASSWORD -ne $before) { throw 'parent environment changed' }
 Write-Output 'parent-environment-preserved'
@@ -329,7 +425,7 @@ fs.mkdirSync(directory,{recursive:true});
 const record = path.join(directory,'observed.json');
 const observed = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record)) : [];
 const secrets = Object.keys(process.env).filter(key=>key.startsWith('HARMONYOS_'));
-observed.push({stage,secrets,enabled:process.env.RELEASE_SIGNING_ENABLED,
+observed.push({stage,secrets,enabled:process.env.RELEASE_SIGNING_ENABLED,temporaryDirectory:input.temporaryDirectory,
   secretLengths:Object.fromEntries(secrets.map(name=>[name,process.env[name].length])),
   environmentCharacters:1+Object.entries(process.env).reduce((total,[name,value])=>total+name.length+value.length+2,0),
   receivedExpected: stage === 'materialize-signing' &&
@@ -360,6 +456,36 @@ if(stage==='build-app') {
   console.log(JSON.stringify({schemaVersion:1,identity,application,artifact,signed:false,published:false,
     manifestPath:path.join(destination,'manifest.json'),manifestRelativePath:input.destination+'/manifest.json'}));
 } else {
+  if (${JSON.stringify(mode)}.startsWith('project-temp-')) {
+    const { withCredentialFiles } = await import(${JSON.stringify(credentialsModule)});
+    const entry = observed[observed.length - 1];
+    let workspace;
+    try {
+      await withCredentialFiles({
+        temporaryDirectory: input.temporaryDirectory,
+        files: input.credentials,
+        approvedNames: input.credentials.map(item => item.secretName),
+        readSecret: name => Buffer.from(process.env[name], 'utf8')
+      }, async ({ directory: privateDirectory, credentialFiles }) => {
+        workspace = privateDirectory;
+        entry.privateWorkspaceInProject = path.dirname(privateDirectory) === path.join(process.cwd(), '.release-output', 'signing-temp');
+        entry.credentialFiles = [...credentialFiles.values()].map(file => path.basename(file));
+        entry.copiedInputsMatch =
+          fs.readFileSync(credentialFiles.get('HARMONYOS_KEYSTORE_BASE64'), 'utf8') === 'synthetic-keystore' &&
+          fs.readFileSync(credentialFiles.get('HARMONYOS_PROFILE_BASE64'), 'utf8') === 'synthetic-profile' &&
+          fs.readFileSync(credentialFiles.get('HARMONYOS_CERT_BASE64')).equals(
+            fs.readFileSync(${JSON.stringify(join(credentials, 'certificate.cer'))}));
+        if (${JSON.stringify(mode)} === 'project-temp-sign-failure') throw new Error('synthetic signing failure');
+      });
+    } catch {
+      entry.workspaceCleaned = workspace !== undefined && !fs.existsSync(workspace);
+      fs.writeFileSync(record, JSON.stringify(observed));
+      console.error(${JSON.stringify(canary)});
+      process.exit(1);
+    }
+    entry.workspaceCleaned = workspace !== undefined && !fs.existsSync(workspace);
+    fs.writeFileSync(record, JSON.stringify(observed));
+  }
   fs.mkdirSync(path.dirname(input.outputPath),{recursive:true}); fs.writeFileSync(input.outputPath,'signed fixture');
   fs.writeFileSync(path.join(path.dirname(input.outputPath),'manifest.json'),'{}');
   const receipt=JSON.stringify({status:'signed',identity,artifact:{...input.artifact,path:input.outputPath,role:'app'},
@@ -370,7 +496,24 @@ if(stage==='build-app') {
   } else console.log(receipt);
 }
 `);
-  return { root, prompts, run: () => spawnSync(pwsh, ['-NoProfile', '-File', wrapper], {
+  let linkedTarget;
+  if (mode === 'tracked-temp') {
+    const trackedPath = join(root, '.release-output', 'signing-temp', 'known.txt');
+    await save(trackedPath, 'tracked fixture, not a credential');
+    const staged = spawnSync('git', ['-C', root, 'add', '--force', '--', trackedPath], {
+      encoding: 'utf8', windowsHide: true
+    });
+    assert.equal(staged.status, 0, staged.stderr);
+  }
+  if (['linked-project-temp', 'linked-output-parent'].includes(mode)) {
+    linkedTarget = join(directory, 'linked target');
+    await mkdir(linkedTarget);
+    const outputRoot = join(root, '.release-output');
+    if (mode === 'linked-project-temp') await mkdir(outputRoot, { recursive: true });
+    await symlink(linkedTarget,
+      mode === 'linked-output-parent' ? outputRoot : join(outputRoot, 'signing-temp'), 'junction');
+  }
+  return { root, prompts, credentials, linkedTarget, run: () => spawnSync(pwsh, ['-NoProfile', '-File', wrapper], {
     encoding: 'utf8', timeout: 30_000, windowsHide: true
   }) };
 }

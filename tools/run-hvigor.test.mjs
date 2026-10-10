@@ -218,6 +218,53 @@ test('Windows batch execution preserves shell metacharacters in arguments', {
   assert.deepEqual(JSON.parse(output), expected);
 });
 
+test('Windows child environments supply OS without changing the caller environment', async (t) => {
+  const executable = await createExecutableFixture(t, 'windows-os');
+  const env = { PATH: 'restricted-path', DEVECO_HOME: '' };
+  let childEnv;
+  runHvigor([], {
+    hvigorw: executable,
+    env,
+    platform: 'win32',
+    spawnSync(command, args, options) {
+      childEnv = options.env;
+      return { status: 0, stdout: '', stderr: '' };
+    },
+    output: { write() {} }
+  });
+  assert.equal(childEnv.OS, 'Windows_NT');
+  assert.deepEqual(env, { PATH: 'restricted-path', DEVECO_HOME: '' });
+});
+
+test('restricted Windows batch launches enable OS-dependent delayed expansion', {
+  skip: process.platform !== 'win32'
+}, async (t) => {
+  const root = join(runtimeRoot, 'windows-delayed-expansion');
+  await mkdir(root, { recursive: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const executable = join(root, 'fixture.cmd');
+  await writeFile(executable, [
+    '@echo off',
+    'if "%OS%"=="Windows_NT" setlocal enabledelayedexpansion',
+    'set "ORCASQL_FIXTURE_STATE=ready"',
+    'if "!ORCASQL_FIXTURE_STATE!"=="ready" (',
+    '  echo delayed-expansion-ready',
+    '  exit /b 0',
+    ')',
+    'echo delayed-expansion-unavailable',
+    'exit /b 17',
+    ''
+  ].join('\r\n'));
+  const result = runHvigor([], {
+    hvigorw: executable,
+    env: { SystemRoot: process.env.SystemRoot, ComSpec: process.env.ComSpec, DEVECO_HOME: '' },
+    platform: 'win32',
+    output: { write() {} }
+  });
+  assert.equal(result.status, 0, result.output);
+  assert.equal(result.output, 'delayed-expansion-ready\n');
+});
+
 async function createExecutableFixture(t, name) {
   const root = join(runtimeRoot, name);
   await rm(root, { recursive: true, force: true });

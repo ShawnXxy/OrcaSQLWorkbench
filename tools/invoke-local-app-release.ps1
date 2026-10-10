@@ -27,13 +27,60 @@ function Test-PathWithinRepository([string]$Repository, [string]$Path) {
         -not $relative.StartsWith('..' + [IO.Path]::AltDirectorySeparatorChar, [StringComparison]::Ordinal))
 }
 
-function Get-CanonicalPath([string]$Path, [switch]$PrivateFile) {
+function Test-CloudReparseTag([uint32]$ReparseTag) {
+    # IO_REPARSE_TAG_CLOUD and its _1 through _F variants do not redirect names.
+    return ($ReparseTag -band 0xFFFF0FFFL) -eq 0x9000001AL
+}
+
+function Get-PathReparseTag([string]$Path) {
+    if ($null -eq ('OrcaSqlRelease.NativePath' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+namespace OrcaSqlRelease {
+    public static class NativePath {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AttributeTagInfo {
+            public uint FileAttributes;
+            public uint ReparseTag;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern SafeFileHandle CreateFile(string path, uint access, uint share,
+            System.IntPtr security, uint disposition, uint flags, System.IntPtr template);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle,
+            int informationClass, out AttributeTagInfo information, uint size);
+        public static uint GetReparseTag(string path) {
+            using (SafeFileHandle handle = CreateFile(path, 0x80, 7, System.IntPtr.Zero,
+                3, 0x02200000, System.IntPtr.Zero)) {
+                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                AttributeTagInfo information;
+                if (!GetFileInformationByHandleEx(handle, 9, out information, 8))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                return information.ReparseTag;
+            }
+        }
+    }
+}
+'@
+    }
+    return [OrcaSqlRelease.NativePath]::GetReparseTag($Path)
+}
+
+function Get-CanonicalPath([string]$Path, [switch]$PrivateFile, [switch]$AllowCloudPlaceholders) {
+    if ($AllowCloudPlaceholders -and -not $PrivateFile) {
+        throw 'Cloud placeholders are permitted only for external signing inputs.'
+    }
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path))
     $item = Get-Item -LiteralPath $full -Force
     $current = $item
     while ($null -ne $current) {
         if (($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw 'Local release paths must not traverse symbolic links or reparse points.'
+            if (-not $AllowCloudPlaceholders -or -not (Test-CloudReparseTag (Get-PathReparseTag $current.FullName))) {
+                throw 'Local release paths must not traverse symbolic links or unsupported reparse points.'
+            }
         }
         $current = if ($current -is [IO.DirectoryInfo]) { $current.Parent } else { $current.Directory }
     }
@@ -120,7 +167,7 @@ function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$J
         $errorText = $streams[1].Text.ToString()
         if ($process.ExitCode -ne 0) {
             if ([regex]::IsMatch($errorText, '(?m)^ORCASQL_RELEASE_CLEANUP_REQUIRED\r?$')) {
-                [Console]::Error.WriteLine('Private signing files may remain. Inspect orcasql-signing-* in the configured temporary directory before retrying.')
+                [Console]::Error.WriteLine('Private signing files may remain. Inspect .release-output\signing-temp before retrying.')
             }
             throw "Local release $stage failed; child diagnostics are withheld."
         }
@@ -129,7 +176,7 @@ function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$J
         try {
             if ($outputLimitExceeded) {
                 [Console]::Error.WriteLine('Release child output limit exceeded; refusing its result.')
-                [Console]::Error.WriteLine('Private signing files may remain. Inspect orcasql-signing-* in the configured temporary directory before retrying.')
+                [Console]::Error.WriteLine('Private signing files may remain. Inspect .release-output\signing-temp before retrying.')
             }
             if ($started -and -not $process.HasExited) {
                 # An exceeded output budget stops immediately; other interruptions retain the cleanup grace.
@@ -208,13 +255,16 @@ try {
     $NodePath = Get-CanonicalPath $NodePath
     $GitPath = Get-CanonicalPath $GitPath
     $DevEcoHome = Get-CanonicalPath $DevEcoHome
-    $KeyStorePath = Get-CanonicalPath $KeyStorePath -PrivateFile
-    $CertificatePath = Get-CanonicalPath $CertificatePath -PrivateFile
-    $ProfilePath = Get-CanonicalPath $ProfilePath -PrivateFile
+    $KeyStorePath = Get-CanonicalPath $KeyStorePath -PrivateFile -AllowCloudPlaceholders
+    $CertificatePath = Get-CanonicalPath $CertificatePath -PrivateFile -AllowCloudPlaceholders
+    $ProfilePath = Get-CanonicalPath $ProfilePath -PrivateFile -AllowCloudPlaceholders
     $checker = Join-Path $RepositoryRoot 'tools/check-release-readiness.mjs'
     $cli = Join-Path $RepositoryRoot 'tools/release-cli.mjs'
     Invoke-Node -Arguments @($checker, '--require-app-build-ready')
-    $requestRoot = Join-Path $RepositoryRoot '.release-output/requests'
+    $releaseRoot = Join-Path $RepositoryRoot '.release-output'
+    [IO.Directory]::CreateDirectory($releaseRoot) | Out-Null
+    $releaseRoot = Get-CanonicalPath $releaseRoot
+    $requestRoot = Join-Path $releaseRoot 'requests'
     [IO.Directory]::CreateDirectory($requestRoot) | Out-Null
     $requestRoot = Get-CanonicalPath $requestRoot
     $toolchain = [ordered]@{
@@ -241,6 +291,17 @@ try {
     Invoke-Node -Arguments @($checker, '--require-signing-ready')
     $output = Join-Path $RepositoryRoot ".release-output/$Tag/signed/OrcaSQL-$($build.application.versionName).app"
     if (Test-Path -LiteralPath (Split-Path $output -Parent)) { throw 'The signed output directory already exists.' }
+    $temporaryRelative = '.release-output/signing-temp'
+    & $GitPath --no-pager -C $RepositoryRoot check-ignore --quiet -- "$temporaryRelative/"
+    if ($LASTEXITCODE -ne 0) { throw 'The project signing temporary directory must be ignored by Git.' }
+    $trackedTemporaryFiles = @(& $GitPath --no-pager -C $RepositoryRoot ls-files -- $temporaryRelative)
+    if ($LASTEXITCODE -ne 0 -or $trackedTemporaryFiles.Count -ne 0) {
+        throw 'The project signing temporary directory must contain no tracked files.'
+    }
+    $signingTemporaryDirectory = Join-Path $RepositoryRoot $temporaryRelative
+    $null = Get-CanonicalPath $releaseRoot
+    [IO.Directory]::CreateDirectory($signingTemporaryDirectory) | Out-Null
+    $signingTemporaryDirectory = Get-CanonicalPath $signingTemporaryDirectory
     $policy = Get-Content -LiteralPath (Join-Path $RepositoryRoot 'docs/release/release-prerequisites.json') -Raw |
         ConvertFrom-Json -Depth 30
     $store = Read-PrivateBytes $KeyStorePath
@@ -275,7 +336,7 @@ try {
     $signInput = [ordered]@{
         schemaVersion = 1; identity = $build.identity; artifact = $build.artifact; gitPath = $GitPath
         appRelease = @{ buildManifestPath = $build.manifestRelativePath }
-        outputPath = $output; temporaryDirectory = [IO.Path]::GetTempPath()
+        outputPath = $output; temporaryDirectory = $signingTemporaryDirectory
         binding = @{
             providerId = 'harmonyos-sdk-hap-sign-tool-v1'; mechanism = $policy.signing.primaryMechanism
             reference = $policy.signing.references[0]; expectedSignerSha256 = $signerDigest
