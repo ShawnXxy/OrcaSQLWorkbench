@@ -120,6 +120,8 @@ test('successive promotions include the current target history without changing 
       await writeFile(join(directory, 'fixture.txt'), 'base\n');
       git(['add', 'fixture.txt']);
       git(['commit', '--quiet', '-m', 'baseline']);
+      const trustedSha = git(['rev-parse', 'HEAD']);
+      if (sourceBranch !== 'master') git(['branch', 'master', trustedSha]);
       git(['branch', targetBranch]);
       await writeFile(join(directory, 'fixture.txt'), 'first candidate\n');
       git(['commit', '--quiet', '-am', 'first candidate']);
@@ -170,10 +172,16 @@ test('successive promotions include the current target history without changing 
       f.state.run.conclusion = 'success';
       const pr = structuredClone(f.state.pulls[0]);
       pr.base.repo = { full_name: BRANCH_REPOSITORY };
-      const route = await checkBranchPolicy({ repository: { full_name: BRANCH_REPOSITORY }, pull_request: pr }, {
-        GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: BRANCH_REPOSITORY
+      git(['checkout', '--quiet', '--detach', trustedSha]);
+      const route = await checkBranchPolicy({
+        repository: { full_name: BRANCH_REPOSITORY, default_branch: 'master' }, pull_request: pr
+      }, {
+        GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REPOSITORY: BRANCH_REPOSITORY,
+        GITHUB_REF: 'refs/heads/master', GITHUB_WORKFLOW_SHA: trustedSha,
+        GITHUB_WORKFLOW_REF: `${BRANCH_REPOSITORY}/.github/workflows/branch-policy.yml@refs/heads/master`
       }, f.adapters);
       assert.deepEqual(route.receipt, JSON.parse(values.plan));
+      assert.equal(git(['rev-parse', 'HEAD']), trustedSha);
     });
   }
 });

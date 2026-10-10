@@ -257,7 +257,7 @@ review approval or marketplace publication. The shared manifest deliberately kee
 | `npm run check` | **The full local gate.** Runs the Node gate, HAR/production-HAP/test-HAP builds, and both Hypium suites. | Yes |
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
 | `npm run test:branch-workflow` | Offline routing, fixed-candidate, workflow-shape, and guarded promotion regressions; no remote writes | No |
-| `npm run check:branch-policy` | Read-only PR/lifecycle validation using the GitHub event; promotion PRs also require Git and workflow-run proof | No |
+| `npm run check:branch-policy` | Workflow-only read-only policy check from the pinned `master` workflow commit; accepts only trusted `pull_request_target` context and a clean checkout; promotion PRs also require Git objects and workflow-run proof | No |
 | `npm run promote:branch -- --check` / `--create` | Guarded manual-workflow entry point; checks inputs or creates only a frozen branch and PR after activation and candidate validation; see §9 | No |
 | `npm run check:mysql-v1-evidence` | Runs the canonical evidence/projection/fingerprint suites, validates the current campaign, and checks generated projections; included in the fast CI gate | No |
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
@@ -528,8 +528,9 @@ features. There is no separate `test` branch. It can contain unreleased work; th
 | Production hotfix | Start from the actual deployed annotated tag, prepare a patch release, and backport applicable fixes. Do not merge all of next-version master into a hotfix. |
 
 Use the existing feature branch in an app-managed workspace; do not switch or edit the main
-checkout to create another one. Direct `stage`/`release/*` PRs back into `master` are rejected:
-backport the specific fix, not the whole frozen lane.
+checkout to create another one. The policy checker reports an error for direct
+`stage`/`release/*` PRs back into `master`: backport the specific fix, not the whole frozen lane.
+Without enforced repository protection, a failing check does not prevent the owner from merging.
 
 ### Walkthrough and entry points
 
@@ -541,7 +542,7 @@ into `release/<version>` does not sign or publish a formal version.
 | Step | Human responsibility | Command or automation | Result and next boundary |
 |---|---|---|---|
 | Develop and test a change | Work on the development branch and review the PR | `npm run check` for the full local gate; `sql-editor-checks.yml` runs `check:sql-editor` for matching PR/push paths | The fast gate has no native compilation. The full gate adds HAR/HAP/test-HAP builds and both Hypium suites; neither is physical-device acceptance. See [§4](#4-checks-and-tests). |
-| Integrate into `master` | Confirm applicable checks actually ran and manually merge | `branch-policy.yml` validates routing without a path filter; `signing-secrets.yml` checks signing material; `copilot-pr-review.yml` requests review | Integrated code may remain unreleased. A reviewer request is not a passing test, and a push check cannot prevent a direct push. |
+| Integrate into `master` | Confirm applicable checks actually ran against the reviewed candidate and manually merge | `branch-policy.yml` checks routing from trusted `master` without a path filter; `signing-secrets.yml` checks signing material; `copilot-pr-review.yml` requests review | Integrated code may remain unreleased. Candidate tests and review requests are not independent approval or enforced branch protection. |
 | Freeze a preview batch | Select the explicit source SHA and, after activation, dispatch from `master`; review and manually merge the generated PR | `branch-promotion.yml`: `prepare` -> `validate` -> `create` | A frozen `stage` candidate, not a distributed installation. The [job contracts](#automatic-checks-and-manual-promotion) bind source/base/head and the exact validation attempt. |
 | Accept a preview | Arrange candidate-bound native/device acceptance and separately authorized distribution | Existing native and [local APP/manual AGC](#local-app-release-with-manual-agc-upload) paths remain independent | Branch automation does not establish public testing. Missing candidate, application/data identity and channel bindings are [R16](roadmap.md#r16). |
 | Freeze a formal candidate | Select the accepted `stage` SHA, dispatch from `stage`, and manually merge into the existing protected release branch | The same `branch-promotion.yml`, with `channel=release` and the matching version | No new feature admission; scoped fixes/version preparation remain subject to review and applicable checks. |
@@ -552,14 +553,71 @@ The exact workflow events and permissions are in
 still a master-only manual HAR/HAP route; `release.yml` remains a disabled HAR template, not
 a tag-triggered APP publishing pipeline.
 
+### Private-Free manual mode
+
+The current operating choice is a private repository, one trusted maintainer, and no plan
+upgrade. Use PRs and CI as evidence for that maintainer's decision, not as server-enforced
+admission. Do not add a mandatory second-person or CODEOWNERS approval as a prerequisite
+for local delivery. A CODEOWNERS file alone would not enforce review.
+
+1. Establish the trusted policy workflow and its tools in `master` through manual review.
+   Inspect changes to workflow definitions, `package.json`, policy tools and their imports/tests
+   before merging them, including this initial bootstrap. A new `pull_request_target` workflow
+   is not established by its own candidate checkout: exercise it on a subsequent PR after it
+   exists in the default branch. It assumes writes to `master` are made or reviewed by the
+   trusted maintainer; it does not protect against compromised owner credentials or arbitrary
+   collaborators with write access.
+2. Continue ordinary development PRs into `master`. Run the full local gate and inspect the
+   applicable candidate-test results. The trusted policy log records `Head`, `Base` and
+   `Policy` SHAs; confirm the logged candidate still matches the PR before merging. The SQL
+   editor tests intentionally execute PR-controlled scripts and dependencies, so their success
+   is not independent approval of changes to the tests or CI themselves.
+3. Leave `BRANCH_PROMOTION_ENABLED` unset or `false`, and do not provision
+   `PROMOTION_PREFLIGHT_TOKEN` for this mode. The guarded `stage`/`release/*` promotion rows
+   above remain conditional on [R15](roadmap.md#r15), not an available Free-mode shortcut.
+   Do not remove protection preflight or rename a feature as a scoped fix to imitate an
+   approved promotion.
+4. Select and review the final committed source manually, approve its version mapping and
+   native/device acceptance, then use the existing annotated-tag,
+   [local APP build/signing and manual AGC handoff](#local-app-release-with-manual-agc-upload).
+   This path does not require branch-promotion activation, GitHub Pro or CODEOWNERS approval.
+   Its existing source/version/artifact/signing guards remain mandatory; neither a green
+   check nor this operating mode establishes device acceptance or successful publication.
+
+Private Free currently cannot supply the enforced branch controls required by the promotion
+preflight; the observed API denial is recorded in [R15](roadmap.md#r15). This mode cannot
+prevent direct pushes, force pushes, deletion or merges over failing checks. The current
+read-only policy job also runs at the default-branch workflow SHA, not the candidate's execution
+SHA. Treat its logged candidate decision as advisory evidence; do not assume its green job
+is a head-bound required status check. Any future enforced promotion must first establish and
+exercise that binding.
+
 ### Automatic checks and manual promotion
 
 `.github/workflows/branch-policy.yml` configures the uniquely named **Branch policy** check
-for every PR, including retargeting edits, and pushes to the lifecycle branches. It has no
-path filter, native toolchain, or release credentials. It rejects feature PRs into frozen
-lanes, mismatched versions/SHAs, fork promotions, altered receipts, and stale target bases.
-Scoped fix names express intent; reviewers still decide whether a change is genuinely a fix.
-Push checks report invalid state; only server-side protection can prevent a direct push.
+on `pull_request_target` activity, including retargeting edits, without a path filter. Its
+workflow and executable code come from the trusted default branch, `master`; checkout is pinned
+to `github.workflow_sha` with full history and no persisted credentials. It invokes
+`node tools/check-branch-policy.mjs` directly, without npm scripts, dependency installation,
+candidate tests, caching, or candidate checkout. The runtime requires the configured repository,
+default branch and workflow ref, matching checkout SHA, and an unchanged worktree.
+
+Candidate commits are inspected only as Git objects already fetched by the trusted checkout;
+their files are never loaded as policy modules or executed. Promotion verification still checks
+the complete receipt, deterministic head, source/base trees and ancestry, and the exact successful
+producer attempt using a read-only Actions token. Missing objects or provenance fail explicitly.
+Feature PRs into frozen lanes, mismatched versions/SHAs, fork promotions, altered receipts and
+stale target bases report failure. Scoped fix names express intent; the maintainer still decides
+whether a change is genuinely a fix.
+
+Branch regressions remain in `check:sql-editor`, run by the ordinary `pull_request`/`push`
+SQL editor workflow with explicit `contents: read` permission. These candidate tests are
+separate from trusted routing; they must not be moved into `pull_request_target`. The
+[GitHub event documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
+and [security guidance](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)
+describe why executing a candidate's build/test scripts under that trusted event is unsafe.
+The checkout identity uses the documented
+[workflow variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables).
 
 The manual `.github/workflows/branch-promotion.yml` separates preparation, validation and
 PR creation. The read-only preparation job admits the explicit source, checks visible branch
@@ -605,7 +663,9 @@ retained object/branch/PR; no automatic rollback deletes remote work.
 ### Activation prerequisites
 
 Promotion is disabled unless the repository variable `BRANCH_PROMOTION_ENABLED` is exactly
-`true`. Provisioning is an explicit owner operation, not performed by these tools:
+`true`. These prerequisites apply to future guarded automation, not the current
+[manual delivery mode](#private-free-manual-mode). Provisioning is an explicit owner
+operation, not performed by these tools:
 
 1. Keep the repository private and establish access to enforced GitHub rulesets. Create the
    initial `stage` and per-version release branches from an explicitly reviewed baseline before
@@ -613,9 +673,11 @@ Promotion is disabled unless the repository variable `BRANCH_PROMOTION_ENABLED` 
    otherwise use a reviewed tooling-bootstrap commit. Initializing at the candidate itself
    produces no promotion diff and is rejected, not disguised as an empty PR.
 2. Protect `master`, `stage` and `release/*` with active PR, no-force-push, no-deletion and strict
-   required-status-check rules, including **Branch policy**, with no bypass actors. Keep normal
-   development checks enabled. The path-filtered SQL editor workflow alone is not an
-   always-running required check for documentation-only PRs.
+   required-status-check rules, including **Branch policy**, with no bypass actors. Before
+   activation, establish a trusted policy result bound to the exact PR head and exercise the
+   real rule/check association; a successful default-branch job alone does not establish it.
+   Keep normal development checks enabled. The path-filtered SQL editor workflow alone is not
+   an always-running required check for documentation-only PRs.
 3. Explicitly allow Actions to create PRs. The creation job requests contents/PR write permission;
    the ordinary check and candidate-test jobs remain read-only.
 4. Only after branch controls are established, provision `PROMOTION_PREFLIGHT_TOKEN` for the

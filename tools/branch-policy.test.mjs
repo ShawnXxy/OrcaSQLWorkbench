@@ -10,7 +10,7 @@ import {
   BRANCH_REPOSITORY, PROMOTION_WORKFLOW, PROMOTION_PREPARATION_JOB, PROMOTION_VALIDATION_JOB,
   branchGit, branchGithub, branchWorkflowViolation, promotionPlan, pullRequestRoute,
   promotionBranch, promotionDigest, promotionReceipt, promotionValidationJob,
-  pushRoute, readBranchEvent, validatePromotionRun, verifyPromotionTree
+  preparePromotionHead, pushRoute, readBranchEvent, validatePromotionRun, verifyPromotionTree
 } from './branch-policy.mjs';
 import { checkBranchPolicy } from './check-branch-policy.mjs';
 
@@ -122,6 +122,129 @@ test('lifecycle pushes are validated without claiming to prevent direct pushes',
   }
 });
 
+test('workflow tampering cannot let a candidate certify its own forbidden route', async (t) => {
+  for (const attack of ['package', 'checker', 'workflow']) {
+    const fixture = await policyCheckoutFixture(t);
+    const marker = "import { writeFileSync } from 'node:fs';\n" +
+      "writeFileSync('candidate-executed.txt', 'candidate code ran');\n";
+    const packageDocument = JSON.parse(await readFile(join(fixture.candidate, 'package.json'), 'utf8'));
+    packageDocument.scripts['test:branch-workflow'] = 'node candidate-policy.mjs';
+    if (attack === 'package') {
+      packageDocument.scripts['check:branch-policy'] = 'node candidate-policy.mjs';
+    }
+    await writeFile(join(fixture.candidate, 'candidate-policy.mjs'), marker);
+    await writeFile(join(fixture.candidate, 'package.json'), JSON.stringify(packageDocument));
+    if (attack === 'checker') {
+      await writeFile(join(fixture.candidate, 'tools', 'check-branch-policy.mjs'), marker);
+      await writeFile(join(fixture.candidate, 'tools', 'branch-policy.mjs'), marker);
+    }
+    if (attack === 'workflow') {
+      const workflow = JSON.parse(fixture.workflow);
+      workflow.jobs.verify.steps = [{ run: 'node candidate-policy.mjs' }];
+      await writeFile(join(fixture.candidate, '.github', 'workflows', 'branch-policy.yml'),
+        JSON.stringify(workflow));
+    }
+    const event = prEvent('stage', 'feat/unapproved-candidate');
+    assert.throws(() => pullRequestRoute(event), /Stage\/release PRs require/);
+    const result = await runPolicyWorkflow(fixture, event);
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1,
+      `${attack} edits let a disallowed candidate self-report success:\n${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /Stage\/release PRs require/);
+    await assert.rejects(readFile(join(fixture.candidate, 'candidate-executed.txt')), { code: 'ENOENT' });
+    assert.equal(fixture.git(['rev-parse', 'HEAD']), fixture.trustedSha);
+  }
+});
+
+test('trusted workflow admits development without executing candidate tools, tests or dependencies', async (t) => {
+  const fixture = await policyCheckoutFixture(t);
+  const marker = "import { writeFileSync } from 'node:fs';\n" +
+    "writeFileSync('candidate-executed.txt', 'candidate code ran');\n";
+  for (const name of ['check-branch-policy.mjs', 'branch-policy.mjs', 'branch-policy.test.mjs']) {
+    await writeFile(join(fixture.candidate, 'tools', name), marker);
+  }
+  await writeFile(join(fixture.candidate, 'candidate-policy.mjs'), marker);
+  await writeFile(join(fixture.candidate, 'package.json'), JSON.stringify({
+    scripts: { 'check:branch-policy': 'node candidate-policy.mjs',
+      'test:branch-workflow': 'node candidate-policy.mjs', preinstall: 'node candidate-policy.mjs' }
+  }));
+  const alteredWorkflow = JSON.parse(fixture.workflow);
+  alteredWorkflow.jobs.verify.steps = [{ run: 'node candidate-policy.mjs' }];
+  await writeFile(join(fixture.candidate, '.github', 'workflows', 'branch-policy.yml'),
+    JSON.stringify(alteredWorkflow));
+  const result = await runPolicyWorkflow(fixture, prEvent('master', 'feat/editor'));
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /passed: development/);
+  await assert.rejects(readFile(join(fixture.candidate, 'candidate-executed.txt')), { code: 'ENOENT' });
+  assert.equal(fixture.git(['rev-parse', 'HEAD']), fixture.trustedSha);
+  assert.equal(fixture.git(['status', '--porcelain', '--untracked-files=all']), '');
+});
+
+test('policy rejects candidate-controlled events, workflow origins and changed trusted checkouts', async () => {
+  const event = prEvent('master', 'feat/editor');
+  const environment = trustedEnvironment();
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_EVENT_NAME: 'push' },
+    { GITHUB_EVENT_NAME: 'workflow_dispatch' }, { GITHUB_REF: 'refs/heads/stage' },
+    { GITHUB_WORKFLOW_SHA: source.toUpperCase() }, { GITHUB_WORKFLOW_SHA: [source] },
+    { GITHUB_WORKFLOW_SHA: undefined },
+    { GITHUB_WORKFLOW_REF: `${BRANCH_REPOSITORY}/.github/workflows/branch-policy.yml@refs/pull/55/merge` }
+  ]) await assert.rejects(checkBranchPolicy(event, { ...environment, ...change }, () => {
+    assert.fail('untrusted contexts must fail before constructing adapters');
+  }), /trusted pull_request_target/);
+  for (const defaultBranch of ['stage', undefined]) {
+    const changed = structuredClone(event);
+    changed.repository.default_branch = defaultBranch;
+    await assert.rejects(checkBranchPolicy(changed, environment, () => {
+      assert.fail('an unexpected default branch must fail before constructing adapters');
+    }), /trusted pull_request_target/);
+  }
+  for (const [checkoutSha, status] of [[base, ''], [source, ' M package.json']]) {
+    await assert.rejects(checkBranchPolicy(event, environment, {
+      git: (args) => args[0] === 'status' ? status : checkoutSha,
+      api: () => assert.fail('changed checkouts must fail before network access')
+    }), /clean checkout of the trusted workflow commit/);
+  }
+});
+
+test('promotion objects are verified without checking out or executing the candidate', async (t) => {
+  const fixture = await policyCheckoutFixture(t);
+  const baseline = fixture.trustedSha;
+  await writeFile(join(fixture.trusted, 'tools', 'check-branch-policy.mjs'), "throw new Error('candidate executed');\n");
+  fixture.git(['commit', '--quiet', '-am', 'candidate data only']);
+  const candidate = fixture.git(['rev-parse', 'HEAD']);
+  fixture.git(['update-ref', 'refs/remotes/origin/stage', candidate]);
+  const plan = promotionPlan({ ...inputs('release'), source_sha: candidate });
+  const prepared = preparePromotionHead(fixture.git, plan, baseline, 91, 1);
+  fixture.git(['checkout', '--quiet', '--detach', baseline]);
+  const event = prEvent(plan.targetBranch, promotionBranch(prepared.receipt));
+  event.pull_request.base.sha = baseline;
+  event.pull_request.head.sha = prepared.receipt.headSha;
+  event.pull_request.body = receiptBody(prepared.receipt);
+  const run = { ...runRecord(), head_branch: 'stage', head_sha: candidate };
+  const job = { ...validationJob(), head_sha: candidate };
+  const jobs = { total_count: 2, jobs: [
+    { ...job, name: PROMOTION_PREPARATION_JOB },
+    { ...job, name: promotionValidationJob(prepared.receipt) }
+  ] };
+  const commands = [];
+  const result = await checkBranchPolicy(event, trustedEnvironment(baseline), {
+    git: (args, input) => { commands.push(args); return fixture.git(args, input); },
+    api: async (method, path) => {
+      assert.equal(method, 'GET');
+      return path.includes('/jobs?') ? jobs : run;
+    }
+  });
+  assert.equal(result.kind, 'promotion');
+  assert.equal(result.sourceSha, candidate);
+  assert.equal(fixture.git(['rev-parse', 'HEAD']), baseline);
+  assert.equal(fixture.git(['status', '--porcelain', '--untracked-files=all']), '');
+  assert.equal(await readFile(join(fixture.trusted, 'tools', 'check-branch-policy.mjs'), 'utf8'),
+    await readFile(join(root, 'tools', 'check-branch-policy.mjs'), 'utf8'));
+  assert(commands.every((args) => !['checkout', 'switch', 'reset', 'fetch', 'pull'].includes(args[0])));
+});
+
 test('candidate proof requires the exact manual workflow and one passing, executed validation job', async () => {
   const plan = promotionPlan(inputs());
   const run = runRecord();
@@ -154,9 +277,9 @@ test('candidate proof requires the exact manual workflow and one passing, execut
 });
 
 test('PR checking is lazy for ordinary development and verifies promotion history and execution', async () => {
-  const environment = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: BRANCH_REPOSITORY };
+  const environment = trustedEnvironment();
   assert.equal((await checkBranchPolicy(prEvent('master', 'feat/editor'), environment, () => {
-    assert.fail('development checks must not construct a network adapter');
+    return { git: fixtureGit(), api: () => assert.fail('development checks must not access the network') };
   })).kind, 'development');
   const result = await checkBranchPolicy(promotionEvent(), environment, {
     git: fixtureGit(), api: async (_, path) => path.includes('/jobs?') ? proofJobs() : runRecord()
@@ -166,9 +289,9 @@ test('PR checking is lazy for ordinary development and verifies promotion histor
     { ...environment, GITHUB_EVENT_NAME: 'workflow_dispatch' }), /only/);
   await assert.rejects(checkBranchPolicy(prEvent('master', 'feat/editor'),
     { ...environment, GITHUB_REPOSITORY: 'fixture/fork' }), /configured repository/);
-  assert.equal((await checkBranchPolicy({
+  await assert.rejects(checkBranchPolicy({
     repository: { full_name: BRANCH_REPOSITORY }, ref: 'refs/heads/master', after: source
-  }, { ...environment, GITHUB_EVENT_NAME: 'push' })).kind, 'push');
+  }, { ...environment, GITHUB_EVENT_NAME: 'push' }), /trusted pull_request_target/);
 });
 
 test('a successful source run cannot certify a consistently substituted version and target base', async () => {
@@ -187,10 +310,11 @@ test('a successful source run cannot certify a consistently substituted version 
     event.pull_request.base.sha = substituted.baseSha;
     event.pull_request.body = receiptBody(substituted);
     assert.equal(pullRequestRoute(event).kind, 'promotion');
-    await assert.rejects(checkBranchPolicy(event, {
-      GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: BRANCH_REPOSITORY
-    }, {
-      git: () => assert.fail('substituted plans must fail producer proof before Git checks'),
+    await assert.rejects(checkBranchPolicy(event, trustedEnvironment(), {
+      git: (args) => {
+        assert(['rev-parse', 'status'].includes(args[0]), 'substituted plans must fail before candidate Git checks');
+        return fixtureGit()(args);
+      },
       api: async (_, path) => path.includes('/jobs?') ? proofJobs() :
         { ...runRecord(), head_branch: plan.sourceBranch }
     }), /validated plan/i);
@@ -227,9 +351,8 @@ test('PR verification rejects a digest-bound head whose identity or content diff
       if (kind === 'timestamps' && args[0] === 'show') return 'malformed timestamp';
       return original(args);
     };
-    await assert.rejects(checkBranchPolicy(promotionEvent(), {
-      GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: BRANCH_REPOSITORY
-    }, { git, api: async (_, path) => path.includes('/jobs?') ? proofJobs() : runRecord() }));
+    await assert.rejects(checkBranchPolicy(promotionEvent(), trustedEnvironment(),
+      { git, api: async (_, path) => path.includes('/jobs?') ? proofJobs() : runRecord() }));
   }
 });
 
@@ -341,6 +464,20 @@ test('workflow admission preserves always-running PR checks and the guarded manu
         mutate(changed);
         assert.notEqual(branchWorkflowViolation(name, JSON.stringify(changed, null, 2)), null);
       }
+    } else {
+      for (const mutate of [
+        (w) => { w.on = { pull_request: w.on.pull_request_target }; },
+        (w) => { delete w.jobs.verify.steps[0].with.ref; },
+        (w) => { w.jobs.verify.steps[0].with.ref = '${{ github.event.pull_request.head.sha }}'; },
+        (w) => { w.jobs.verify.steps[0].with.repository = '${{ github.event.pull_request.head.repo.full_name }}'; },
+        (w) => { w.jobs.verify.steps[2].run = 'npm run check:branch-policy'; },
+        (w) => { w.jobs.verify.steps.push({ run: 'npm ci' }); },
+        (w) => { w.jobs.verify.steps.push({ run: 'npm run test:branch-workflow' }); }
+      ]) {
+        const changed = structuredClone(original);
+        mutate(changed);
+        assert.notEqual(branchWorkflowViolation(name, JSON.stringify(changed, null, 2)), null);
+      }
     }
   }
   assert.notEqual(branchWorkflowViolation('other.yml', '{}'), null);
@@ -355,13 +492,17 @@ test('event readers and CLI accept real workflow input but fail closed on invali
   await writeFile(path, JSON.stringify(prEvent('master', 'feat/editor')));
   assert.equal((await readBranchEvent({ GITHUB_EVENT_PATH: path })).pull_request.base.ref, 'master');
   await assert.rejects(readBranchEvent({ GITHUB_EVENT_PATH: 'relative.json' }), /absolute/);
-  const environment = { ...process.env, GITHUB_EVENT_PATH: path, GITHUB_EVENT_NAME: 'pull_request',
-    GITHUB_REPOSITORY: BRANCH_REPOSITORY };
-  const cli = join(root, 'tools', 'check-branch-policy.mjs');
-  const good = spawnSync(process.execPath, [cli], { env: environment, encoding: 'utf8' });
+  const fixture = await policyCheckoutFixture(t);
+  const environment = { ...process.env, ...trustedEnvironment(fixture.trustedSha), GITHUB_EVENT_PATH: path };
+  for (const name of ['GH_TOKEN', 'PROMOTION_PREFLIGHT_TOKEN', 'NODE_OPTIONS']) delete environment[name];
+  const cli = join(fixture.trusted, 'tools', 'check-branch-policy.mjs');
+  const good = spawnSync(process.execPath, [cli], { cwd: fixture.trusted, env: environment, encoding: 'utf8' });
   assert.equal(good.status, 0, good.stderr);
   assert.match(good.stdout, /passed: development/);
-  const bad = spawnSync(process.execPath, [cli, '--unexpected'], { env: environment, encoding: 'utf8' });
+  assert(good.stdout.includes(`Head: ${source}\nBase: ${base}\nPolicy: ${fixture.trustedSha}`));
+  const bad = spawnSync(process.execPath, [cli, '--unexpected'], {
+    cwd: fixture.trusted, env: environment, encoding: 'utf8'
+  });
   assert.equal(bad.status, 1);
   await writeFile(path, '{"duplicate":1,"duplicate":2}');
   await assert.rejects(readBranchEvent({ GITHUB_EVENT_PATH: path }), /duplicate JSON field/);
@@ -369,7 +510,7 @@ test('event readers and CLI accept real workflow input but fail closed on invali
 
 function inputs(channel = 'stage') { return { channel, version: '1.2.0', source_sha: source }; }
 function prEvent(target, head) {
-  return { repository: { full_name: BRANCH_REPOSITORY }, pull_request: {
+  return { repository: { full_name: BRANCH_REPOSITORY, default_branch: 'master' }, pull_request: {
     base: { ref: target, sha: base, repo: { full_name: BRANCH_REPOSITORY } },
     head: { ref: head, sha: source, repo: { full_name: BRANCH_REPOSITORY } }, body: ''
   } };
@@ -399,6 +540,8 @@ function preparationJob() { return { ...validationJob(), name: PROMOTION_PREPARA
 function proofJobs() { return { total_count: 2, jobs: [preparationJob(), validationJob()] }; }
 function fixtureGit() {
   return (args) => {
+    if (args[0] === 'status') return '';
+    if (args[0] === 'rev-parse' && args[1] === 'HEAD') return source;
     if (args[0] === 'merge-base') return '';
     if (args[0] === 'hash-object') return head;
     if (args[0] === 'show') return '1700000000';
@@ -407,4 +550,63 @@ function fixtureGit() {
     }
     return 'd'.repeat(40);
   };
+}
+
+function trustedEnvironment(sha = source) {
+  return {
+    GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_REPOSITORY: BRANCH_REPOSITORY,
+    GITHUB_REF: 'refs/heads/master', GITHUB_SHA: sha, GITHUB_WORKFLOW_SHA: sha,
+    GITHUB_WORKFLOW_REF: `${BRANCH_REPOSITORY}/.github/workflows/branch-policy.yml@refs/heads/master`
+  };
+}
+
+async function policyCheckoutFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'orcasql-policy-checkout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const trusted = join(directory, 'trusted');
+  const candidate = join(directory, 'candidate');
+  await mkdir(join(trusted, 'tools'), { recursive: true });
+  await mkdir(join(trusted, '.github', 'workflows'), { recursive: true });
+  for (const name of ['branch-policy.mjs', 'check-branch-policy.mjs', 'release-io.mjs']) {
+    await writeFile(join(trusted, 'tools', name), await readFile(join(root, 'tools', name)));
+  }
+  const workflow = await readFile(join(root, '.github', 'workflows', 'branch-policy.yml'), 'utf8');
+  await writeFile(join(trusted, '.github', 'workflows', 'branch-policy.yml'), workflow);
+  await writeFile(join(trusted, 'package.json'), await readFile(join(root, 'package.json')));
+  const git = (args, input) => execFileSync('git', ['--no-pager', ...args], {
+    cwd: trusted, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], input
+  }).trim();
+  git(['init', '--quiet', '--initial-branch=master']);
+  git(['config', 'core.autocrlf', 'false']);
+  git(['config', 'user.name', 'Fixture']);
+  git(['config', 'user.email', 'fixture@example.invalid']);
+  git(['add', '.']);
+  git(['commit', '--quiet', '-m', 'trusted policy']);
+  const trustedSha = git(['rev-parse', 'HEAD']);
+  git(['clone', '--quiet', '--no-hardlinks', trusted, candidate]);
+  return { directory, trusted, candidate, trustedSha, git, workflow };
+}
+
+async function runPolicyWorkflow(fixture, event) {
+  const trustedWorkflow = JSON.parse(fixture.workflow);
+  const trustedEvent = Object.hasOwn(trustedWorkflow.on, 'pull_request_target');
+  const workflow = trustedEvent ? trustedWorkflow :
+    JSON.parse(await readFile(join(fixture.candidate, '.github', 'workflows', 'branch-policy.yml'), 'utf8'));
+  const checkout = workflow.jobs.verify.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+  const trustedCheckout = trustedEvent && checkout?.with?.ref === '${{ github.workflow_sha }}';
+  const path = join(fixture.directory, 'event.json');
+  await writeFile(path, JSON.stringify(event));
+  const environment = { ...process.env, ...trustedEnvironment(fixture.trustedSha), GITHUB_EVENT_PATH: path };
+  environment.GITHUB_EVENT_NAME = trustedEvent ? 'pull_request_target' : 'pull_request';
+  for (const name of ['GH_TOKEN', 'PROMOTION_PREFLIGHT_TOKEN', 'NODE_OPTIONS']) delete environment[name];
+  let result;
+  for (const step of workflow.jobs.verify.steps.filter((step) => typeof step.run === 'string')) {
+    result = spawnSync(step.run, {
+      cwd: trustedCheckout ? fixture.trusted : fixture.candidate, env: environment,
+      shell: true, encoding: 'utf8', timeout: 30_000, maxBuffer: 1024 * 1024, windowsHide: true
+    });
+    if (result.status !== 0) break;
+  }
+  assert(result, 'the actual workflow must execute its policy command');
+  return result;
 }

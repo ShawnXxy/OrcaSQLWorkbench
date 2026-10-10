@@ -33,10 +33,10 @@ workflows have independent manual preflights; the HAR publication template remai
 
 | Workflow | Trigger | Behavior |
 |---|---|---|
-| `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Sets up Node 22, restores root/editor dependencies, and runs `npm run check:sql-editor` |
+| `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Executes candidate code/dependencies and `npm run check:sql-editor` with explicit `contents: read`; test evidence, not independent policy approval |
 | `.github/workflows/signing-secrets.yml` | All pull requests and pushes | Runs synthetic signing-guard tests and checks tracked signing material without accessing release secrets |
 | `.github/workflows/copilot-pr-review.yml` | Non-draft, same-repository pull requests when opened, marked ready, or reopened | Requests `copilot-pull-request-reviewer[bot]` through the GitHub API |
-| `.github/workflows/branch-policy.yml` | Every configured PR activity, without a path filter, and lifecycle-branch pushes | Runs offline branch regressions and validates PR routing, fixed promotion receipts, Git content/ancestry and completed candidate-validation provenance |
+| `.github/workflows/branch-policy.yml` | Configured `pull_request_target` activity, without a path filter | Runs only the pinned trusted `master` checker; inspects candidate routing, receipts and Git objects without executing candidate files; logs candidate/base/policy SHAs |
 | `.github/workflows/branch-promotion.yml` | Manual dispatch; explicit activation and branch-control preflight | Separates read-only plan preparation and candidate checks from guarded immutable-commit/snapshot-branch/PR creation; never merges a target, signs or publishes |
 | `.github/workflows/build.yml` | Manual dispatch from `master` only | Uses `windows-2022`, checks hosted readiness before acquisition, provisions Java separately, and builds/uploads only unsigned HAR/HAP artifacts plus their manifest; unapproved acquisition stops execution |
 | `.github/workflows/release.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved version mapping, HAR build, and draft HAR reconciliation; no tag trigger or publication runs |
@@ -68,6 +68,39 @@ they share repository inspection surfaces; temporary fixtures are not exempted f
 The review-request workflow has `pull-requests: write` permission only. It skips drafts and fork
 pull requests, where the repository token is read-only.
 
+### Trusted policy and candidate-test boundary
+
+`branch-policy.yml` pins checkout to `github.workflow_sha`, keeps credentials unpersisted,
+and directly invokes `node tools/check-branch-policy.mjs`. The checker accepts only
+`pull_request_target` in this repository with `master` as default branch and workflow ref.
+It verifies the clean worktree and checked-out commit match `GITHUB_WORKFLOW_SHA` before
+promotion proof inspection. Full-history checkout supplies candidate objects; verification
+does not switch the worktree, install dependencies, run candidate tests or import candidate
+policy files. The only token permissions are Contents/Actions read; there is no release
+environment, signing credential, cache, status-report write or remote mutation.
+
+The ordinary SQL workflow keeps `pull_request`/`push` and the branch regression suite in the
+fast gate. It executes candidate-controlled scripts/tests, which the maintainer must review
+alongside the change. Changing candidate `package.json`, policy modules, tests or workflow
+files cannot change the already-selected default-branch policy execution, but accepted
+changes to `master` establish the next trusted baseline.
+
+This separation follows the documented
+[event source](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target),
+[workflow identity variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables)
+and [trusted-event precautions](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+It does not enforce merging rules on private Free. The current
+[solo manual mode](../contributing.md#private-free-manual-mode) adds neither a second reviewer
+nor CODEOWNERS approval to local delivery. The owner inspects the logged `Head`/`Base`/`Policy`
+identities and actual candidate results before merging. A new policy workflow must first be
+reviewed into `master`, then exercised by a later PR; its own candidate tests are not proof of
+trusted hosted execution.
+
+The read-only policy job uses the default-branch workflow commit as its execution SHA. A
+head-bound independent status report and the real required-check association remain
+[R15](../roadmap.md#r15); job success alone is not that evidence. Guarded branch promotion
+therefore stays disabled in the current mode, with its protection preflight unchanged.
+
 ### Branch lifecycle and promotion boundary
 
 The contributor-facing branch roles, bootstrap, fix backports and dispatch commands are defined
@@ -79,7 +112,7 @@ remains development/integration; `stage` and `release/<version>` isolate frozen 
 | Prepare the plan | `branch-promotion.yml` (`prepare`) -> `promote-branch.mjs` `promoteBranch(..., '--check', ...)`; `branch-policy.mjs` `promotionPlan()`, `preparePromotionHead()`; `writePromotionOutputs()` | Fixed source/base/head/lane/version/run/attempt plan and `promotionDigest()` exported through `GITHUB_OUTPUT`; no remote write |
 | Validate the candidate | `branch-promotion.yml` (`validate`) -> `promoteBranch(..., '--check', ...)`, `verifyPromotionHead()` and `npm run check:sql-editor` | Rechecked original plan and successful digest-bound job; no native/device/signing/publication claim |
 | Create the promotion PR | `branch-promotion.yml` (`create`) -> `promoteBranch(..., '--create', ...)`, `validatePromotionRun()` | Only an immutable commit object, a new frozen head ref, and a PR; no target update or merge |
-| Check and merge the PR | `branch-policy.yml` -> `check-branch-policy.mjs` `checkBranchPolicy()`; `pullRequestRoute()`, `validatePromotionRun()` and `verifyPromotionHead()` | Checks completed producer success, routing, receipt and exact content; a human merges after applicable checks/review |
+| Check and merge the PR | Trusted `master` `branch-policy.yml` -> `check-branch-policy.mjs` `checkBranchPolicy()`; `pullRequestRoute()`, `validatePromotionRun()` and `verifyPromotionHead()` | Inspects completed producer success, routing, receipt and exact Git content without executing the candidate; a human reviews the recorded candidate identity and applicable results |
 
 `branch-policy.mjs` owns deterministic routing, promotion commit construction, canonical
 plan digests and receipt/workflow-shape contracts.
@@ -113,9 +146,12 @@ attempt's outputs or successful job.
 
 The release-readiness scanner admits both new workflow names only with their exact canonical
 JSON topology, pinned actions, fixed commands, bounded jobs and narrow permission/credential
-bindings. Removing preparation/digest/output bindings or the test dependency, adding skip conditions or signing environments,
-or inserting merge/publication commands violates admission. The new tools/tests are explicitly
-registered, including fresh-execution suites in the code-completeness gate.
+bindings. The policy contract requires the trusted event and pinned checkout/direct command,
+with no candidate-test execution. Removing preparation/digest/output bindings or validation
+dependencies from promotion, adding skip conditions or signing environments, or inserting
+merge/publication commands violates admission. The tools/tests are explicitly registered,
+including fresh-execution suites in the code-completeness gate. Candidate-side scanner and
+test success do not replace owner review of changes to those contracts.
 
 The branch gate is independent of release capability approval. Its fixtures do not prove live
 GitHub protection, native compilation, device acceptance or publication. No branch-promotion
@@ -538,9 +574,11 @@ separately from configuration approval.
 
 ### Candidate-to-artifact handoff
 
-Branch promotion ends at a manually merged candidate. The existing local APP operation requires
-a reviewed, clean checkout at an annotated tag; it does not decide which preview/release lane
-is accepted. Native/device/channel bindings remain [R16](../roadmap.md#r16).
+Guarded branch promotion ends at a manually merged candidate. The existing local APP operation
+also supports the independent manual path from a reviewed `master` commit: it requires a clean
+checkout at an approved annotated tag, not GitHub Pro, CODEOWNERS or promotion activation.
+It does not decide which preview/release lane is accepted. Its existing source/version/signing
+guards are unchanged; native/device/channel bindings remain [R16](../roadmap.md#r16).
 
 | Order | Entry point and implementation | Responsibility and result |
 |---|---|---|

@@ -257,14 +257,13 @@ export function branchWorkflowViolation(name, content) {
   const expected = name === 'branch-policy.yml' ? {
     name: 'Branch policy',
     on: {
-      pull_request: { types: ['opened', 'reopened', 'synchronize', 'edited', 'ready_for_review'] },
-      push: { branches: ['master', 'stage', 'release/**'] }
+      pull_request_target: { types: ['opened', 'reopened', 'synchronize', 'edited', 'ready_for_review'] }
     },
     permissions: { contents: 'read', actions: 'read' },
     jobs: { verify: {
       name: BRANCH_CHECK, 'runs-on': 'ubuntu-latest', 'timeout-minutes': 10,
-      steps: [checkout, node, { run: 'npm run test:branch-workflow' },
-        { run: 'npm run check:branch-policy', env: { GH_TOKEN: '${{ github.token }}' } }]
+      steps: [{ ...checkout, with: { ...checkout.with, ref: '${{ github.workflow_sha }}' } }, node,
+        { run: 'node tools/check-branch-policy.mjs', env: { GH_TOKEN: '${{ github.token }}' } }]
     } }
   } : name === 'branch-promotion.yml' ? {
     name: 'Manual branch promotion',

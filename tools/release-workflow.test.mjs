@@ -1145,6 +1145,9 @@ test('runs the fast CI gate when release evidence changes', async () => {
     assert.equal(workflowPathCount(workflow, path), 2);
   }
   assert.match(workflow, /run: npm run check:sql-editor/);
+  assert.match(workflow, /\r?\n  pull_request:\r?\n/);
+  assert.doesNotMatch(workflow, /pull_request_target/);
+  assert.match(workflow, /\r?\npermissions:\r?\n  contents: read\r?\n/);
 });
 
 test('matches equivalent YAML quoting styles for workflow paths', () => {

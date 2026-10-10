@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "开发到正式交付：分支方案与当前边界",
+    "title": "开发到正式交付：Free 人工路径与分支方案",
     "locale": "zh-CN",
     "quality_profile": "showcase",
     "animation": "none",
@@ -46,9 +46,9 @@
     },
     {
       "id": "checks", "lane": "development", "col": 1,
-      "type": "security", "label": "测试 + PR 审查",
-      "sublabel": "本地完整门禁 / CI 快门禁", "tag": "测试不是一个分支",
-      "width": 148
+      "type": "security", "label": "测试与路由检查",
+      "sublabel": "候选 CI / master 策略", "tag": "Free 下人工决定合并",
+      "width": 132
     },
     {
       "id": "master", "lane": "development", "col": 2,
@@ -60,7 +60,7 @@
       "id": "stage_promotion", "lane": "preview", "col": 2,
       "type": "backend", "label": "冻结预览批次",
       "sublabel": "prepare → validate → create",
-      "tag": "工具已有 / 未激活", "width": 148
+      "tag": "需保护 / Free 未启用", "width": 148
     },
     {
       "id": "stage", "lane": "preview", "col": 3,
@@ -77,19 +77,19 @@
     {
       "id": "release_promotion", "lane": "release", "col": 4,
       "type": "backend", "label": "冻结正式候选",
-      "sublabel": "明确选择已验收的 stage SHA", "tag": "只晋级；不引入新功能",
+      "sublabel": "明确选择已验收的 stage SHA", "tag": "需保护 / Free 未启用",
       "width": 156, "yOffset": -120
     },
     {
       "id": "release_candidate", "lane": "release", "col": 5,
       "type": "database", "label": "release/x.y.z",
-      "sublabel": "修复 / 版本准备 / 最终核验", "tag": "合并 ≠ 正式发布",
+      "sublabel": "仅修复 / 版本准备 / 核验", "tag": "合并 ≠ 正式发布",
       "width": 156, "yOffset": -120
     },
     {
       "id": "artifact_gate", "lane": "release", "col": 5,
       "type": "security", "label": "独立产物门禁",
-      "sublabel": "版本 → tag → APP → 签名", "tag": "本地入口已有；仍须验收",
+      "sublabel": "版本 → tag → APP → 签名", "tag": "Free 可用 / 仍须验收",
       "width": 156, "yOffset": 0
     },
     {
@@ -100,7 +100,7 @@
     }
   ],
   "edges": [
-    { "id": "feature-checks", "from": "feature", "to": "checks", "label": "PR 门禁", "role": "main" },
+    { "id": "feature-checks", "from": "feature", "to": "checks", "label": "PR 检查", "role": "main" },
     { "id": "checks-master", "from": "checks", "to": "master", "label": "人工合并", "variant": "security", "role": "main" },
     { "id": "master-freeze", "from": "master", "to": "stage_promotion", "label": "固定 SHA", "variant": "emphasis", "role": "main" },
     { "id": "freeze-stage", "from": "stage_promotion", "to": "stage", "label": "人工合并", "variant": "security", "role": "main" },
@@ -108,31 +108,42 @@
     { "id": "preview-freeze", "from": "preview_acceptance", "to": "release_promotion", "label": "验收通过", "variant": "dashed", "role": "main" },
     { "id": "freeze-release", "from": "release_promotion", "to": "release_candidate", "label": "人工合并", "variant": "security", "role": "main" },
     { "id": "release-artifact", "from": "release_candidate", "to": "artifact_gate", "label": "独立批准", "variant": "security", "role": "main" },
+    { "id": "master-manual-artifact", "from": "master", "to": "artifact_gate", "label": "Free 人工 tag", "variant": "security", "role": "branch", "fromSide": "right", "toSide": "right", "route": "outside-right" },
     { "id": "artifact-distribution", "from": "artifact_gate", "to": "distribution", "label": "验收交付", "variant": "dashed", "role": "main" }
   ],
   "cards": [
     {
       "dot": "amber", "title": "生命周期指引，不是已执行的发布证明",
       "items": [
-        "分支部分描述已实现的工具合同；远程晋级仍须明确激活。操作说明见 docs\\contributing.md 第 9 节，方法和交付边界见 docs\\release\\design.md。",
+        "图示区分当前 Free 人工路径与条件分支方案，不是仓库提交级代码证据。操作说明见 docs\\contributing.md 第 9 节，方法和交付边界见 docs\\release\\design.md。",
         "绘图校验只检查此指引，不证明 GitHub 保护、实际 workflow、原生编译、设备验收或发布成功。",
         "R15 负责远程激活与真实执行；R16 负责原生验收、预览身份、版本、签名和分发渠道绑定。"
       ]
     },
     {
-      "dot": "cyan", "title": "开发测试：快门禁与原生门禁不同",
+      "dot": "cyan", "title": "开发测试：候选执行与可信策略分离",
       "items": [
-        "package.json 的 check:sql-editor 是工具链无关门禁；.github\\workflows\\sql-editor-checks.yml 按路径匹配触发。",
+        "check:sql-editor 是工具链无关门禁；sql-editor-checks.yml 仍用 pull_request / push 和只读 token 执行候选脚本，测试成功不是独立审批。",
+        "branch-policy.yml 用 pull_request_target，固定 master 的 workflow SHA，只执行可信检查器；不执行候选工具、测试或依赖。",
         "package.json 的 check 追加 HAR / HAP / test-HAP 构建和两模块 Hypium；入口是 runHvigor() 和 run-ohos-tests.mjs。",
-        ".github\\workflows\\branch-policy.yml 无路径过滤；signing-secrets.yml 检查签名材料，Copilot review 不是测试证据。"
+        "策略日志记录 Head / Base / Policy；合并前核对候选 SHA。默认分支 job 成功不证明候选 head 的 required status；signing-secrets.yml 仍检查签名材料。"
       ]
     },
     {
-      "dot": "violet", "title": "晋级自动化只创建 PR",
+      "dot": "violet", "title": "条件晋级：工具已有，当前保持关闭",
       "items": [
         ".github\\workflows\\branch-promotion.yml 编排 prepare → validate → create；promoteBranch() 不合并目标分支。",
         "固定 sourceSha、baseSha、headSha、channel/version、runId/runAttempt；目标变化必须重新准备并完整验证。",
         "fix/stage/* 和 fix/release/<version>/* 只用于相应候选修复；向 master 回移具体修复，不整条回合并冻结分支。"
+      ]
+    },
+    {
+      "dot": "amber", "title": "私有 Free：单人维护，不增加部署审批前置",
+      "items": [
+        "人工审查并合并 master PR，再选择已验收的最终提交和 annotated tag，走独立的本地 APP 构建、签名与人工 AGC 交付路径。",
+        "不要求第二名 reviewer 或 CODEOWNERS 审批；Free 下检查是决策证据，不能强制禁止直接推送、强推、删除或越过失败检查合并。",
+        "BRANCH_PROMOTION_ENABLED 保持未设置或 false，不配置 PROMOTION_PREFLIGHT_TOKEN，不移除保护预检，也不把 feature 改名为 scoped fix 冒充晋级。",
+        "可信策略须先人工审查合入 master，后续 PR 才能验证真实执行；R15 保留 head 绑定、服务端保护与晋级激活工作，不阻塞独立人工交付。"
       ]
     },
     {

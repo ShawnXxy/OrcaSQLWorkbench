@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="generator" content="archify 3.0.1">
   <meta name="archify-reader-contract" content="declared-wide-v1">
-  <title>开发到正式交付：分支方案与当前边界</title>
+  <title>开发到正式交付：Free 人工路径与分支方案</title>
   <script>
     // Resolve the theme before first paint so light-preference users don't
     // see a dark flash. The toolbar script below re-applies with UI state.
@@ -4978,7 +4978,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
            data-preset-badge-blueprint="蓝图 / 修订 01"
            data-preset-badge-editorial="编辑风格 / 现场笔记">
         <div class="pulse-dot"></div>
-        <h1>开发到正式交付：分支方案与当前边界</h1>
+        <h1>开发到正式交付：Free 人工路径与分支方案</h1>
       </div>
     </div>
 
@@ -4987,8 +4987,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / 图版 04">
-      <svg viewBox="0 0 1236 774" data-reader-fit="intrinsic-height" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase">
-        <title id="archify-diagram-title">开发到正式交付：分支方案与当前边界</title>
+      <svg viewBox="0 0 1232 774" data-reader-fit="intrinsic-height" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase">
+        <title id="archify-diagram-title">开发到正式交付：Free 人工路径与分支方案</title>
         <desc id="archify-diagram-description">由 Archify 生成的工作流图。</desc>
         <!-- Definitions -->
         <defs>
@@ -5013,13 +5013,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Swimlanes -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1180" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1164" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="74" class="t-dim" font-size="10" font-weight="600">01 / 开发 / 集成测试：master</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1180" height="106" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="178" width="1164" height="106" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="200" class="t-dim" font-size="10" font-weight="600">02 / 预览候选：stage / 公测交付待绑定</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="1180" height="346" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="304" width="1164" height="346" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="326" class="t-dim" font-size="10" font-weight="600">03 / 正式候选：release/x.y.z / 独立交付门禁</text>
 
         <!-- Phase headers -->
@@ -5029,15 +5029,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
         <!-- Edge paths -->
-        <path data-edge-from="artifact_gate" data-edge-to="distribution" data-edge-label="验收交付" data-edge-key="0" data-edge-id="artifact-distribution" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="1133.6000000000001,526;1133.6000000000001,578" d="M 1133.6000000000001 526 L 1133.6000000000001 578" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="checks" data-edge-to="master" data-edge-label="人工合并" data-edge-key="1" data-edge-id="checks-master" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="387.6,120;444,120" d="M 387.6 120 L 444 120" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="feature" data-edge-to="checks" data-edge-label="PR 门禁" data-edge-key="2" data-edge-id="feature-checks" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="188,120;239.60000000000002,120" d="M 188 120 L 239.60000000000002 120" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-        <path data-edge-from="release_promotion" data-edge-to="release_candidate" data-edge-label="人工合并" data-edge-key="3" data-edge-id="freeze-release" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="999.2,372;1055.6000000000001,372" d="M 999.2 372 L 1055.6000000000001 372" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="stage_promotion" data-edge-to="stage" data-edge-label="人工合并" data-edge-key="4" data-edge-id="freeze-stage" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="592,246;648.4,246" d="M 592 246 L 648.4 246" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="master" data-edge-to="stage_promotion" data-edge-label="固定 SHA" data-edge-key="5" data-edge-id="master-freeze" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="518,154;518,212" d="M 518 154 L 518 212" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="preview_acceptance" data-edge-to="release_promotion" data-edge-label="验收通过" data-edge-key="6" data-edge-id="preview-freeze" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="921.2,280;921.2,338" d="M 921.2 280 L 921.2 338" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="release_candidate" data-edge-to="artifact_gate" data-edge-label="独立批准" data-edge-key="7" data-edge-id="release-artifact" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="1133.6000000000001,406;1133.6000000000001,458" d="M 1133.6000000000001 406 L 1133.6000000000001 458" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="stage" data-edge-to="preview_acceptance" data-edge-label="待接通" data-edge-key="8" data-edge-id="stage-preview" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="796.4,246;843.2,246" d="M 796.4 246 L 843.2 246" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="artifact_gate" data-edge-to="distribution" data-edge-label="验收交付" data-edge-key="0" data-edge-id="artifact-distribution" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="1117.6000000000001,526;1117.6000000000001,578" d="M 1117.6000000000001 526 L 1117.6000000000001 578" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="checks" data-edge-to="master" data-edge-label="人工合并" data-edge-key="1" data-edge-id="checks-master" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="371.6,120;428,120" d="M 371.6 120 L 428 120" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="feature" data-edge-to="checks" data-edge-label="PR 检查" data-edge-key="2" data-edge-id="feature-checks" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="188,120;239.60000000000002,120" d="M 188 120 L 239.60000000000002 120" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <path data-edge-from="release_promotion" data-edge-to="release_candidate" data-edge-label="人工合并" data-edge-key="3" data-edge-id="freeze-release" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="983.2,372;1039.6000000000001,372" d="M 983.2 372 L 1039.6000000000001 372" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="stage_promotion" data-edge-to="stage" data-edge-label="人工合并" data-edge-key="4" data-edge-id="freeze-stage" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="576,246;632.4,246" d="M 576 246 L 632.4 246" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="master" data-edge-to="stage_promotion" data-edge-label="固定 SHA" data-edge-key="5" data-edge-id="master-freeze" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="502,154;502,212" d="M 502 154 L 502 212" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="master" data-edge-to="artifact_gate" data-edge-label="Free 人工 tag" data-edge-key="6" data-edge-id="master-manual-artifact" data-edge-role="branch" data-composition-points="576,120;1216,120;1216,492;1195.6000000000001,492" d="M 576 120 L 1216 120 L 1216 492 L 1195.6000000000001 492" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="preview_acceptance" data-edge-to="release_promotion" data-edge-label="验收通过" data-edge-key="7" data-edge-id="preview-freeze" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="905.2,280;905.2,338" d="M 905.2 280 L 905.2 338" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="release_candidate" data-edge-to="artifact_gate" data-edge-label="独立批准" data-edge-key="8" data-edge-id="release-artifact" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="1117.6000000000001,406;1117.6000000000001,458" d="M 1117.6000000000001 406 L 1117.6000000000001 458" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="stage" data-edge-to="preview_acceptance" data-edge-label="待接通" data-edge-key="9" data-edge-id="stage-preview" data-composition-routing="workflow-v2-auto" data-edge-role="main" data-composition-points="780.4,246;827.2,246" d="M 780.4 246 L 827.2 246" class="a-dashed" stroke-width="1.4" marker-end="url(#arrowhead-dashed)"/>
 
         <!-- Nodes -->
         <g id="node-feature" data-node-id="feature" data-node-label="feat / fix 分支" tabindex="0" role="button" aria-label="聚焦feat / fix 分支，从当前 master 开始, 开发 / 集成测试：master" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="从当前 master 开始" data-node-tag="开发者负责" data-node-context="开发 / 集成测试：master">
@@ -5055,156 +5056,160 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="118" y="142" class="t-frontend" font-size="7" text-anchor="middle">开发者负责</text>
         </g>
 
-        <g id="node-checks" data-node-id="checks" data-node-label="测试 + PR 审查" tabindex="0" role="button" aria-label="聚焦测试 + PR 审查，本地完整门禁 / CI 快门禁, 开发 / 集成测试：master" aria-pressed="false" data-node-kind="security" data-node-sublabel="本地完整门禁 / CI 快门禁" data-node-tag="测试不是一个分支" data-node-context="开发 / 集成测试：master">
-          <title>测试 + PR 审查 · 本地完整门禁 / CI 快门禁 · 开发 / 集成测试：master · 测试不是一个分支</title>
-          <rect x="239.60000000000002" y="86" width="148" height="68" rx="6" class="c-mask"/>
-          <rect x="239.60000000000002" y="86" width="148" height="68" rx="6" class="c-security" stroke-width="1.5"/>
+        <g id="node-checks" data-node-id="checks" data-node-label="测试与路由检查" tabindex="0" role="button" aria-label="聚焦测试与路由检查，候选 CI / master 策略, 开发 / 集成测试：master" aria-pressed="false" data-node-kind="security" data-node-sublabel="候选 CI / master 策略" data-node-tag="Free 下人工决定合并" data-node-context="开发 / 集成测试：master">
+          <title>测试与路由检查 · 候选 CI / master 策略 · 开发 / 集成测试：master · Free 下人工决定合并</title>
+          <rect x="239.60000000000002" y="86" width="132" height="68" rx="6" class="c-mask"/>
+          <rect x="239.60000000000002" y="86" width="132" height="68" rx="6" class="c-security" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(245.60000000000002 92) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="313.6" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">测试 + PR 审查</text>
-          <text data-detail="context" x="313.6" y="124" class="t-muted" font-size="8" text-anchor="middle">本地完整门禁 / CI 快门禁</text>
-        <text data-detail="fine" x="313.6" y="142" class="t-security" font-size="7" text-anchor="middle">测试不是一个分支</text>
+          <text data-node-label="" data-detail-anchor="" x="305.6" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">测试与路由检查</text>
+          <text data-detail="context" x="305.6" y="124" class="t-muted" font-size="8" text-anchor="middle">候选 CI / master 策略</text>
+        <text data-detail="fine" x="305.6" y="142" class="t-security" font-size="7" text-anchor="middle">Free 下人工决定合并</text>
         </g>
 
         <g id="node-master" data-node-id="master" data-node-label="master" tabindex="0" role="button" aria-label="聚焦master，集成开发；可含未发布功能, 开发 / 集成测试：master" aria-pressed="false" data-node-kind="database" data-node-sublabel="集成开发；可含未发布功能" data-node-tag="不自动代表正式版" data-node-context="开发 / 集成测试：master">
           <title>master · 集成开发；可含未发布功能 · 开发 / 集成测试：master · 不自动代表正式版</title>
-          <rect x="444" y="86" width="148" height="68" rx="6" class="c-mask"/>
-          <rect x="444" y="86" width="148" height="68" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(450 92) scale(0.6875)">
+          <rect x="428" y="86" width="148" height="68" rx="6" class="c-mask"/>
+          <rect x="428" y="86" width="148" height="68" rx="6" class="c-database" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(434 92) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="518" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">master</text>
-          <text data-detail="context" x="518" y="124" class="t-muted" font-size="8" text-anchor="middle">集成开发；可含未发布功能</text>
-        <text data-detail="fine" x="518" y="142" class="t-database" font-size="7" text-anchor="middle">不自动代表正式版</text>
+          <text data-node-label="" data-detail-anchor="" x="502" y="107" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">master</text>
+          <text data-detail="context" x="502" y="124" class="t-muted" font-size="8" text-anchor="middle">集成开发；可含未发布功能</text>
+        <text data-detail="fine" x="502" y="142" class="t-database" font-size="7" text-anchor="middle">不自动代表正式版</text>
         </g>
 
-        <g id="node-stage_promotion" data-node-id="stage_promotion" data-node-label="冻结预览批次" tabindex="0" role="button" aria-label="聚焦冻结预览批次，prepare → validate → create, 预览候选：stage / 公测交付待绑定" aria-pressed="false" data-node-kind="backend" data-node-sublabel="prepare → validate → create" data-node-tag="工具已有 / 未激活" data-node-context="预览候选：stage / 公测交付待绑定">
-          <title>冻结预览批次 · prepare → validate → create · 预览候选：stage / 公测交付待绑定 · 工具已有 / 未激活</title>
-          <rect x="444" y="212" width="148" height="68" rx="6" class="c-mask"/>
-          <rect x="444" y="212" width="148" height="68" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(450 218) scale(0.6875)">
+        <g id="node-stage_promotion" data-node-id="stage_promotion" data-node-label="冻结预览批次" tabindex="0" role="button" aria-label="聚焦冻结预览批次，prepare → validate → create, 预览候选：stage / 公测交付待绑定" aria-pressed="false" data-node-kind="backend" data-node-sublabel="prepare → validate → create" data-node-tag="需保护 / Free 未启用" data-node-context="预览候选：stage / 公测交付待绑定">
+          <title>冻结预览批次 · prepare → validate → create · 预览候选：stage / 公测交付待绑定 · 需保护 / Free 未启用</title>
+          <rect x="428" y="212" width="148" height="68" rx="6" class="c-mask"/>
+          <rect x="428" y="212" width="148" height="68" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(434 218) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="518" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">冻结预览批次</text>
-          <text data-detail="context" x="518" y="250" class="t-muted" font-size="8" text-anchor="middle">prepare → validate → create</text>
-        <text data-detail="fine" x="518" y="268" class="t-backend" font-size="7" text-anchor="middle">工具已有 / 未激活</text>
+          <text data-node-label="" data-detail-anchor="" x="502" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">冻结预览批次</text>
+          <text data-detail="context" x="502" y="250" class="t-muted" font-size="8" text-anchor="middle">prepare → validate → create</text>
+        <text data-detail="fine" x="502" y="268" class="t-backend" font-size="7" text-anchor="middle">需保护 / Free 未启用</text>
         </g>
 
         <g id="node-stage" data-node-id="stage" data-node-label="stage" tabindex="0" role="button" aria-label="聚焦stage，保留已选择的 master 内容, 预览候选：stage / 公测交付待绑定" aria-pressed="false" data-node-kind="database" data-node-sublabel="保留已选择的 master 内容" data-node-tag="后续 master 不自动进入" data-node-context="预览候选：stage / 公测交付待绑定">
           <title>stage · 保留已选择的 master 内容 · 预览候选：stage / 公测交付待绑定 · 后续 master 不自动进入</title>
-          <rect x="648.4" y="212" width="148" height="68" rx="6" class="c-mask"/>
-          <rect x="648.4" y="212" width="148" height="68" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(654.4 218) scale(0.6875)">
+          <rect x="632.4" y="212" width="148" height="68" rx="6" class="c-mask"/>
+          <rect x="632.4" y="212" width="148" height="68" rx="6" class="c-database" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(638.4 218) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="722.4" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">stage</text>
-          <text data-detail="context" x="722.4" y="250" class="t-muted" font-size="8" text-anchor="middle">保留已选择的 master 内容</text>
-        <text data-detail="fine" x="722.4" y="268" class="t-database" font-size="7" text-anchor="middle">后续 master 不自动进入</text>
+          <text data-node-label="" data-detail-anchor="" x="706.4" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">stage</text>
+          <text data-detail="context" x="706.4" y="250" class="t-muted" font-size="8" text-anchor="middle">保留已选择的 master 内容</text>
+        <text data-detail="fine" x="706.4" y="268" class="t-database" font-size="7" text-anchor="middle">后续 master 不自动进入</text>
         </g>
 
         <g id="node-preview_acceptance" data-node-id="preview_acceptance" data-node-label="Preview 公测验收" tabindex="0" role="button" aria-label="聚焦Preview 公测验收，原生 / 设备 / 分发绑定待建, 预览候选：stage / 公测交付待绑定" aria-pressed="false" data-node-kind="security" data-node-sublabel="原生 / 设备 / 分发绑定待建" data-node-tag="stage 合并 ≠ 已分发" data-node-context="预览候选：stage / 公测交付待绑定">
           <title>Preview 公测验收 · 原生 / 设备 / 分发绑定待建 · 预览候选：stage / 公测交付待绑定 · stage 合并 ≠ 已分发</title>
-          <rect x="843.2" y="212" width="156" height="68" rx="6" class="c-mask"/>
-          <rect x="843.2" y="212" width="156" height="68" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(849.2 218) scale(0.6875)">
+          <rect x="827.2" y="212" width="156" height="68" rx="6" class="c-mask"/>
+          <rect x="827.2" y="212" width="156" height="68" rx="6" class="c-security" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(833.2 218) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="921.2" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Preview 公测验收</text>
-          <text data-detail="context" x="921.2" y="250" class="t-muted" font-size="8" text-anchor="middle">原生 / 设备 / 分发绑定待建</text>
-        <text data-detail="fine" x="921.2" y="268" class="t-security" font-size="7" text-anchor="middle">stage 合并 ≠ 已分发</text>
+          <text data-node-label="" data-detail-anchor="" x="905.2" y="233" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Preview 公测验收</text>
+          <text data-detail="context" x="905.2" y="250" class="t-muted" font-size="8" text-anchor="middle">原生 / 设备 / 分发绑定待建</text>
+        <text data-detail="fine" x="905.2" y="268" class="t-security" font-size="7" text-anchor="middle">stage 合并 ≠ 已分发</text>
         </g>
 
-        <g id="node-release_promotion" data-node-id="release_promotion" data-node-label="冻结正式候选" tabindex="0" role="button" aria-label="聚焦冻结正式候选，明确选择已验收的 stage SHA, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="backend" data-node-sublabel="明确选择已验收的 stage SHA" data-node-tag="只晋级；不引入新功能" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
-          <title>冻结正式候选 · 明确选择已验收的 stage SHA · 正式候选：release/x.y.z / 独立交付门禁 · 只晋级；不引入新功能</title>
-          <rect x="843.2" y="338" width="156" height="68" rx="6" class="c-mask"/>
-          <rect x="843.2" y="338" width="156" height="68" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(849.2 344) scale(0.6875)">
+        <g id="node-release_promotion" data-node-id="release_promotion" data-node-label="冻结正式候选" tabindex="0" role="button" aria-label="聚焦冻结正式候选，明确选择已验收的 stage SHA, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="backend" data-node-sublabel="明确选择已验收的 stage SHA" data-node-tag="需保护 / Free 未启用" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
+          <title>冻结正式候选 · 明确选择已验收的 stage SHA · 正式候选：release/x.y.z / 独立交付门禁 · 需保护 / Free 未启用</title>
+          <rect x="827.2" y="338" width="156" height="68" rx="6" class="c-mask"/>
+          <rect x="827.2" y="338" width="156" height="68" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(833.2 344) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="921.2" y="359" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">冻结正式候选</text>
-          <text data-detail="context" x="921.2" y="376" class="t-muted" font-size="8" text-anchor="middle">明确选择已验收的 stage SHA</text>
-        <text data-detail="fine" x="921.2" y="394" class="t-backend" font-size="7" text-anchor="middle">只晋级；不引入新功能</text>
+          <text data-node-label="" data-detail-anchor="" x="905.2" y="359" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">冻结正式候选</text>
+          <text data-detail="context" x="905.2" y="376" class="t-muted" font-size="8" text-anchor="middle">明确选择已验收的 stage SHA</text>
+        <text data-detail="fine" x="905.2" y="394" class="t-backend" font-size="7" text-anchor="middle">需保护 / Free 未启用</text>
         </g>
 
-        <g id="node-artifact_gate" data-node-id="artifact_gate" data-node-label="独立产物门禁" tabindex="0" role="button" aria-label="聚焦独立产物门禁，版本 → tag → APP → 签名, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="security" data-node-sublabel="版本 → tag → APP → 签名" data-node-tag="本地入口已有；仍须验收" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
-          <title>独立产物门禁 · 版本 → tag → APP → 签名 · 正式候选：release/x.y.z / 独立交付门禁 · 本地入口已有；仍须验收</title>
-          <rect x="1055.6000000000001" y="458" width="156" height="68" rx="6" class="c-mask"/>
-          <rect x="1055.6000000000001" y="458" width="156" height="68" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(1061.6000000000001 464) scale(0.6875)">
+        <g id="node-artifact_gate" data-node-id="artifact_gate" data-node-label="独立产物门禁" tabindex="0" role="button" aria-label="聚焦独立产物门禁，版本 → tag → APP → 签名, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="security" data-node-sublabel="版本 → tag → APP → 签名" data-node-tag="Free 可用 / 仍须验收" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
+          <title>独立产物门禁 · 版本 → tag → APP → 签名 · 正式候选：release/x.y.z / 独立交付门禁 · Free 可用 / 仍须验收</title>
+          <rect x="1039.6000000000001" y="458" width="156" height="68" rx="6" class="c-mask"/>
+          <rect x="1039.6000000000001" y="458" width="156" height="68" rx="6" class="c-security" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(1045.6000000000001 464) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="1133.6000000000001" y="479" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">独立产物门禁</text>
-          <text data-detail="context" x="1133.6000000000001" y="496" class="t-muted" font-size="8" text-anchor="middle">版本 → tag → APP → 签名</text>
-        <text data-detail="fine" x="1133.6000000000001" y="514" class="t-security" font-size="7" text-anchor="middle">本地入口已有；仍须验收</text>
+          <text data-node-label="" data-detail-anchor="" x="1117.6000000000001" y="479" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">独立产物门禁</text>
+          <text data-detail="context" x="1117.6000000000001" y="496" class="t-muted" font-size="8" text-anchor="middle">版本 → tag → APP → 签名</text>
+        <text data-detail="fine" x="1117.6000000000001" y="514" class="t-security" font-size="7" text-anchor="middle">Free 可用 / 仍须验收</text>
         </g>
 
         <g id="node-distribution" data-node-id="distribution" data-node-label="确认正式交付" tabindex="0" role="button" aria-label="聚焦确认正式交付，最终包验收 + 授权渠道核验, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="最终包验收 + 授权渠道核验" data-node-tag="自动发布 / 真实证据未建立" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
           <title>确认正式交付 · 最终包验收 + 授权渠道核验 · 正式候选：release/x.y.z / 独立交付门禁 · 自动发布 / 真实证据未建立</title>
-          <rect x="1055.6000000000001" y="578" width="156" height="68" rx="6" class="c-mask"/>
-          <rect x="1055.6000000000001" y="578" width="156" height="68" rx="6" class="c-cloud" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(1061.6000000000001 584) scale(0.6875)">
+          <rect x="1039.6000000000001" y="578" width="156" height="68" rx="6" class="c-mask"/>
+          <rect x="1039.6000000000001" y="578" width="156" height="68" rx="6" class="c-cloud" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(1045.6000000000001 584) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="1133.6000000000001" y="599" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">确认正式交付</text>
-          <text data-detail="context" x="1133.6000000000001" y="616" class="t-muted" font-size="8" text-anchor="middle">最终包验收 + 授权渠道核验</text>
-        <text data-detail="fine" x="1133.6000000000001" y="634" class="t-cloud" font-size="7" text-anchor="middle">自动发布 / 真实证据未建立</text>
+          <text data-node-label="" data-detail-anchor="" x="1117.6000000000001" y="599" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">确认正式交付</text>
+          <text data-detail="context" x="1117.6000000000001" y="616" class="t-muted" font-size="8" text-anchor="middle">最终包验收 + 授权渠道核验</text>
+        <text data-detail="fine" x="1117.6000000000001" y="634" class="t-cloud" font-size="7" text-anchor="middle">自动发布 / 真实证据未建立</text>
         </g>
 
-        <g id="node-release_candidate" data-node-id="release_candidate" data-node-label="release/x.y.z" tabindex="0" role="button" aria-label="聚焦release/x.y.z，修复 / 版本准备 / 最终核验, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="database" data-node-sublabel="修复 / 版本准备 / 最终核验" data-node-tag="合并 ≠ 正式发布" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
-          <title>release/x.y.z · 修复 / 版本准备 / 最终核验 · 正式候选：release/x.y.z / 独立交付门禁 · 合并 ≠ 正式发布</title>
-          <rect x="1055.6000000000001" y="338" width="156" height="68" rx="6" class="c-mask"/>
-          <rect x="1055.6000000000001" y="338" width="156" height="68" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(1061.6000000000001 344) scale(0.6875)">
+        <g id="node-release_candidate" data-node-id="release_candidate" data-node-label="release/x.y.z" tabindex="0" role="button" aria-label="聚焦release/x.y.z，仅修复 / 版本准备 / 核验, 正式候选：release/x.y.z / 独立交付门禁" aria-pressed="false" data-node-kind="database" data-node-sublabel="仅修复 / 版本准备 / 核验" data-node-tag="合并 ≠ 正式发布" data-node-context="正式候选：release/x.y.z / 独立交付门禁">
+          <title>release/x.y.z · 仅修复 / 版本准备 / 核验 · 正式候选：release/x.y.z / 独立交付门禁 · 合并 ≠ 正式发布</title>
+          <rect x="1039.6000000000001" y="338" width="156" height="68" rx="6" class="c-mask"/>
+          <rect x="1039.6000000000001" y="338" width="156" height="68" rx="6" class="c-database" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(1045.6000000000001 344) scale(0.6875)">
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="1133.6000000000001" y="359" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">release/x.y.z</text>
-          <text data-detail="context" x="1133.6000000000001" y="376" class="t-muted" font-size="8" text-anchor="middle">修复 / 版本准备 / 最终核验</text>
-        <text data-detail="fine" x="1133.6000000000001" y="394" class="t-database" font-size="7" text-anchor="middle">合并 ≠ 正式发布</text>
+          <text data-node-label="" data-detail-anchor="" x="1117.6000000000001" y="359" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">release/x.y.z</text>
+          <text data-detail="context" x="1117.6000000000001" y="376" class="t-muted" font-size="8" text-anchor="middle">仅修复 / 版本准备 / 核验</text>
+        <text data-detail="fine" x="1117.6000000000001" y="394" class="t-database" font-size="7" text-anchor="middle">合并 ≠ 正式发布</text>
         </g>
 
         <!-- Edge labels -->
         <g data-detail="context" data-edge-from="artifact_gate" data-edge-to="distribution" data-edge-label="验收交付" data-edge-key="0" data-edge-id="artifact-distribution">
-          <rect x="1109.4" y="542" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="1133.6000000000001" y="552" class="t-edge-dashed" font-size="8" text-anchor="middle">验收交付</text>
+          <rect x="1093.4" y="542" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="1117.6000000000001" y="552" class="t-edge-dashed" font-size="8" text-anchor="middle">验收交付</text>
         </g>
         <g data-detail="context" data-edge-from="checks" data-edge-to="master" data-edge-label="人工合并" data-edge-key="1" data-edge-id="checks-master">
-          <rect x="391.6" y="100" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="415.8" y="110" class="t-edge-security" font-size="8" text-anchor="middle">人工合并</text>
+          <rect x="375.6" y="100" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="399.8" y="110" class="t-edge-security" font-size="8" text-anchor="middle">人工合并</text>
         </g>
-        <g data-detail="context" data-edge-from="feature" data-edge-to="checks" data-edge-label="PR 门禁" data-edge-key="2" data-edge-id="feature-checks">
+        <g data-detail="context" data-edge-from="feature" data-edge-to="checks" data-edge-label="PR 检查" data-edge-key="2" data-edge-id="feature-checks">
           <rect x="192" y="100" width="43.6" height="14" rx="3" class="c-mask"/>
-          <text x="213.8" y="110" class="t-edge-default" font-size="8" text-anchor="middle">PR 门禁</text>
+          <text x="213.8" y="110" class="t-edge-default" font-size="8" text-anchor="middle">PR 检查</text>
         </g>
         <g data-detail="context" data-edge-from="release_promotion" data-edge-to="release_candidate" data-edge-label="人工合并" data-edge-key="3" data-edge-id="freeze-release">
-          <rect x="1003.2" y="352" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="1027.4" y="362" class="t-edge-security" font-size="8" text-anchor="middle">人工合并</text>
+          <rect x="987.2" y="352" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="1011.4000000000001" y="362" class="t-edge-security" font-size="8" text-anchor="middle">人工合并</text>
         </g>
         <g data-detail="context" data-edge-from="stage_promotion" data-edge-to="stage" data-edge-label="人工合并" data-edge-key="4" data-edge-id="freeze-stage">
-          <rect x="596" y="226" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="620.2" y="236" class="t-edge-security" font-size="8" text-anchor="middle">人工合并</text>
+          <rect x="580" y="226" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="604.2" y="236" class="t-edge-security" font-size="8" text-anchor="middle">人工合并</text>
         </g>
         <g data-detail="context" data-edge-from="master" data-edge-to="stage_promotion" data-edge-label="固定 SHA" data-edge-key="5" data-edge-id="master-freeze">
-          <rect x="493.8" y="173" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="518" y="183" class="t-edge-emphasis" font-size="8" text-anchor="middle">固定 SHA</text>
+          <rect x="477.8" y="173" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="502" y="183" class="t-edge-emphasis" font-size="8" text-anchor="middle">固定 SHA</text>
         </g>
-        <g data-detail="context" data-edge-from="preview_acceptance" data-edge-to="release_promotion" data-edge-label="验收通过" data-edge-key="6" data-edge-id="preview-freeze">
-          <rect x="897" y="299" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="921.2" y="309" class="t-edge-dashed" font-size="8" text-anchor="middle">验收通过</text>
+        <g data-detail="context" data-edge-from="master" data-edge-to="artifact_gate" data-edge-label="Free 人工 tag" data-edge-key="6" data-edge-id="master-manual-artifact">
+          <rect x="859.8" y="100" width="72.4" height="14" rx="3" class="c-mask"/>
+          <text x="896" y="110" class="t-edge-security" font-size="8" text-anchor="middle">Free 人工 tag</text>
         </g>
-        <g data-detail="context" data-edge-from="release_candidate" data-edge-to="artifact_gate" data-edge-label="独立批准" data-edge-key="7" data-edge-id="release-artifact">
-          <rect x="1109.4" y="422" width="48.4" height="14" rx="3" class="c-mask"/>
-          <text x="1133.6000000000001" y="432" class="t-edge-security" font-size="8" text-anchor="middle">独立批准</text>
+        <g data-detail="context" data-edge-from="preview_acceptance" data-edge-to="release_promotion" data-edge-label="验收通过" data-edge-key="7" data-edge-id="preview-freeze">
+          <rect x="881" y="299" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="905.2" y="309" class="t-edge-dashed" font-size="8" text-anchor="middle">验收通过</text>
         </g>
-        <g data-detail="context" data-edge-from="stage" data-edge-to="preview_acceptance" data-edge-label="待接通" data-edge-key="8" data-edge-id="stage-preview">
-          <rect x="800.4" y="226" width="38.8" height="14" rx="3" class="c-mask"/>
-          <text x="819.8" y="236" class="t-edge-dashed" font-size="8" text-anchor="middle">待接通</text>
+        <g data-detail="context" data-edge-from="release_candidate" data-edge-to="artifact_gate" data-edge-label="独立批准" data-edge-key="8" data-edge-id="release-artifact">
+          <rect x="1093.4" y="422" width="48.4" height="14" rx="3" class="c-mask"/>
+          <text x="1117.6000000000001" y="432" class="t-edge-security" font-size="8" text-anchor="middle">独立批准</text>
+        </g>
+        <g data-detail="context" data-edge-from="stage" data-edge-to="preview_acceptance" data-edge-label="待接通" data-edge-key="9" data-edge-id="stage-preview">
+          <rect x="784.4" y="226" width="38.8" height="14" rx="3" class="c-mask"/>
+          <text x="803.8" y="236" class="t-edge-dashed" font-size="8" text-anchor="middle">待接通</text>
         </g>
 
         <!-- Legend -->
@@ -5413,7 +5418,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <h3>生命周期指引，不是已执行的发布证明</h3>
         </div>
         <ul>
-          <li>分支部分描述已实现的工具合同；远程晋级仍须明确激活。操作说明见 docs\contributing.md 第 9 节，方法和交付边界见 docs\release\design.md。</li>
+          <li>图示区分当前 Free 人工路径与条件分支方案，不是仓库提交级代码证据。操作说明见 docs\contributing.md 第 9 节，方法和交付边界见 docs\release\design.md。</li>
           <li>绘图校验只检查此指引，不证明 GitHub 保护、实际 workflow、原生编译、设备验收或发布成功。</li>
           <li>R15 负责远程激活与真实执行；R16 负责原生验收、预览身份、版本、签名和分发渠道绑定。</li>
         </ul>
@@ -5422,24 +5427,38 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="card">
         <div class="card-header">
           <div class="card-dot cyan"></div>
-          <h3>开发测试：快门禁与原生门禁不同</h3>
+          <h3>开发测试：候选执行与可信策略分离</h3>
         </div>
         <ul>
-          <li>package.json 的 check:sql-editor 是工具链无关门禁；.github\workflows\sql-editor-checks.yml 按路径匹配触发。</li>
+          <li>check:sql-editor 是工具链无关门禁；sql-editor-checks.yml 仍用 pull_request / push 和只读 token 执行候选脚本，测试成功不是独立审批。</li>
+          <li>branch-policy.yml 用 pull_request_target，固定 master 的 workflow SHA，只执行可信检查器；不执行候选工具、测试或依赖。</li>
           <li>package.json 的 check 追加 HAR / HAP / test-HAP 构建和两模块 Hypium；入口是 runHvigor() 和 run-ohos-tests.mjs。</li>
-          <li>.github\workflows\branch-policy.yml 无路径过滤；signing-secrets.yml 检查签名材料，Copilot review 不是测试证据。</li>
+          <li>策略日志记录 Head / Base / Policy；合并前核对候选 SHA。默认分支 job 成功不证明候选 head 的 required status；signing-secrets.yml 仍检查签名材料。</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot violet"></div>
-          <h3>晋级自动化只创建 PR</h3>
+          <h3>条件晋级：工具已有，当前保持关闭</h3>
         </div>
         <ul>
           <li>.github\workflows\branch-promotion.yml 编排 prepare → validate → create；promoteBranch() 不合并目标分支。</li>
           <li>固定 sourceSha、baseSha、headSha、channel/version、runId/runAttempt；目标变化必须重新准备并完整验证。</li>
           <li>fix/stage/* 和 fix/release/&lt;version&gt;/* 只用于相应候选修复；向 master 回移具体修复，不整条回合并冻结分支。</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot amber"></div>
+          <h3>私有 Free：单人维护，不增加部署审批前置</h3>
+        </div>
+        <ul>
+          <li>人工审查并合并 master PR，再选择已验收的最终提交和 annotated tag，走独立的本地 APP 构建、签名与人工 AGC 交付路径。</li>
+          <li>不要求第二名 reviewer 或 CODEOWNERS 审批；Free 下检查是决策证据，不能强制禁止直接推送、强推、删除或越过失败检查合并。</li>
+          <li>BRANCH_PROMOTION_ENABLED 保持未设置或 false，不配置 PROMOTION_PREFLIGHT_TOKEN，不移除保护预检，也不把 feature 改名为 scoped fix 冒充晋级。</li>
+          <li>可信策略须先人工审查合入 master，后续 PR 才能验证真实执行；R15 保留 head 绑定、服务端保护与晋级激活工作，不阻塞独立人工交付。</li>
         </ul>
       </div>
 

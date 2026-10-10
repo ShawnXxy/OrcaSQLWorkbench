@@ -381,16 +381,25 @@ the real enabled paths after approval; fixture success is not live workflow evid
 `tools/mysql-v1-hdc-install.mjs` supplies admitted install ports. Default launch, scenario execution,
 backup/migration, and capture composition remain incomplete (`reviewed-default-runner`); supplied
 test ports and compiled target tests do not close this gap. Full logging also requires [G6](#g6).
-Also missing: `CODEOWNERS` and a pull-request template.
+Also missing: `CODEOWNERS` and a pull-request template. Neither is a prerequisite for the
+current solo manual-delivery mode; a CODEOWNERS file alone does not enforce review, and any
+future mandatory review needs an eligible reviewer other than the PR author.
 
 <a id="r15"></a>**R15** — Activate and execute the prepared branch lifecycle with enforced
 private-repository rulesets, existing reviewed `stage`/`release/*` baselines, strict **Branch
 policy** requirements, no bypass actors, explicitly approved Actions PR creation, and a verified
 read-only `PROMOTION_PREFLIGHT_TOKEN`. Enable `BRANCH_PROMOTION_ENABLED` only after those controls
-exist. The 2026-10-10 live reads showed only `master` in the lifecycle branch inventory, unprotected;
+exist. The current private-Free operating choice leaves promotion disabled and uses
+[manual review/local delivery](contributing.md#private-free-manual-mode); this activation work
+is not a prerequisite for that path. The 2026-10-10 live reads showed only `master` in the lifecycle branch inventory, unprotected;
 ruleset/protection APIs returned HTTP 403 with an upgrade requirement, and Actions PR approval
 permission was false. Those observations do not establish an enforcement or hosted-execution
-certificate. Execute positive/negative actual workflow and automated-PR check behavior before
+certificate. The policy checker now executes from the pinned trusted `master` workflow commit,
+separate from ordinary PR candidate tests. First review/bootstrap it into `master` and exercise
+a subsequent PR, including candidate package/checker/workflow tampering and logged head/base/policy
+identities. Its read-only default-branch job does not establish a head-bound required status
+report; establish that independent binding and exercise the actual rule/check association before
+activation. Execute positive/negative actual workflow and automated-PR check behavior before
 treating this as an operational promotion lane. Include successive merge-commit promotions
 in both lanes, the deterministic commit-object SHA returned by GitHub, evaluated digest-bound
 job names/run-attempt records, changed-base rejection and full-rerun preparation. Local Git
