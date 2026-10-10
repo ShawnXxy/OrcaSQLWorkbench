@@ -59,8 +59,9 @@ const KEY_FIELDS = new Set([
 ]);
 const IDENTIFIER_FIELDS = new Set([
   'host', 'hostname', 'address', 'ip', 'ipaddress', 'user', 'username', 'schema', 'database',
-  'table', 'object', 'uri', 'endpoint', 'customer', 'server', 'serverversion'
+  'table', 'object', 'uri', 'endpoint', 'customer'
 ]);
+const SERVER_VERSION_FIELDS = new Set(['server', 'serverversion']);
 const VALUE_FIELDS = new Set([
   'resultvalue', 'resultvalues', 'cell', 'cells', 'metric', 'metrics', 'metricvalue', 'metricvalues',
   'process', 'processdetail', 'processdetails', 'processinfo', 'processlist'
@@ -316,6 +317,7 @@ function sensitivePatterns(message, recordBoundariesIntact = true) {
     const value = match[2].replace(/^(['"])(.*)\1$/s, '$2');
     if (SECRET_FIELDS.has(key)) violations.add('credential-or-auth-material');
     if (KEY_FIELDS.has(key)) violations.add('key-material');
+    if (SERVER_VERSION_FIELDS.has(key)) violations.add('server-version-field');
     if (IDENTIFIER_FIELDS.has(key) && !TOKEN.test(value)) violations.add('raw-identifier');
     if (SQL_FIELDS.has(key) && !TOKEN.test(value)) violations.add('sql-text');
     if (VALUE_FIELDS.has(key)) violations.add('result-metric-or-process-detail');

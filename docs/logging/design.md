@@ -435,8 +435,9 @@ complete interval, never truncated to pass.
 
 Handshake records accept only `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`, where the
 plugin is one of the two allowlisted names or a valid mask token. Version fields, appended
-suffixes, and other metadata fail the handshake format check. Raw `server`/`serverVersion`
-fields in other subsystem records also fail the masked-identifier rule.
+suffixes, and other metadata fail the handshake format check. Normalized `server`/`serverVersion`
+fields in every subsystem are prohibited regardless of value, including valid mask tokens such
+as `#abcd` and `#empty`; case, underscore, and hyphen variants share the same rule.
 
 Buffered and streamed query failures accept only the production kind spellings `Network`, `Tls`,
 `Auth`, `Protocol`, `Server`, `Timeout`, `Cancelled`, and `Validation`, with optional decimal code

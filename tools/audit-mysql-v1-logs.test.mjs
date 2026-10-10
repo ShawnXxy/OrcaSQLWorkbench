@@ -102,20 +102,22 @@ test('handshake captures with server-supplied controls fail without echoing the 
   }
 });
 
-test('connection records reject raw server version fields outside the handshake format', (t) => {
+test('connection records reject server version fields even when masked', (t) => {
   for (const [stream, tag, prefix, suffix] of [
     ['engine', 'Orcas.Worker', 'connect OK connId=42', ' sessions=1'],
     ['main', 'Orcas.Rpc', '<- connect id=42 ok=true dur=85ms', ''],
     ['main', 'Orcas.App', 'openSession ok=true conn=42', '']
   ]) {
-    for (const field of ['server', 'serverVersion', 'server_version']) {
-      for (const version of ['8.0.44', '8.0.44-version-private-canary']) {
+    for (const field of [
+      'server', 'serverVersion', 'server_version', 'SERVER', 'Server_Version', 'server-version'
+    ]) {
+      for (const version of ['8.0.44', '8.0.44-version-private-canary', '#abcd', '#empty']) {
         const bundle = makeBundle(t);
         const message = `${prefix} ${field}=${version}${suffix}`;
         appendMessage(bundle, message, stream, 0, tag);
         const result = auditMysqlV1Logs(bundle.options);
         assert.equal(result.passed, false, message);
-        assert.match(result.violations.join(' '), /prohibited raw-identifier/);
+        assert.match(result.violations.join(' '), /prohibited server-version-field/);
         assert.equal(result.summary, null);
         assert.equal(result.observation, null);
         assert.equal(JSON.stringify(result).includes(version), false);
