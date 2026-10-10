@@ -61,6 +61,7 @@ const IDENTIFIER_FIELDS = new Set([
   'host', 'hostname', 'address', 'ip', 'ipaddress', 'user', 'username', 'schema', 'database',
   'table', 'object', 'uri', 'endpoint', 'customer'
 ]);
+const SERVER_VERSION_FIELDS = new Set(['server', 'serverversion']);
 const VALUE_FIELDS = new Set([
   'resultvalue', 'resultvalues', 'cell', 'cells', 'metric', 'metrics', 'metricvalue', 'metricvalues',
   'process', 'processdetail', 'processdetails', 'processinfo', 'processlist'
@@ -68,6 +69,7 @@ const VALUE_FIELDS = new Set([
 const ERROR_FIELDS = new Set(['error', 'err', 'exception', 'message', 'errormessage']);
 const SQL_FIELDS = new Set(['sql', 'query', 'statement']);
 const PLUGIN = `(?:mysql_native_password|caching_sha2_password|${TOKEN_PATTERN})`;
+const HANDSHAKE_MESSAGE = new RegExp(`^handshake family=(?:MySQL|MariaDB) plugin=${PLUGIN}$`);
 const AUTH_MESSAGES = [
   /^scramble plugin=mysql_native_password$/,
   /^scramble plugin=caching_sha2_password \(fast\)$/,
@@ -178,6 +180,10 @@ function auditCapture(input, manifest, binding) {
           record.tag === 'Orcas.Query' ? QUERY_MESSAGES : null;
       if (formats !== null && !formats.some((pattern) => pattern.test(record.message))) {
         addViolation(violations, `logs.${stream}[${index + 1}]: unsafe authentication/protocol/query format`);
+      }
+      if (record.tag === 'Orcas.Conn' && /^handshake\b/.test(record.message) &&
+        !HANDSHAKE_MESSAGE.test(record.message)) {
+        addViolation(violations, `logs.${stream}[${index + 1}]: unsafe handshake format`);
       }
       if (index + 1 < records.length) {
         for (const category of sensitivePatterns(record.message + records[index + 1].message, false)) {
@@ -311,6 +317,7 @@ function sensitivePatterns(message, recordBoundariesIntact = true) {
     const value = match[2].replace(/^(['"])(.*)\1$/s, '$2');
     if (SECRET_FIELDS.has(key)) violations.add('credential-or-auth-material');
     if (KEY_FIELDS.has(key)) violations.add('key-material');
+    if (SERVER_VERSION_FIELDS.has(key)) violations.add('server-version-field');
     if (IDENTIFIER_FIELDS.has(key) && !TOKEN.test(value)) violations.add('raw-identifier');
     if (SQL_FIELDS.has(key) && !TOKEN.test(value)) violations.add('sql-text');
     if (VALUE_FIELDS.has(key)) violations.add('result-metric-or-process-detail');

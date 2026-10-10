@@ -413,7 +413,7 @@ async function handleConnect(req: RpcRequest): Promise<void> {
     await opening;
     resp.ok = true;
     fillConnectionDetails(resp, conn, factory.capabilities);
-    Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' server=' + resp.serverVersion + ' sessions=' + sessions.size);
+    Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' sessions=' + sessions.size);
   } catch (err) {
     applyError(resp, err);
     Logger.e(LogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind);

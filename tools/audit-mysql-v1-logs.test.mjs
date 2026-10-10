@@ -50,6 +50,82 @@ test('complete benign active and rotated logs pass with bounded non-sensitive su
   assert.deepEqual(readFileSync(join(bundle.root, 'manifest.json')), before);
 });
 
+test('handshake logs accept only safe family and allowlisted or masked plugin metadata', (t) => {
+  const bundle = makeBundle(t);
+  for (const family of ['MySQL', 'MariaDB']) {
+    for (const plugin of ['mysql_native_password', 'caching_sha2_password', '#abcd', '#empty']) {
+      appendMessage(bundle, `handshake family=${family} plugin=${plugin}`, 'engine', 0, 'Orcas.Conn');
+    }
+  }
+  const result = auditMysqlV1Logs(bundle.options);
+  assert.equal(result.passed, true, JSON.stringify(result));
+  assert.deepEqual(result.violations, []);
+  assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
+});
+
+test('handshake formats reject server versions, arbitrary suffixes and unsafe metadata', (t) => {
+  const messages = [
+    ...['8.0.44', '8.0.44-version-private-canary', '8.0.44 version-private-canary',
+      '#abcd', '#empty', '#abcd version-private-canary'].map((version) =>
+      `handshake server=${version} family=MySQL plugin=mysql_native_password`),
+    'handshake family=MySQL plugin=mysql_native_password version-private-canary',
+    'handshake family=MySQL plugin=mysql_native_password serverVersion=8.0.44',
+    'handshake family=MySQL-version-private-canary plugin=mysql_native_password',
+    'handshake family=Unknown plugin=mysql_native_password',
+    'handshake family=MySQL plugin=plugin-private-canary',
+    ...invalidLogTokens.map((token) => `handshake family=MySQL plugin=${token}`)
+  ];
+  for (const message of messages) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, message, 'engine', 0, 'Orcas.Conn');
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false, message);
+    assert.match(result.violations.join(' '), /unsafe handshake format/);
+    assert.equal(result.summary, null);
+    assert.equal(result.observation, null);
+    assert.equal(JSON.stringify(result).includes(message), false);
+    assert.equal(JSON.stringify(result).includes('version-private-canary'), false);
+  }
+});
+
+test('handshake captures with server-supplied controls fail without echoing the suffix', (t) => {
+  for (const control of ['\r', '\n', '\t', '\u001b', '\u007f']) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle,
+      `handshake server=8.0.44-${control}version-private-canary family=MySQL plugin=mysql_native_password`,
+      'engine', 0, 'Orcas.Conn');
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.equal(JSON.stringify(result).includes('version-private-canary'), false);
+    assert.equal(result.summary, null);
+    assert.equal(result.observation, null);
+  }
+});
+
+test('connection records reject server version fields even when masked', (t) => {
+  for (const [stream, tag, prefix, suffix] of [
+    ['engine', 'Orcas.Worker', 'connect OK connId=42', ' sessions=1'],
+    ['main', 'Orcas.Rpc', '<- connect id=42 ok=true dur=85ms', ''],
+    ['main', 'Orcas.App', 'openSession ok=true conn=42', '']
+  ]) {
+    for (const field of [
+      'server', 'serverVersion', 'server_version', 'SERVER', 'Server_Version', 'server-version'
+    ]) {
+      for (const version of ['8.0.44', '8.0.44-version-private-canary', '#abcd', '#empty']) {
+        const bundle = makeBundle(t);
+        const message = `${prefix} ${field}=${version}${suffix}`;
+        appendMessage(bundle, message, stream, 0, tag);
+        const result = auditMysqlV1Logs(bundle.options);
+        assert.equal(result.passed, false, message);
+        assert.match(result.violations.join(' '), /prohibited server-version-field/);
+        assert.equal(result.summary, null);
+        assert.equal(result.observation, null);
+        assert.equal(JSON.stringify(result).includes(version), false);
+      }
+    }
+  }
+});
+
 test('production query failure diagnostics pass the complete FileSink audit', async (t) => {
   const { OrcaSqlError, queryFailureDiagnostic } = productionQueryDiagnostics();
   for (const [operation, error] of [

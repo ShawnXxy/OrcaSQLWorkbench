@@ -1033,8 +1033,7 @@ struct Index {
     client.guardLifecycle(connection)
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
-        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId +
-          ' server=' + res.serverVersion);
+        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId);
         node.loading = false;
         if (res.ok) {
           this.markEngineAvailable();

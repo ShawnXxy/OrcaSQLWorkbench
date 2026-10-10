@@ -89,8 +89,8 @@ export class MySqlConnection implements DbConnection {
       const handshake = parseHandshake(handshakePkt.payload);
       this.applyServerInfo(handshake);
       this.authNonce = handshake.salt;
-      Logger.i(LogTag.Conn, 'handshake server=' + handshake.serverVersion + ' family=' +
-        String(handshake.family) + ' plugin=' + authPluginLogValue(handshake.authPluginName));
+      Logger.i(LogTag.Conn, 'handshake family=' + String(handshake.family) +
+        ' plugin=' + authPluginLogValue(handshake.authPluginName));
 
       const withDb = this.config.defaultSchema !== undefined && this.config.defaultSchema.length > 0;
       const withTls = mysqlTlsRequested(this.config.ssl.mode, handshake.capabilities);
