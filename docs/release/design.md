@@ -111,11 +111,17 @@ a partially configured lane remains a consistency violation.
 
 `build-app.mjs` is the guarded `appBuildReady` operation. It uses explicit installed-tool paths,
 the existing Hvigor wrapper, a fixed `default`/`release` clean APP build, and an allowlisted child
-environment without signing secrets. It requires a clean checkout at the requested annotated
+environment without signing secrets. Installed tools must be canonical regular files; multiple
+hard links are permitted because the operation does not modify those files. Symbolic links,
+redirected paths and non-file tools remain rejected. SDK/application metadata, native APP output
+and signing inputs retain their separate single-link custody checks.
+It requires a clean checkout at the requested annotated
 tag, verifies SDK metadata and policy/profile snapshots, rejects stale or ambiguous native output,
 and validates the actual APP before returning its manifest.
 The immutable commit fingerprint is computed once per invocation. Live HEAD/tag references,
 working-tree contents and policy/profile snapshots are still rechecked at each guarded step.
+The shared wrapper supplies `OS=Windows_NT` only in Windows child environments, so the installed
+OHPM batch launcher enables delayed expansion even when callers pass the constrained allowlist.
 Both fingerprint helpers accept a caller-bound Git runner. APP building uses the same selected
 executable and filtered process environment for those queries as for its other Git checks;
 the SDK fingerprint subprocess also receives the selected executable explicitly.
@@ -132,8 +138,12 @@ explicit HAP and APP artifact roles. HAP receipts retain their prior shape. APP 
 requires the unsigned build manifest; signed APP delivery includes a matching `manifest.json`.
 The SDK verifies the signature and exports the certificate/Profile. APP verification also invokes
 `verify-profile`, requires a currently valid `release` / `app_gallery` Profile for the approved
-bundle, and checks its distribution certificate identity. Generic successful process exits or
-matching file extensions are not enough.
+bundle, and checks its distribution certificate identity. The verified Profile's
+`app-distribution-type` field supplies the channel, as defined by the
+[HarmonyAppProvision schema](https://github.com/openharmony/docs/blob/master/en/application-dev/security/app-provision-structure.md);
+`distribution-type` is not an accepted alias. This check runs both before signing-command
+preparation and when inspecting the signed APP. Generic successful process exits or matching
+file extensions are not enough.
 
 `invoke-local-app-release.ps1` is a PowerShell 7.2+ input adapter, not another signing implementation.
 It builds first, checks signing readiness, then reads original passwords through masked terminal
@@ -141,6 +151,14 @@ input. Only the signing child receives the existing five `HARMONYOS_*` values an
 process-local enablement flag. It does not load the private IDE backup, mutate the parent's
 environment, install tools, or upload anything. Per-file local inputs are capped at 22,500 bytes
 for the Windows environment transport; the shared provider's own bounds still apply.
+Original signing inputs stay outside the repository. The adapter admits documented Cloud Files
+reparse tags for those inputs, so OneDrive paths do not require a manual copy; links, junctions
+and other reparse tags remain rejected. It verifies that `.release-output/signing-temp/` is
+Git-ignored and has no tracked files before reading signing bytes or prompting for passwords.
+The existing shared provider materializes byte-preserving private copies and SDK verification
+files in exclusive owner-only workspaces under that project directory, then removes each
+workspace after success or handled failure. Original inputs remain unchanged; forced termination
+or failed cleanup requires operator inspection of the same project directory.
 The resulting Base64 values are capped at 30,000 characters each. The launcher uses
 `ProcessStartInfo` with `UseShellExecute=false` and a Unicode environment block, as in the
 [.NET 6 process implementation](https://github.com/dotnet/runtime/blob/v6.0.0/src/libraries/System.Diagnostics.Process/src/System/Diagnostics/Process.Windows.cs).

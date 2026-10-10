@@ -283,7 +283,7 @@ async function inspectSdkAppProfile({ path, application, directory, sdk, binding
     const profile = verified.content;
     const now = (effects.now ?? Date.now)() / 1000;
     requireRelease(verified.verifiedPassed === true && profile?.type === 'release' &&
-      profile['distribution-type'] === 'app_gallery' &&
+      profile['app-distribution-type'] === 'app_gallery' &&
       profile['bundle-info']?.['bundle-name'] === application.bundleName &&
       Number.isSafeInteger(profile.validity?.['not-before']) &&
       Number.isSafeInteger(profile.validity?.['not-after']) &&
