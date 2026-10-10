@@ -70,6 +70,7 @@ export function runHvigor(args, options = {}) {
 
 function createChildEnvironment(env, options, platform, existsSync) {
   const childEnv = { ...env };
+  if (platform === 'win32') childEnv.OS = 'Windows_NT';
   const devecoHome = resolveDevEcoHome(
     env,
     platform,

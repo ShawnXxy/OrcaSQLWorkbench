@@ -10,7 +10,7 @@ import { deflateRawSync } from 'node:zlib';
 import { run as primary } from './materialize-signing.mjs';
 import { run as fallback } from './run-fallback-signing.mjs';
 import { releaseConfigurationReadiness } from './check-release-readiness.mjs';
-import { inspectBoundedProcess, ReleaseOperationError } from './release-credentials.mjs';
+import { inspectBoundedProcess, ReleaseOperationError, withCredentialFiles } from './release-credentials.mjs';
 import { blockedReleasePrerequisites, makeApp } from './toolchain-test-fixtures.mjs';
 import {
   assertUnsignedZipLayout, createSdkSigningAdapter, inspectSdkSignature,
@@ -20,6 +20,10 @@ import {
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const enabled = { RELEASE_SIGNING_ENABLED: 'true' };
 const signerToolSha256 = '2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7';
+const appApplication = {
+  bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0',
+  versionCode: 1000001, product: 'default', buildMode: 'release'
+};
 const unsignedLog = [
   '09-20 22:00:00.000  INFO - Start verify-app',
   '09-20 22:00:00.001  WARN - Missing parameter: outproof',
@@ -52,6 +56,39 @@ test('pinned SDK inspection verifies APP metadata as well as its signature state
   await assert.rejects(inspect({ ...application, versionCode: 1000002 }));
   fixture.falseSuccess = true;
   await assert.rejects(inspect());
+});
+
+test('APP command preparation accepts the canonical Profile distribution field before signing', async (t) => {
+  const fixture = await sdkFixture(t);
+  const command = await prepareAppCommand(fixture);
+  assert.equal(command.file, fixture.adapter.input.sdk.javaPath);
+  assert.equal(command.args.length, 1);
+  assert.ok(command.args[0].startsWith('@'));
+  assert.equal(fixture.events.filter((event) => event === 'profile-verify').length, 1);
+  assert.equal(fixture.events.filter((event) => event === 'sign').length, 0);
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+});
+
+test('APP Profile distribution checks reject missing canonical fields and non-AppGallery channels before signing', async (t) => {
+  for (const [name, change] of [
+    ['legacy-only field', (fixture) => { fixture.profileDistributionField = 'distribution-type'; }],
+    ['missing field', (fixture) => { fixture.profileDistributionField = 'unknown-channel'; }],
+    ['enterprise channel', (fixture) => { fixture.profileDistributionType = 'enterprise'; }],
+    ['non-string channel', (fixture) => { fixture.profileDistributionType = 1; }],
+    ['misleading legacy field', (fixture) => {
+      fixture.profileDistributionType = 'enterprise';
+      fixture.legacyDistributionType = 'app_gallery';
+    }]
+  ]) {
+    await t.test(name, async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      change(fixture);
+      await assert.rejects(prepareAppCommand(fixture), { code: 'RELEASE_SIGNATURE_INVALID' });
+      assert.equal(fixture.events.filter((event) => event === 'profile-verify').length, 1);
+      assert.equal(fixture.events.filter((event) => event === 'sign').length, 0);
+      assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+    });
+  }
 });
 
 test('APP signature verification rejects a validly signed Profile for another bundle', async (t) => {
@@ -594,9 +631,14 @@ async function sdkFixture(t) {
           return output('fixture signing success');
         }
         if (args[2] === 'verify-profile') {
+          fixture.events.push('profile-verify');
           writeFileSync(args[args.indexOf('-outFile') + 1], JSON.stringify({
             verifiedPassed: true, message: 'OK', content: {
-              type: 'release', 'distribution-type': 'app_gallery',
+              type: 'release',
+              [fixture.profileDistributionField ?? 'app-distribution-type']:
+                fixture.profileDistributionType ?? 'app_gallery',
+              ...(fixture.legacyDistributionType === undefined ? {} :
+                { 'distribution-type': fixture.legacyDistributionType }),
               validity: { 'not-before': 1700000000, 'not-after': 2100000000 },
               'bundle-info': {
                 'bundle-name': fixture.profileBundle ?? 'dev.orcas.orcasql',
@@ -623,6 +665,29 @@ async function sdkFixture(t) {
   };
   fixture.adapter = adapter;
   return fixture;
+}
+
+async function prepareAppCommand(fixture) {
+  const { input, sdkEffects } = fixture.adapter;
+  const bytes = makeApp();
+  const path = join(fixture.root, 'input.app');
+  await fs.writeFile(path, bytes);
+  input.artifact = { role: 'app', path, fileName: 'input.app',
+    byteLength: bytes.length, sha256: digest(bytes) };
+  const adapter = createSdkSigningAdapter(fixture.adapter);
+  return withCredentialFiles({
+    temporaryDirectory: fixture.temporaryDirectory,
+    files: input.credentials,
+    approvedNames: Object.values(fixture.credentialNames),
+    readSecret: adapter.readSecret,
+    platform: sdkEffects.platform,
+    protectDirectory: sdkEffects.protectDirectory
+  }, async (staging) => {
+    const inputPath = await staging.writePrivateFile('input.app', bytes);
+    return adapter.provider.signCommand({
+      ...staging, inputPath, outputPath: join(staging.directory, 'signed.app'), application: appApplication
+    });
+  });
 }
 
 function configureSdkFallback(fixture) {
