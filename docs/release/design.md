@@ -111,7 +111,11 @@ a partially configured lane remains a consistency violation.
 
 `build-app.mjs` is the guarded `appBuildReady` operation. It uses explicit installed-tool paths,
 the existing Hvigor wrapper, a fixed `default`/`release` clean APP build, and an allowlisted child
-environment without signing secrets. It requires a clean checkout at the requested annotated
+environment without signing secrets. Installed tools must be canonical regular files; multiple
+hard links are permitted because the operation does not modify those files. Symbolic links,
+redirected paths and non-file tools remain rejected. SDK/application metadata, native APP output
+and signing inputs retain their separate single-link custody checks.
+It requires a clean checkout at the requested annotated
 tag, verifies SDK metadata and policy/profile snapshots, rejects stale or ambiguous native output,
 and validates the actual APP before returning its manifest.
 The immutable commit fingerprint is computed once per invocation. Live HEAD/tag references,
@@ -134,8 +138,12 @@ explicit HAP and APP artifact roles. HAP receipts retain their prior shape. APP 
 requires the unsigned build manifest; signed APP delivery includes a matching `manifest.json`.
 The SDK verifies the signature and exports the certificate/Profile. APP verification also invokes
 `verify-profile`, requires a currently valid `release` / `app_gallery` Profile for the approved
-bundle, and checks its distribution certificate identity. Generic successful process exits or
-matching file extensions are not enough.
+bundle, and checks its distribution certificate identity. The verified Profile's
+`app-distribution-type` field supplies the channel, as defined by the
+[HarmonyAppProvision schema](https://github.com/openharmony/docs/blob/master/en/application-dev/security/app-provision-structure.md);
+`distribution-type` is not an accepted alias. This check runs both before signing-command
+preparation and when inspecting the signed APP. Generic successful process exits or matching
+file extensions are not enough.
 
 `invoke-local-app-release.ps1` is a PowerShell 7.2+ input adapter, not another signing implementation.
 It builds first, checks signing readiness, then reads original passwords through masked terminal

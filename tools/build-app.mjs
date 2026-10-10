@@ -37,7 +37,7 @@ export const run = defineReleaseOperation('appBuildReady', async (adapter) => {
   for (const [key, fileName] of Object.entries(tools)) {
     const metadata = await fs.lstat(toolchain[key]);
     if (basename(toolchain[key]) !== fileName || !metadata.isFile() || metadata.isSymbolicLink() ||
-        metadata.nlink !== 1 || resolve(await fs.realpath(toolchain[key])) !== resolve(toolchain[key])) {
+        resolve(await fs.realpath(toolchain[key])) !== resolve(toolchain[key])) {
       throw new Error(`Local APP ${key} must be a canonical regular tool.`);
     }
   }

@@ -180,12 +180,20 @@ npm run release:app:local -- `
 installation. `-NodePath` and `-GitPath` can explicitly select the host executables.
 The selected Git executable is also used for working-tree and commit fingerprints, so
 `-GitPath` does not depend on finding another Git installation on `PATH`.
+Canonical installed build tools may have multiple hard links, as observed for a local Git
+installation; no manual copy or replacement is needed. Symbolic links, redirected tool paths
+and non-file tools remain rejected. This does not relax the single-link checks on release
+metadata, APP artifacts or private signing workspaces.
 The shared Windows batch runner supplies `OS=Windows_NT` in its child environment so the
 installed OHPM launcher enables its required delayed expansion, even with a constrained
 release environment. The caller's environment is not changed.
 The launcher builds before prompting for the two original passwords with masked input.
 Do not pass passwords as arguments or paste them into chat. The IDE backup's encrypted
 password representation is not an original password.
+The release Profile must have `type: release` and `app-distribution-type: app_gallery`,
+a currently valid lifetime, and matching bundle and distribution certificate.
+The SDK's verified `content` is checked before signing and again in the signed APP;
+an alternate or missing distribution channel is not accepted.
 
 The local adapter supports signing files up to 22,500 bytes each, so their Base64 values
 fit its Windows environment handoff bound. The existing SDK argument-file binding accepts

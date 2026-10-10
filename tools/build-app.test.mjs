@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import nativeChildProcess, { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -55,6 +55,82 @@ test('all local APP fingerprint queries use the selected Git runner and sanitize
     assert.equal(call.options.env.DEVECO_SDK_HOME, fixture.input.toolchain.sdk);
     assert.equal(call.options.env.PATH, fixture.commands[0].options.env.PATH);
   }
+});
+
+test('local APP build accepts canonical hard-linked installed tools without changing either name', async (t) => {
+  for (const key of ['git', 'hvigorw', 'node', 'ohpm', 'java', 'signTool']) {
+    await t.test(key, async (subtest) => {
+      const fixture = await buildFixture(subtest);
+      const tool = fixture.input.toolchain[key];
+      const alias = join(dirname(tool), `installed-alias-${key}`);
+      await link(tool, alias);
+      const before = await stat(tool);
+      const bytes = await readFile(tool);
+      assert.equal(before.nlink, 2);
+      assert.equal((await stat(alias)).ino, before.ino);
+      const result = await fixture.run();
+      assert.equal(result.signed, false);
+      assert.equal(result.published, false);
+      assert.equal(result.artifact.role, 'app');
+      assert.equal(fixture.commands.length, 2);
+      for (const path of [tool, alias]) {
+        const after = await stat(path);
+        assert.equal(after.ino, before.ino);
+        assert.equal(after.dev, before.dev);
+        assert.equal(after.nlink, 2);
+        assert.deepEqual(await readFile(path), bytes);
+      }
+    });
+  }
+});
+
+test('local APP build rejects redirected and non-file tool paths before commands', async (t) => {
+  for (const kind of ['linked-parent', 'directory', 'wrong-name']) {
+    await t.test(kind, async (subtest) => {
+      const fixture = await buildFixture(subtest);
+      if (kind === 'linked-parent') {
+        const parent = join(fixture.root, '.fixture-tools', 'redirected');
+        await symlink(dirname(fixture.input.toolchain.git), parent,
+          process.platform === 'win32' ? 'junction' : 'dir');
+        fixture.input.toolchain.git = join(parent, 'git.exe');
+      } else if (kind === 'directory') {
+        await rm(fixture.input.toolchain.git);
+        await mkdir(fixture.input.toolchain.git);
+      } else {
+        fixture.input.toolchain.git = fixture.input.toolchain.node;
+      }
+      await assert.rejects(fixture.run(), /Local APP git must be a canonical regular tool/);
+      assert.equal(fixture.commands.length, 0);
+      assert.equal(fixture.gitCalls.length, 0);
+    });
+  }
+});
+
+test('local APP build still rejects hard-linked SDK and application metadata before commands', async (t) => {
+  for (const path of ['.fixture-tools/sdk/default/openharmony/toolchains/oh-uni-package.json',
+    'AppScope/app.json5', 'build-profile.json5']) {
+    await t.test(path, async (subtest) => {
+      const fixture = await buildFixture(subtest);
+      const source = join(fixture.root, ...path.split('/'));
+      const alias = join(fixture.root, '.fixture-tools', 'metadata-alias');
+      await link(source, alias);
+      const bytes = await readFile(source);
+      await assert.rejects(fixture.run(), /single-link/);
+      assert.equal(fixture.commands.length, 0);
+      assert.deepEqual(await readFile(source), bytes);
+      assert.deepEqual(await readFile(alias), bytes);
+    });
+  }
+});
+
+test('local APP build still rejects hard-linked native APP output without removing either name', async (t) => {
+  const fixture = await buildFixture(t);
+  const alias = join(fixture.root, '.fixture-tools', 'native-app-alias.app');
+  fixture.afterBuild = () => linkSync(fixture.nativeOutput, alias);
+  await assert.rejects(fixture.run(), /Local APP native output must be a regular file/);
+  await assert.rejects(stat(join(fixture.root, fixture.input.destination)), { code: 'ENOENT' });
+  assert.equal((await stat(fixture.nativeOutput)).nlink, 2);
+  assert.deepEqual(await readFile(fixture.nativeOutput), await readFile(alias));
 });
 
 test('local APP delivery remains outside the Hvigor clean tree across repeated builds', async (t) => {
