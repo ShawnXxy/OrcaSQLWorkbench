@@ -2313,7 +2313,7 @@ async function createCertifiedCliFixture(t, name) {
   await writeFile(actionPath, 'name: fixture\nruns:\n  using: composite\n  steps: []\n');
   await mkdir(join(fixture.root, 'tools'), { recursive: true });
   for (const tool of [
-    'release-cli', 'release-policy', 'release-io', 'release-credentials',
+    'release-cli', 'release-policy', 'branch-policy', 'release-io', 'release-credentials',
     'sdk-signing-provider', 'setup-harmonyos', 'build-unsigned', 'build-app', 'app-release-artifact', 'toolchain-zip',
     'run-hvigor', 'set-app-version',
     'release-har', 'materialize-signing', 'run-fallback-signing', 'agc-publish',

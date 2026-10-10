@@ -18,6 +18,7 @@ const DELIVERY_SOURCES = [
   '.github/actions/setup-harmonyos/action.yml',
   'tools/release-cli.mjs',
   'tools/release-policy.mjs',
+  'tools/branch-policy.mjs',
   'tools/release-io.mjs',
   'tools/release-credentials.mjs',
   'tools/sdk-signing-provider.mjs',

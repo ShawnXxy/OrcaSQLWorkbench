@@ -12,6 +12,11 @@ import { computeProductionSourceFingerprint } from './source-fingerprint.mjs';
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const COMMENT_ONLY = /^(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/u;
 const IMPLEMENTATIONS = [
+  '.github/workflows/branch-policy.yml',
+  '.github/workflows/branch-promotion.yml',
+  'tools/branch-policy.mjs',
+  'tools/check-branch-policy.mjs',
+  'tools/promote-branch.mjs',
   '.github/actions/setup-harmonyos/action.yml',
   '.github/workflows/build.yml',
   '.github/workflows/release.yml',
@@ -41,6 +46,8 @@ const IMPLEMENTATIONS = [
   'tools/agc-publish.mjs'
 ];
 const NODE_SUITES = [
+  { path: 'tools/branch-policy.test.mjs', sources: ['tools/branch-policy.mjs', 'tools/check-branch-policy.mjs'] },
+  { path: 'tools/promote-branch.test.mjs', sources: ['tools/promote-branch.mjs'] },
   { path: 'tools/check-mysql-v1-code-complete.test.mjs', sources: [] },
   { path: 'tools/check-architecture.test.mjs', sources: [] },
   { path: 'tools/check-signing-secrets.test.mjs', sources: [] },
@@ -81,6 +88,7 @@ const NODE_SUITES = [
   { path: 'tools/agc-publish.test.mjs', sources: ['tools/agc-publish.mjs'] }
 ];
 const PACKAGE_SCRIPTS = {
+  'test:branch-workflow': 'node --test --test-concurrency=1 tools/branch-policy.test.mjs tools/promote-branch.test.mjs',
   'test:mysql-v1-code-complete': 'node --test tools/check-mysql-v1-code-complete.test.mjs',
   'check:mysql-v1-code-complete': 'node tools/check-mysql-v1-code-complete.mjs',
   'test:mysql-v1-campaign':

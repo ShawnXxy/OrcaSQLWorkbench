@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-05 |
+| **Last updated** | 2026-10-10 |
 
 ---
 
@@ -231,6 +231,9 @@ review approval or marketplace publication. The shared manifest deliberately kee
 |---|---|---|
 | `npm run check` | **The full local gate.** Runs the Node gate, HAR/production-HAP/test-HAP builds, and both Hypium suites. | Yes |
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
+| `npm run test:branch-workflow` | Offline routing, fixed-candidate, workflow-shape, and guarded promotion regressions; no remote writes | No |
+| `npm run check:branch-policy` | Read-only PR/lifecycle validation using the GitHub event; promotion PRs also require Git and workflow-run proof | No |
+| `npm run promote:branch -- --check` / `--create` | Guarded manual-workflow entry point; checks inputs or creates only a frozen branch and PR after activation and candidate validation; see §9 | No |
 | `npm run check:mysql-v1-evidence` | Runs the canonical evidence/projection/fingerprint suites, validates the current campaign, and checks generated projections; included in the fast CI gate | No |
 | `npm run check:connector-evidence` | Validates the repository evidence package for C4/C5/C9/C10 — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints | No |
 | `npm run check:editor-evidence` | Validates the S3 device matrix — required scenarios, blocked-row shape, repetitions, artifact path/SHA-256 rules, and privacy constraints | No |
@@ -478,7 +481,168 @@ owning module's **Production file map** in `entry/README.md` or `orcasql_core/RE
 
 ---
 
-## 9. Where to start
+## 9. Development branches and promotion
+
+Open the [interactive lifecycle guide](release/development-release.html) in a local browser
+for the development, testing, preview and formal-delivery path (Chinese). The diagram is a
+navigation aid, not an execution certificate; the operational steps below and
+[release implementation map](release/design.md#branch-lifecycle-and-promotion-boundary)
+explain its file/function boundaries.
+
+`master` is the development/integration branch and the base and PR target for ordinary
+features. There is no separate `test` branch. It can contain unreleased work; the latest
+`master` commit is not an installed production-version identity.
+
+| Work | Branch and target |
+|---|---|
+| Features, documentation, ordinary fixes | Start from current `master`; PR back to `master`. `feat/*`, `fix/*`, and app-generated session names are supported. |
+| Public-preview batch | A fixed `master` commit is promoted by PR to long-lived `stage`. New master commits do not enter the frozen batch automatically. |
+| Preview fixes | Start from `stage` on `fix/stage/<description>`; PR to `stage`, then backport the fix to `master` on a dedicated development/fix branch. |
+| Release freeze | A fixed, validated `stage` commit is promoted by PR to an existing `release/<major.minor.patch>` branch. No new features enter this branch. |
+| Release fixes/version preparation | Use `fix/release/<version>/<description>` and PR to that release branch; backport applicable fixes to `master`. |
+| Production hotfix | Start from the actual deployed annotated tag, prepare a patch release, and backport applicable fixes. Do not merge all of next-version master into a hotfix. |
+
+Use the existing feature branch in an app-managed workspace; do not switch or edit the main
+checkout to create another one. Direct `stage`/`release/*` PRs back into `master` are rejected:
+backport the specific fix, not the whole frozen lane.
+
+### Walkthrough and entry points
+
+Tests decide whether a change is acceptable; a branch isolates a selected code batch.
+An annotated tag and verified artifact record identify a version; an authorized distribution
+channel completes delivery. Merging into `stage` does not distribute a preview, and merging
+into `release/<version>` does not sign or publish a formal version.
+
+| Step | Human responsibility | Command or automation | Result and next boundary |
+|---|---|---|---|
+| Develop and test a change | Work on the development branch and review the PR | `npm run check` for the full local gate; `sql-editor-checks.yml` runs `check:sql-editor` for matching PR/push paths | The fast gate has no native compilation. The full gate adds HAR/HAP/test-HAP builds and both Hypium suites; neither is physical-device acceptance. See [§4](#4-checks-and-tests). |
+| Integrate into `master` | Confirm applicable checks actually ran and manually merge | `branch-policy.yml` validates routing without a path filter; `signing-secrets.yml` checks signing material; `copilot-pr-review.yml` requests review | Integrated code may remain unreleased. A reviewer request is not a passing test, and a push check cannot prevent a direct push. |
+| Freeze a preview batch | Select the explicit source SHA and, after activation, dispatch from `master`; review and manually merge the generated PR | `branch-promotion.yml`: `prepare` -> `validate` -> `create` | A frozen `stage` candidate, not a distributed installation. The [job contracts](#automatic-checks-and-manual-promotion) bind source/base/head and the exact validation attempt. |
+| Accept a preview | Arrange candidate-bound native/device acceptance and separately authorized distribution | Existing native and [local APP/manual AGC](#local-app-release-with-manual-agc-upload) paths remain independent | Branch automation does not establish public testing. Missing candidate, application/data identity and channel bindings are [R16](roadmap.md#r16). |
+| Freeze a formal candidate | Select the accepted `stage` SHA, dispatch from `stage`, and manually merge into the existing protected release branch | The same `branch-promotion.yml`, with `channel=release` and the matching version | No new feature admission; scoped fixes/version preparation remain subject to review and applicable checks. |
+| Prepare and deliver the package | Review version preparation and the final source, create the annotated tag, verify the signed package, and authorize the chosen channel | [Candidate-to-artifact handoff](release/design.md#candidate-to-artifact-handoff) maps policy, version, APP and signing entry points | Neither branch name nor signature proves publication; final package/device/channel evidence remains a separate requirement. |
+
+The exact workflow events and permissions are in
+[release design §1](release/design.md#1-pull-request-automation). The hosted unsigned build is
+still a master-only manual HAR/HAP route; `release.yml` remains a disabled HAR template, not
+a tag-triggered APP publishing pipeline.
+
+### Automatic checks and manual promotion
+
+`.github/workflows/branch-policy.yml` configures the uniquely named **Branch policy** check
+for every PR, including retargeting edits, and pushes to the lifecycle branches. It has no
+path filter, native toolchain, or release credentials. It rejects feature PRs into frozen
+lanes, mismatched versions/SHAs, fork promotions, altered receipts, and stale target bases.
+Scoped fix names express intent; reviewers still decide whether a change is genuinely a fix.
+Push checks report invalid state; only server-side protection can prevent a direct push.
+
+The manual `.github/workflows/branch-promotion.yml` separates preparation, validation and
+PR creation. The read-only preparation job admits the explicit source, checks visible branch
+rules and Git ancestry/merge content, and fixes a version-2 plan containing `sourceSha`,
+`baseSha`, `headSha`, channel/version, run ID and run attempt. It exports the canonical plan
+and its SHA-256 through the runner's bounded, single-link `GITHUB_OUTPUT` file.
+
+The read-only validation job receives that exact plan through `needs.prepare.outputs`, rejects
+base/head drift, and runs the existing toolchain-free `check:sql-editor` gate. Its evaluated
+name is `Validate promotion candidate (<plan-sha256>)`. Creation and PR checks compare the
+complete plan's digest with that successful job's name in the exact run-attempt API inventory;
+a passing job for the same source but another version, base, head or attempt is not evidence
+for this plan. The creation job also rechecks full active rulesets, absence of bypass actors,
+repository identity, Actions PR permission and job write permission. Controls, target/source
+identity and successful plan evidence are rechecked before each remote write. This is observed
+preflight, not an atomic transaction with GitHub's mutable settings.
+
+The selected source commit remains immutable. The promotion head is a separate deterministic
+two-parent Git commit: target base first, selected source second, with exactly the source tree.
+It contains the current target history for strict up-to-date checks without merging the frozen
+lane back into `master` or adding target-only changes to the selected content. Its machine
+author and committer are `OrcaSQL Promotion <promotion@orcasql.invalid>`; the UTC timestamp
+is the later parent timestamp. The commit is unsigned and its message binds the lane/version,
+source, base and run attempt. Additional repository rules must be compatible with this shape;
+the tools do not provision Git signing keys.
+
+Creation verifies the commit object's returned SHA, tree and parents before creating
+`promote/<stage|release>/<version>/<full-source-sha>/<run-id>-<attempt>` and opening a PR.
+These immutable-object, new-ref and PR creations are its only remote writes; it never
+updates/merges the target branch, enables auto-merge, signs or publishes packages.
+The PR contains one machine-checked version-2 receipt with the complete plan. Its producer
+run must have completed successfully; if it is still running, rerun the PR check after completion.
+Never edit/rebase/update a frozen promotion head. A changed target base requires a fresh plan
+and full validation, not substituting the new base in the creation job.
+
+Retries within one run attempt reuse an identical open PR; conflicting heads, edited or closed
+PRs are preserved with an error. A new dispatch or full workflow rerun prepares a distinct head
+without overwriting an earlier attempt's branch or receipt. Rerunning only failed creation jobs
+cannot reuse outputs from a prior attempt: rerun all jobs to obtain a new plan and validation
+proof. If creation stops after writing an immutable object or its owned head, inspect the
+retained object/branch/PR; no automatic rollback deletes remote work.
+
+### Activation prerequisites
+
+Promotion is disabled unless the repository variable `BRANCH_PROMOTION_ENABLED` is exactly
+`true`. Provisioning is an explicit owner operation, not performed by these tools:
+
+1. Keep the repository private and establish access to enforced GitHub rulesets. Create the
+   initial `stage` and per-version release branches from an explicitly reviewed baseline before
+   protecting them. A previous released commit is suitable when it contains the branch tooling;
+   otherwise use a reviewed tooling-bootstrap commit. Initializing at the candidate itself
+   produces no promotion diff and is rejected, not disguised as an empty PR.
+2. Protect `master`, `stage` and `release/*` with active PR, no-force-push, no-deletion and strict
+   required-status-check rules, including **Branch policy**, with no bypass actors. Keep normal
+   development checks enabled. The path-filtered SQL editor workflow alone is not an
+   always-running required check for documentation-only PRs.
+3. Explicitly allow Actions to create PRs. The creation job requests contents/PR write permission;
+   the ordinary check and candidate-test jobs remain read-only.
+4. Only after branch controls are established, provision `PROMOTION_PREFLIGHT_TOKEN` for the
+   creation step. It is a repository-scoped read-only credential for ruleset/Actions-policy,
+   branch, PR and run/attempt/job inspection; it needs the corresponding Administration, Contents,
+   Pull requests and Actions read access. It is not a signing credential or the writer token.
+   The ordinary job token is the writer. Missing or denied inspection fails before remote writes;
+   actual credential permissions and live execution still need owner verification.
+5. Enable `BRANCH_PROMOTION_ENABLED` last. Enabling it starts no workflow by itself.
+
+The owner remains responsible for approving workflow runs and manually merging each PR.
+GitHub's documented `GITHUB_TOKEN` event behavior, including approval-required automated PR
+runs, is described in [Triggering a workflow](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+Do not assume a created PR has executed its checks. Policy read endpoints are documented in
+[Actions permissions](https://docs.github.com/en/rest/actions/permissions). The plan binding
+uses the documented `needs` availability for job names in [Contexts](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#context-availability)
+and the [workflow run-attempt job API](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt).
+Object creation uses [Git commits](https://docs.github.com/en/rest/git/commits#create-a-commit);
+actual returned-SHA and evaluated-job-name behavior still require live activation evidence.
+
+After activation, dispatch from `master` for a preview or from `stage` for a release, supplying
+that dispatch's full SHA. These examples assume refreshed remote refs and existing protected
+targets; they are not setup or publication commands:
+
+```powershell
+$sha = git rev-parse refs/remotes/origin/master
+gh workflow run branch-promotion.yml --repo ShawnXxy/OrcaSQLWorkbench --ref master `
+  -f channel=stage -f version=1.2.0 -f source_sha=$sha
+
+$sha = git rev-parse refs/remotes/origin/stage
+gh workflow run branch-promotion.yml --repo ShawnXxy/OrcaSQLWorkbench --ref stage `
+  -f channel=release -f version=1.2.0 -f source_sha=$sha
+```
+
+If the branch moved before dispatch, the SHA mismatch fails rather than selecting a different
+candidate. Master may advance after admission without altering the frozen source; a changed
+stage HEAD invalidates release preparation. Promotion requires Git's `merge-tree --write-tree`;
+merge conflicts or target-only changes require reconciliation/backports before retrying.
+Prefer merge commits for lane promotions to preserve ancestry. The actual merge/tag commit
+still needs its own applicable checks. The prepared head already contains its pinned target
+base, so subsequent promotions do not require updating the selected source SHA to satisfy
+strict checks.
+
+The `version` input names a lane; it does not update `versionName`/`versionCode`, approve a tag,
+or allow prerelease syntax in the existing version policy. Public-preview distribution,
+physical-device acceptance, final package verification and signed publication remain the
+separate [release contracts](release/design.md). Native builds still use the existing
+guarded/manual paths. This first phase does not restrict the local signer exclusively to a
+release branch or establish a hosted native/device gate. Outstanding activation and channel
+bindings are in [roadmap R15-R16](roadmap.md#r15).
+
+## 10. Where to start
 
 Pick from [`roadmap.md` §4](roadmap.md#4-pending-backlog). Each entry names the file it concerns, so
 you can confirm it is still true before starting. [§7 Suggested working

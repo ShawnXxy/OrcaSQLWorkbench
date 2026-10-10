@@ -5,25 +5,39 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-10-05 |
+| **Last updated** | 2026-10-10 |
 | **Status** | Local source-bound APP build and shared HAP/APP signing with manual AGC handoff are implemented; hosted acquisition/execution, real release signing, physical certification and publication remain unestablished |
 
 This document describes the implemented automation and its current guards. Remaining engineering
 bindings, external inputs, activation, and executed certification belong in
 [roadmap §4.6](../roadmap.md#46-build--release).
 
+The [interactive development-to-delivery guide](development-release.html) illustrates these
+boundaries in Chinese. Download/open the HTML locally in a browser; it embeds its viewer and
+fonts and does not activate workflows or contact a database. Its
+[editable workflow source](development-release.workflow.json) owns the diagram labels and
+topology; update that source and regenerate the HTML together, without hand-editing the viewer.
+The generated HTML retains renderer formatting and LF line endings through `.gitattributes`;
+renderer-only blank-line whitespace is excluded from Git's whitespace check for that file.
+The HTML uses Archify's MIT-licensed viewer; retain its
+[license notice](development-release.LICENSE.txt) when redistributing it. The embedded font's
+SIL Open Font License is included in the HTML. Local delivery/browser receipts are verification
+artifacts, not repository documentation or proof of release execution.
+
 ---
 
 ## 1. Pull-request automation
 
-Three check/review workflows run on their configured events. The manual unsigned build is
-preflight-gated, and the HAR publication template remains dormant:
+Four check/review workflows have configured events. The unsigned build and branch-promotion
+workflows have independent manual preflights; the HAR publication template remains dormant:
 
 | Workflow | Trigger | Behavior |
 |---|---|---|
 | `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Sets up Node 22, restores root/editor dependencies, and runs `npm run check:sql-editor` |
 | `.github/workflows/signing-secrets.yml` | All pull requests and pushes | Runs synthetic signing-guard tests and checks tracked signing material without accessing release secrets |
 | `.github/workflows/copilot-pr-review.yml` | Non-draft, same-repository pull requests when opened, marked ready, or reopened | Requests `copilot-pull-request-reviewer[bot]` through the GitHub API |
+| `.github/workflows/branch-policy.yml` | Every configured PR activity, without a path filter, and lifecycle-branch pushes | Runs offline branch regressions and validates PR routing, fixed promotion receipts, Git content/ancestry and completed candidate-validation provenance |
+| `.github/workflows/branch-promotion.yml` | Manual dispatch; explicit activation and branch-control preflight | Separates read-only plan preparation and candidate checks from guarded immutable-commit/snapshot-branch/PR creation; never merges a target, signs or publishes |
 | `.github/workflows/build.yml` | Manual dispatch from `master` only | Uses `windows-2022`, checks hosted readiness before acquisition, provisions Java separately, and builds/uploads only unsigned HAR/HAP artifacts plus their manifest; unapproved acquisition stops execution |
 | `.github/workflows/release.yml` | Manual dispatch only; every job has literal `if: false` | Describes approved version mapping, HAR build, and draft HAR reconciliation; no tag trigger or publication runs |
 
@@ -32,6 +46,7 @@ preflight-gated, and the HAR publication template remains dormant:
 ```text
 test:signing-secrets
   -> check:signing-secrets
+  -> branch routing and guarded promotion regressions
   -> test:architecture
   -> check:architecture
   -> Hvigor wrapper and strict Hypium runner tests
@@ -52,6 +67,62 @@ they share repository inspection surfaces; temporary fixtures are not exempted f
 
 The review-request workflow has `pull-requests: write` permission only. It skips drafts and fork
 pull requests, where the repository token is read-only.
+
+### Branch lifecycle and promotion boundary
+
+The contributor-facing branch roles, bootstrap, fix backports and dispatch commands are defined
+once in [contributing §9](../contributing.md#9-development-branches-and-promotion). `master`
+remains development/integration; `stage` and `release/<version>` isolate frozen candidates.
+
+| Step | File and function | Output or allowed effect |
+|---|---|---|
+| Prepare the plan | `branch-promotion.yml` (`prepare`) -> `promote-branch.mjs` `promoteBranch(..., '--check', ...)`; `branch-policy.mjs` `promotionPlan()`, `preparePromotionHead()`; `writePromotionOutputs()` | Fixed source/base/head/lane/version/run/attempt plan and `promotionDigest()` exported through `GITHUB_OUTPUT`; no remote write |
+| Validate the candidate | `branch-promotion.yml` (`validate`) -> `promoteBranch(..., '--check', ...)`, `verifyPromotionHead()` and `npm run check:sql-editor` | Rechecked original plan and successful digest-bound job; no native/device/signing/publication claim |
+| Create the promotion PR | `branch-promotion.yml` (`create`) -> `promoteBranch(..., '--create', ...)`, `validatePromotionRun()` | Only an immutable commit object, a new frozen head ref, and a PR; no target update or merge |
+| Check and merge the PR | `branch-policy.yml` -> `check-branch-policy.mjs` `checkBranchPolicy()`; `pullRequestRoute()`, `validatePromotionRun()` and `verifyPromotionHead()` | Checks completed producer success, routing, receipt and exact content; a human merges after applicable checks/review |
+
+`branch-policy.mjs` owns deterministic routing, promotion commit construction, canonical
+plan digests and receipt/workflow-shape contracts.
+`check-branch-policy.mjs` validates the GitHub event, Git merge content and actual workflow
+execution rather than trusting a head-branch name or PR body alone. An intact receipt binds
+the source SHA, target base, separate promotion head, lane/version, run ID and run attempt.
+The head's first parent is the fixed target base, its second is the selected source, and its
+tree is exactly the source tree. Strict up-to-date rules can therefore coexist with repeated
+merge-commit promotions without changing the source selection. Retargeting, head updates or
+changed base identity cannot retain a passing receipt.
+
+`promote-branch.mjs` admits only a manually dispatched, clean exact checkout with explicit
+`BRANCH_PROMOTION_ENABLED === 'true'`. It requires existing protected branches and active
+rulesets, checks source ancestry and the proposed merge tree, and exports a version-2 plan
+and canonical SHA-256 as preparation-job outputs. The validation job receives the same plan,
+rechecks its base/head and runs the toolchain-free gate. Its evaluated name incorporates the
+plan digest. Creation and PR checking require a successful preparation job and exactly one
+successful candidate job with that digest in the matching run-attempt inventory. Run identity
+is checked again after reading jobs; source-only success cannot certify a changed version/base.
+
+Creation does not choose a new base. It reproduces the validated head locally, compares the
+returned Git commit-object SHA/tree/parents, and creates a new attempt-scoped head and manual
+PR. The read-only creation preflight uses `PROMOTION_PREFLIGHT_TOKEN`; the three possible write
+operations (immutable commit object, new ref, PR) use the job's ordinary token. Missing activation,
+plan evidence, controls, credentials or Actions/job permissions fail without remote writes.
+Observed controls, target/source identities and plan evidence are rechecked at each write boundary.
+A failure after an object/head/PR has been created preserves it for inspection, not automatic deletion.
+Within-attempt retries reuse identical open work; fresh dispatches/full reruns have distinct frozen
+heads and cannot overwrite prior receipts. Creation-only reruns cannot substitute an earlier
+attempt's outputs or successful job.
+
+The release-readiness scanner admits both new workflow names only with their exact canonical
+JSON topology, pinned actions, fixed commands, bounded jobs and narrow permission/credential
+bindings. Removing preparation/digest/output bindings or the test dependency, adding skip conditions or signing environments,
+or inserting merge/publication commands violates admission. The new tools/tests are explicitly
+registered, including fresh-execution suites in the code-completeness gate.
+
+The branch gate is independent of release capability approval. Its fixtures do not prove live
+GitHub protection, native compilation, device acceptance or publication. No branch-promotion
+execution or remote branch/configuration writes are established by this change. Activation
+and actual private-repository runner/permission behavior remain [R15](../roadmap.md#r15);
+native/signing/channel bindings remain [R16](../roadmap.md#r16). Existing APP/signing/version
+guards and the dormant HAR workflow are unchanged.
 
 The signing-material workflow has `contents: read` permission and no deployment environment.
 Its checker rejects tracked signing files, private build-profile backups, and signing fields in
@@ -285,6 +356,8 @@ delivery tools. The helper inventory includes the policy guard, bounded IO, cred
 providers, Hvigor wrapper, release/evidence checkers, delivery checker, and source fingerprinting.
 It also includes `mysql-v1-evidence-input.mjs`, a runtime dependency of the canonical certification
 checker; the dependency must be present both locally and in the pinned tagged inventory.
+`branch-policy.mjs`, imported by release-readiness workflow admission, has the same local/tagged
+runtime-dependency requirement.
 On-disk availability also requires real directories from the repository root through every source
 ancestor. A regular leaf reached through a symbolic link or junction cannot count as available,
 even when the certified Git tree contains the expected blob at that path.
@@ -421,6 +494,8 @@ upload path. This exception does not change `hostedConfigurationReady`; the CLI 
 guarded by `hostedCiReady`.
 
 Unknown workflows and executable `.mjs` tools are rejected even after all capabilities become ready.
+The two branch workflow names have a separate exact-shape admission contract; it does not
+add a signing, native-acquisition or publication capability.
 Adding classified dormant files never changes any readiness capability. The generic readiness
 command checks consistency while safely blocked; `check:mysql-v1-delivery-ready` additionally
 requires the delivery closure contract above. The fast CI workflow runs the generic contract for
@@ -441,14 +516,37 @@ Those gaps are tracked by [roadmap R3–R6](../roadmap.md#r3) and
 
 `tools/release-cli.mjs` composes the guarded operations without constructing their adapters before
 admission. Its read-only `--inspect-code` reports concrete provider IDs and engineering blockers,
-separately from configuration approval. The available implementations are:
+separately from configuration approval.
+
+### Candidate-to-artifact handoff
+
+Branch promotion ends at a manually merged candidate. The existing local APP operation requires
+a reviewed, clean checkout at an annotated tag; it does not decide which preview/release lane
+is accepted. Native/device/channel bindings remain [R16](../roadmap.md#r16).
+
+| Order | Entry point and implementation | Responsibility and result |
+|---|---|---|
+| Inspect independent capabilities | `npm run check:release-readiness`; `check-release-readiness.mjs` `releaseReadiness()` / `releaseConfigurationReadiness()`; `release-policy.mjs` `defineReleaseOperation()` | Configuration approval, exact operation enablement where required, and observed delivery evidence are different states. A ready local build/signing capability does not authorize hosted acquisition or publication. |
+| Prepare the version before tagging | `npm run release:set-version -- --input <operator-input.json>`; `set-app-version.mjs` `run()` | Apply an explicitly approved mapping, or check it with `checkOnly:true`. Review/commit any version preparation before choosing the final annotated tag; this command does not create a tag. The promotion `version` parameter changes no manifest or version policy. |
+| Pin the reviewed final source | Owner-created annotated tag and clean checkout; applicable source/native/device checks | The tag identifies the selected committed source. Final acceptance is separate from the promotion-head validation; do not modify version files after tagging and expect the APP build to accept the dirty checkout. |
+| Build and inspect the unsigned APP | `npm run release:app:build -- --input <operator-input.json>`; `release-cli.mjs` `runReleaseCli()` -> `build-app.mjs` `run()` -> `runHvigor()` and `app-release-artifact.mjs` `inspectAppArchive()` / `createAppManifest()` | New unsigned APP plus source/tag/version-bound `manifest.json` under `.release-output/`; no signature or upload. The public build profile stays unsigned. |
+| Sign and verify the same artifact | `npm run release:sign -- --input <operator-input.json>`; `materialize-signing.mjs` `run()` -> `release-credentials.mjs` `signVerifiedArtifact()` and the SDK signing provider | Independently admitted credentials, artifact bytes, certificate/Profile and APP manifest checks. `release:app:local` / `invoke-local-app-release.ps1` composes build and shared signing with masked password input, but never uploads. |
+| Complete final package acceptance and channel handoff | Verified signed APP/manifest and separately authorized manual AGC procedure; `agc-publish.mjs` `run()` remains guarded by its independent capability | A signature or upload response is not device acceptance, review approval or publication. Automated AGC publication has no complete default wire binding; the dormant `release.yml` describes HAR delivery, not this APP route. |
+
+Operator input files are non-secret, explicit requests, not assumed pre-existing examples.
+The approved tag grammar/mappings, input contracts and local invocation are documented in
+[release prerequisites](release-prerequisites.md) and
+[contributing: local APP release](../contributing.md#local-app-release-with-manual-agc-upload).
+The diagram summarizes this boundary; it does not turn unestablished execution into success.
+
+The available operation implementations are:
 
 | Operation | Implemented behavior and bound |
 |---|---|
 | `setup-harmonyos.mjs` | Approved local archive or exact public HTTPS acquisition, digest/layout/platform checks, bounded ZIP/TAR/gzip extraction, and optional build in the same resolved child environment; no authenticated acquisition, cache, or `GITHUB_ENV` persistence |
 | `build-unsigned.mjs` | Guarded setup followed by fixed ohpm/Hvigor commands, isolated child environment, unchanged source identity, unsigned HAP layout checks, and a HAR/HAP digest manifest; no signing, `.app` publication package, or AGC upload |
 | `build-app.mjs` | Installed Windows SDK, clean annotated source, fixed unsigned release APP build, package/metadata checks and a source-bound manifest; no hosted acquisition or credentials |
-| `set-app-version.mjs` | Approved explicit capture/literal mappings from an annotated tag; no guessed version arithmetic; per-file atomic replacement, lock, and error rollback |
+| `set-app-version.mjs` | Approved explicit capture/literal mappings for the supplied tag name; no tag creation or guessed version arithmetic; per-file atomic replacement, lock, and error rollback |
 | `release-har.mjs` | Concrete public GitHub REST draft-HAR reconciliation with immutable tag/source and returned digest checks; conflicts, moved tags, and incompatible existing assets fail |
 | `materialize-signing.mjs` / `run-fallback-signing.mjs` | Shared HAP/APP SDK signing with pinned API-24/JBR identities, private credential files, certificate/Profile verification, APP manifests and independently guarded fallback |
 | `agc-publish.mjs` | Guarded publication orchestration, digest/status verification, bounded retry/polling, deduplication, and conflict handling through a provider; no complete default AppGallery wire binding |

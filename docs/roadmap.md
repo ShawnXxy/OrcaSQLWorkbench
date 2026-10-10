@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | MySQL v1; MariaDB compatibility is experimental and non-blocking |
 | **Companion docs** | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) · [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-10-10 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -300,8 +300,8 @@ listener. (The *editor* has its own theme setting; that is separate.)
 
 ### 4.6 Build & release
 
-[`release/design.md`](release/design.md) documents the current automation: three active check/review
-workflows, a preflight-gated manual unsigned `build.yml`, dormant `release.yml`, a setup action, guarded operations, and the
+[`release/design.md`](release/design.md) documents the current automation: four configured check/review
+workflows, preflight-gated manual unsigned `build.yml` and branch promotion, dormant `release.yml`, a setup action, guarded operations, and the
 independent-capability contract in `tools/check-release-readiness.mjs`. The checker permits the
 exact reviewed source/test/helper paths and rejects unknown executable tools and workflows. Its
 fail-closed activation lanes remain:
@@ -382,6 +382,32 @@ the real enabled paths after approval; fixture success is not live workflow evid
 backup/migration, and capture composition remain incomplete (`reviewed-default-runner`); supplied
 test ports and compiled target tests do not close this gap. Full logging also requires [G6](#g6).
 Also missing: `CODEOWNERS` and a pull-request template.
+
+<a id="r15"></a>**R15** — Activate and execute the prepared branch lifecycle with enforced
+private-repository rulesets, existing reviewed `stage`/`release/*` baselines, strict **Branch
+policy** requirements, no bypass actors, explicitly approved Actions PR creation, and a verified
+read-only `PROMOTION_PREFLIGHT_TOKEN`. Enable `BRANCH_PROMOTION_ENABLED` only after those controls
+exist. The 2026-10-10 live reads showed only `master` in the lifecycle branch inventory, unprotected;
+ruleset/protection APIs returned HTTP 403 with an upgrade requirement, and Actions PR approval
+permission was false. Those observations do not establish an enforcement or hosted-execution
+certificate. Execute positive/negative actual workflow and automated-PR check behavior before
+treating this as an operational promotion lane. Include successive merge-commit promotions
+in both lanes, the deterministic commit-object SHA returned by GitHub, evaluated digest-bound
+job names/run-attempt records, changed-base rejection and full-rerun preparation. Local Git
+and API fixtures cover these contracts but do not establish those hosted results.
+See `tools/promote-branch.mjs`,
+`.github/workflows/branch-policy.yml`, `.github/workflows/branch-promotion.yml` and
+[contributing §9](contributing.md#9-development-branches-and-promotion).
+
+<a id="r16"></a>**R16** — Bind accepted preview/release candidates to native/device acceptance,
+explicit increasing version mappings, final signed artifacts and authorized distribution channels.
+The first-phase branch workflow runs only the toolchain-free gate; it does not alter existing
+master-only unsigned builds or restrict local signing to a release lane. The existing
+`release-signing` environment allowed only `master` in the 2026-10-10 read. Environment
+branch/tag controls, preview application/data identity, hosted/native source acceptance and
+final package verification need explicit owner decisions and execution, not merely new branch
+names. Preserve the independent guards in `tools/release-policy.mjs`, `tools/build-app.mjs`,
+`tools/materialize-signing.mjs` and `tools/set-app-version.mjs`; do not bypass [R3-R12](#r3).
 
 ---
 

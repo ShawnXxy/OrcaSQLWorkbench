@@ -1156,6 +1156,27 @@ test('matches equivalent YAML quoting styles for workflow paths', () => {
   assert.equal(workflowPathCount(workflow, 'docs/release/**'), 3);
 });
 
+test('admits exact branch workflows without activating native, signing or publication capabilities', async (t) => {
+  const root = await createBlockedFixture(t);
+  for (const name of ['branch-policy.yml', 'branch-promotion.yml']) {
+    await writeFixture(root, `.github/workflows/${name}`,
+      await readFile(join(repoRoot, '.github', 'workflows', name), 'utf8'));
+  }
+  const readiness = await releaseConfigurationReadiness(root);
+  assert.deepEqual(readiness.violations, []);
+  assert.equal(readiness.capabilities.hostedCiReady, false);
+  assert.equal(readiness.capabilities.signingReady, false);
+  assert.equal(readiness.capabilities.appGalleryReady, false);
+  const packageDocument = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(packageDocument.scripts['check:sql-editor'].split(' && ')
+    .filter((step) => step === 'npm run test:branch-workflow').length, 1);
+  const changed = JSON.parse(await readFile(join(repoRoot, '.github', 'workflows', 'branch-promotion.yml'), 'utf8'));
+  changed.jobs.create.needs = [];
+  await writeFixture(root, '.github/workflows/branch-promotion.yml', JSON.stringify(changed, null, 2));
+  assert.match((await releaseConfigurationReadiness(root)).violations.join('\n'),
+    /branch-promotion\.yml.*exact reviewed/);
+});
+
 test('admits explicitly dormant planned workflows without enabling their capabilities', async (t) => {
   const root = await createBlockedFixture(t);
   for (const name of ['build.yml', 'release.yml']) {

@@ -1,7 +1,7 @@
 # OrcaSQL Workbench — Documentation
 
-Navigation index. Everything here is English; the Chinese project introduction is the
-[root README](../README.md).
+Navigation index. Written references are English; the [root README](../README.md) and
+[development-to-delivery flowchart](release/development-release.html) are Chinese.
 
 **OrcaSQL Workbench** is a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in the
 MySQL Workbench / DBeaver / Navicat category. It targets **PC / 2in1** first and adapts to tablet.
@@ -19,6 +19,8 @@ MySQL release. MariaDB `ed25519` authentication and server metrics are unsupport
 | Check the frozen MySQL v1 scope and release acceptance criteria | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) |
 | Know what is left to do, or what does not work yet | [`roadmap.md`](roadmap.md) |
 | Build, test, or contribute | [`contributing.md`](contributing.md) |
+| Create feature PRs or prepare preview/release promotion | [`contributing.md` §9](contributing.md#9-development-branches-and-promotion) |
+| Follow development, testing, preview and formal-delivery boundaries visually | [Interactive lifecycle guide](release/development-release.html) *(中文; open the local HTML in a browser)* · [step-by-step operations](contributing.md#walkthrough-and-entry-points) |
 | Understand one feature area in depth | [Feature-area documentation](#feature-area-documentation) |
 | Find the purpose of a production source file | [`entry/README.md`](../entry/README.md#production-file-map) · [`orcasql_core/README.md`](../orcasql_core/README.md#production-file-map) |
 
@@ -56,6 +58,8 @@ docs/roadmap.md               Future plan + pending backlog + current limitation
 docs/contributing.md          Environment, build, tests, conventions
 docs/release/mysql-v1-acceptance.md    Frozen MySQL v1 product and evidence contract
 docs/release/mysql-v1-acceptance.json  Machine-readable release coverage matrix
+docs/release/development-release.html  Interactive development-to-delivery guide (中文)
+docs/release/development-release.workflow.json  Editable source for the lifecycle guide
 docs/<area>/design.md         How the shipped feature area works
 docs/server-metrics/evidence.md  Blocked server-metrics live compatibility matrix
 docs/ui/mockup.html           Interactive UI preview

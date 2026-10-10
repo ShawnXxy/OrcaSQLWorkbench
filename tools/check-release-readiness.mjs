@@ -4,6 +4,7 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deliveryReadiness } from './delivery-readiness.mjs';
 import { parseJsonDocument, readFileForReplacement, readFileWithin } from './release-io.mjs';
+import { branchWorkflowViolation } from './branch-policy.mjs';
 import {
   isDormantReleaseWorkflow,
   isGuardedUnsignedWorkflow,
@@ -65,6 +66,11 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/test.mjs'
 ]);
 const REVIEWED_TOOL_PATHS = new Set([
+  'branch-policy.mjs',
+  'branch-policy.test.mjs',
+  'check-branch-policy.mjs',
+  'promote-branch.mjs',
+  'promote-branch.test.mjs',
   'app-release-artifact.mjs',
   'app-release-artifact.test.mjs',
   'invoke-local-app-release.ps1',
@@ -403,6 +409,13 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   for (const name of workflowNames) {
     const content = await readText(
       repositoryRoot, `.github/workflows/${name}`, name, violations, policySnapshots);
+    if (name === 'branch-policy.yml' || name === 'branch-promotion.yml') {
+      if (content !== null) {
+        const violation = branchWorkflowViolation(name, content);
+        if (violation !== null) violations.push(`${name} ${violation}`);
+      }
+      continue;
+    }
     if (BASELINE_WORKFLOWS.has(name)) {
       continue;
     }
