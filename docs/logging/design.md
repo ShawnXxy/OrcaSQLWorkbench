@@ -5,7 +5,7 @@
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + internal sinks, public API exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#11-error-handling) (typed error model) · [../roadmap.md](../roadmap.md#43-logging) (remaining work) |
-| **Last updated** | 2026-09-20 |
+| **Last updated** | 2026-10-10 |
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating file in the app sandbox designed to exclude raw sensitive values; device audit pending** (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
 
@@ -16,7 +16,9 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 > `Logger.errorToken()`, and the guard rejects raw error extraction or interpolation inside
 > `Logger.*` calls. Authentication plugin diagnostics are allowlisted/masked, packet anomalies carry
 > numeric sequence/length fields only, and buffered/streaming query failures include safe typed
-> metadata plus elapsed duration. Deterministic mask values remain pseudonymous correlation tokens,
+> metadata plus elapsed duration. Handshake, Worker connect, and UI open-session diagnostics omit
+> server version strings without changing the version exposed through `ServerInfo` and RPC to the UI.
+> Deterministic mask values remain pseudonymous correlation tokens,
 > and the on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
 
 > **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): one `design.md` per area describing the shipped system.
@@ -231,7 +233,12 @@ rules:
    collision-prone; it supports correlation but is not anonymization or a non-reversible privacy
    boundary.
 3. **Non-sensitive identifiers stay public.** Our generated `connId` (a UUID, not user data), op names, RPC `id`, counts, durations, booleans, `OrcaSqlErrorKind`, MySQL error `code`/`sqlState`, and `ConnectionState` are logged in the clear — they carry the troubleshooting signal.
-4. **Server version** is treated as public (useful, low-risk); switch to `mask()` if a deployment considers it sensitive.
+4. **Server version strings are excluded from diagnostics.** The server controls their suffixes,
+   which may contain sensitive identifiers or control characters. Handshake logs retain only
+   the detected family and allowlisted/masked authentication plugin; Worker connect logs retain
+   the connection ID and session count, and UI open-session logs retain the outcome and connection
+   ID. The parsed version remains unchanged in `ServerInfo`,
+   RPC responses, UI display, and capability decisions.
 
 | Value | File / hilog | Mechanism |
 |---|---|---|
@@ -239,10 +246,15 @@ rules:
 | Host / IP, user, schema, table, object, SQL | pseudonymous correlation token | `Logger.mask()` |
 | Exception / RPC error message | pseudonymous token or excluded | `Logger.errorToken()` / typed metadata |
 | connId, op, rpc id, counts, durations, error kind/code/sqlState, state | clear | public token |
-| Server version | clear (configurable) | public token |
+| Server version and arbitrary suffixes | **never** | excluded at source; business value unchanged |
 
-MySQL call sites apply three bounded formatters/contracts:
+MySQL call sites apply these bounded formatters/contracts:
 
+- The INFO handshake message is exactly `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`.
+  It contains no version field or suffix. `ConnectionDiagnostics.test.ets` drives the real
+  `connect()` call through socket mocks to a registered capture sink at INFO, covering ordinary
+  versions, synthetic suffixes, control characters, MariaDB normalization, and plugin masking;
+  it also checks the unchanged server metadata and a subsequent ping.
 - `authPluginLogValue()` preserves only `mysql_native_password` and
   `caching_sha2_password`; every other plugin string becomes a `Logger.mask()` token.
 - `queryFailureDiagnostic()` emits only error kind, a valid optional numeric code, a valid optional
@@ -308,7 +320,8 @@ Logging exposes failures, but two structural gaps make them hard to trace; this 
 One line per record, fixed leading columns then the free message — greppable and stable:
 
 ```
-2026-06-27T14:32:05.123Z  I  Orcas.Rpc       <- connect id=42 ok=true dur=85ms server=8.0.44
+2026-06-27T14:32:05.123Z  I  Orcas.Rpc       <- connect id=42 ok=true dur=85ms
+2026-06-27T14:32:05.130Z  I  Orcas.Conn      handshake family=MySQL plugin=mysql_native_password
 2026-06-27T14:32:05.140Z  E  Orcas.Query     ERR 1142 (42000) id=43 host=#a3f9 schema=#7f3a
 ```
 
@@ -420,6 +433,11 @@ rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic 
 fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter,
 complete interval, never truncated to pass.
 
+Handshake records accept only `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`, where the
+plugin is one of the two allowlisted names or a valid mask token. Version fields, appended
+suffixes, and other metadata fail the handshake format check. Raw `server`/`serverVersion`
+fields in other subsystem records also fail the masked-identifier rule.
+
 Buffered and streamed query failures accept only the production kind spellings `Network`, `Tls`,
 `Auth`, `Protocol`, `Server`, `Timeout`, `Cancelled`, and `Validation`, with optional decimal code
 and uppercase alphanumeric five-character SQLSTATE, a non-negative integer duration, and a
@@ -431,7 +449,7 @@ Synthetic FileSink fixtures execute the production formatter, error model, and t
 instead of maintaining separate query-failure strings.
 
 The audit recognizes prohibited SQL/credential/authentication/key/identifier/value patterns and
-strictly bounds the existing authentication, packet, and query diagnostic formats. Four-hex
+strictly bounds the existing handshake, authentication, packet, and query diagnostic formats. Four-hex
 `Logger.mask()`/`errorToken()` values remain permitted pseudonyms, not anonymization. Supplied
 markers are checked across records/rotation boundaries, with Unicode compatibility/whitespace
 normalization and common JSON, Unicode/hex escape, percent, hexadecimal, and base64 encodings.

@@ -59,7 +59,7 @@ const KEY_FIELDS = new Set([
 ]);
 const IDENTIFIER_FIELDS = new Set([
   'host', 'hostname', 'address', 'ip', 'ipaddress', 'user', 'username', 'schema', 'database',
-  'table', 'object', 'uri', 'endpoint', 'customer'
+  'table', 'object', 'uri', 'endpoint', 'customer', 'server', 'serverversion'
 ]);
 const VALUE_FIELDS = new Set([
   'resultvalue', 'resultvalues', 'cell', 'cells', 'metric', 'metrics', 'metricvalue', 'metricvalues',
@@ -68,6 +68,7 @@ const VALUE_FIELDS = new Set([
 const ERROR_FIELDS = new Set(['error', 'err', 'exception', 'message', 'errormessage']);
 const SQL_FIELDS = new Set(['sql', 'query', 'statement']);
 const PLUGIN = `(?:mysql_native_password|caching_sha2_password|${TOKEN_PATTERN})`;
+const HANDSHAKE_MESSAGE = new RegExp(`^handshake family=(?:MySQL|MariaDB) plugin=${PLUGIN}$`);
 const AUTH_MESSAGES = [
   /^scramble plugin=mysql_native_password$/,
   /^scramble plugin=caching_sha2_password \(fast\)$/,
@@ -178,6 +179,10 @@ function auditCapture(input, manifest, binding) {
           record.tag === 'Orcas.Query' ? QUERY_MESSAGES : null;
       if (formats !== null && !formats.some((pattern) => pattern.test(record.message))) {
         addViolation(violations, `logs.${stream}[${index + 1}]: unsafe authentication/protocol/query format`);
+      }
+      if (record.tag === 'Orcas.Conn' && /^handshake\b/.test(record.message) &&
+        !HANDSHAKE_MESSAGE.test(record.message)) {
+        addViolation(violations, `logs.${stream}[${index + 1}]: unsafe handshake format`);
       }
       if (index + 1 < records.length) {
         for (const category of sensitivePatterns(record.message + records[index + 1].message, false)) {

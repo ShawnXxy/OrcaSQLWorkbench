@@ -101,13 +101,14 @@ export function syntheticLogBundle(t, categories) {
     syntheticLogLine('Orcas.Store', 'getPassword keystore error code=123 conn=42'));
   replaceSyntheticLog(bundle, 'main', 0,
     syntheticLogLine('Orcas.App', 'accessibility announcement failed error=#1234', 20) +
-    syntheticLogLine('Orcas.Rpc', '<- connect id=42 ok=true dur=85ms server=8.0.44', 20));
+    syntheticLogLine('Orcas.Rpc', '<- connect id=42 ok=true dur=85ms', 20));
   replaceSyntheticLog(bundle, 'engine', 1,
     syntheticLogLine('Orcas.Net', 'tcp connected host=#abcd port=3306') +
     syntheticLogLine('Orcas.Conn', 'ready host=#abcd user=#3456') +
     syntheticLogLine('Orcas.Auth', 'scramble plugin=mysql_native_password') +
     syntheticLogLine('Orcas.Proto', 'packet sequence gap expected=1 actual=2') +
-    syntheticLogLine('Orcas.Query', 'query ok rows=1 cols=2 dur=3ms'));
+    syntheticLogLine('Orcas.Query', 'query ok rows=1 cols=2 dur=3ms') +
+    syntheticLogLine('Orcas.Conn', 'handshake family=MySQL plugin=mysql_native_password'));
   replaceSyntheticLog(bundle, 'engine', 0,
     syntheticLogLine('Orcas.Worker', 'op=serverMetrics sessions=1', 20) +
     syntheticLogLine('Orcas.Query', 'query failed ' +
