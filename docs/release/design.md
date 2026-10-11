@@ -5,7 +5,7 @@
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-10-10 |
+| **Last updated** | 2026-10-11 |
 | **Status** | Local source-bound APP build and shared HAP/APP signing with manual AGC handoff are implemented; hosted acquisition/execution, real release signing, physical certification and publication remain unestablished |
 
 This document describes the implemented automation and its current guards. Remaining engineering
@@ -33,7 +33,7 @@ workflows have independent manual preflights; the HAR publication template remai
 
 | Workflow | Trigger | Behavior |
 |---|---|---|
-| `.github/workflows/sql-editor-checks.yml` | Pull requests and pushes that match its path filter | Executes candidate code/dependencies and `npm run check:sql-editor` with explicit `contents: read`; test evidence, not independent policy approval |
+| `.github/workflows/sql-editor-checks.yml` | Pull requests and `master`/`stage`/`release/*` pushes that match its path filter | Executes candidate code/dependencies and `npm run check:sql-editor` with explicit `contents: read`; test evidence, not independent policy approval |
 | `.github/workflows/signing-secrets.yml` | All pull requests and pushes | Runs synthetic signing-guard tests and checks tracked signing material without accessing release secrets |
 | `.github/workflows/copilot-pr-review.yml` | Non-draft, same-repository pull requests when opened, marked ready, or reopened | Requests `copilot-pull-request-reviewer[bot]` through the GitHub API |
 | `.github/workflows/branch-policy.yml` | Configured `pull_request_target` activity, without a path filter | Runs only the pinned trusted `master` checker; inspects candidate routing, receipts and Git objects without executing candidate files; logs candidate/base/policy SHAs |
@@ -62,8 +62,15 @@ test:signing-secrets
 
 It does not invoke Hvigor. Its path filter includes `orcasql_core/**`, `docs/release/**`, all
 workflow files, the setup action, target-test sources, `AppScope/app.json5`, and
-`build-profile.json5`, so those changes run the same Node gate. Test files run sequentially where
-they share repository inspection surfaces; temporary fixtures are not exempted from the registry.
+`build-profile.json5`, so those changes run the same Node gate on PRs and lifecycle-branch
+pushes. Ordinary feature pushes retain only the lightweight unfiltered signing check until a PR
+exists. Test files run sequentially where they share repository inspection surfaces; temporary
+fixtures are not exempted from the registry.
+
+Read-only trigger scope, concurrency identity, job deadlines and dependency-cache inputs are
+defined in [contributor scheduling guidance](../contributing.md#ci-scheduling-and-superseded-checks).
+These controls do not change test commands or the trusted policy/release authority boundaries.
+The side-effectful review-request and build/release workflows retain their existing scheduling.
 
 The review-request workflow has `pull-requests: write` permission only. It skips drafts and fork
 pull requests, where the repository token is read-only.

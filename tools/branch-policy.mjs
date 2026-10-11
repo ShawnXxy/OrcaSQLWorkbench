@@ -260,6 +260,10 @@ export function branchWorkflowViolation(name, content) {
       pull_request_target: { types: ['opened', 'reopened', 'synchronize', 'edited', 'ready_for_review'] }
     },
     permissions: { contents: 'read', actions: 'read' },
+    concurrency: {
+      group: '${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
+      'cancel-in-progress': true
+    },
     jobs: { verify: {
       name: BRANCH_CHECK, 'runs-on': 'ubuntu-latest', 'timeout-minutes': 10,
       steps: [{ ...checkout, with: { ...checkout.with, ref: '${{ github.workflow_sha }}' } }, node,
