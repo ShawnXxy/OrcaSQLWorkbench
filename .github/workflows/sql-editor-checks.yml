@@ -17,6 +17,10 @@ on:
       - 'package.json'
       - 'package-lock.json'
   push:
+    branches:
+      - master
+      - stage
+      - 'release/*'
     paths:
       - '.github/workflows/sql-editor-checks.yml'
       - '.github/workflows/**'
@@ -35,16 +39,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: tools/sql-editor-web/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            tools/sql-editor-web/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm ci --prefix tools/sql-editor-web
       - run: npm --prefix tools/sql-editor-web run install:browser -- --with-deps

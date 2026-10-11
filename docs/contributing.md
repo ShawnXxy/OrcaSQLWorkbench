@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-10 |
+| **Last updated** | 2026-10-11 |
 
 ---
 
@@ -302,6 +302,35 @@ query and replacement values/options, focus, selection, viewport, undo, and reta
 covers unchanged/rejected language requests and tab activation before a pending viewport restore.
 Browser contexts and the local server are closed after the suite. This is not HarmonyOS-device
 or native screen-reader evidence.
+
+### CI scheduling and superseded checks
+
+| Check | Automatic triggers | Job timeout |
+|---|---|---|
+| SQL editor full Node gate | Pull requests with the existing path filter; matching pushes only to `master`, `stage`, and `release/*` | 30 minutes |
+| Signing material checks | All pull requests and pushes, without path or branch filters | 10 minutes |
+| Trusted branch policy | Its configured `pull_request_target` activities, without path filters | 10 minutes |
+
+Ordinary feature pushes no longer run the full Node gate as well as their PR. Open a PR for
+candidate CI, and run `npm run check` locally before pushing, including before a PR exists.
+Post-merge lifecycle-branch checks remain: the integrated commit is not the PR's test identity.
+The lightweight signing check still covers feature pushes and changes outside the full gate's
+path filter. No test command or existing path filter is removed. The npm cache key includes
+both root and editor lockfiles; locked dependency installation and browser setup still run.
+
+Each read-only workflow groups runs by workflow name, event, and PR number (falling back to
+the Git ref for pushes), with `cancel-in-progress: true`. A newly queued run replaces pending
+work and requests cancellation of running work in the same group. Different PRs, push refs,
+event types and workflows have distinct keys; GitHub treats group names as case-insensitive,
+so case-only branch-name differences do not isolate runs. Using the PR number is particularly
+important for `pull_request_target`, whose execution ref is the shared default branch.
+
+Cancellation or timeout is not success and does not certify the newer candidate. Inspect
+results for the current PR/source identity before merging; manually rerunning an older commit
+can also supersede a run in the same group. GitHub does not guarantee commit-order scheduling.
+The [concurrency contract](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+describes these semantics. No cancellation is added to review requests, builds, signing or
+publication, and branch promotion keeps `cancel-in-progress: false`.
 
 ### Test source sets
 

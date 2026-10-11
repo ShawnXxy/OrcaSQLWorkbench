@@ -484,6 +484,28 @@ test('workflow admission preserves always-running PR checks and the guarded manu
   assert.notEqual(branchWorkflowViolation('branch-policy.yml', 'on: pull_request'), null);
 });
 
+test('trusted policy admission preserves PR-scoped superseded-run cancellation', async () => {
+  const content = await readFile(join(root, '.github', 'workflows', 'branch-policy.yml'), 'utf8');
+  const original = JSON.parse(content);
+  assert.deepEqual(original.concurrency, {
+    group: '${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}',
+    'cancel-in-progress': true
+  });
+  assert.equal(branchWorkflowViolation('branch-policy.yml', content), null);
+  for (const mutate of [
+    (workflow) => { delete workflow.concurrency; },
+    (workflow) => { workflow.concurrency.group = '${{ github.ref }}'; },
+    (workflow) => { workflow.concurrency.group = 'all-checks'; },
+    (workflow) => { workflow.concurrency.group += '-${{ github.sha }}'; },
+    (workflow) => { workflow.concurrency['cancel-in-progress'] = false; },
+    (workflow) => { workflow.jobs.verify['timeout-minutes'] = 0; }
+  ]) {
+    const changed = structuredClone(original);
+    mutate(changed);
+    assert.notEqual(branchWorkflowViolation('branch-policy.yml', JSON.stringify(changed, null, 2)), null);
+  }
+});
+
 test('event readers and CLI accept real workflow input but fail closed on invalid invocations', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'orcasql-branch-event-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -1124,8 +1124,7 @@ test('runs the fast CI gate for setup-action and target-test changes on both tri
   const workflow = await readFile(
     join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
   for (const trigger of ['pull_request', 'push']) {
-    const section = new RegExp(
-      `^  ${trigger}:\\r?\\n((?: {4,}[^\\r\\n]*(?:\\r?\\n|$))+)`, 'm').exec(workflow)?.[1];
+    const section = workflowSection(workflow, trigger, 2);
     assert.ok(section, `${trigger} path-filter section is required`);
     for (const path of ['.github/actions/setup-harmonyos/**', 'entry/src/ohosTest/**']) {
       assert.equal(workflowPathCount(section, path), 1, `${trigger}: ${path}`);
@@ -1148,6 +1147,75 @@ test('runs the fast CI gate when release evidence changes', async () => {
   assert.match(workflow, /\r?\n  pull_request:\r?\n/);
   assert.doesNotMatch(workflow, /pull_request_target/);
   assert.match(workflow, /\r?\npermissions:\r?\n  contents: read\r?\n/);
+});
+
+test('CI efficiency keeps PR coverage while limiting full-gate pushes to lifecycle branches', async () => {
+  const workflow = await readFile(
+    join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
+  const pullRequest = workflowSection(workflow, 'pull_request', 2);
+  const push = workflowSection(workflow, 'push', 2);
+  assert.ok(pullRequest);
+  assert.ok(push);
+  assert.doesNotMatch(pullRequest, /^    (?:branches|branches-ignore|types):/m);
+  assert.doesNotMatch(push, /^    (?:branches-ignore|tags|tags-ignore):/m);
+  const branches = workflowSection(push, 'branches', 4);
+  assert.ok(branches, 'Full-gate push checks must have an explicit branch allowlist.');
+  assert.equal(branches.trim().split(/\r?\n/).length, 3);
+  for (const branch of ['master', 'stage', 'release/*']) {
+    assert.equal(workflowPathCount(branches, branch), 1);
+  }
+  assert.equal(workflowSection(pullRequest, 'paths', 4), workflowSection(push, 'paths', 4));
+});
+
+test('CI efficiency cancels superseded read-only runs without sharing PR, ref or workflow groups', async () => {
+  const template = '${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}';
+  const workflowKeys = new Set();
+  for (const name of ['sql-editor-checks.yml', 'signing-secrets.yml', 'branch-policy.yml']) {
+    const source = await readFile(join(repoRoot, '.github', 'workflows', name), 'utf8');
+    const document = name === 'branch-policy.yml' ? JSON.parse(source) : null;
+    const section = document === null ? workflowSection(source, 'concurrency') : null;
+    const concurrency = document?.concurrency ?? {
+      group: /^  group: ([^\r\n]+)\r?$/m.exec(section)?.[1],
+      'cancel-in-progress': /^  cancel-in-progress: true\r?$/m.test(section)
+    };
+    const workflowName = document?.name ?? /^name: ([^\r\n]+)\r?$/m.exec(source)?.[1];
+    const timeout = document?.jobs.verify['timeout-minutes'] ??
+      Number(/^    timeout-minutes: (\d+)\r?$/m.exec(source)?.[1]);
+    assert.equal(concurrency.group, template, name);
+    assert.equal(concurrency['cancel-in-progress'], true, name);
+    assert.equal(timeout, name === 'sql-editor-checks.yml' ? 30 : 10, name);
+    const runKey = (context) => concurrency.group
+      .replace('${{ github.workflow }}', context.workflow)
+      .replace('${{ github.event_name }}', context.event)
+      .replace('${{ github.event.pull_request.number || github.ref }}', String(context.number || context.ref))
+      .toLowerCase();
+    const first = { workflow: workflowName,
+      event: name === 'branch-policy.yml' ? 'pull_request_target' : 'pull_request', number: 55,
+      ref: 'refs/heads/master', sha: 'a'.repeat(40), runId: 1 };
+    assert.equal(runKey(first), runKey({ ...first, sha: 'b'.repeat(40), runId: 2 }));
+    assert.equal(runKey(first), runKey({ ...first, ref: 'refs/heads/stage' }));
+    assert.notEqual(runKey(first), runKey({ ...first, number: 56 }));
+    assert.notEqual(runKey(first), runKey({ ...first, event: 'push' }));
+    const push = { ...first, event: 'push', number: undefined };
+    assert.equal(runKey(push), runKey({ ...push, sha: 'b'.repeat(40), runId: 2 }));
+    assert.notEqual(runKey(push), runKey({ ...push, ref: 'refs/heads/stage' }));
+    assert.notEqual(runKey(push), runKey({ ...push, ref: 'refs/heads/release/1.2.0' }));
+    workflowKeys.add(runKey(first));
+  }
+  assert.equal(workflowKeys.size, 3);
+});
+
+test('CI efficiency keys the npm cache to both locked dependency sets', async () => {
+  const workflow = await readFile(
+    join(repoRoot, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
+  assert.match(workflow, /^          cache: npm\r?$/m);
+  const paths = /^          cache-dependency-path: \|\r?\n((?: {12}[^\r\n]+\r?\n)+)/m.exec(workflow)?.[1];
+  assert.ok(paths);
+  assert.deepEqual(paths.trim().split(/\r?\n/).map((path) => path.trim()),
+    ['package-lock.json', 'tools/sql-editor-web/package-lock.json']);
+  assert.match(workflow, /run: npm ci --ignore-scripts --no-audit --no-fund/);
+  assert.match(workflow, /run: npm ci --prefix tools\/sql-editor-web/);
+  assert.match(workflow, /run: npm --prefix tools\/sql-editor-web run install:browser -- --with-deps/);
 });
 
 test('matches equivalent YAML quoting styles for workflow paths', () => {
@@ -1999,6 +2067,13 @@ function workflowPathCount(workflow, path) {
     'gm'
   );
   return workflow.match(pattern)?.length ?? 0;
+}
+
+function workflowSection(workflow, name, indentation = 0) {
+  return new RegExp(
+    `^${' '.repeat(indentation)}${escapeRegex(name)}:\\r?\\n` +
+    `((?: {${indentation + 2},}[^\\r\\n]*(?:\\r?\\n|$))+)`, 'm'
+  ).exec(workflow)?.[1] ?? null;
 }
 
 function escapeRegex(value) {
