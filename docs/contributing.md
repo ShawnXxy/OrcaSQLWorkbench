@@ -195,6 +195,27 @@ a currently valid lifetime, and matching bundle and distribution certificate.
 The SDK's verified `content` is checked before signing and again in the signed APP;
 an alternate or missing distribution channel is not accepted.
 
+The current APP also declares `ohos.permission.FILE_ACCESS_PERSIST` for retained access to
+user-selected TLS files. Its release Profile must include that exact permission in
+`acls.allowed-acls`; the signer checks the actual packaged declarations before signing and
+again against the embedded Profile. Missing grants stop the operation with an explicit
+Profile-permission diagnostic, without displaying credentials.
+Huawei's [restricted-permission guidance](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/restricted-permissions)
+states that API 12+ local debugging can declare this normal-level permission directly, but
+marketplace distribution still requires the
+[ACL application procedure](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/declare-permissions-in-acl).
+`ohos.permission.INTERNET` is an ordinary system-granted declaration, not this ACL check.
+
+If AGC reports package/Profile permission mismatch (7014), request the required permission
+when creating the application's release Profile, download the newly issued `.p7b`, and
+sign a new APP using that Profile and the matching existing certificate/keystore. Changing
+the AGC application alone does not update a Profile already embedded in an APP.
+Preserve the rejected package and manifest; use a new output directory or move the prior
+local attempt aside explicitly before rerunning the launcher. Do not edit the signed Profile
+or remove the application's required permission to make the check pass.
+This local check covers the current retained-file ACL, not every possible marketplace
+permission or AGC acceptance.
+
 The local adapter supports signing files up to 22,500 bytes each, so their Base64 values
 fit its Windows environment handoff bound. The existing SDK argument-file binding accepts
 printable-ASCII passwords up to 4,096 characters. Unsupported inputs fail; the command

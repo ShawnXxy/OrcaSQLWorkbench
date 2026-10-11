@@ -69,6 +69,63 @@ test('APP command preparation accepts the canonical Profile distribution field b
   assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
 });
 
+test('APP Profile missing the required marketplace ACL is rejected before signing', async (t) => {
+  for (const [name, grants] of [
+    ['missing ACL list', undefined],
+    ['empty ACL list', []],
+    ['string instead of ACL list', 'ohos.permission.FILE_ACCESS_PERSIST'],
+    ['different permission', ['ohos.permission.INTERNET']],
+    ['permission substring', ['ohos.permission.FILE_ACCESS_PERSIST_EXTRA']]
+  ]) {
+    await t.test(name, async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      fixture.requestPermissions = [{ name: 'ohos.permission.FILE_ACCESS_PERSIST' }];
+      fixture.profileAllowedAcls = grants;
+      await assert.rejects(prepareAppCommand(fixture), { code: 'RELEASE_PROFILE_PERMISSION_MISSING' });
+      assert.equal(fixture.events.filter((event) => event === 'profile-verify').length, 1);
+      assert.equal(fixture.events.filter((event) => event === 'sign').length, 0);
+      assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('APP Profile accepts an ACL superset without requiring ordinary INTERNET permission in the Profile', async (t) => {
+  for (const permissions of [
+    ['ohos.permission.INTERNET'],
+    ['ohos.permission.INTERNET', 'ohos.permission.FILE_ACCESS_PERSIST']
+  ]) {
+    await t.test(permissions.join(', '), async (subtest) => {
+      const fixture = await sdkFixture(subtest);
+      fixture.requestPermissions = permissions.map((name) => ({ name }));
+      fixture.profileAllowedAcls = permissions.includes('ohos.permission.FILE_ACCESS_PERSIST')
+        ? ['ohos.permission.FILE_ACCESS_PERSIST', 'ohos.permission.READ_IMAGEVIDEO'] : [];
+      const command = await prepareAppCommand(fixture);
+      assert.equal(command.file, fixture.adapter.input.sdk.javaPath);
+      assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('signed APP Profile permissions are checked again against the actual packaged declaration', async (t) => {
+  const fixture = await sdkFixture(t);
+  const input = fixture.adapter.input;
+  const bytes = makeApp({ requestPermissions: [{ name: 'ohos.permission.FILE_ACCESS_PERSIST' }] });
+  const path = join(fixture.root, 'input.app');
+  await fs.writeFile(path, bytes);
+  fixture.forceSigned = true;
+  fixture.profileAllowedAcls = [];
+  const inspect = () => inspectSdkSignature({
+    artifact: { role: 'app', path, fileName: 'input.app', byteLength: bytes.length, sha256: digest(bytes) },
+    application: appApplication, sdk: input.sdk, binding: input.binding,
+    temporaryDirectory: fixture.temporaryDirectory, limits: input.limits, effects: fixture.adapter.sdkEffects
+  });
+  await assert.rejects(inspect(), { code: 'RELEASE_PROFILE_PERMISSION_MISSING' });
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+  fixture.profileAllowedAcls = ['ohos.permission.FILE_ACCESS_PERSIST'];
+  assert.equal((await inspect()).state, 'signed');
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+});
+
 test('APP Profile distribution checks reject missing canonical fields and non-AppGallery channels before signing', async (t) => {
   for (const [name, change] of [
     ['legacy-only field', (fixture) => { fixture.profileDistributionField = 'distribution-type'; }],
@@ -639,6 +696,8 @@ async function sdkFixture(t) {
                 fixture.profileDistributionType ?? 'app_gallery',
               ...(fixture.legacyDistributionType === undefined ? {} :
                 { 'distribution-type': fixture.legacyDistributionType }),
+              acls: fixture.profileAllowedAcls === undefined ? {} :
+                { 'allowed-acls': fixture.profileAllowedAcls },
               validity: { 'not-before': 1700000000, 'not-after': 2100000000 },
               'bundle-info': {
                 'bundle-name': fixture.profileBundle ?? 'dev.orcas.orcasql',
@@ -669,7 +728,7 @@ async function sdkFixture(t) {
 
 async function prepareAppCommand(fixture) {
   const { input, sdkEffects } = fixture.adapter;
-  const bytes = makeApp();
+  const bytes = makeApp({ requestPermissions: fixture.requestPermissions });
   const path = join(fixture.root, 'input.app');
   await fs.writeFile(path, bytes);
   input.artifact = { role: 'app', path, fileName: 'input.app',

@@ -145,7 +145,8 @@ export function makeApp(options = {}) {
   const hap = makeZip([
     { name: 'module.json', data: options.moduleJson ?? JSON.stringify({ app, module: {
       name: options.moduleName ?? 'entry', type: 'entry', deviceTypes: devices,
-      installationFree: false, deliveryWithInstall: true
+      installationFree: false, deliveryWithInstall: true,
+      ...(options.requestPermissions === undefined ? {} : { requestPermissions: options.requestPermissions })
     } }) },
     { name: 'pack.info', data: pack }, { name: 'ets/modules.abc', data: 'fixture-bytecode' },
     { name: 'resources.index', data: 'fixture-resource-index' }

@@ -147,6 +147,8 @@ test('provider failures preserve controlled codes but never provider-owned diagn
     ['RELEASE_PROCESS_TIMEOUT', 'Signing process exceeded its time bound'],
     ['RELEASE_PROCESS_OUTPUT_LIMIT', 'Signing process exceeded its output bound'],
     ['RELEASE_SIGNATURE_INVALID', 'Signature verification did not match the artifact and approved signer'],
+    ['RELEASE_PROFILE_PERMISSION_MISSING',
+      'Release Profile lacks AppGallery ACL ohos.permission.FILE_ACCESS_PERSIST; request an updated Profile in AGC'],
     ['RELEASE_REQUEST_TIMEOUT', 'AppGallery request timed out; ambiguous mutations are not blindly retried']
   ];
   for (const [code, message] of contracts) {

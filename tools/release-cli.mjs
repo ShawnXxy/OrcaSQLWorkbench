@@ -124,6 +124,7 @@ export function formatReleaseFailure(error) {
   const pending = [error];
   const seen = new Set();
   let cleanupRequired = false;
+  let profilePermissionMissing = false;
   let message = 'release operation failed';
   try {
     if (error instanceof Error) message = error.message;
@@ -131,10 +132,9 @@ export function formatReleaseFailure(error) {
       const current = pending.pop();
       if (current === null || typeof current !== 'object' || seen.has(current)) continue;
       seen.add(current);
-      if (Object.getOwnPropertyDescriptor(current, 'code')?.value === 'RELEASE_CLEANUP_FAILED') {
-        cleanupRequired = true;
-        break;
-      }
+      const code = Object.getOwnPropertyDescriptor(current, 'code')?.value;
+      if (code === 'RELEASE_CLEANUP_FAILED') cleanupRequired = true;
+      if (code === 'RELEASE_PROFILE_PERMISSION_MISSING') profilePermissionMissing = true;
       const nested = Object.getOwnPropertyDescriptor(current, 'errors')?.value;
       if (current instanceof AggregateError && Array.isArray(nested)) {
         for (let index = 0; index < Math.min(nested.length, 32); index++) {
@@ -147,7 +147,8 @@ export function formatReleaseFailure(error) {
     cleanupRequired = true;
     message = 'release failure metadata is unreadable; inspect local cleanup state';
   }
-  return `${cleanupRequired ? 'ORCASQL_RELEASE_CLEANUP_REQUIRED\n' : ''}${message}\n`;
+  return `${cleanupRequired ? 'ORCASQL_RELEASE_CLEANUP_REQUIRED\n' : ''}` +
+    `${profilePermissionMissing ? 'ORCASQL_RELEASE_PROFILE_PERMISSION_MISSING\n' : ''}${message}\n`;
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

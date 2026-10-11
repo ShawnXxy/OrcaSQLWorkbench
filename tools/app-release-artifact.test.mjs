@@ -24,6 +24,25 @@ test('valid APP metadata matches the approved release', () => {
   }]);
 });
 
+test('APP inspection collects actual module permission names for Profile checks', () => {
+  const permissions = ['ohos.permission.INTERNET', 'ohos.permission.FILE_ACCESS_PERSIST'];
+  const result = api.inspectAppArchive(appFixture({
+    requestPermissions: permissions.map((name) => ({ name }))
+  }), application);
+  assert.deepEqual(result.requestedPermissions, [...permissions].sort());
+  assert.deepEqual(api.inspectAppArchive(appFixture(), application).requestedPermissions, []);
+});
+
+test('APP inspection rejects malformed or duplicate permission declarations', () => {
+  for (const requestPermissions of [
+    null, 'ohos.permission.FILE_ACCESS_PERSIST', [{}], [{ name: 1 }], [{ name: '' }],
+    [{ name: 'ohos.permission.FILE_ACCESS_PERSIST\n' }],
+    [{ name: 'ohos.permission.INTERNET' }, { name: 'ohos.permission.INTERNET' }]
+  ]) {
+    assert.throws(() => api.inspectAppArchive(appFixture({ requestPermissions }), application));
+  }
+});
+
 test('APP metadata rejects renamed HAPs and inconsistent nested identities', () => {
   assert.throws(() => api.inspectAppArchive(makeZip([{ name: 'module.json', data: '{}' }]), application));
   for (const [field, value] of [

@@ -25,6 +25,18 @@ test('CLI cleanup status survives aggregated errors without requiring raw diagno
   assert.doesNotMatch(releaseCli.formatReleaseFailure(new Error('Ordinary failure')), /ORCASQL_RELEASE_CLEANUP_REQUIRED/);
 });
 
+test('CLI missing Profile permission status survives aggregated failures and cleanup markers', () => {
+  const permission = new ReleaseOperationError('RELEASE_PROFILE_PERMISSION_MISSING', 'Missing marketplace ACL');
+  const cleanup = new ReleaseOperationError('RELEASE_CLEANUP_FAILED', 'Private workspace cleanup failed');
+  const failure = new AggregateError([permission, cleanup], 'APP signing failed');
+  const formatted = releaseCli.formatReleaseFailure(failure);
+  assert.match(formatted, /^ORCASQL_RELEASE_CLEANUP_REQUIRED\n/);
+  assert.match(formatted, /\nORCASQL_RELEASE_PROFILE_PERMISSION_MISSING\n/);
+  assert.match(releaseCli.formatReleaseFailure(permission), /^ORCASQL_RELEASE_PROFILE_PERMISSION_MISSING\n/);
+  assert.doesNotMatch(releaseCli.formatReleaseFailure(new Error('Ordinary failure')),
+    /ORCASQL_RELEASE_PROFILE_PERMISSION_MISSING/);
+});
+
 test('importing the CLI, IO helper and all operations does not read secrets, access files, spawn, or fetch', () => {
   const script = `
     import assert from 'node:assert/strict';

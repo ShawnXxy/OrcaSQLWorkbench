@@ -259,6 +259,19 @@ bundle, and checks its distribution certificate identity. The verified Profile's
 preparation and when inspecting the signed APP. Generic successful process exits or matching
 file extensions are not enough.
 
+APP inspection also collects the actual nested module permission declarations. For the current
+retained-file capability, the shared provider requires `ohos.permission.FILE_ACCESS_PERSIST`
+in the native-verified Profile's `acls.allowed-acls`, both before signing and during signed-APP
+verification. Missing, non-array or nonmatching ACL lists fail with
+`RELEASE_PROFILE_PERMISSION_MISSING`; the CLI and local launcher expose only a fixed,
+non-secret diagnostic naming the required permission. Ordinary `INTERNET` declaration does not
+require this ACL. This is a scoped check for the current application, not a complete AGC
+permission-policy implementation or proof of upload acceptance.
+The [official restricted-permission guidance](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/restricted-permissions)
+distinguishes API 12+ local debugging from marketplace ACL application for persistent file access.
+Reissued Profile and rejected-package handling are in
+[contributing](../contributing.md#local-app-release-with-manual-agc-upload).
+
 `invoke-local-app-release.ps1` is a PowerShell 7.2+ input adapter, not another signing implementation.
 It builds first, checks signing readiness, then reads original passwords through masked terminal
 input. Only the signing child receives the existing five `HARMONYOS_*` values and the exact
