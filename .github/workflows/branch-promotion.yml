@@ -1,0 +1,154 @@
+{
+  "name": "Manual branch promotion",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "channel": {
+          "description": "Target lane",
+          "required": true,
+          "type": "choice",
+          "options": [
+            "stage",
+            "release"
+          ]
+        },
+        "version": {
+          "description": "Planned stable version; does not change app version approval",
+          "required": true,
+          "type": "string"
+        },
+        "source_sha": {
+          "description": "Full SHA at dispatch: master for stage, stage for release",
+          "required": true,
+          "type": "string"
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read",
+    "actions": "read"
+  },
+  "concurrency": {
+    "group": "branch-promotion-${{ inputs.channel }}",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "prepare": {
+      "name": "Prepare promotion plan",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "outputs": {
+        "plan": "${{ steps.plan.outputs.plan }}",
+        "plan_digest": "${{ steps.plan.outputs.plan_digest }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": 22
+          }
+        },
+        {
+          "id": "plan",
+          "name": "Require explicit activation and protected frozen input",
+          "run": "npm run promote:branch -- --check",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "BRANCH_PROMOTION_ENABLED": "${{ vars.BRANCH_PROMOTION_ENABLED }}"
+          }
+        }
+      ]
+    },
+    "validate": {
+      "name": "Validate promotion candidate (${{ needs.prepare.outputs.plan_digest }})",
+      "needs": [
+        "prepare"
+      ],
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 60,
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": 22
+          }
+        },
+        {
+          "name": "Recheck the prepared source, target base and promotion head",
+          "run": "npm run promote:branch -- --check",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "BRANCH_PROMOTION_ENABLED": "${{ vars.BRANCH_PROMOTION_ENABLED }}",
+            "PROMOTION_PLAN": "${{ needs.prepare.outputs.plan }}"
+          }
+        },
+        {
+          "run": "npm ci --ignore-scripts --no-audit --no-fund"
+        },
+        {
+          "run": "npm ci --prefix tools/sql-editor-web"
+        },
+        {
+          "run": "npm --prefix tools/sql-editor-web run install:browser -- --with-deps"
+        },
+        {
+          "run": "npm run check:sql-editor"
+        }
+      ]
+    },
+    "create": {
+      "name": "Open frozen promotion PR",
+      "needs": [
+        "prepare",
+        "validate"
+      ],
+      "if": "github.ref == 'refs/heads/master' || github.ref == 'refs/heads/stage'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "permissions": {
+        "contents": "write",
+        "pull-requests": "write",
+        "actions": "read"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": 22
+          }
+        },
+        {
+          "run": "npm run promote:branch -- --create",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "PROMOTION_PREFLIGHT_TOKEN": "${{ secrets.PROMOTION_PREFLIGHT_TOKEN }}",
+            "BRANCH_PROMOTION_ENABLED": "${{ vars.BRANCH_PROMOTION_ENABLED }}",
+            "PROMOTION_PLAN": "${{ needs.prepare.outputs.plan }}"
+          }
+        }
+      ]
+    }
+  }
+}
