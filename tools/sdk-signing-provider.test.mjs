@@ -69,6 +69,18 @@ test('APP command preparation accepts the canonical Profile distribution field b
   assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
 });
 
+test('APP command preparation inspects renamed private staging rather than the original release file name', async (t) => {
+  const fixture = await sdkFixture(t);
+  fixture.appFileName = 'OrcaSQL-0.1.0-unsigned.app';
+  fixture.requestPermissions = [{ name: 'ohos.permission.FILE_ACCESS_PERSIST' }];
+  fixture.profileAllowedAcls = ['ohos.permission.FILE_ACCESS_PERSIST'];
+  const command = await prepareAppCommand(fixture);
+  assert.equal(command.file, fixture.adapter.input.sdk.javaPath);
+  assert.equal(fixture.adapter.input.artifact.fileName, 'OrcaSQL-0.1.0-unsigned.app');
+  assert.equal(fixture.events.filter((event) => event === 'profile-verify').length, 1);
+  assert.deepEqual(await fs.readdir(fixture.temporaryDirectory), []);
+});
+
 test('APP Profile missing the required marketplace ACL is rejected before signing', async (t) => {
   for (const [name, grants] of [
     ['missing ACL list', undefined],
@@ -729,9 +741,10 @@ async function sdkFixture(t) {
 async function prepareAppCommand(fixture) {
   const { input, sdkEffects } = fixture.adapter;
   const bytes = makeApp({ requestPermissions: fixture.requestPermissions });
-  const path = join(fixture.root, 'input.app');
+  const fileName = fixture.appFileName ?? 'input.app';
+  const path = join(fixture.root, fileName);
   await fs.writeFile(path, bytes);
-  input.artifact = { role: 'app', path, fileName: 'input.app',
+  input.artifact = { role: 'app', path, fileName,
     byteLength: bytes.length, sha256: digest(bytes) };
   const adapter = createSdkSigningAdapter(fixture.adapter);
   return withCredentialFiles({
@@ -742,9 +755,9 @@ async function prepareAppCommand(fixture) {
     platform: sdkEffects.platform,
     protectDirectory: sdkEffects.protectDirectory
   }, async (staging) => {
-    const inputPath = await staging.writePrivateFile('input.app', bytes);
+    const inputPath = await staging.writePrivateFile('OrcaSQL-0.1.0.temp.app', bytes);
     return adapter.provider.signCommand({
-      ...staging, inputPath, outputPath: join(staging.directory, 'signed.app'), application: appApplication
+      ...staging, inputPath, outputPath: join(staging.directory, 'OrcaSQL-0.1.0.app'), application: appApplication
     });
   });
 }

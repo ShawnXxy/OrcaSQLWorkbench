@@ -133,7 +133,7 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
         if (input.artifact.role === 'app') {
           const { inspectAppArchive } = await import('./app-release-artifact.mjs');
           const { requestedPermissions } = inspectAppArchive(await readSigningArtifactBytes({
-            ...input.artifact, path: staging.inputPath
+            ...input.artifact, path: staging.inputPath, fileName: basename(staging.inputPath)
           }, fs), staging.application);
           await inspectSdkAppProfile({
             path: staging.credentialFiles.get(sdk.credentialNames.profile),

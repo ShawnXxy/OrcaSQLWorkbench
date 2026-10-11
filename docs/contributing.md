@@ -226,10 +226,17 @@ Outputs are under `.release-output\v0.1.0\`:
 
 | Directory | Contents |
 |---|---|
-| `unsigned` | Unsigned APP plus a source/version-bound `manifest.json` with `signature: null` |
+| `unsigned` | `OrcaSQL-0.1.0-unsigned.app` plus a source/version-bound `manifest.json` with `signature: null` |
 | `signed` | `OrcaSQL-0.1.0.app` plus its digest, source identity, version and verified certificate/Profile manifest |
 | `..\requests` | Non-secret per-invocation JSON inputs; their open handles remove them on disposal |
 | `..\signing-temp` | Per-operation `orcasql-signing-*` private workspaces; original signing bytes, password files and SDK inputs are materialized here only during signing/verification, then removed |
+
+Within each private APP workspace, the temporary unsigned copy uses the delivery filename
+with `.temp` before `.app`, for example `OrcaSQL-0.1.0.temp.app`. The temporary signed
+output uses the exact delivery filename, `OrcaSQL-0.1.0.app`; it is verified before being
+retained under `signed`. The original file under `unsigned` is unchanged. Staged inspection
+uses the temporary file's actual basename while retaining the original byte-length and
+SHA-256 checks. HAP staging retains its existing `input.hap` / `signed.hap` names.
 
 Developers keep supplying the original external file paths, including OneDrive Cloud Files
 placeholders; no manual copy or path migration is needed. Only documented Cloud Files reparse

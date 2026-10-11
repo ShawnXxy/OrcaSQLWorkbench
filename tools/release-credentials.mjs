@@ -963,8 +963,9 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
       approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
       fs, platform: adapter.platform, protectDirectory: adapter.protectDirectory
     }, async ({ directory, credentialFiles, writePrivateFile }) => {
-      const inputPath = join(directory, `input.${artifact.role}`);
-      const outputPath = join(directory, `signed.${artifact.role}`);
+      const inputPath = join(directory, appContext
+        ? `${basename(publishedPath, '.app')}.temp.app` : `input.${artifact.role}`);
+      const outputPath = join(directory, appContext ? basename(publishedPath) : `signed.${artifact.role}`);
       await copySigningArtifact(artifact.path, inputPath, artifact, fs);
       await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
       const command = await providerCall('Signing command preparation',
