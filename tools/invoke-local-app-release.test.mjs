@@ -223,6 +223,16 @@ test('a cleanup failure warns that private signing files may remain without echo
   assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
 });
 
+test('missing Profile permission reports the required ACL without echoing signing credentials', async (t) => {
+  const fixture = await launcherFixture(t, 'profile-permission-failure');
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Profile.*ohos\.permission\.FILE_ACCESS_PERSIST/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture "quotes"|synthetic-keystore|original-parent-secret/);
+  assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'requests')), []);
+  assert.deepEqual(await readdir(join(fixture.root, '.release-output', 'signing-temp')), []);
+});
+
 test('launcher enforces each output limit while a newline-free signing child is still running', async (t) => {
   for (const channel of ['stdout', 'stderr']) {
     await t.test(channel, async (subtest) => {
@@ -442,8 +452,9 @@ if (stage === 'materialize-signing' && ${JSON.stringify(mode)}.startsWith('overf
   process.exit(0);
 }
 if ((stage==='build-app' && ${JSON.stringify(mode)}==='build-failure') ||
-    (stage==='materialize-signing' && ['sign-failure','cleanup-failure'].includes(${JSON.stringify(mode)}))) {
+    (stage==='materialize-signing' && ['sign-failure','cleanup-failure','profile-permission-failure'].includes(${JSON.stringify(mode)}))) {
   if (${JSON.stringify(mode)} === 'cleanup-failure') console.error('ORCASQL_RELEASE_CLEANUP_REQUIRED');
+  if (${JSON.stringify(mode)} === 'profile-permission-failure') console.error('ORCASQL_RELEASE_PROFILE_PERMISSION_MISSING');
   console.error(process.env.HARMONYOS_STORE_PASSWORD ?? 'synthetic build error'); process.exit(1);
 }
 const identity={releaseTag:'v0.1.0',tagObject:'a'.repeat(40),sourceCommit:'b'.repeat(40),sourceFingerprint:'c'.repeat(64)};

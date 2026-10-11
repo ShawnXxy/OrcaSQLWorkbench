@@ -169,6 +169,9 @@ function Invoke-Node([string[]]$Arguments, [hashtable]$Secrets = @{}, [switch]$J
             if ([regex]::IsMatch($errorText, '(?m)^ORCASQL_RELEASE_CLEANUP_REQUIRED\r?$')) {
                 [Console]::Error.WriteLine('Private signing files may remain. Inspect .release-output\signing-temp before retrying.')
             }
+            if ([regex]::IsMatch($errorText, '(?m)^ORCASQL_RELEASE_PROFILE_PERMISSION_MISSING\r?$')) {
+                [Console]::Error.WriteLine('Release Profile must include AppGallery ACL ohos.permission.FILE_ACCESS_PERSIST. Request and download an updated Profile in AGC before signing again.')
+            }
             throw "Local release $stage failed; child diagnostics are withheld."
         }
         if ($Json) { return ConvertFrom-Json -InputObject $text -Depth 30 }

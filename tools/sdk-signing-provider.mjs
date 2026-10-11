@@ -131,10 +131,14 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
       async signCommand(staging) {
         await verifySdkTools(sdk, sdkEffects);
         if (input.artifact.role === 'app') {
+          const { inspectAppArchive } = await import('./app-release-artifact.mjs');
+          const { requestedPermissions } = inspectAppArchive(await readSigningArtifactBytes({
+            ...input.artifact, path: staging.inputPath, fileName: basename(staging.inputPath)
+          }, fs), staging.application);
           await inspectSdkAppProfile({
             path: staging.credentialFiles.get(sdk.credentialNames.profile),
             application: staging.application, directory: staging.directory, sdk,
-            binding: input.binding, limits: input.limits, effects: sdkEffects
+            requestedPermissions, binding: input.binding, limits: input.limits, effects: sdkEffects
           });
         }
         return buildSdkSigningCommand({ ...staging, sdk, fs, hashTool: sdkEffects.hashTool });
@@ -181,9 +185,11 @@ export async function inspectSdkSignature({
   const fs = effects.fs ?? filesystem;
   await verifySdkRuntime(sdk, limits, effects, dirname(artifact.path));
   await hashRegularArtifact(artifact.path, artifact, fs);
+  let requestedPermissions;
   if (artifact.role === 'app') {
     const { inspectAppArchive } = await import('./app-release-artifact.mjs');
-    inspectAppArchive(await readSigningArtifactBytes(artifact, fs), application);
+    requestedPermissions = inspectAppArchive(await readSigningArtifactBytes(artifact, fs), application)
+      .requestedPermissions;
   }
   return withCredentialFiles({
     temporaryDirectory, files: [], approvedNames: [], fs,
@@ -244,7 +250,9 @@ export async function inspectSdkSignature({
       requireRelease(profile.sha256 === binding.expectedProfileSha256,
         'RELEASE_SIGNATURE_INVALID', 'Verified profile bytes differ from the approved profile identity');
       if (artifact.role === 'app') {
-        await inspectSdkAppProfile({ path: profilePath, application, directory, sdk, binding, limits, effects });
+        await inspectSdkAppProfile({
+          path: profilePath, application, requestedPermissions, directory, sdk, binding, limits, effects
+        });
       }
       await hashRegularArtifact(artifact.path, artifact, fs);
       const result = {
@@ -261,7 +269,9 @@ export async function inspectSdkSignature({
   });
 }
 
-async function inspectSdkAppProfile({ path, application, directory, sdk, binding, limits, effects }) {
+async function inspectSdkAppProfile({
+  path, application, requestedPermissions, directory, sdk, binding, limits, effects
+}) {
   const fs = effects.fs ?? filesystem;
   const { parseJsonDocument } = await import('./release-io.mjs');
   const before = await hashRegularArtifact(path, undefined, fs, 1024 * 1024);
@@ -294,6 +304,14 @@ async function inspectSdkAppProfile({ path, application, directory, sdk, binding
     requireRelease(certificate.ca === false &&
       createHash('sha256').update(certificate.raw).digest('hex') === binding.expectedSignerSha256,
     'RELEASE_SIGNATURE_INVALID', 'APP Profile must bind the approved distribution certificate');
+    // This normal-level permission still requires an ACL for AppGallery distribution.
+    const persistedAccess = 'ohos.permission.FILE_ACCESS_PERSIST';
+    if (requestedPermissions.includes(persistedAccess)) {
+      requireRelease(Array.isArray(profile.acls?.['allowed-acls']) &&
+        profile.acls['allowed-acls'].includes(persistedAccess),
+      'RELEASE_PROFILE_PERMISSION_MISSING',
+      'APP Profile must grant the AppGallery FILE_ACCESS_PERSIST ACL declared by the package');
+    }
     await hashRegularArtifact(path, before, fs, 1024 * 1024);
   } catch (error) {
     throw sanitizeProviderError(error, 'RELEASE_SIGNATURE_INVALID');

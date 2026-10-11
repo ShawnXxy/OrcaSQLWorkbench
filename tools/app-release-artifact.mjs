@@ -42,6 +42,7 @@ export function inspectAppArchive(bytes, expectedApplication) {
   }
   const names = new Set();
   const modules = [];
+  const requestedPermissions = new Set();
   for (const pkg of packages) {
     if (typeof pkg?.name !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(pkg.name) ||
         !['entry', 'feature', 'shared'].includes(pkg.moduleType) ||
@@ -78,13 +79,28 @@ export function inspectAppArchive(bytes, expectedApplication) {
       throw new Error('APP module inventory or API-24 metadata is inconsistent.');
     }
     names.add(module.name);
+    if (module.requestPermissions !== undefined) {
+      if (!Array.isArray(module.requestPermissions)) {
+        throw new Error('APP module permission declarations must be an array.');
+      }
+      const modulePermissions = new Set();
+      for (const permission of module.requestPermissions) {
+        if (typeof permission?.name !== 'string' ||
+            !/^[A-Za-z][A-Za-z0-9_.]{0,255}$/.test(permission.name) ||
+            modulePermissions.has(permission.name)) {
+          throw new Error('APP module permission declarations are invalid or duplicated.');
+        }
+        modulePermissions.add(permission.name);
+        requestedPermissions.add(permission.name);
+      }
+    }
     modules.push({ fileName, name: module.name, type: module.type, deviceTypes: [...DEVICES] });
   }
   if (modules.filter((value) => value.type === 'entry').length !== 1 ||
       entries.length !== files.size || entries.some((entry) => entry.type !== 'file' || !files.has(entry.path))) {
     throw new Error('APP must contain exactly its declared modules and packaging metadata.');
   }
-  return { application, modules };
+  return { application, modules, requestedPermissions: [...requestedPermissions].sort() };
 }
 
 export function createAppManifest({ identity, application, artifact, signature }) {

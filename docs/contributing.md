@@ -195,6 +195,27 @@ a currently valid lifetime, and matching bundle and distribution certificate.
 The SDK's verified `content` is checked before signing and again in the signed APP;
 an alternate or missing distribution channel is not accepted.
 
+The current APP also declares `ohos.permission.FILE_ACCESS_PERSIST` for retained access to
+user-selected TLS files. Its release Profile must include that exact permission in
+`acls.allowed-acls`; the signer checks the actual packaged declarations before signing and
+again against the embedded Profile. Missing grants stop the operation with an explicit
+Profile-permission diagnostic, without displaying credentials.
+Huawei's [restricted-permission guidance](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/restricted-permissions)
+states that API 12+ local debugging can declare this normal-level permission directly, but
+marketplace distribution still requires the
+[ACL application procedure](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/declare-permissions-in-acl).
+`ohos.permission.INTERNET` is an ordinary system-granted declaration, not this ACL check.
+
+If AGC reports package/Profile permission mismatch (7014), request the required permission
+when creating the application's release Profile, download the newly issued `.p7b`, and
+sign a new APP using that Profile and the matching existing certificate/keystore. Changing
+the AGC application alone does not update a Profile already embedded in an APP.
+Preserve the rejected package and manifest; use a new output directory or move the prior
+local attempt aside explicitly before rerunning the launcher. Do not edit the signed Profile
+or remove the application's required permission to make the check pass.
+This local check covers the current retained-file ACL, not every possible marketplace
+permission or AGC acceptance.
+
 The local adapter supports signing files up to 22,500 bytes each, so their Base64 values
 fit its Windows environment handoff bound. The existing SDK argument-file binding accepts
 printable-ASCII passwords up to 4,096 characters. Unsupported inputs fail; the command
@@ -205,10 +226,17 @@ Outputs are under `.release-output\v0.1.0\`:
 
 | Directory | Contents |
 |---|---|
-| `unsigned` | Unsigned APP plus a source/version-bound `manifest.json` with `signature: null` |
+| `unsigned` | `OrcaSQL-0.1.0-unsigned.app` plus a source/version-bound `manifest.json` with `signature: null` |
 | `signed` | `OrcaSQL-0.1.0.app` plus its digest, source identity, version and verified certificate/Profile manifest |
 | `..\requests` | Non-secret per-invocation JSON inputs; their open handles remove them on disposal |
 | `..\signing-temp` | Per-operation `orcasql-signing-*` private workspaces; original signing bytes, password files and SDK inputs are materialized here only during signing/verification, then removed |
+
+Within each private APP workspace, the temporary unsigned copy uses the delivery filename
+with `.temp` before `.app`, for example `OrcaSQL-0.1.0.temp.app`. The temporary signed
+output uses the exact delivery filename, `OrcaSQL-0.1.0.app`; it is verified before being
+retained under `signed`. The original file under `unsigned` is unchanged. Staged inspection
+uses the temporary file's actual basename while retaining the original byte-length and
+SHA-256 checks. HAP staging retains its existing `input.hap` / `signed.hap` names.
 
 Developers keep supplying the original external file paths, including OneDrive Cloud Files
 placeholders; no manual copy or path migration is needed. Only documented Cloud Files reparse

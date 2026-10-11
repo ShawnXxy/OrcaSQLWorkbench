@@ -42,6 +42,8 @@ const PROVIDER_FAILURES = new Map(Object.entries({
   RELEASE_PROCESS_OUTPUT_LIMIT: 'Signing process exceeded its output bound',
   RELEASE_PROCESS_FAILED: 'Signing process did not complete successfully; output is suppressed',
   RELEASE_SIGNATURE_INVALID: 'Signature verification did not match the artifact and approved signer',
+  RELEASE_PROFILE_PERMISSION_MISSING:
+    'Release Profile lacks AppGallery ACL ohos.permission.FILE_ACCESS_PERSIST; request an updated Profile in AGC',
   RELEASE_EVIDENCE_REQUIRED: 'Executed campaign and matching signed-smoke evidence are required before publication',
   RELEASE_SDK_UNSUPPORTED: 'Configured SDK tools do not match the supported signing contract',
   RELEASE_FALLBACK_REFUSED: 'The approved pre-signing fallback condition was not confirmed',
@@ -961,8 +963,9 @@ export async function signVerifiedArtifact(adapter, contract, mechanism) {
       approvedNames: contract.secretNames ?? [], readSecret: adapter.readSecret,
       fs, platform: adapter.platform, protectDirectory: adapter.protectDirectory
     }, async ({ directory, credentialFiles, writePrivateFile }) => {
-      const inputPath = join(directory, `input.${artifact.role}`);
-      const outputPath = join(directory, `signed.${artifact.role}`);
+      const inputPath = join(directory, appContext
+        ? `${basename(publishedPath, '.app')}.temp.app` : `input.${artifact.role}`);
+      const outputPath = join(directory, appContext ? basename(publishedPath) : `signed.${artifact.role}`);
       await copySigningArtifact(artifact.path, inputPath, artifact, fs);
       await hashRegularArtifact(inputPath, artifact, fs, MAX_SIGNING_ARTIFACT_BYTES);
       const command = await providerCall('Signing command preparation',

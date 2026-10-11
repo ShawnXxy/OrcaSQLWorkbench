@@ -36,6 +36,49 @@ test('shared signer delivers an APP and a matching manifest without changing HAP
   assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
 });
 
+test('shared APP staging names follow the published filename without changing unsigned bytes', async (t) => {
+  for (const fileName of ['OrcaSQL-0.1.0.app', 'OrcaSQL-0.1.0-preview.app']) {
+    await t.test(fileName, async (subtest) => {
+      const fixture = await appSigningFixture(subtest);
+      const { adapter } = fixture;
+      adapter.input.outputPath = join(dirname(adapter.input.outputPath), fileName);
+      const original = adapter.provider.signCommand;
+      const unsigned = await readFile(adapter.input.artifact.path);
+      let stagedNames;
+      let stagedBytes;
+      adapter.provider.signCommand = async (staging) => {
+        stagedNames = { input: basename(staging.inputPath), output: basename(staging.outputPath) };
+        stagedBytes = await readFile(staging.inputPath);
+        return original(staging);
+      };
+      const receipt = await run({ root: fixture.root, environment: enabled }, adapter);
+      assert.deepEqual(stagedNames, {
+        input: `${basename(fileName, '.app')}.temp.app`, output: fileName
+      });
+      assert.deepEqual(stagedBytes, unsigned);
+      assert.deepEqual(await readFile(adapter.input.artifact.path), unsigned);
+      assert.equal(adapter.input.artifact.fileName, 'OrcaSQL-0.1.0-unsigned.app');
+      assert.equal(receipt.artifact.fileName, fileName);
+      assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+    });
+  }
+});
+
+test('HAP staging retains its existing names and receipt shape', async (t) => {
+  const fixture = await signingFixture(t);
+  const original = fixture.adapter.provider.signCommand;
+  let stagedNames;
+  fixture.adapter.provider.signCommand = async (staging) => {
+    stagedNames = { input: basename(staging.inputPath), output: basename(staging.outputPath) };
+    return original(staging);
+  };
+  const receipt = await run({ root: fixture.root, environment: enabled }, fixture.adapter);
+  assert.deepEqual(stagedNames, { input: 'input.hap', output: 'signed.hap' });
+  assert.equal(receipt.artifact.fileName, 'result.hap');
+  assert.equal(receipt.manifest, undefined);
+  assert.deepEqual(await readdir(fixture.temporaryDirectory), []);
+});
+
 test('APP signing rejects missing or inconsistent build identity before secret access', async (t) => {
   for (const kind of ['missing', 'identity', 'version', 'artifact', 'unapproved']) {
     await t.test(kind, async (subtest) => {
@@ -1380,14 +1423,14 @@ async function appSigningFixture(t) {
   const comment = Buffer.from('synthetic signature fixture, not an SDK signature');
   const signedApp = Buffer.concat([bytes, comment]);
   signedApp.writeUInt16LE(comment.length, bytes.length - 2);
-  const inputPath = join(fixture.root, 'input.app');
+  const inputPath = join(fixture.root, 'OrcaSQL-0.1.0-unsigned.app');
   await writeFile(inputPath, bytes);
   adapter.input.identity.releaseTag = 'v0.1.0';
   adapter.input.artifact = {
-    role: 'app', path: inputPath, fileName: 'input.app', byteLength: bytes.length, sha256: digest(bytes)
+    role: 'app', path: inputPath, fileName: basename(inputPath), byteLength: bytes.length, sha256: digest(bytes)
   };
   adapter.input.binding.expectedProfileSha256 = 'f'.repeat(64);
-  adapter.input.outputPath = join(fixture.root, '.release-output', 'signed', 'OrcaSQL.app');
+  adapter.input.outputPath = join(fixture.root, '.release-output', 'signed', 'OrcaSQL-0.1.0.app');
   adapter.input.appRelease = { buildManifestPath: 'build-manifest.json' };
   await writeFile(join(fixture.root, 'build-manifest.json'), JSON.stringify(createAppManifest({
     identity: adapter.input.identity, application, artifact: adapter.input.artifact, signature: null
@@ -1399,7 +1442,7 @@ async function appSigningFixture(t) {
     return { status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
   };
   adapter.provider.inspectSignature = ({ artifact }) => ({
-    state: artifact.path.endsWith('input.app') ? 'unsigned' : 'signed',
+    state: artifact.sha256 === digest(bytes) ? 'unsigned' : 'signed',
     sha256: artifact.sha256, signerSha256: signer, profileSha256: 'f'.repeat(64),
     verifier: 'harmonyos-hap-sign-tool-6.1.1.125'
   });
