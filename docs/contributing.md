@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-11 |
+| **Last updated** | 2026-10-13 |
 
 ---
 
@@ -73,6 +73,23 @@ npm run build:core
 # Full application HAP
 npm run build:entry
 ```
+
+### Application and store icons
+
+Keep the AppScope and entry foreground/background PNG pairs synchronized. After changing those
+resources, regenerate the flattened store artwork and run its toolchain-free check:
+
+```powershell
+npm run export:appgallery-icon
+npm run check:appgallery-icon
+```
+
+The export is `docs/ui/assets/orcasql-workbench-appgallery.png`, a 1024 × 1024 RGB PNG on the
+solid `#103A5C` application background. Upload that file manually when replacing the AGC submission
+icon; do not upload the intentionally transparent `foreground.png`. The export command neither
+modifies the app's layered/startup resources nor contacts AGC. See
+[application identity](ui/design.md#11-application-identity) for resource roles, reference checks,
+and the distinction between local verification and marketplace review.
 
 ### Manual unsigned CI
 
