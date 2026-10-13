@@ -66,6 +66,8 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/test.mjs'
 ]);
 const REVIEWED_TOOL_PATHS = new Set([
+  'export-appgallery-icon.mjs',
+  'export-appgallery-icon.test.mjs',
   'branch-policy.mjs',
   'branch-policy.test.mjs',
   'check-branch-policy.mjs',

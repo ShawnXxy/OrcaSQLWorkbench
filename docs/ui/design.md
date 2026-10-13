@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-10-04 |
+| **Last updated** | 2026-10-13 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -87,7 +87,29 @@ The desktop icon, startup icon, and title-bar mark use the
 `foreground.png`/`background.png` pairs identical: a transparent foreground over an opaque,
 solid `#103A5C` background. Their existing `layered_image.json` references are unchanged.
 `startIcon.png` is a flattened 144 × 144 export, while the title bar uses the transparent
-foreground. Store artwork should match the composed application icon.
+foreground. These resources have different purposes; do not make the layered foreground opaque.
+
+For manual AppGallery Connect submission, upload
+[`orcasql-workbench-appgallery.png`](assets/orcasql-workbench-appgallery.png), not
+`foreground.png`, the SVG, or `startIcon.png`. This flattened 1024 × 1024 PNG composites the
+committed application foreground over its solid `#103A5C` background, preserving the artwork
+without resizing or corner clipping. It uses RGB encoding with no alpha channel or transparent
+color key, so every pixel, including all four corners, is fully opaque.
+
+`npm run export:appgallery-icon` regenerates only the store asset from the committed PNG layers;
+it does not change application resources or upload anything. `npm run check:appgallery-icon`
+checks every composed pixel, synchronized AppScope/entry layers, their resource references,
+the opaque startup icon, and the title-bar foreground. The toolchain-free CI gate runs this check.
+The export reads the source PNGs, not build caches or images extracted from a HAP.
+
+Huawei's [icon configuration guidance](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-app-icon-configuration)
+distinguishes packaged layered icons from uploaded store artwork and requires the same application
+identity. The [layered-icon FAQ](https://developer.huawei.com/consumer/cn/doc/harmonyos-faqs/faqs-appgallery-4)
+requires transparent foregrounds and solid, non-transparent backgrounds. The store export retains
+the source's 1024 × 1024 resolution; this is not a claim about every AGC upload field's accepted
+dimensions or file-size limit. Confirm the current [material specifications](https://developer.huawei.com/consumer/cn/doc/app/agc-help-app-visual-asset-spec-0000002277607976)
+and the actual submission-page preview when replacing the previously uploaded icon. Repository
+checks do not upload to AGC, run its UX tests, or establish review approval.
 
 ### 1.2 Application language
 
