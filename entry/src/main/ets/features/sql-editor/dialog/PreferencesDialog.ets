@@ -17,6 +17,7 @@ export struct PreferencesDialog {
   @StorageProp('appLanguageFailed') private languageFailed: boolean = false;
   onLanguageSelected: (language: AppLanguage) => void = (): void => {};
   onLanguageRetry: () => void = (): void => {};
+  onPrivacyPolicy: () => void = (): void => {};
   @Prop context: SqlEditorContext;
   onKeywordSelected: (index: number) => void = (): void => {};
   onTabKeySelected: (index: number) => void = (): void => {};
@@ -132,6 +133,23 @@ export struct PreferencesDialog {
         }
         .width('100%')
       }
+      Divider().color(AppColors.border)
+
+      Row({ space: 12 }) {
+        Text($r('app.string.privacy_policy'))
+          .fontSize(AppFonts.md)
+          .fontColor(AppColors.text)
+          .layoutWeight(1)
+        Button($r('app.string.privacy_read_policy'))
+          .width(168)
+          .height(44)
+          .fontSize(AppFonts.md)
+          .backgroundColor(AppColors.panel2)
+          .fontColor(AppColors.text)
+          .onClick((): void => this.onPrivacyPolicy())
+      }
+      .width('100%')
+      .padding({ top: 10, bottom: 10 })
       Divider().color(AppColors.border)
 
       Text($r('app.string.sql_editor'))

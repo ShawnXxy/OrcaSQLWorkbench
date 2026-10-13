@@ -2095,6 +2095,78 @@
     {
       "name": "validation_tls_version",
       "value": "不支持的 TLS 版本：%1$s"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "隐私政策"
+    },
+    {
+      "name": "privacy_notice_title",
+      "value": "使用前，请阅读隐私政策"
+    },
+    {
+      "name": "privacy_notice_description",
+      "value": "欢迎使用 OrcaSQL Workbench。请先打开并完整阅读隐私政策，再决定是否同意。只有您明确同意且决定成功保存后，应用才会加载保存的连接和 SQL 工作区。"
+    },
+    {
+      "name": "privacy_read_policy",
+      "value": "阅读隐私政策"
+    },
+    {
+      "name": "privacy_policy_original_language",
+      "value": "以下保留已发布的简体中文政策原文，可离线完整阅读。"
+    },
+    {
+      "name": "privacy_policy_source",
+      "value": "公开政策来源（可复制网址）"
+    },
+    {
+      "name": "privacy_close_policy",
+      "value": "关闭隐私政策"
+    },
+    {
+      "name": "privacy_back_to_decision",
+      "value": "返回隐私决定"
+    },
+    {
+      "name": "privacy_decision_description",
+      "value": "打开或关闭政策不代表同意。阅读后请主动选择；没有默认同意选项。"
+    },
+    {
+      "name": "privacy_accept_continue",
+      "value": "同意并继续"
+    },
+    {
+      "name": "privacy_decline",
+      "value": "暂不同意"
+    },
+    {
+      "name": "privacy_declined_description",
+      "value": "您尚未同意隐私政策，应用未加载保存的连接或 SQL 工作区。您可以重新阅读后决定，也可以退出应用。"
+    },
+    {
+      "name": "privacy_exit",
+      "value": "退出应用"
+    },
+    {
+      "name": "privacy_consent_read_failed",
+      "value": "无法读取已保存的隐私决定，应用尚未加载连接或 SQL 工作区。请重试恢复；恢复前不能继续。"
+    },
+    {
+      "name": "privacy_consent_save_failed",
+      "value": "无法确认隐私决定已保存，应用尚未加载连接或 SQL 工作区。请重试恢复保存状态，再重新阅读并同意。"
+    },
+    {
+      "name": "privacy_policy_read_failed",
+      "value": "无法读取完整隐私政策。请重试阅读；政策可用前不能同意并继续。"
+    },
+    {
+      "name": "privacy_action_failed",
+      "value": "隐私决定操作未完成，应用尚未继续。请重新阅读政策或重试。"
+    },
+    {
+      "name": "privacy_exit_failed",
+      "value": "未能退出应用，隐私政策仍未同意。请重试退出，或使用系统关闭窗口。"
     }
   ]
 }

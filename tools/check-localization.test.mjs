@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -278,4 +279,164 @@ test('a missing connection selector keeps a resource label and unchanged option 
     [connection.name, restored.name]);
   assert.equal(published, 3);
   assert.ok(workspace.includes('connectionLabels.push(option.value)'));
+});
+
+function privacySource(file) {
+  return readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'app', 'privacy', file), 'utf8');
+}
+
+function privacyMethod(source, name) {
+  const body = source.match(new RegExp(
+    `  (?:private )?${name}\\([^\\n]*\\): (?:void|boolean) \\{([\\s\\S]*?)\\n  \\}`
+  ))?.[1];
+  assert.ok(body, name);
+  return new Script(`(function(action) {${body.replace(/ as (?:Object|common\.Context)/g, '')}}).call(target, action)`);
+}
+
+test('the complete offline Chinese policy is bound to its consent revision and real published source', () => {
+  const policy = privacySource('PrivacyPolicy.ets');
+  const revision = policy.match(/PRIVACY_POLICY_REVISION: string =\s*'([a-f0-9]{64})'/)?.[1];
+  assert.ok(revision);
+  const text = readFileSync(path.join(resourceRoot, 'rawfile', 'privacy', 'policy-zh-Hans.txt'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), revision);
+  assert.ok(Buffer.byteLength(text, 'utf8') <= 65536);
+  assert.ok(text.includes('2026年10月11日'));
+  assert.ok(text.includes('0.1.0'));
+  const headings = policy.match(/const POLICY_HEADINGS: string\[\] = \[([\s\S]*?)\];/)?.[1];
+  assert.ok(headings);
+  for (const [, heading] of headings.matchAll(/'([^']+)'/g)) {
+    assert.ok(text.split('\n\n').includes(heading), heading);
+  }
+  assert.ok(text.includes('ohos.permission.INTERNET'));
+  assert.ok(text.includes('ohos.permission.FILE_ACCESS_PERSIST'));
+  assert.ok(text.includes('当前实现的保留规则'));
+  assert.ok(text.includes('本声明不限制您依法享有的权利。'));
+  assert.ok(policy.includes("'https://orcasql-workbench.github.io/privacy/'"));
+  assert.ok(!policy.includes('shawnxxy.github.io/orcasql-workbench-site'));
+});
+
+test('both locales expose explicit decisions, recovery and the original policy language without default agreement', () => {
+  const names = [
+    'privacy_notice_title', 'privacy_notice_description', 'privacy_read_policy',
+    'privacy_accept_continue', 'privacy_decline', 'privacy_exit', 'privacy_declined_description',
+    'privacy_decision_description', 'privacy_back_to_decision', 'privacy_consent_read_failed',
+    'privacy_consent_save_failed', 'privacy_policy_read_failed', 'privacy_exit_failed',
+    'privacy_policy_original_language', 'privacy_close_policy'
+  ];
+  for (const locale of ['base', 'zh_Hans', 'en']) {
+    const values = catalog(locale);
+    for (const name of names) assert.ok(values.get(name)?.length > 0, `${locale}/${name}`);
+  }
+  assert.match(catalog('en').get('privacy_policy_original_language'), /Simplified Chinese/);
+  const gate = privacySource('PrivacyGate.ets');
+  assert.ok(!gate.includes('Checkbox'));
+  const acceptButton = gate.slice(gate.indexOf("Button($r('app.string.privacy_accept_continue'))"),
+    gate.indexOf("Button($r('app.string.privacy_decline'))"));
+  assert.ok(acceptButton.includes('.enabled(this.state.ready && this.state.reviewed && !this.state.declined && !this.exiting)'));
+  assert.ok(!acceptButton.includes('defaultFocus'));
+  assert.ok(gate.includes("Button($r('app.string.privacy_read_policy'))"));
+  assert.ok(gate.includes('.defaultFocus(true)'));
+  assert.ok(gate.includes("maxHeight: '90%'"));
+  assert.ok(gate.includes('.constraintSize({ minHeight: 48 })'));
+  const reader = privacySource('PrivacyPolicyView.ets');
+  assert.ok(reader.includes('ForEach(privacyPolicyParagraphs(this.text)'));
+  assert.ok(reader.includes('.copyOption(CopyOptions.LocalDevice)'));
+  assert.ok(!reader.includes('.maxLines('));
+});
+
+test('root startup does no connection or file-log recovery before consent and initializes once after admission', () => {
+  const index = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'app', 'pages', 'Index.ets'), 'utf8');
+  const appear = privacyMethod(index, 'aboutToAppear');
+  const initialize = privacyMethod(index, 'initializeAfterPrivacy');
+  const back = privacyMethod(index, 'onBackPress');
+  const events = [];
+  const target = {
+    applicationReady: false, logDir: '',
+    recoverConnections() { events.push('connections'); }
+  };
+  const context = {
+    target, action: undefined,
+    getContext: () => ({ filesDir: 'synthetic-private' }),
+    LogTag: { Ability: 'ability' },
+    Logger: {
+      level: 'info',
+      enableFileSink(directory, thread, level) {
+        assert.equal(directory, 'synthetic-private/logs');
+        assert.equal(thread, 'main');
+        assert.equal(level, 'info');
+        events.push('file-log');
+      },
+      w() { events.push('warning'); }, errorToken: () => 'synthetic'
+    }
+  };
+  appear.runInNewContext(context);
+  assert.deepEqual(events, []);
+  assert.equal(back.runInNewContext(context), true);
+  initialize.runInNewContext(context);
+  assert.deepEqual(events, ['file-log', 'connections']);
+  assert.equal(target.applicationReady, true);
+  initialize.runInNewContext(context);
+  assert.deepEqual(events, ['file-log', 'connections']);
+  assert.equal(back.runInNewContext(context), false);
+  const ability = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'app',
+    'ability', 'EntryAbility.ets'), 'utf8');
+  assert.ok(!ability.includes('enableFileSink'));
+  assert.ok(ability.includes('AppLanguageService.initialize(this.context)'));
+  assert.match(index, /if \(this\.applicationReady\) \{\s*this\.applicationShell\(\)\s*\} else \{\s*PrivacyGate/);
+});
+
+test('the gate admits only a ready confirmed decision and never admits failed or detached actions', () => {
+  const perform = privacyMethod(privacySource('PrivacyGate.ets'), 'perform');
+  const states = [
+    { ready: true, accepted: false },
+    { ready: false, accepted: true },
+    { ready: true, accepted: true }
+  ];
+  for (const state of states) {
+    for (const active of [false, true]) {
+      for (const fail of [false, true]) {
+        let started = 0;
+        let logged = 0;
+        const target = {
+          active, actionFailed: false, state: undefined,
+          consent: { snapshot: () => state },
+          onAccepted: () => { started++; }
+        };
+        perform.runInNewContext({
+          target,
+          action() { if (fail) throw new Error('Synthetic operation failure.'); },
+          Logger: { e: () => { logged++; }, errorToken: () => 'synthetic' },
+          LogTag: { App: 'app' }
+        });
+        assert.equal(started, !fail && active && state.ready && state.accepted ? 1 : 0);
+        assert.equal(logged, fail ? 1 : 0);
+        assert.equal(target.actionFailed, fail);
+      }
+    }
+  }
+});
+
+test('policy re-reading uses the same complete native reader without editor or consent mutations', () => {
+  const index = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'app', 'pages', 'Index.ets'), 'utf8');
+  const dialog = readFileSync(path.join(root, 'entry', 'src', 'main', 'ets', 'features',
+    'sql-editor', 'dialog', 'PreferencesDialog.ets'), 'utf8');
+  const policyRow = dialog.slice(dialog.indexOf("Text($r('app.string.privacy_policy'))"),
+    dialog.indexOf("Text($r('app.string.sql_editor'))"));
+  assert.ok(policyRow.includes('this.onPrivacyPolicy()'));
+  assert.ok(!policyRow.includes('context.visible'));
+  assert.ok(index.includes('this.privacyPolicyController.open()'));
+  const reader = privacySource('PrivacyPolicyView.ets');
+  const gate = privacySource('PrivacyGate.ets');
+  assert.ok(reader.includes('PrivacyPolicyContent({ text: this.policyText })'));
+  assert.ok(gate.includes('PrivacyPolicyContent({ text: this.state.policyText })'));
+  assert.ok(!reader.includes('writeRevision'));
+  assert.ok(!reader.includes('.accept('));
+  assert.ok(!reader.includes('onAccepted'));
+  const store = privacySource('PrivacyConsentStore.ets');
+  assert.match(store, /store\.putSync\(REVISION_KEY, revision\);\s*store\.flushSync\(\);/);
+  assert.ok(store.includes("const STORE_NAME: string = 'orcasql_privacy'"));
+  assert.ok(store.includes("typeof value !== 'string'"));
+  assert.ok(store.includes('getRawFileContentSync(PRIVACY_POLICY_FILE)'));
+  assert.ok(!store.includes('http'));
 });

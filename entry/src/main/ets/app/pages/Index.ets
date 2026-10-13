@@ -61,6 +61,8 @@ import { applySavedConnectionFailure, openSavedConnection } from '../services/Sa
 import { AppLanguage } from '../../shared/i18n/AppLanguage';
 import { AppLanguageService } from '../services/AppLanguageService';
 import { localizedText } from '../../shared/i18n/LocalizedText';
+import { PrivacyGate } from '../privacy/PrivacyGate';
+import { PrivacyPolicyDialog } from '../privacy/PrivacyPolicyView';
 
 class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   private clientProvider: () => EngineRpcClient | null;
@@ -308,6 +310,7 @@ class IndexRootShutdownPort implements RootShutdownPort {
 @Component
 struct Index {
   @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
+  @State private applicationReady: boolean = false;
   @State private connections: ConnectionProfile[] = [];
   @State private connectionProfilesReady: boolean = false;
   @State private connectionRecoveryError: string = '';
@@ -648,9 +651,24 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    if (this.applicationReady) this.recoverConnections();
+  }
+
+  private initializeAfterPrivacy(): void {
+    if (this.applicationReady) return;
     const ctx = getContext(this) as common.Context;
     this.logDir = ctx.filesDir + '/logs';
+    try {
+      Logger.enableFileSink(this.logDir, 'main', Logger.level);
+    } catch (error) {
+      Logger.w(LogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(error as Object));
+    }
     this.recoverConnections();
+    this.applicationReady = true;
+  }
+
+  onBackPress(): boolean {
+    return !this.applicationReady;
   }
 
   private recoverConnections(): void {
@@ -673,6 +691,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    if (!this.applicationReady) return;
     this.profileLifecycleEpoch++;
     this.profileContextCoordinator.invalidate();
     const client = this.engineClient;
@@ -1628,6 +1647,10 @@ struct Index {
       context: this.sqlEditorContext,
       onLanguageSelected: (language: AppLanguage): void => AppLanguageService.select(language),
       onLanguageRetry: (): void => AppLanguageService.initialize(getContext(this) as common.Context),
+      onPrivacyPolicy: (): void => {
+        this.preferencesController.close();
+        this.privacyPolicyController.open();
+      },
       onKeywordSelected: (index: number): void => this.sqlEditorHandlers.selectKeywordCase(index),
       onTabKeySelected: (index: number): void => this.sqlEditorHandlers.selectTabKey(index),
       onTimeoutSelected: (index: number): void => this.sqlEditorHandlers.selectTimeout(index),
@@ -1635,6 +1658,13 @@ struct Index {
       onRowLimitSelected: (index: number): void => this.sqlEditorHandlers.selectRowLimit(index),
       onAutocommitChanged: (enabled: boolean): void => this.sqlEditorHandlers.setAutocommit(enabled)
     }),
+    customStyle: true,
+    autoCancel: true,
+    alignment: DialogAlignment.Center
+  });
+
+  private privacyPolicyController: CustomDialogController = new CustomDialogController({
+    builder: PrivacyPolicyDialog(),
     customStyle: true,
     autoCancel: true,
     alignment: DialogAlignment.Center
@@ -2243,7 +2273,8 @@ struct Index {
     .backgroundColor(AppColors.bg)
   }
 
-  build() {
+  @Builder
+  applicationShell() {
     Column() {
       TitleBar()
       MenuBar({
@@ -2319,5 +2350,18 @@ struct Index {
     .height('100%')
     .backgroundColor(AppColors.bg)
     .onAreaChange((oldValue: Area, newValue: Area): void => { this.updateShellArea(newValue); })
+  }
+
+  build() {
+    Column() {
+      if (this.applicationReady) {
+        this.applicationShell()
+      } else {
+        PrivacyGate({ onAccepted: (): void => this.initializeAfterPrivacy() })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.bg)
   }
 }

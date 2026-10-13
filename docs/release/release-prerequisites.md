@@ -39,6 +39,35 @@ created by this configuration change. APP and Profile checks, output/secret hand
 upload steps are in [contributing](../contributing.md#local-app-release-with-manual-agc-upload).
 All physical acceptance and marketplace requirements below remain independent.
 
+### Privacy notice before AppGallery resubmission
+
+The application now uses its own first-launch privacy gate and the published Chinese policy at
+**https://orcasql-workbench.github.io/privacy/**. The offline text retains the published effective
+date **2026-10-11** and applicable version **0.1.0**; no English legal text has been verified.
+Controls are localized, while the English reader explicitly identifies the original Chinese text.
+Implementation and failure behavior are described in [UI design](../ui/design.md#13-first-launch-privacy-notice).
+
+The release operator must confirm **custom privacy policy** is the intended AGC configuration
+and fill/check that same working URL before submitting the new package. Repository code does not
+inspect, select, save, or disable AGC privacy hosting. If a previous submission contains
+`https://shawnxxy.github.io/orcasql-workbench-site/privacy/`, check and update it rather than assuming
+the former site redirects to the current URL. No saved AGC value has been verified by this change.
+
+Huawei's [duplicate-privacy-dialog FAQ](https://developer.huawei.com/consumer/cn/doc/harmonyos-faqs/faqs-appgallery-84)
+explains that application-owned prompts can duplicate enabled platform privacy hosting.
+Its [consent-before-information-access FAQ](https://developer.huawei.com/consumer/cn/doc/harmonyos-faqs/faqs-appgallery-33)
+also describes initialization/permission ordering. The review feedback references
+[review guideline 7.5](https://developer.huawei.com/consumer/cn/doc/app/50104-07#h3-1683701612940-1)
+and the [personal-information FAQ](https://developer.huawei.com/consumer/cn/doc/app/FAQ-faq-01#h3-1683538186544-0);
+the operator should check the current applicable text and actual distribution configuration.
+
+Before resubmission, confirm the packaged body matches the owner-approved published policy and
+the application's actual behavior. Policy edits require updating the bundled text and its
+`PRIVACY_POLICY_REVISION` fingerprint, so an older decision cannot silently authorize new wording.
+Complete the [physical first-launch checks](../roadmap.md#u5) in the distributed build.
+Source checks, injected persistence tests, unsigned HAP/test-HAP compilation, and an accessible
+policy webpage do not establish legal compliance or review approval.
+
 ## Current evidence and its limits
 
 The read-only 2026-09-20 check at the integration starting revision

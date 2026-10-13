@@ -298,6 +298,18 @@ inputs remain missing. Every physical scenario remains blocked; compilation is n
 `Tokens.ets` defines a single light palette. There is no dark variant and no system-appearance
 listener. (The *editor* has its own theme setting; that is separate.)
 
+<a id="u5"></a>
+**U5 — Verify the first-launch privacy flow on distributed target-device builds.**
+The application-owned gate, original offline policy, revision-bound Preferences decision,
+error recovery, and later read-only policy entry are implemented in
+`entry/src/main/ets/app/privacy/` and documented in [UI design](ui/design.md#13-first-launch-privacy-notice).
+Native unit and source-wiring checks are not physical observations. Verify fresh installation,
+offline full-policy reading, refusal/Back/window close, successful agreement and restart, policy
+re-reading, keyboard/screen-reader/large-font navigation, and narrow-window resizing on tablet
+and 2in1. Confirm the public policy still matches the packaged text and, before resubmission,
+manually confirm AGC uses the custom-policy route with the current working URL rather than
+duplicating hosted privacy prompts; see [release prerequisites](release/release-prerequisites.md#privacy-notice-before-appgallery-resubmission).
+
 ### 4.6 Build & release
 
 [`release/design.md`](release/design.md) documents the current automation: four configured check/review
