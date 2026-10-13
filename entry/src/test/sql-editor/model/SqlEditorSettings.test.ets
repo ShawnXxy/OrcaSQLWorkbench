@@ -2,6 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES } from '../../../main/ets/features/sql-editor/model/QueryHistory';
 import { decodeSqlEditorSettings, encodeSqlEditorSettings, historyAgeOptionIndex,
+  EDITOR_THEME_VALUES, editorThemeOptionIndex, SQL_EDITOR_SETTINGS_VERSION,
   historyEntryOptionIndex, historyLimitsFromSettings, historySizeOptionIndex, keywordCaseOptionIndex,
   besidePaneLayout, lowerPaneIsMaximized, narrowPrimaryLayout, narrowResultsVisible,
   nextLowerPaneMode, resizedBesidePaneWidth, resizedLowerPaneHeight, SqlEditorSettings,
@@ -18,7 +19,7 @@ export default function sqlEditorSettingsTest() {
       expect(settings.lowerPaneMode).assertEqual('normal');
       expect(settings.lowerPaneHeight).assertEqual(240);
       expect(settings.narrowPrimaryPane).assertEqual('editor');
-      expect(settings.editorTheme).assertEqual('light');
+      expect(settings.editorTheme).assertEqual('system');
       expect(settings.tabKeyBehavior).assertEqual('indent');
       expect(settings.readOnly).assertFalse();
       expect(settings.paneOrientation).assertEqual('beside');
@@ -93,7 +94,8 @@ export default function sqlEditorSettingsTest() {
     it('migratesVersionOneSettingsToUppercaseKeywords', 0, () => {
       const recovered = decodeSqlEditorSettings('{"version":1,"historyEnabled":false,' +
         '"historyMaxAgeDays":90,"historyMaxEntries":1000,"historyMaxBytesMiB":10}');
-      expect(recovered.version).assertEqual(7);
+      expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
+      expect(recovered.editorTheme).assertEqual('system');
       expect(recovered.historyEnabled).assertFalse();
       expect(recovered.keywordCase).assertEqual('upper');
       expect(recovered.lowerPaneMode).assertEqual('normal');
@@ -105,7 +107,8 @@ export default function sqlEditorSettingsTest() {
       const recovered = decodeSqlEditorSettings('{"version":2,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower"}');
-      expect(recovered.version).assertEqual(7);
+      expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
+      expect(recovered.editorTheme).assertEqual('system');
       expect(recovered.keywordCase).assertEqual('lower');
       expect(recovered.lowerPaneMode).assertEqual('normal');
       expect(recovered.lowerPaneHeight).assertEqual(240);
@@ -116,7 +119,8 @@ export default function sqlEditorSettingsTest() {
       const recovered = decodeSqlEditorSettings('{"version":3,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower","lowerPaneMode":"collapsed"}');
-      expect(recovered.version).assertEqual(7);
+      expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
+      expect(recovered.editorTheme).assertEqual('system');
       expect(recovered.keywordCase).assertEqual('lower');
       expect(recovered.lowerPaneMode).assertEqual('collapsed');
       expect(recovered.lowerPaneHeight).assertEqual(240);
@@ -127,20 +131,21 @@ export default function sqlEditorSettingsTest() {
       const recovered = decodeSqlEditorSettings('{"version":4,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower","lowerPaneMode":"normal","lowerPaneHeight":360}');
-      expect(recovered.version).assertEqual(7);
+      expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
+      expect(recovered.editorTheme).assertEqual('system');
       expect(recovered.lowerPaneHeight).assertEqual(360);
       expect(recovered.narrowPrimaryPane).assertEqual('editor');
     });
 
-    it('migratesVersionFiveLayoutSettingsToEditableLightIndentMode', 0, () => {
+    it('migratesVersionFiveLayoutSettingsToSystemThemeIndentMode', 0, () => {
       const recovered = decodeSqlEditorSettings('{"version":5,"historyEnabled":true,' +
         '"historyMaxAgeDays":30,"historyMaxEntries":500,"historyMaxBytesMiB":5,' +
         '"keywordCase":"lower","lowerPaneMode":"normal","lowerPaneHeight":360,' +
         '"narrowPrimaryPane":"results"}');
-      expect(recovered.version).assertEqual(7);
+      expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
       expect(recovered.lowerPaneHeight).assertEqual(360);
       expect(recovered.narrowPrimaryPane).assertEqual('results');
-      expect(recovered.editorTheme).assertEqual('light');
+      expect(recovered.editorTheme).assertEqual('system');
       expect(recovered.tabKeyBehavior).assertEqual('indent');
       expect(recovered.readOnly).assertFalse();
     });
@@ -151,11 +156,40 @@ export default function sqlEditorSettingsTest() {
         '"keywordCase":"lower","lowerPaneMode":"normal","lowerPaneHeight":360,' +
         '"narrowPrimaryPane":"results","editorTheme":"dark",' +
         '"tabKeyBehavior":"focus","readOnly":true}');
-      expect(recovered.version).assertEqual(7);
+      expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
       expect(recovered.editorTheme).assertEqual('dark');
       expect(recovered.readOnly).assertFalse();
       expect(recovered.paneOrientation).assertEqual('below');
       expect(recovered.besidePaneWidth).assertEqual(420);
+    });
+
+    it('preservesVersionSevenExplicitThemesAndLayout', 0, () => {
+      for (const theme of ['light', 'dark']) {
+        const legacy = new SqlEditorSettings();
+        legacy.version = 7;
+        legacy.editorTheme = theme;
+        legacy.keywordCase = 'lower';
+        legacy.lowerPaneHeight = 360;
+        legacy.paneOrientation = 'beside';
+        legacy.besidePaneWidth = 520;
+        const recovered = decodeSqlEditorSettings(JSON.stringify(legacy));
+        expect(recovered.version).assertEqual(SQL_EDITOR_SETTINGS_VERSION);
+        expect(recovered.editorTheme).assertEqual(theme);
+        expect(recovered.keywordCase).assertEqual('lower');
+        expect(recovered.lowerPaneHeight).assertEqual(360);
+        expect(recovered.paneOrientation).assertEqual('beside');
+        expect(recovered.besidePaneWidth).assertEqual(520);
+      }
+    });
+
+    it('roundTripsAllThreeThemeChoicesWithMatchingSelectorIndices', 0, () => {
+      for (let index = 0; index < EDITOR_THEME_VALUES.length; index++) {
+        const settings = new SqlEditorSettings();
+        settings.editorTheme = EDITOR_THEME_VALUES[index];
+        const recovered = decodeSqlEditorSettings(encodeSqlEditorSettings(settings));
+        expect(recovered.editorTheme).assertEqual(settings.editorTheme);
+        expect(editorThemeOptionIndex(recovered.editorTheme)).assertEqual(index);
+      }
     });
 
     it('appliesDirectionalPaneModeTransitionsAndContentGuard', 0, () => {

@@ -305,6 +305,26 @@
       "value": "Keyword case"
     },
     {
+      "name": "editor_theme",
+      "value": "Editor theme"
+    },
+    {
+      "name": "editor_theme_description",
+      "value": "Follow the system, or choose an appearance for the SQL editor only."
+    },
+    {
+      "name": "theme_system",
+      "value": "Follow system"
+    },
+    {
+      "name": "theme_light",
+      "value": "Light"
+    },
+    {
+      "name": "theme_dark",
+      "value": "Dark"
+    },
+    {
       "name": "keyword_case_description",
       "value": "How SQL keywords are completed and formatted."
     },

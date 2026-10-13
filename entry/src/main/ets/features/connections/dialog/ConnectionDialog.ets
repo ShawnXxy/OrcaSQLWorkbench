@@ -28,7 +28,9 @@ import { localizedText } from '../../../shared/i18n/LocalizedText';
   .height(36)
   .fontSize(AppFonts.md)
   .borderRadius(AppDimens.radiusSm)
-  .backgroundColor('#FFFFFF')
+  .backgroundColor(AppColors.panel)
+  .fontColor(AppColors.text)
+  .placeholderColor(AppColors.muted)
   .border({ width: 1, color: AppColors.border })
   .padding({ left: 10, right: 10 })
   .width('100%')
@@ -689,7 +691,7 @@ export struct ConnectionDialog {
   pickerStep() {
     Column() {
       Column() {
-        Text($r('app.string.new_database_connection')).fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+        Text($r('app.string.new_database_connection')).fontSize(16).fontColor(AppColors.heading).fontWeight(FontWeight.Bold)
         Text($r('app.string.choose_database_engine')).fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
       }
       .alignItems(HorizontalAlign.Start)
@@ -738,7 +740,7 @@ export struct ConnectionDialog {
           .enabled(!this.savePending)
           .onClick((): void => { this.controller.close(); this.onCancel(); })
         Button($r('app.string.continue'))
-          .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
+          .dlgBtn().backgroundColor(AppColors.accent).fontColor(AppColors.onAccent)
           .enabled(this.currentDriver().available)
           .opacity(this.currentDriver().available ? 1 : 0.5)
           .onClick((): void => { this.goToForm(); })
@@ -773,7 +775,7 @@ export struct ConnectionDialog {
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onResolveEndpoint(false))
         Button($r('app.string.commit_all'))
-          .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
+          .dlgBtn().backgroundColor(AppColors.accent).fontColor(AppColors.onAccent)
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onResolveEndpoint(true))
       }
@@ -792,7 +794,7 @@ export struct ConnectionDialog {
         Column() {
           Text(this.editingId.length > 0 ? $r('app.string.edit_engine_connection', this.currentDriver().name) :
             $r('app.string.new_engine_connection', this.currentDriver().name))
-            .fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+            .fontSize(16).fontColor(AppColors.heading).fontWeight(FontWeight.Bold)
           Text($r('app.string.configure_connection',
             this.getUIContext().getHostContext()!.resourceManager.getStringSync($r('app.string.app_name').id)))
           .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
@@ -845,12 +847,12 @@ export struct ConnectionDialog {
             Text(this.savePending ? '⏳' : (this.testState === 1 ? '⏳' :
               (this.testState === 2 ? '✓' : '✕')))
               .fontSize(14)
-              .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
+              .fontColor(this.savePending || this.testState === 1 ? AppColors.info :
                 (this.testState === 2 ? AppColors.ok : AppColors.warn))
             Text(this.savePending ? $r('app.string.saving_connection') :
               (this.testState === 1 ? $r('app.string.testing_connection') : this.testMessage))
               .fontSize(AppFonts.md)
-              .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
+              .fontColor(this.savePending || this.testState === 1 ? AppColors.info :
                 (this.testState === 2 ? AppColors.ok : AppColors.warn))
               .layoutWeight(1)
               .maxLines(3)
@@ -858,7 +860,7 @@ export struct ConnectionDialog {
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-          .backgroundColor(this.savePending || this.testState === 1 ? '#EEF4F8' :
+          .backgroundColor(this.savePending || this.testState === 1 ? AppColors.infoBg :
             (this.testState === 2 ? AppColors.okBg : AppColors.warnBg))
           .borderRadius(8)
         }
@@ -899,7 +901,7 @@ export struct ConnectionDialog {
         Button($r('app.string.save_connect'))
           .dlgBtn()
           .backgroundColor(AppColors.accent)
-          .fontColor(Color.White)
+          .fontColor(AppColors.onAccent)
           .enabled(!this.savePending)
           .onClick((): void => { this.saveConnection(true); })
       }

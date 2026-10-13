@@ -190,13 +190,15 @@ function validateSettings(settings) {
   }
   const value = settings.value;
   evidenceObject(value, SETTINGS_FIELDS, 'settings.value');
-  evidenceCheck(value.version === 7 && typeof value.historyEnabled === 'boolean' && value.readOnly === false,
+  evidenceCheck([7, 8].includes(value.version) &&
+    typeof value.historyEnabled === 'boolean' && value.readOnly === false,
     'settings: unsupported or malformed current settings');
   for (const [field, values] of [
     ['historyMaxAgeDays', [7, 30, 90, 365]], ['historyMaxEntries', [100, 500, 1000, 5000]],
     ['historyMaxBytesMiB', [1, 5, 10, 16]], ['keywordCase', ['upper', 'lower']],
     ['lowerPaneMode', ['normal', 'collapsed', 'maximized']], ['narrowPrimaryPane', ['editor', 'results']],
-    ['editorTheme', ['light', 'dark']], ['tabKeyBehavior', ['indent', 'focus']],
+    ['editorTheme', value.version === 8 ? ['system', 'light', 'dark'] : ['light', 'dark']],
+    ['tabKeyBehavior', ['indent', 'focus']],
     ['paneOrientation', ['below', 'beside']]
   ]) evidenceCheck(values.includes(value[field]), `settings.${field}: unsupported value`);
   evidenceCount(value.lowerPaneHeight, 160, 600, 'settings.lowerPaneHeight');

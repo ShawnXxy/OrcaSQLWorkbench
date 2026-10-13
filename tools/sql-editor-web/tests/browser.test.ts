@@ -68,9 +68,9 @@ after(async () => {
   }
 });
 
-async function editorPage(t: TestContext): Promise<Page> {
+async function editorPage(t: TestContext, colorScheme: 'light' | 'dark' = 'light'): Promise<Page> {
   assert.ok(browser);
-  const context = await browser.newContext({ viewport: { width: 1000, height: 650 } });
+  const context = await browser.newContext({ viewport: { width: 1000, height: 650 }, colorScheme });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -142,6 +142,107 @@ async function searchFields(page: Page) {
     };
   }));
 }
+
+function contrast(foreground: string, background: string): number {
+  const luminance = (color: string): number => {
+    const components = color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
+    assert.equal(components?.length, 3, color);
+    const channels = components!.map(value => {
+      const channel = value / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  };
+  const first = luminance(foreground);
+  const second = luminance(background);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+test('dark cold start paints a readable editor before receiving native preferences',
+  { timeout: 60_000 }, async t => {
+    const page = await editorPage(t, 'dark');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    const colors = await page.locator('.cm-editor').evaluate(element => ({
+      foreground: getComputedStyle(element).color,
+      background: getComputedStyle(element).backgroundColor,
+      scheme: getComputedStyle(document.documentElement).colorScheme
+    }));
+    assert.equal(colors.background, 'rgb(21, 29, 36)');
+    assert.equal(colors.scheme, 'dark');
+    assert.ok(contrast(colors.foreground, colors.background) >= 4.5);
+    const syntax = await page.locator('.cm-line span').evaluateAll(elements =>
+      elements.map(element => ({ text: element.textContent, color: getComputedStyle(element).color })));
+    assert.ok(syntax.some(value => value.text === 'SELECT'));
+    for (const value of syntax) {
+      assert.ok(contrast(value.color, colors.background) >= 4.5,
+        `${value.text}: ${value.color} against ${colors.background}`);
+    }
+    await activate(page, 'explicit-light', 'SELECT 1;');
+    assert.equal((await command(page, 'setTheme', 'explicit-light', { theme: 'light' }, 4)).event,
+      'commandComplete');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await settleFrames(page);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    assert.equal(await page.locator('.cm-editor').evaluate(element =>
+      getComputedStyle(element).color), 'rgb(31, 45, 61)');
+  });
+
+test('theme changes preserve active and retained tabs, search, viewport, versions, and undo',
+  { timeout: 60_000 }, async t => {
+    const page = await editorPage(t);
+    const editor = page.locator('.cm-content');
+    const original = '-- needle\nSELECT 1;\n' +
+      Array.from({ length: 120 }, (_, index) => `-- ${index} ${'x'.repeat(320)}`).join('\n');
+    await activate(page, 'first', original);
+    await activate(page, 'second', 'SELECT 200;');
+    await activate(page, 'first', '');
+    await editor.focus();
+    await editor.press(`${modifier}+End`);
+    await page.keyboard.insertText('\n-- unsaved edit');
+    await editor.press(`${modifier}+f`);
+    const search = page.locator('.cm-search input[name="search"]');
+    await search.fill('needle');
+    await search.press('ArrowLeft');
+    await page.locator('.cm-scroller').evaluate(element => {
+      element.scrollLeft = 120;
+      element.scrollTop = 360;
+    });
+    await settleFrames(page);
+    const before = await snapshot(page, 'first');
+    const fields = await searchFields(page);
+    for (const theme of ['dark', 'light', 'dark']) {
+      assert.equal((await command(page, 'setTheme', 'second', { theme }, 0)).event,
+        'commandComplete');
+      await settleFrames(page);
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      const current = await snapshot(page, 'first');
+      assert.deepEqual(current.payload, before.payload);
+      assert.equal(current.documentVersion, before.documentVersion);
+      assert.deepEqual(await searchFields(page), fields);
+      assert.equal(await search.evaluate(element => document.activeElement === element), true);
+      assert.equal(await page.locator('.cm-editor').evaluate(element =>
+        getComputedStyle(element).backgroundColor),
+      theme === 'dark' ? 'rgb(21, 29, 36)' : 'rgb(251, 252, 254)');
+    }
+    await page.locator('.cm-search button[name="close"]').click();
+    await editor.focus();
+    await editor.press(`${modifier}+z`);
+    assert.equal((await snapshot(page, 'first')).payload.text, original);
+    await activate(page, 'second', '');
+    assert.equal((await snapshot(page, 'second')).payload.text, 'SELECT 200;');
+    assert.equal(await page.locator('.cm-editor').evaluate(element =>
+      getComputedStyle(element).backgroundColor), 'rgb(21, 29, 36)');
+    assert.equal(await page.locator('.cm-editor').evaluate(element =>
+      getComputedStyle(element).color), 'rgb(232, 237, 242)');
+    await activate(page, 'third', 'SELECT 300;');
+    assert.equal(await page.locator('.cm-editor').evaluate(element =>
+      getComputedStyle(element).backgroundColor), 'rgb(21, 29, 36)');
+    assert.equal(await page.locator('.cm-editor').evaluate(element =>
+      getComputedStyle(element).color), 'rgb(232, 237, 242)');
+    assert.equal(await page.evaluate(() =>
+      window.editorTestEvents.filter(event => event.event === 'bridgeError').length), 0);
+  });
 
 test('language switching preserves an open search panel and retained editor state',
   { timeout: 60_000 }, async t => {

@@ -1,6 +1,6 @@
 import { autocompletion, closeBrackets } from '@codemirror/autocomplete';
 import { history } from '@codemirror/commands';
-import { bracketMatching, defaultHighlightStyle, foldGutter, syntaxHighlighting } from '@codemirror/language';
+import { bracketMatching, foldGutter } from '@codemirror/language';
 import { MySQL, sql } from '@codemirror/lang-sql';
 import { closeSearchPanel, getSearchQuery, highlightSelectionMatches, openSearchPanel,
   searchPanelOpen, setSearchQuery } from '@codemirror/search';
@@ -53,6 +53,8 @@ let completionMetadata: CompletionMetadataSnapshot | null = null;
 let formatterKeywordCase: SqlKeywordCase = 'upper';
 const requestedCompletionColumns = new Set<string>();
 let lastDiagnosticCount = 0;
+const initialTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+document.documentElement.dataset.theme = initialTheme;
 
 const executeKeymap = Prec.highest(keymap.of([
   { key: 'Mod-Enter', run: () => requestExecution('statement') },
@@ -64,9 +66,9 @@ const extensions: Extension[] = [
   lineNumbers(), highlightActiveLineGutter(), history(), foldGutter(), drawSelection(),
   EditorState.allowMultipleSelections.of(true), bracketMatching(), closeBrackets(), autocompletion(),
   languageCompartment.of(editorLanguage(appLanguage)),
-  highlightActiveLine(), highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+  highlightActiveLine(), highlightSelectionMatches(),
   dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })), executeKeymap,
-  themeCompartment.of(editorTheme('light')),
+  themeCompartment.of(editorTheme(initialTheme)),
   keymapCompartment.of(editorKeymap('indent')),
   diagnosticsCompartment.of(diagnosticsExtension('', 0, [])),
   EditorView.updateListener.of(update => {
@@ -457,8 +459,10 @@ function optionalNumberPayload(command: EditorCommand, key: string): number | nu
 }
 
 function configureTheme(command: EditorCommand): void {
-  const theme = themePreferencePayload(command, store.activeTabId, store.version(command.tabId));
-  view.dispatch({ effects: themeCompartment.reconfigure(editorTheme(theme)) });
+  const theme = themePreferencePayload(command);
+  const extension = editorTheme(theme);
+  store.reconfigure(themeCompartment, extension);
+  view.dispatch({ effects: themeCompartment.reconfigure(extension) });
   document.documentElement.dataset.theme = theme;
   bridge.emit(eventFor(command, 'commandComplete', { theme }));
 }

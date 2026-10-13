@@ -215,7 +215,7 @@ test('validates toolbar execution against the active tab and document version', 
   assert.throws(() => executionModePayload({ ...command, payload: { mode: 'all' } }, 'tab', 3), /mode/);
 });
 
-test('validates editor preference commands against active tab and version', () => {
+test('validates keymap context while theme preferences are shared across all tabs', () => {
   const base = {
     version: BRIDGE_VERSION,
     requestId: 'preference-1',
@@ -223,10 +223,14 @@ test('validates editor preference commands against active tab and version', () =
     documentVersion: 3
   };
   const theme = parseEditorCommand({ ...base, command: 'setTheme', payload: { theme: 'dark' } });
-  assert.equal(themePreferencePayload(theme, 'tab', 3), 'dark');
+  assert.equal(themePreferencePayload(theme), 'dark');
+  assert.equal(themePreferencePayload({ ...theme, tabId: 'inactive', documentVersion: 0 }), 'dark');
+  assert.throws(() => themePreferencePayload({ ...theme, payload: { theme: 'system' } }), /theme/);
+  assert.throws(() => themePreferencePayload({ ...theme, payload: { theme: 'neon' } }), /theme/);
   const keymap = parseEditorCommand({ ...base, command: 'setKeymap', payload: { tabKeyBehavior: 'focus' } });
   assert.equal(keymapPreferencePayload(keymap, 'tab', 3), 'focus');
-  assert.throws(() => themePreferencePayload(theme, 'other', 3), /active tab/);
+  assert.throws(() => keymapPreferencePayload(keymap, 'other', 3), /active tab/);
+  assert.throws(() => keymapPreferencePayload(keymap, 'tab', 4), /version/);
   assert.throws(() => keymapPreferencePayload({ ...keymap, payload: { tabKeyBehavior: 'vim' } }, 'tab', 3), /Tab key/);
 });
 

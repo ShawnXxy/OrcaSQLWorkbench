@@ -5,7 +5,7 @@
 | **Module** | `ui` — the ArkUI application (shell, navigation, connection management) |
 | **Code** | `entry/` (HAP) |
 | **Companion docs** | [mockup.html](./mockup.html) (visual guidance) · [../connector/design.md](../connector/design.md) (engine it drives) · [../object-browser/design.md](../object-browser/design.md) · [../sql-editor/design.md](../sql-editor/design.md) · [../server-metrics/design.md](../server-metrics/design.md) · [server-metrics live evidence](../server-metrics/evidence.md) · [../architecture.md](../architecture.md) (system context) · [../roadmap.md](../roadmap.md#45-ui-shell) (remaining work) |
-| **Last updated** | 2026-10-04 |
+| **Last updated** | 2026-10-13 |
 
 The UI module is the ArkUI front end. It runs on the **UI thread** and talks to the headless [connector](../connector/design.md) running in a Worker via the Promise-based RPC bridge (see [../architecture.md](../architecture.md#43-threading-model)). The app shell, connection management, object browser, and SQL workspace are all built. The **object browser** (the post-login navigator tree of databases & objects) and the **SQL workspace** each have their own design — see [../object-browser/design.md](../object-browser/design.md) and [../sql-editor/design.md](../sql-editor/design.md).
 
@@ -120,6 +120,38 @@ documents, selections, undo history, or viewports. An open search panel is rebui
 query, field values, and focus. Language changes do not reconnect sessions, execute SQL, reload
 workspace snapshots, or rename saved profiles, documents, or database objects. Server diagnostics
 remain verbatim.
+
+### 1.3 System appearance
+
+The application follows the device's light/dark mode. `EntryAbility` keeps
+`ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET`, publishes the effective
+`context.config.colorMode` before loading the window, and updates `currentColorMode` in
+`AppStorage` on `onConfigurationUpdate` and foreground return. Configuration updates without
+a resolved light/dark value leave the last known mode intact.
+
+`shared/theme/Tokens.ets` retains `Resource` references into matching
+`resources/base/element/color.json` and `resources/dark/element/color.json` catalogs, rather
+than caching resolved color strings. ArkUI selects those resources for mounted shell, Home,
+connection form/dialog, navigator, metrics, editor chrome, result, and status surfaces.
+The light palette is preserved; the dark palette keeps the ocean brand backgrounds while
+providing separate foregrounds and semantic status backgrounds. Use `AppColors.heading` for
+heading text and `AppColors.onAccent` for colored-button/selected-tab text. `ocean`/`ocean2`
+are brand backgrounds and `panel` is a surface, not a substitute for white text. Connection
+inputs, neutral security badges, and loading/test banners use the same resource mechanism.
+
+The embedded editor defaults to **Follow system**; Preferences also offers explicit
+**Light** and **Dark** overrides for that editor only. Its native `Web` background and
+`darkMode` setting match the resolved editor theme, with `forceDarkAccess(false)` so ArkWeb
+does not algorithmically recolor the authored palette. The Web page uses that initial media
+preference before the bridge is ready; subsequent `setTheme` commands update active, retained,
+and future CodeMirror tab states. See [editor dynamic configuration](../sql-editor/design.md#62-dynamic-configuration).
+
+System appearance changes do not reload the page, recreate the workspace, restore snapshots,
+write editor preferences, reconnect sessions, or execute SQL. The implementation follows
+Huawei's [application appearance guidance](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ui-dark-light-color-adaptation)
+and [Web dark-mode guidance](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/web-set-dark-mode).
+Native resource/lifecycle regressions and Chromium editor tests are local checks, not target-device
+approval evidence; the remaining physical checks are tracked in [U4](../roadmap.md#u4).
 
 ## 2. Connection manager + dialog
 

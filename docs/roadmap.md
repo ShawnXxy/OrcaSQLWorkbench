@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | MySQL v1; MariaDB compatibility is experimental and non-blocking |
 | **Companion docs** | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) · [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-10-10 |
+| **Last updated** | 2026-10-13 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan)
 > describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the
@@ -75,7 +75,7 @@ rendering.
   1317 mapped to a cancelled/timed-out outcome.
 - **Per-session command queue** so one connection never processes overlapping commands.
 - **Transactions** — explicit begin/commit/rollback with autocommit tracking in the status bar.
-- **History** (30 days / 500 entries / 5 MiB) and **preferences** (schema v7) persisted to
+- **History** (30 days / 500 entries / 5 MiB) and **preferences** (schema v8) persisted to
   private storage that is excluded from cloud backup.
 - Multi-tab editor (10-tab retention budget), CSV/JSON export of loaded rows, and adaptive
   result-pane layout.
@@ -294,9 +294,16 @@ inputs remain missing. Every physical scenario remains blocked; compilation is n
 ### 4.5 UI shell
 
 <a id="u4"></a>
-**U4 — Application dark mode.**
-`Tokens.ets` defines a single light palette. There is no dark variant and no system-appearance
-listener. (The *editor* has its own theme setting; that is separate.)
+**U4 — Target-device system-appearance evidence.**
+The [system-following resource palette and editor bridge](ui/design.md#13-system-appearance)
+are implemented in `shared/theme/Tokens.ets`, `shared/theme/SystemTheme.ets`, `EntryAbility`,
+and `CodeEditorHost`. Local resource/lifecycle/contrast and Chromium regressions do not establish
+HarmonyOS target-device behavior. Still capture cold starts in both modes and live light/dark
+switches on tablet and PC/2in1, including foreground return, an open connection/Preferences
+dialog, navigator, metrics, results, and a synthetic dirty SQL draft with an open search panel.
+Confirm native/Web colors agree while text, selections, undo, scroll, connection state, and
+explicit editor overrides survive. For retained v6/v7 Light/Dark settings, also select
+**Follow system** explicitly before checking system-following editor behavior.
 
 ### 4.6 Build & release
 

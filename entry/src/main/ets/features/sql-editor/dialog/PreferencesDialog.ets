@@ -1,6 +1,6 @@
 import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
-import { ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, preferenceLabels, ROW_LIMIT_LABELS,
+import { EDITOR_THEME_LABELS, ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, preferenceLabels, ROW_LIMIT_LABELS,
   SqlEditorContext, TAB_KEY_LABELS, TIMEOUT_LABELS } from '../model/SqlEditorContext';
 
 /**
@@ -20,6 +20,7 @@ export struct PreferencesDialog {
   @Prop context: SqlEditorContext;
   onKeywordSelected: (index: number) => void = (): void => {};
   onTabKeySelected: (index: number) => void = (): void => {};
+  onThemeSelected: (index: number) => void = (): void => {};
   onTimeoutSelected: (index: number) => void = (): void => {};
   onErrorPolicySelected: (index: number) => void = (): void => {};
   onRowLimitSelected: (index: number) => void = (): void => {};
@@ -74,7 +75,7 @@ export struct PreferencesDialog {
         Text($r('app.string.preferences'))
           .fontSize(AppFonts.lg)
           .fontWeight(FontWeight.Bold)
-          .fontColor(AppColors.ocean)
+          .fontColor(AppColors.heading)
           .layoutWeight(1)
         Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.xmark'))
@@ -141,6 +142,11 @@ export struct PreferencesDialog {
         .width('100%')
         .margin({ top: 6, bottom: 2 })
 
+      this.settingRow($r('app.string.editor_theme'), $r('app.string.editor_theme_description'),
+        preferenceLabels(this.context.themeLabels, EDITOR_THEME_LABELS),
+        this.context.themeIndex, $r('app.string.editor_theme'),
+        (index: number): void => this.onThemeSelected(index))
+      Divider().color(AppColors.border)
       this.settingRow($r('app.string.keyword_case'), $r('app.string.keyword_case_description'),
         preferenceLabels(this.context.keywordLabels, KEYWORD_CASE_LABELS),
         this.context.keywordIndex, $r('app.string.keyword_case_accessibility'),
@@ -212,7 +218,7 @@ export struct PreferencesDialog {
           .width(96)
           .fontSize(AppFonts.sm)
           .backgroundColor(AppColors.accent)
-          .fontColor(AppColors.panel)
+          .fontColor(AppColors.onAccent)
           .onClick((): void => { this.controller.close(); })
       }
       .width('100%')

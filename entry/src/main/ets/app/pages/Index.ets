@@ -1630,6 +1630,7 @@ struct Index {
       onLanguageRetry: (): void => AppLanguageService.initialize(getContext(this) as common.Context),
       onKeywordSelected: (index: number): void => this.sqlEditorHandlers.selectKeywordCase(index),
       onTabKeySelected: (index: number): void => this.sqlEditorHandlers.selectTabKey(index),
+      onThemeSelected: (index: number): void => this.sqlEditorHandlers.selectTheme(index),
       onTimeoutSelected: (index: number): void => this.sqlEditorHandlers.selectTimeout(index),
       onErrorPolicySelected: (index: number): void => this.sqlEditorHandlers.selectErrorPolicy(index),
       onRowLimitSelected: (index: number): void => this.sqlEditorHandlers.selectRowLimit(index),
@@ -1723,7 +1724,7 @@ struct Index {
     Scroll() {
       Column() {
         Column() {
-          Text($r('app.string.connections')).fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+          Text($r('app.string.connections')).fontSize(AppFonts.xl).fontColor(AppColors.heading).fontWeight(FontWeight.Bold)
           Text($r('app.string.saved_connections_description'))
             .fontSize(AppFonts.md).fontColor(AppColors.muted).margin({ top: 2 })
         }
@@ -1790,7 +1791,7 @@ struct Index {
               .onClick((): void => { this.disconnectProfile(p); })
           } else {
             Button(this.selectedConnState === 'connecting' ? $r('app.string.connecting') : $r('app.string.connect'))
-              .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(Color.White)
+              .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(AppColors.onAccent)
               .enabled(this.selectedConnState !== 'connecting' && !this.profileLifecycleOperationActive(p.id))
               .onClick((): void => { this.connectProfile(p); })
           }
@@ -1850,7 +1851,7 @@ struct Index {
           .height(30)
           .fontSize(AppFonts.sm)
           .backgroundColor(AppColors.err)
-          .fontColor(AppColors.panel)
+          .fontColor(AppColors.onAccent)
           .enabled(!this.profileDeleteOperationActive(profile.id))
           .accessibilityText($r('app.string.retry_deleting_connection', profile.name))
           .onClick((): void => this.confirmDelete(profile))
@@ -1872,7 +1873,7 @@ struct Index {
         .height(32)
         .fontSize(AppFonts.xs)
         .backgroundColor(AppColors.err)
-        .fontColor(AppColors.panel)
+        .fontColor(AppColors.onAccent)
         .accessibilityText($r('app.string.retry_connection_recovery'))
         .onClick((): void => this.recoverConnections())
     }
@@ -1895,7 +1896,7 @@ struct Index {
         .fontSize(AppFonts.xs)
         .enabled(this.activeProfile() !== null || this.currentProfile() !== null)
         .backgroundColor(AppColors.err)
-        .fontColor(AppColors.panel)
+        .fontColor(AppColors.onAccent)
         .onClick((): void => {
           const profile = this.activeProfile() !== null ? this.activeProfile() : this.currentProfile();
           if (profile !== null) this.connectProfile(profile);
@@ -1939,7 +1940,7 @@ struct Index {
           .fontSize(AppFonts.xs)
           .enabled(!this.profileContextPending)
           .backgroundColor(AppColors.accent)
-          .fontColor(AppColors.panel)
+          .fontColor(AppColors.onAccent)
           .onClick((): void => this.resolvePendingProfileContext(true))
       }
       .width('100%')
@@ -1969,7 +1970,7 @@ struct Index {
         Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.stop_circle_fill'))
             .fontSize(20)
-            .fontColor([AppColors.panel])
+            .fontColor([AppColors.onAccent])
         }
         .width(44)
         .height(44)
@@ -1985,7 +1986,7 @@ struct Index {
         Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.play_fill'))
             .fontSize(20)
-            .fontColor([AppColors.panel])
+            .fontColor([AppColors.onAccent])
         }
         .width(44)
         .height(44)

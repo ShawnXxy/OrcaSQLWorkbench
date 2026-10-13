@@ -14,7 +14,7 @@ export struct ConnectionCard {
   @State private hovered: boolean = false;
 
   @Builder
-  tag(label: ResourceStr, fg: string, bg: string) {
+  tag(label: ResourceStr, fg: ResourceColor, bg: ResourceColor) {
     Text(label)
       .fontSize(AppFonts.xs)
       .fontColor(fg)
@@ -31,7 +31,7 @@ export struct ConnectionCard {
     } else if (this.profile.ssl === SslMode.VERIFY_CA || this.profile.ssl === SslMode.VERIFY_IDENTITY) {
       this.tag(sslModeLabel(this.profile.ssl), AppColors.warn, AppColors.warnBg)
     } else {
-      this.tag(sslModeLabel(this.profile.ssl), AppColors.muted, '#EEF1F4')
+      this.tag(sslModeLabel(this.profile.ssl), AppColors.muted, AppColors.mutedBg)
     }
   }
 

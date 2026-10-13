@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-11 |
+| **Last updated** | 2026-10-13 |
 
 ---
 
@@ -310,6 +310,7 @@ review approval or marketplace publication. The shared manifest deliberately kee
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:localization` | Checks Chinese/English resource parity, formatting placeholders, resource references, and language-selector wiring | No |
+| `npm run test:app-theme` | Executes native appearance/lifecycle/bridge methods in a Node VM harness; checks paired resources, dark-palette contrast, preference migration, and selector wiring | No |
 | `npm run test:signing-secrets` | Tests signing-material detection, staged/worktree isolation, redacted failures, and hook installation with synthetic fixtures | No |
 | `npm run check:signing-secrets` | Rejects signing material in tracked/non-ignored working files; `-- --staged` checks the Git index instead | No |
 | `npm run setup:signing-hook` | Installs the optional local pre-commit check without replacing existing hooks | No |
@@ -325,9 +326,12 @@ review approval or marketplace publication. The shared manifest deliberately kee
 | `npm run test:ohos` | Runs the ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | Yes |
 
 The browser suite builds editor assets in memory and serves only those assets on loopback. It
-opens search/replace, switches language through `OrcaSqlEditor.receive`, and checks visible labels,
+opens search/replace, switches language and theme through `OrcaSqlEditor.receive`, and checks visible labels,
 query and replacement values/options, focus, selection, viewport, undo, and retained tabs. It also
-covers unchanged/rejected language requests and tab activation before a pending viewport restore.
+covers dark cold-start media preferences, dark syntax contrast, explicit light overrides,
+theme propagation to retained/new tabs, unchanged/rejected language requests, and tab activation
+before a pending viewport restore. `test:app-theme` is included in `check:sql-editor`; it uses the
+actual native resource catalogs and transformed native methods, not a HarmonyOS UI renderer.
 Browser contexts and the local server are closed after the suite. This is not HarmonyOS-device
 or native screen-reader evidence.
 

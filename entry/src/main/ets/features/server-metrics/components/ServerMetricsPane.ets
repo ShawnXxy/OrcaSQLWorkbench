@@ -573,7 +573,7 @@ export struct ServerMetricsPane {
         Column({ space: 6 }) {
           Text($r('app.string.server_metrics'))
             .fontSize(AppFonts.xl)
-            .fontColor(AppColors.ocean)
+            .fontColor(AppColors.heading)
             .fontWeight(FontWeight.Bold)
             .accessibilityText($r('app.string.server_metrics'))
           Text(this.renderModel.profileName).fontSize(AppFonts.lg).fontColor(AppColors.text)
@@ -595,7 +595,7 @@ export struct ServerMetricsPane {
             .height(44)
             .padding({ left: 14, right: 14 })
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .enabled(this.controlsEnabled())
             .accessibilityText($r('app.string.refresh_server_metrics'))
             .onClick((): void => this.onRefresh())

@@ -5,7 +5,7 @@
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
 | **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-09-22 |
+| **Last updated** | 2026-10-13 |
 | **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
@@ -136,7 +136,7 @@ The title/menu shell and navigator remain the existing app frame. The SQL worksp
 | Tablet portrait | Navigator becomes a drawer; editor and lower pane stack vertically |
 | Split-screen/narrow window | One primary pane at a time with explicit Editor/Results toggle; tabs remain scrollable |
 
-The implemented primary-pane fallback activates at measured body width ≤720 vp or height <340 vp. It persists the user's Editor/Results choice, but Results is effective only when lower-pane content exists; otherwise the editor remains visible. Settings v7 persists Below/Beside plus independent 240-vp below height and 420-vp beside width. New installs prefer Beside in wide workspaces; v1–v6 migrations preserve Below. Beside is effective only at width ≥900 vp, height ≥340 vp, normal pane mode, and with content; narrower/collapsed/maximized states fall back visually without overwriting the preference. One dynamic-axis `Flex` keeps stable editor/divider/result child order and flex-basis wrappers retain Web/ResultPane state at zero main-axis size. The existing native `SideBarContainer` switches from embedded to overlay at shell widths ≤970 vp or in portrait, closes on entry, reopens on return to wide layout, and keeps the same workspace component tree. Navigator visibility and result density remain to be persisted. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
+The implemented primary-pane fallback activates at measured body width ≤720 vp or height <340 vp. It persists the user's Editor/Results choice, but Results is effective only when lower-pane content exists; otherwise the editor remains visible. Settings v8 persists Below/Beside plus independent 240-vp below height and 420-vp beside width. New installs prefer Beside in wide workspaces; v1–v6 migrations preserve Below. Beside is effective only at width ≥900 vp, height ≥340 vp, normal pane mode, and with content; narrower/collapsed/maximized states fall back visually without overwriting the preference. One dynamic-axis `Flex` keeps stable editor/divider/result child order and flex-basis wrappers retain Web/ResultPane state at zero main-axis size. The existing native `SideBarContainer` switches from embedded to overlay at shell widths ≤970 vp or in portrait, closes on entry, reopens on return to wide layout, and keeps the same workspace component tree. Navigator visibility and result density remain to be persisted. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
 
 ### 3.3 Editor tabs
 
@@ -356,17 +356,31 @@ Use CodeMirror `Compartment`s to change without rebuilding the editor:
 - keymap/preferences;
 - parser diagnostics.
 
-Keyword completion uses uppercase labels by default. Persisted settings are at **version 7**
-(`SqlEditorSettings.ets`) and cover **UPPER/lower** keyword case, **Light/Dark** theme,
+Keyword completion uses uppercase labels by default. Persisted settings are at **version 8**
+(`SqlEditorSettings.ets`) and cover **UPPER/lower** keyword case, **Follow system/Light/Dark** theme,
 **Tab indents / Tab moves focus**, pane orientation and sizing, history retention, statement
-timeout, error policy, row limit, and autocommit; versions 1–6 migrate losslessly. Theme, keymap,
-dialect/completion, and diagnostics each use a retained CodeMirror compartment; current global
-preferences are resent on every tab activation/reload because each retained `EditorState` owns its
-compartment state. Schema completion receives databases, tables/views, and lazily loaded columns
-from `MetadataCatalog`.
+timeout, error policy, row limit, and autocommit; versions 1–7 migrate without resetting unrelated
+settings. New installs and versions 1–5, which had no theme preference, use **Follow system**.
+Version 6/7 Light/Dark values are preserved: those schemas do not record whether Light was
+defaulted or explicitly selected. Existing users can opt into **Follow system** in Preferences.
+Theme, keymap, dialect/completion, and diagnostics each use a retained CodeMirror compartment.
+Theme changes reconfigure active, retained, and future tab states; current preferences are also
+resent on activation/reload. Schema completion receives databases, tables/views, and lazily
+loaded columns from `MetadataCatalog`.
+
+`CodeEditorHost` observes `currentColorMode`, resolves `system` to a concrete `light`/`dark`,
+and changes only the native Web appearance and theme bridge command. Explicit Light/Dark
+choices are not overwritten by system changes. Initial Web media preference selects the palette
+before native preferences arrive. Dark syntax highlighting uses authored high-contrast colors;
+the light syntax palette is unchanged. `setTheme` is application-wide, like `setLanguage`, so
+an in-flight tab activation or document edit cannot reject an appearance update on a stale
+SQL tab/version. Execution, insertion, and diagnostic commands retain their existing context
+checks. Theme reconfiguration preserves text, selection, document versions, scroll offsets,
+open search fields/focus, and undo history; it neither reloads Web nor writes preferences on
+system changes.
 
 > **Read-only is retired.** A user-facing read-only toggle existed through settings v6. Legacy v6
-> and v7 payloads still validate the boolean field so unrelated preferences remain readable, but
+> and v7/v8 payloads still validate the boolean field so unrelated preferences remain readable, but
 > decoding and encoding normalize it to `false`. Bridge version 3 has no `setReadOnly` command or
 > CodeMirror read-only compartment; the editor remains writable.
 
@@ -410,7 +424,7 @@ Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.p
 | `revealRange` | Navigate to an error/history source range |
 | `insertText` | Replace the active selection with bounded, tab/version-addressed generated text |
 | `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
-| `setTheme` | Reconfigure editor theme |
+| `setTheme` | Set the concrete light/dark appearance shared by all editor tabs |
 | `setKeymap` | Switch Tab between indentation and focus traversal |
 | `setLanguage` | Set the language shared by all editor tabs to `zh-Hans` or `en` |
 | `focusEditor` | Restore keyboard focus |
@@ -1461,7 +1475,7 @@ the approved fixtures and fault injection listed in the evidence contract.
 | `data/EditorWorkspaceStore.ets` | Draft and layout recovery (workspace schema v2) |
 | `data/PrivateFileSystem.ets` | Injectable durable-write adapter shared by the private stores |
 | `data/QueryHistoryStore.ets` | Capped private history |
-| `data/SqlEditorSettingsStore.ets` | Limits, formatting, history, layout preferences (settings v7) |
+| `data/SqlEditorSettingsStore.ets` | Limits, formatting, history, layout preferences (settings v8) |
 | `data/SqlDocumentFileService.ets` · `ResultExportFileService.ets` | Document open/save and CSV/JSON export |
 | `infrastructure/metadata/MetadataCatalog.ets` | Cross-feature lazy metadata cache over neutral provider/RPC contracts |
 | `features/connections/model/ConnectionProfileMapper.ets` | Shared profile/config mapping, including autocommit migration/defaults |

@@ -1,30 +1,34 @@
 /**
- * OrcaSQL design tokens — the single source of truth for the UI shell.
- * Colors mirror docs/ui/mockup.html. When dark mode is added, these can
- * graduate to resource-based theming (resources/base|dark/element/color.json).
+ * Keep resource references intact so ArkUI updates mounted controls and dialogs
+ * when the system switches between resources/base and resources/dark.
  */
 export class AppColors {
-  static readonly ocean: string = '#103A5C';
-  static readonly ocean2: string = '#0C2C47';
-  static readonly accent: string = '#0A7EA4';
-  static readonly accentHover: string = '#0B8DB8';
-  static readonly bg: string = '#EEF2F6';
-  static readonly bgTop: string = '#DCE6EF';
-  static readonly panel: string = '#FFFFFF';
-  static readonly panel2: string = '#F7F9FB';
-  static readonly border: string = '#D8DEE6';
-  static readonly text: string = '#1F2D3D';
-  static readonly muted: string = '#6B7A8D';
-  static readonly ok: string = '#2E9E5B';
-  static readonly okBg: string = '#E7F6EC';
-  static readonly warn: string = '#D9822B';
-  static readonly warnBg: string = '#FDEEE0';
-  static readonly err: string = '#D64545';
-  static readonly errBg: string = '#FBE9E9';
-  static readonly select: string = '#E6EEF5';
-  static readonly titleText: string = '#EAF2F9';
-  static readonly titleMuted: string = '#9DB8CD';
-  static readonly menuText: string = '#CFE0EE';
+  static readonly ocean: Resource = $r('app.color.ocean');
+  static readonly ocean2: Resource = $r('app.color.ocean2');
+  static readonly heading: Resource = $r('app.color.heading');
+  static readonly accent: Resource = $r('app.color.accent');
+  static readonly accentHover: Resource = $r('app.color.accent_hover');
+  static readonly onAccent: Resource = $r('app.color.on_accent');
+  static readonly bg: Resource = $r('app.color.bg');
+  static readonly bgTop: Resource = $r('app.color.bg_top');
+  static readonly panel: Resource = $r('app.color.panel');
+  static readonly panel2: Resource = $r('app.color.panel2');
+  static readonly border: Resource = $r('app.color.border');
+  static readonly text: Resource = $r('app.color.text');
+  static readonly muted: Resource = $r('app.color.muted');
+  static readonly mutedBg: Resource = $r('app.color.muted_bg');
+  static readonly ok: Resource = $r('app.color.ok');
+  static readonly okBg: Resource = $r('app.color.ok_bg');
+  static readonly warn: Resource = $r('app.color.warn');
+  static readonly warnBg: Resource = $r('app.color.warn_bg');
+  static readonly err: Resource = $r('app.color.err');
+  static readonly errBg: Resource = $r('app.color.err_bg');
+  static readonly info: Resource = $r('app.color.info');
+  static readonly infoBg: Resource = $r('app.color.info_bg');
+  static readonly select: Resource = $r('app.color.select');
+  static readonly titleText: Resource = $r('app.color.title_text');
+  static readonly titleMuted: Resource = $r('app.color.title_muted');
+  static readonly menuText: Resource = $r('app.color.menu_text');
 }
 
 export class AppDimens {

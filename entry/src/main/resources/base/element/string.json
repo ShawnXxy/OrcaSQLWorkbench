@@ -305,6 +305,26 @@
       "value": "关键字大小写"
     },
     {
+      "name": "editor_theme",
+      "value": "编辑器主题"
+    },
+    {
+      "name": "editor_theme_description",
+      "value": "跟随系统，或仅为 SQL 编辑器指定外观。"
+    },
+    {
+      "name": "theme_system",
+      "value": "跟随系统"
+    },
+    {
+      "name": "theme_light",
+      "value": "浅色"
+    },
+    {
+      "name": "theme_dark",
+      "value": "深色"
+    },
+    {
       "name": "keyword_case_description",
       "value": "SQL 关键字补全和格式化时使用的大小写。"
     },
