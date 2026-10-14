@@ -47,6 +47,12 @@ function luminance(hex) {
   return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
 }
 
+function contrastRatio(foreground, background) {
+  const first = luminance(foreground);
+  const second = luminance(background);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
 test('shared tokens retain resource identities with matching light and dark catalogs', () => {
   const { AppColors } = loadEts(path.join('shared', 'theme', 'Tokens.ets'), ['AppColors'], {
     $r: name => Object.freeze({ name })
@@ -72,20 +78,36 @@ test('native panel, text, selection, and status colors follow the system resourc
   }
 });
 
-test('dark native text, status, and action foregrounds meet the documented 5:1 floor', () => {
+test('dark native text and status foregrounds meet the documented 5:1 floor', () => {
   const dark = palette('dark');
   for (const [foreground, background] of [
     ['text', 'panel'], ['text', 'panel2'], ['text', 'bg'],
     ['muted', 'panel'], ['muted', 'panel2'], ['muted', 'select'],
     ['heading', 'panel'], ['heading', 'bg'], ['ok', 'okBg'], ['warn', 'warnBg'],
-    ['err', 'errBg'], ['info', 'infoBg'], ['onAccent', 'accent'],
-    ['onAccent', 'ok'], ['onAccent', 'warn'], ['onAccent', 'err'],
+    ['err', 'errBg'], ['info', 'infoBg'],
     ['titleText', 'ocean'], ['titleMuted', 'ocean'], ['menuText', 'ocean2']
   ]) {
-    const first = luminance(dark[foreground]);
-    const second = luminance(dark[background]);
-    const ratio = (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+    const ratio = contrastRatio(dark[foreground], dark[background]);
     assert.ok(ratio >= 5, `${foreground}/${background}: ${ratio.toFixed(2)}:1`);
+  }
+});
+
+for (const mode of ['light', 'dark']) {
+  const minimum = mode === 'dark' ? 5 : 4.5;
+  for (const background of ['accent', 'ok', 'warn', 'err']) {
+    test(`${mode} native ${background} actions meet ${minimum}:1 text contrast`, () => {
+      const colors = palette(mode);
+      const ratio = contrastRatio(colors.onAccent, colors[background]);
+      assert.ok(ratio >= minimum, `${mode} onAccent/${background}: ${ratio.toFixed(2)}:1`);
+    });
+  }
+}
+
+test('light semantic colors remain readable as status text on their tinted surfaces', () => {
+  const light = palette('light');
+  for (const [foreground, background] of [['ok', 'okBg'], ['warn', 'warnBg'], ['err', 'errBg']]) {
+    const ratio = contrastRatio(light[foreground], light[background]);
+    assert.ok(ratio >= 4.5, `${foreground}/${background}: ${ratio.toFixed(2)}:1`);
   }
 });
 

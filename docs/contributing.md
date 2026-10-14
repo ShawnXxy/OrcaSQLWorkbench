@@ -328,7 +328,7 @@ review approval or marketplace publication. The shared manifest deliberately kee
 | `npm run check:architecture` | Static architecture guard — see §5 | No |
 | `npm run test:architecture` | Unit tests for the guard itself | No |
 | `npm run test:localization` | Checks Chinese/English resource parity, formatting placeholders, resource references, and language-selector wiring | No |
-| `npm run test:app-theme` | Executes native appearance/lifecycle/bridge methods in a Node VM harness; checks paired resources, dark-palette contrast, preference migration, and selector wiring | No |
+| `npm run test:app-theme` | Executes native appearance/lifecycle/bridge methods in a Node VM harness; checks paired resources, light/dark text and action contrast, preference migration, and selector wiring | No |
 | `npm run test:signing-secrets` | Tests signing-material detection, staged/worktree isolation, redacted failures, and hook installation with synthetic fixtures | No |
 | `npm run check:signing-secrets` | Rejects signing material in tracked/non-ignored working files; `-- --staged` checks the Git index instead | No |
 | `npm run setup:signing-hook` | Installs the optional local pre-commit check without replacing existing hooks | No |

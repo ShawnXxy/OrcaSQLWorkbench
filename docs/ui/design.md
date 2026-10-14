@@ -155,8 +155,12 @@ a resolved light/dark value leave the last known mode intact.
 `resources/base/element/color.json` and `resources/dark/element/color.json` catalogs, rather
 than caching resolved color strings. ArkUI selects those resources for mounted shell, Home,
 connection form/dialog, navigator, metrics, editor chrome, result, and status surfaces.
-The light palette is preserved; the dark palette keeps the ocean brand backgrounds while
-providing separate foregrounds and semantic status backgrounds. Use `AppColors.heading` for
+The light brand and surface palette is preserved; its green, amber, and red semantic colors use
+darker shades so they remain readable as both status text and white-text action backgrounds.
+The dark palette keeps the ocean brand backgrounds while providing separate foregrounds and
+semantic status backgrounds. Native action foreground/background pairs are checked in both
+catalogs at a minimum 4.5:1 in light mode and 5:1 in dark mode; light semantic status text is also
+checked at 4.5:1 against its corresponding tinted surface. Use `AppColors.heading` for
 heading text and `AppColors.onAccent` for colored-button/selected-tab text. `ocean`/`ocean2`
 are brand backgrounds and `panel` is a surface, not a substitute for white text. Connection
 inputs, neutral security badges, and loading/test banners use the same resource mechanism.
