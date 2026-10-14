@@ -1,7 +1,8 @@
-import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { AppLanguageService } from '../services/AppLanguageService';
+import { updateSystemColorMode } from '../../shared/theme/SystemTheme';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -12,7 +13,12 @@ export default class EntryAbility extends UIAbility {
     } catch (err) {
       Logger.e(LogTag.Ability, 'set colorMode failed error=' + Logger.errorToken(err as Object));
     }
+    updateSystemColorMode(this.context.config.colorMode);
     Logger.i(LogTag.Ability, 'onCreate');
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    updateSystemColorMode(newConfig.colorMode);
   }
 
   onDestroy(): void {
@@ -23,6 +29,7 @@ export default class EntryAbility extends UIAbility {
     // Main window is created, set main page for this ability
     Logger.i(LogTag.Ability, 'onWindowStageCreate');
 
+    updateSystemColorMode(this.context.config.colorMode);
     windowStage.loadContent('app/pages/Index', (err) => {
       if (err.code) {
         Logger.e(LogTag.Ability, 'loadContent failed error=' + Logger.errorToken(err as Object));
@@ -39,6 +46,7 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     // Ability has brought to foreground
+    updateSystemColorMode(this.context.config.colorMode);
     Logger.i(LogTag.Ability, 'onForeground');
   }
 

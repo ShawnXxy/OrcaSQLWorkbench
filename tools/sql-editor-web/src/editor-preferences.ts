@@ -1,14 +1,25 @@
 import { closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { defaultKeymap, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { foldKeymap } from '@codemirror/language';
+import { defaultHighlightStyle, foldKeymap, HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { lintKeymap } from '@codemirror/lint';
 import { searchKeymap } from '@codemirror/search';
 import { EditorState, Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
+import { tags } from '@lezer/highlight';
 
 export type EditorThemePreference = 'light' | 'dark';
 export type TabKeyBehavior = 'indent' | 'focus';
 export type EditorLanguage = 'zh-Hans' | 'en';
+
+const darkHighlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: '#A9C7FF' },
+  { tag: tags.comment, color: '#AEBBC7' },
+  { tag: tags.string, color: '#97D7AB' },
+  { tag: [tags.number, tags.bool], color: '#F2C18A' },
+  { tag: tags.operator, color: '#63C5DA' },
+  { tag: tags.typeName, color: '#E8CE87' },
+  { tag: tags.punctuation, color: '#C7D3DE' }
+]);
 
 export function editorLabel(language: EditorLanguage): string {
   return language === 'zh-Hans' ? 'SQL 编辑器' : 'SQL editor';
@@ -72,7 +83,7 @@ export function editorKeymap(behavior: TabKeyBehavior): Extension {
 
 export function editorTheme(theme: EditorThemePreference): Extension {
   const dark = theme === 'dark';
-  return EditorView.theme({
+  return [EditorView.theme({
     '&': {
       fontSize: '13px',
       color: dark ? '#E8EDF2' : '#1F2D3D',
@@ -95,5 +106,6 @@ export function editorTheme(theme: EditorThemePreference): Extension {
       borderBottom: '1px dotted #6677cc',
       paddingBottom: '0'
     }
-  }, { dark });
+  }, { dark }), syntaxHighlighting(dark ? darkHighlightStyle : defaultHighlightStyle,
+    { fallback: true })];
 }

@@ -45,7 +45,7 @@ The application now uses its own first-launch privacy gate and the published Chi
 **https://orcasql-workbench.github.io/privacy/**. The offline text retains the published effective
 date **2026-10-11** and applicable version **0.1.0**; no English legal text has been verified.
 Controls are localized, while the English reader explicitly identifies the original Chinese text.
-Implementation and failure behavior are described in [UI design](../ui/design.md#13-first-launch-privacy-notice).
+Implementation and failure behavior are described in [UI design](../ui/design.md#14-first-launch-privacy-notice).
 
 The release operator must confirm **custom privacy policy** is the intended AGC configuration
 and fill/check that same working URL before submitting the new package. Repository code does not

@@ -70,6 +70,23 @@ test('missing/unreadable/partial snapshots and claims of absence without observa
   assert.match(verifyMysqlV1Migration(missing.options).violations.join(' '), /missing/);
 });
 
+test('version-eight system-following settings are observed without admitting unsupported legacy values', (t) => {
+  const bundle = syntheticMigrationBundle(t);
+  for (const observation of [bundle.sourceBefore, bundle.backup, bundle.destinationAfter]) {
+    observation.settings.value.version = 8;
+    observation.settings.value.editorTheme = 'system';
+  }
+  bundle.save();
+  assert.equal(verifyMysqlV1Migration(bundle.options).passed, true);
+  for (const version of [6, 7, 9]) {
+    for (const observation of [bundle.sourceBefore, bundle.backup, bundle.destinationAfter]) {
+      observation.settings.value.version = version;
+    }
+    bundle.save();
+    assert.equal(verifyMysqlV1Migration(bundle.options).passed, false, `version ${version}`);
+  }
+});
+
 test('source seeds and a clean destination baseline prevent vacuous restore success', (t) => {
   for (const mutate of [
     (b) => { b.sourceBefore.profiles.values = []; },

@@ -67,8 +67,8 @@ export struct Toolbar {
 
       Button({ type: ButtonType.Normal }) {
         Row({ space: 6 }) {
-          Text('＋').fontSize(16).fontColor(Color.White)
-          Text($r('app.string.new_connection')).fontSize(AppFonts.md).fontColor(Color.White)
+          Text('＋').fontSize(16).fontColor(AppColors.onAccent)
+          Text($r('app.string.new_connection')).fontSize(AppFonts.md).fontColor(AppColors.onAccent)
         }
       }
       .height(32)

@@ -46056,6 +46056,15 @@ ${JSON.stringify(results, void 0, 2)}`);
   }
 
   // src/editor-preferences.ts
+  var darkHighlightStyle = HighlightStyle.define([
+    { tag: tags.keyword, color: "#A9C7FF" },
+    { tag: tags.comment, color: "#AEBBC7" },
+    { tag: tags.string, color: "#97D7AB" },
+    { tag: [tags.number, tags.bool], color: "#F2C18A" },
+    { tag: tags.operator, color: "#63C5DA" },
+    { tag: tags.typeName, color: "#E8CE87" },
+    { tag: tags.punctuation, color: "#C7D3DE" }
+  ]);
   function editorLabel(language2) {
     return language2 === "zh-Hans" ? "SQL 编辑器" : "SQL editor";
   }
@@ -46120,7 +46129,7 @@ ${JSON.stringify(results, void 0, 2)}`);
   }
   function editorTheme(theme2) {
     const dark = theme2 === "dark";
-    return EditorView.theme({
+    return [EditorView.theme({
       "&": {
         fontSize: "13px",
         color: dark ? "#E8EDF2" : "#1F2D3D",
@@ -46143,7 +46152,10 @@ ${JSON.stringify(results, void 0, 2)}`);
         borderBottom: "1px dotted #6677cc",
         paddingBottom: "0"
       }
-    }, { dark });
+    }, { dark }), syntaxHighlighting(
+      dark ? darkHighlightStyle : defaultHighlightStyle,
+      { fallback: true }
+    )];
   }
 
   // src/parser-hints.ts
@@ -46254,8 +46266,7 @@ ${JSON.stringify(results, void 0, 2)}`);
     if (mode !== "statement" && mode !== "script") throw new Error("Invalid toolbar execution mode");
     return mode;
   }
-  function themePreferencePayload(command2, activeTabId, documentVersion) {
-    validatePreferenceContext(command2, activeTabId, documentVersion);
+  function themePreferencePayload(command2) {
     const theme2 = command2.payload?.theme;
     if (theme2 !== "light" && theme2 !== "dark") throw new Error("Invalid editor theme");
     return theme2;
@@ -46685,6 +46696,8 @@ ${JSON.stringify(results, void 0, 2)}`);
   var formatterKeywordCase = "upper";
   var requestedCompletionColumns = /* @__PURE__ */ new Set();
   var lastDiagnosticCount = 0;
+  var initialTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  document.documentElement.dataset.theme = initialTheme;
   var executeKeymap = Prec.highest(keymap.of([
     { key: "Mod-Enter", run: () => requestExecution("statement") },
     { key: "Alt-x", run: () => requestExecution("script") },
@@ -46703,10 +46716,9 @@ ${JSON.stringify(results, void 0, 2)}`);
     languageCompartment.of(editorLanguage(appLanguage)),
     highlightActiveLine(),
     highlightSelectionMatches(),
-    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
     dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })),
     executeKeymap,
-    themeCompartment.of(editorTheme("light")),
+    themeCompartment.of(editorTheme(initialTheme)),
     keymapCompartment.of(editorKeymap("indent")),
     diagnosticsCompartment.of(diagnosticsExtension("", 0, [])),
     EditorView.updateListener.of((update) => {
@@ -47110,8 +47122,10 @@ ${JSON.stringify(results, void 0, 2)}`);
     return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
   }
   function configureTheme(command2) {
-    const theme2 = themePreferencePayload(command2, store.activeTabId, store.version(command2.tabId));
-    view.dispatch({ effects: themeCompartment.reconfigure(editorTheme(theme2)) });
+    const theme2 = themePreferencePayload(command2);
+    const extension = editorTheme(theme2);
+    store.reconfigure(themeCompartment, extension);
+    view.dispatch({ effects: themeCompartment.reconfigure(extension) });
     document.documentElement.dataset.theme = theme2;
     bridge.emit(eventFor(command2, "commandComplete", { theme: theme2 }));
   }

@@ -4,7 +4,7 @@
 |---|---|
 | **Contract status** | Frozen; release evidence pending |
 | **Machine-readable contract** | [`mysql-v1-acceptance.json`](mysql-v1-acceptance.json) |
-| **Last updated** | 2026-08-31 |
+| **Last updated** | 2026-10-13 |
 
 This document freezes the product scope, accepted limitations, and evidence required for the
 MySQL v1 release. Evidence tooling added by later release tasks must consume the machine-readable
@@ -46,7 +46,12 @@ until the code matches this contract. The 64 MiB logical-packet cap is implement
 - visible object-browser rows use `ForEach`;
 - log files remain HiLog/file based and rotate synchronously at the configured size boundary;
 - the connection list remains in the retained Home page;
-- duplicate connection, additional session settings, and application dark mode remain post-v1 work.
+- duplicate connection and additional session settings remain post-v1 work.
+
+System appearance adaptation is implemented in the
+[shared UI resource palette and editor bridge](../ui/design.md#13-system-appearance).
+Its target-device UX evidence remains [U4](../roadmap.md#u4); local palette/browser tests do not
+add executed physical observations to the frozen database acceptance campaign.
 
 ## Required release evidence
 

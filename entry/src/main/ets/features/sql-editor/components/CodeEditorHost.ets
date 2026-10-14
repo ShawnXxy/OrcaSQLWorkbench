@@ -1,8 +1,9 @@
-import { common } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
 import { Logger, LogTag } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { resolvedEditorTheme } from '../../../shared/theme/SystemTheme';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { localizedText } from '../../../shared/i18n/LocalizedText';
 import { activateTabCommand, closeTabCommand, dialectContextCommand, insertTextCommand,
@@ -33,6 +34,9 @@ class EditorEventProxy {
 export struct CodeEditorHost {
   @StorageProp('appLanguage') @Watch('onAppLanguageChanged') private appLanguage: AppLanguage =
     AppLanguage.Chinese;
+  @StorageProp('currentColorMode') @Watch('onSystemColorModeChanged')
+  private currentColorMode: ConfigurationConstant.ColorMode =
+    ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
   @Prop tabId: string;
   @Prop closedTabId: string;
   @Prop closedTabVersion: number;
@@ -89,6 +93,7 @@ export struct CodeEditorHost {
 
   @State private editorFailureKind: EditorFailureKind = EditorFailureKind.None;
   @State private editorRecovering: boolean = false;
+  @State private resolvedTheme: string = 'light';
 
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridgeProxy: EditorEventProxy = new EditorEventProxy((payload: string): void => {
@@ -298,7 +303,14 @@ export struct CodeEditorHost {
   }
 
   private onThemeChanged(): void {
+    const theme = resolvedEditorTheme(this.editorTheme, this.currentColorMode);
+    if (theme === this.resolvedTheme) return;
+    this.resolvedTheme = theme;
     if (this.pageReady) this.sendThemePreference();
+  }
+
+  private onSystemColorModeChanged(): void {
+    if (this.editorTheme === 'system') this.onThemeChanged();
   }
 
   private onKeymapChanged(): void {
@@ -425,7 +437,7 @@ export struct CodeEditorHost {
   private sendThemePreference(): void {
     this.contextSequence++;
     this.sendCommand(themeCommand('preference-theme-' + this.contextSequence, this.tabId,
-      this.documentVersion, this.editorTheme));
+      this.documentVersion, this.resolvedTheme));
   }
 
   private sendKeymapPreference(): void {
@@ -532,6 +544,7 @@ export struct CodeEditorHost {
   }
 
   aboutToAppear(): void {
+    this.resolvedTheme = resolvedEditorTheme(this.editorTheme, this.currentColorMode);
     const ctx = getContext(this) as common.Context;
     ctx.eventHub.on('orcasql.app.background', this.backgroundHandler);
   }
@@ -554,6 +567,9 @@ export struct CodeEditorHost {
       Web({ src: $rawfile('editor/index.html'), controller: this.controller })
         .width('100%')
         .height('100%')
+        .darkMode(this.resolvedTheme === 'dark' ? WebDarkMode.On : WebDarkMode.Off)
+        .forceDarkAccess(false)
+        .backgroundColor(this.resolvedTheme === 'dark' ? '#151D24' : '#FBFCFE')
         .javaScriptAccess(true)
         .domStorageAccess(false)
         .fileAccess(false)
@@ -602,7 +618,7 @@ export struct CodeEditorHost {
             .fontSize(AppFonts.sm)
             .enabled(!this.editorRecovering)
             .backgroundColor(AppColors.err)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.reloadEditor())
         }
         .width('100%')

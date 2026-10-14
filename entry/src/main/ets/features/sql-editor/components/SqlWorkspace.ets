@@ -1,8 +1,9 @@
-import { common } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { picker } from '@kit.CoreFileKit';
 import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { resolvedEditorTheme } from '../../../shared/theme/SystemTheme';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { localizedText } from '../../../shared/i18n/LocalizedText';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
@@ -22,11 +23,12 @@ import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, Ed
 import { createRecoveryScratchTab, EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
 import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
-import { ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, ROW_LIMIT_LABELS, SqlEditorContext,
+import { EDITOR_THEME_LABELS, ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, ROW_LIMIT_LABELS, SqlEditorContext,
   SqlEditorContextHandlers, sqlEditorContextLabel, TAB_KEY_LABELS,
   TIMEOUT_LABELS } from '../model/SqlEditorContext';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
-import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
+import { EDITOR_THEME_VALUES, editorThemeOptionIndex, historyLimitsFromSettings,
+  keywordCaseOptionIndex, lowerPaneIsMaximized,
   besidePaneLayout, narrowPrimaryLayout, narrowResultsVisible, resizedBesidePaneWidth,
   resizedLowerPaneHeight, SqlEditorSettings, sqlToolbarLayout, SqlToolbarLayout } from
   '../model/SqlEditorSettings';
@@ -82,6 +84,9 @@ class PendingDocumentSave {
 @Component
 export struct SqlWorkspace {
   @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
+  @StorageProp('currentColorMode') @Watch('onSystemColorModeChanged')
+  private currentColorMode: ConfigurationConstant.ColorMode =
+    ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
   /**
    * Publishes connection/schema/keyword display state to the shell toolbar. The handlers
    * resolve their index against this component's current option values, so the toolbar
@@ -137,7 +142,7 @@ export struct SqlWorkspace {
   @State private historyMaxEntries: number = 500;
   @State private historyMaxBytesMiB: number = 5;
   @State private keywordCase: string = 'upper';
-  @State private editorTheme: string = 'light';
+  @State private editorTheme: string = 'system';
   @State private tabKeyBehavior: string = 'indent';
   @State private lowerPaneMode: string = 'normal';
   @State private lowerPaneHeight: number = 240;
@@ -357,6 +362,8 @@ export struct SqlWorkspace {
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
     context.tabKeyLabels = TAB_KEY_LABELS;
     context.tabKeyIndex = this.tabKeyBehavior === 'focus' ? 1 : 0;
+    context.themeLabels = EDITOR_THEME_LABELS;
+    context.themeIndex = editorThemeOptionIndex(this.editorTheme);
     context.timeoutLabels = TIMEOUT_LABELS;
     context.timeoutIndex = this.timeoutIndex;
     context.errorPolicyLabels = ERROR_POLICY_LABELS;
@@ -375,7 +382,7 @@ export struct SqlWorkspace {
     context.canStop = this.running && this.coordinator().isActive && !this.cancelling;
     context.cancelling = this.cancelling;
     context.documentActionsEnabled = !this.documentOperationPending && !this.closePending;
-    context.editorThemeDark = this.editorTheme === 'dark';
+    context.editorThemeDark = resolvedEditorTheme(this.editorTheme, this.currentColorMode) === 'dark';
     context.resultsBeside = this.paneOrientation === 'beside';
     this.publishSessionIdentity(context);
     const handlers = new SqlEditorContextHandlers();
@@ -404,6 +411,13 @@ export struct SqlWorkspace {
         'Editor setting could not be saved';
       this.publishEditorContext();
     };
+    handlers.selectTheme = (index: number): void => {
+      if (index < 0 || index >= EDITOR_THEME_VALUES.length) return;
+      const theme = EDITOR_THEME_VALUES[index];
+      this.editorStatus = this.setEditorTheme(theme) ?
+        'Editor theme set to ' + theme : 'Editor setting could not be saved';
+      this.publishEditorContext();
+    };
     handlers.selectTimeout = (index: number): void => {
       if (index < 0 || index >= this.timeoutValues.length) return;
       this.timeoutIndex = index;
@@ -428,7 +442,8 @@ export struct SqlWorkspace {
     handlers.saveDocument = (): void => { this.requestDocumentSave(false); };
     handlers.saveDocumentAs = (): void => { this.requestDocumentSave(true); };
     handlers.toggleTheme = (): void => {
-      const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
+      const theme = resolvedEditorTheme(this.editorTheme, this.currentColorMode) === 'dark' ?
+        'light' : 'dark';
       this.editorStatus = this.setEditorTheme(theme) ?
         'Editor theme set to ' + theme : 'Editor setting could not be saved';
       this.publishEditorContext();
@@ -448,6 +463,10 @@ export struct SqlWorkspace {
 
   private onEditorGuardStateChanged(): void {
     if (this.workspaceVisible) this.publishEditorContext();
+  }
+
+  private onSystemColorModeChanged(): void {
+    if (this.workspaceVisible && this.editorTheme === 'system') this.publishEditorContext();
   }
 
   private connectionSelectionIndex(): number {
@@ -1379,8 +1398,8 @@ export struct SqlWorkspace {
       run !== null ? run.state : QueryExecutionState.Pending);
   }
 
-  private tabStatusColor(tab: EditorTab, marker: string): string {
-    if (tab.id === this.tabId()) return AppColors.panel;
+  private tabStatusColor(tab: EditorTab, marker: string): ResourceColor {
+    if (tab.id === this.tabId()) return AppColors.onAccent;
     const tone = queryTabStatusTone(marker);
     if (tone === QueryTabStatusTone.Success) return AppColors.ok;
     if (tone === QueryTabStatusTone.Error) return AppColors.err;
@@ -2999,20 +3018,20 @@ export struct SqlWorkspace {
                     Text(this.tabLabel(tab))
                       .layoutWeight(1)
                       .fontSize(AppFonts.xs)
-                      .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
+                      .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.text)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     if (this.tabInTransaction(tab.id)) {
                       Text('TX')
                         .fontSize(9)
                         .fontWeight(FontWeight.Bold)
-                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                        .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.warn)
                     }
                     if (tab.dirty) {
                       Text('*')
                         .fontSize(AppFonts.sm)
                         .fontWeight(FontWeight.Bold)
-                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                        .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.warn)
                     }
                   }
                   .width('100%')
@@ -3029,7 +3048,7 @@ export struct SqlWorkspace {
                   .height(44)
                   .padding(0)
                   .fontSize(AppFonts.md)
-                  .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.muted)
+                  .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.muted)
                   .backgroundColor(Color.Transparent)
                   .enabled(!this.closePending)
                   .accessibilityText($r('app.string.close_named', tab.title))
@@ -3102,7 +3121,7 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveCloseTransaction(true))
         }
         .width('100%')
@@ -3131,7 +3150,7 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.err)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.discardAndCloseTab())
           Button($r('app.string.save'))
             .width(64)
@@ -3139,7 +3158,7 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.saveAndCloseTab())
         }
         .width('100%')
@@ -3171,7 +3190,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.err)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.forceDisconnect())
         }
         .width('100%')
@@ -3207,7 +3226,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveTransactionAndEnableAutocommit(true))
         }
         .width('100%')
@@ -3243,7 +3262,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveTransactionAndChangeSchema(true))
         }
         .width('100%')
@@ -3279,7 +3298,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveTransactionAndChangeConnection(true))
         }
         .width('100%')
@@ -3294,7 +3313,7 @@ export struct SqlWorkspace {
             .layoutWeight(1)
             .height(44)
             .fontSize(AppFonts.sm)
-            .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+            .fontColor(!this.narrowResultsActive() ? AppColors.onAccent : AppColors.text)
             .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
             .accessibilityText($r('app.string.show_sql_editor'))
             .accessibilityDescription(!this.narrowResultsActive() ?
@@ -3305,7 +3324,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.sm)
             .enabled(this.hasLowerPaneContent())
-            .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+            .fontColor(this.narrowResultsActive() ? AppColors.onAccent : AppColors.text)
             .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
             .accessibilityText($r('app.string.show_query_results'))
             .accessibilityDescription(this.narrowResultsActive() ?

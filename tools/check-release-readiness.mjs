@@ -34,6 +34,7 @@ const PLANNED_WORKFLOWS = new Map([
 const BASELINE_TOOL_PATHS = new Set([
   'check-architecture.mjs',
   'check-architecture.test.mjs',
+  'check-app-theme.test.mjs',
   'check-connector-evidence.mjs',
   'check-connector-evidence.test.mjs',
   'check-editor-device-evidence.mjs',

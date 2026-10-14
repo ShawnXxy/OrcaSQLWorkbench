@@ -102,9 +102,7 @@ export function executionModePayload(command: EditorCommand, activeTabId: string
   return mode;
 }
 
-export function themePreferencePayload(command: EditorCommand, activeTabId: string,
-  documentVersion: number): 'light' | 'dark' {
-  validatePreferenceContext(command, activeTabId, documentVersion);
+export function themePreferencePayload(command: EditorCommand): 'light' | 'dark' {
   const theme = command.payload?.theme;
   if (theme !== 'light' && theme !== 'dark') throw new Error('Invalid editor theme');
   return theme;

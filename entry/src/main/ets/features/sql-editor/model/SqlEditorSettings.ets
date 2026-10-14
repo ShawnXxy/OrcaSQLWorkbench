@@ -1,7 +1,8 @@
 import { DEFAULT_HISTORY_MAX_AGE_MS, DEFAULT_HISTORY_MAX_BYTES,
   DEFAULT_HISTORY_MAX_ENTRIES, QueryHistoryLimits } from './QueryHistory';
 
-export const SQL_EDITOR_SETTINGS_VERSION: number = 7;
+export const SQL_EDITOR_SETTINGS_VERSION: number = 8;
+export const EDITOR_THEME_VALUES: string[] = ['system', 'light', 'dark'];
 
 const DAY_MS: number = 24 * 60 * 60 * 1000;
 const MIB: number = 1024 * 1024;
@@ -30,10 +31,10 @@ export class SqlEditorSettings {
   lowerPaneMode: string = 'normal';
   lowerPaneHeight: number = 240;
   narrowPrimaryPane: string = 'editor';
-  editorTheme: string = 'light';
+  editorTheme: string = 'system';
   tabKeyBehavior: string = 'indent';
   /**
-   * Retired: the read-only editor toggle was removed. The field is kept because the v7
+   * Retired: the read-only editor toggle was removed. The field is kept because the
    * decoder requires it, so dropping it would reject every stored payload and reset all
    * other editor settings. It is always persisted as false and never applied.
    */
@@ -59,6 +60,7 @@ export function decodeSqlEditorSettings(json: string): SqlEditorSettings {
   if (raw.version === 4) return migrateVersionFour(raw);
   if (raw.version === 5) return migrateVersionFive(raw);
   if (raw.version === 6) return migrateVersionSix(raw);
+  if (raw.version === 7) return validatedSettings(raw, 7);
   return validatedSettings(raw);
 }
 
@@ -94,6 +96,12 @@ export function historySizeOptionIndex(value: number): number {
 
 export function keywordCaseOptionIndex(value: string): number {
   return value === 'lower' ? 1 : 0;
+}
+
+export function editorThemeOptionIndex(value: string): number {
+  const index = EDITOR_THEME_VALUES.indexOf(value);
+  if (index < 0) throw new Error('Invalid editor theme.');
+  return index;
 }
 
 export function nextLowerPaneMode(mode: string, action: string): string {
@@ -142,11 +150,13 @@ export function narrowResultsVisible(primaryPane: string, hasContent: boolean): 
   return hasContent && primaryPane === 'results';
 }
 
-function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
-  if (raw === null || raw.version !== SQL_EDITOR_SETTINGS_VERSION ||
+function validatedSettings(raw: SqlEditorSettings,
+  expectedVersion: number = SQL_EDITOR_SETTINGS_VERSION): SqlEditorSettings {
+  if (raw === null || raw.version !== expectedVersion ||
     !validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
     !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight) ||
     !validNarrowPrimaryPane(raw.narrowPrimaryPane) || !validEditorTheme(raw.editorTheme) ||
+    (expectedVersion === 7 && !validLegacyEditorTheme(raw.editorTheme)) ||
     !validTabKeyBehavior(raw.tabKeyBehavior) || typeof raw.readOnly !== 'boolean' ||
     !validPaneOrientation(raw.paneOrientation) || !validBesidePaneWidth(raw.besidePaneWidth)) {
     throw new Error('Invalid SQL editor settings.');
@@ -158,7 +168,7 @@ function validatedSettings(raw: SqlEditorSettings): SqlEditorSettings {
 
 function migrateVersionOne(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw)) throw new Error('Invalid SQL editor settings.');
-  return copySettings(raw, 'upper', 'normal', 240, 'editor', 'light', 'indent', false,
+  return copySettings(raw, 'upper', 'normal', 240, 'editor', 'system', 'indent', false,
     'below', 420);
 }
 
@@ -166,7 +176,7 @@ function migrateVersionTwo(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase)) {
     throw new Error('Invalid SQL editor settings.');
   }
-  return copySettings(raw, raw.keywordCase, 'normal', 240, 'editor', 'light', 'indent', false,
+  return copySettings(raw, raw.keywordCase, 'normal', 240, 'editor', 'system', 'indent', false,
     'below', 420);
 }
 
@@ -176,7 +186,7 @@ function migrateVersionThree(raw: SqlEditorSettings): SqlEditorSettings {
     throw new Error('Invalid SQL editor settings.');
   }
   return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, 240, 'editor',
-    'light', 'indent', false, 'below', 420);
+    'system', 'indent', false, 'below', 420);
 }
 
 function migrateVersionFour(raw: SqlEditorSettings): SqlEditorSettings {
@@ -185,7 +195,7 @@ function migrateVersionFour(raw: SqlEditorSettings): SqlEditorSettings {
     throw new Error('Invalid SQL editor settings.');
   }
   return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight, 'editor',
-    'light', 'indent', false, 'below', 420);
+    'system', 'indent', false, 'below', 420);
 }
 
 function migrateVersionFive(raw: SqlEditorSettings): SqlEditorSettings {
@@ -195,13 +205,13 @@ function migrateVersionFive(raw: SqlEditorSettings): SqlEditorSettings {
     throw new Error('Invalid SQL editor settings.');
   }
   return copySettings(raw, raw.keywordCase, raw.lowerPaneMode, raw.lowerPaneHeight,
-    raw.narrowPrimaryPane, 'light', 'indent', false, 'below', 420);
+    raw.narrowPrimaryPane, 'system', 'indent', false, 'below', 420);
 }
 
 function migrateVersionSix(raw: SqlEditorSettings): SqlEditorSettings {
   if (!validHistorySettings(raw) || !validKeywordCase(raw.keywordCase) ||
     !validLowerPaneMode(raw.lowerPaneMode) || !validLowerPaneHeight(raw.lowerPaneHeight) ||
-    !validNarrowPrimaryPane(raw.narrowPrimaryPane) || !validEditorTheme(raw.editorTheme) ||
+    !validNarrowPrimaryPane(raw.narrowPrimaryPane) || !validLegacyEditorTheme(raw.editorTheme) ||
     !validTabKeyBehavior(raw.tabKeyBehavior) || typeof raw.readOnly !== 'boolean') {
     throw new Error('Invalid SQL editor settings.');
   }
@@ -266,6 +276,10 @@ function validNarrowPrimaryPane(value: string): boolean {
 }
 
 function validEditorTheme(value: string): boolean {
+  return EDITOR_THEME_VALUES.indexOf(value) >= 0;
+}
+
+function validLegacyEditorTheme(value: string): boolean {
   return value === 'light' || value === 'dark';
 }
 

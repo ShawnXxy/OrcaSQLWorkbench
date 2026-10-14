@@ -257,7 +257,7 @@ export struct ResultPane {
     return this.text($r('app.string.pending'));
   }
 
-  private messageStateColor(message: QueryMessage): string {
+  private messageStateColor(message: QueryMessage): ResourceColor {
     if (message.state === QueryExecutionState.Succeeded) return AppColors.ok;
     if (message.state === QueryExecutionState.Failed ||
       message.state === QueryExecutionState.UnknownOutcome) return AppColors.err;
@@ -925,7 +925,7 @@ export struct ResultPane {
     return this.text($r('app.string.failed'));
   }
 
-  private historyOutcomeColor(entry: QueryHistoryEntry): string {
+  private historyOutcomeColor(entry: QueryHistoryEntry): ResourceColor {
     if (entry.outcome === QueryHistoryOutcome.Succeeded) return AppColors.ok;
     if (entry.outcome === QueryHistoryOutcome.Cancelled) return AppColors.muted;
     if (entry.outcome === QueryHistoryOutcome.TimedOut) return AppColors.warn;
@@ -945,7 +945,7 @@ export struct ResultPane {
             .width(108)
             .height(44)
             .fontSize(AppFonts.xs)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .backgroundColor(AppColors.warn)
             .accessibilityText($r('app.string.release_older_accessibility'))
             .onClick((): void => this.onReleaseOlder())
@@ -962,7 +962,7 @@ export struct ResultPane {
             .width(104)
             .height(44)
             .fontSize(AppFonts.xs)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .backgroundColor(AppColors.err)
             .accessibilityText($r('app.string.cancel_query_accessibility'))
             .onClick((): void => this.onCancelRetention())
@@ -1635,7 +1635,7 @@ export struct ResultPane {
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.crop'))
               .fontSize(ACTION_SYMBOL_SIZE)
-              .fontColor([this.rangeMode ? AppColors.panel : AppColors.text])
+              .fontColor([this.rangeMode ? AppColors.onAccent : AppColors.text])
           }
           .width(44)
           .height(44)
@@ -1648,7 +1648,7 @@ export struct ResultPane {
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.text_arrow_up_and_down'))
               .fontSize(ACTION_SYMBOL_SIZE)
-              .fontColor([this.compactDensity ? AppColors.text : AppColors.panel])
+              .fontColor([this.compactDensity ? AppColors.text : AppColors.onAccent])
           }
           .width(44)
           .height(44)
@@ -1726,7 +1726,7 @@ export struct ResultPane {
           Button($r('app.string.save_loaded'))
             .height(44)
             .fontSize(AppFonts.xs)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .backgroundColor(AppColors.accent)
             .accessibilityText($r('app.string.save_loaded_rows'))
             .margin({ bottom: 4 })
