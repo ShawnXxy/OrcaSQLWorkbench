@@ -2,7 +2,11 @@ import { describe, expect, it } from '@ohos/hypium';
 import { PrivacyConsent, PrivacyConsentFailure, PrivacyConsentPort } from
   '../../main/ets/app/privacy/PrivacyConsent';
 import { PRIVACY_POLICY_REVISION } from '../../main/ets/app/privacy/PrivacyPolicy';
-import { privacyPolicyFixture } from './PrivacyPolicyFixture';
+import { privacyPolicyFixture, privacyPolicyFixtureFingerprint } from './PrivacyPolicyFixture';
+
+function createPrivacyConsent(port: PrivacyConsentPort): PrivacyConsent {
+  return new PrivacyConsent(port, privacyPolicyFixtureFingerprint);
+}
 
 class MemoryPrivacyConsentPort implements PrivacyConsentPort {
   cached: string = '';
@@ -58,7 +62,7 @@ export default function privacyConsentTest(): void {
   describe('PrivacyConsent', () => {
     it('firstLaunchRequiresReadingAndAnExplicitDecisionWithoutWritingADefault', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       expect(consent.snapshot().ready).assertTrue();
       expect(consent.snapshot().reviewed).assertFalse();
@@ -72,7 +76,7 @@ export default function privacyConsentTest(): void {
       const port = new MemoryPrivacyConsentPort();
       port.cached = PRIVACY_POLICY_REVISION;
       port.durable = PRIVACY_POLICY_REVISION;
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       expect(consent.snapshot().ready).assertTrue();
       expect(consent.snapshot().accepted).assertTrue();
@@ -85,7 +89,7 @@ export default function privacyConsentTest(): void {
       const previous = '0'.repeat(64);
       port.cached = previous;
       port.durable = previous;
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       remainsBlocked(consent);
       expect(port.durable).assertEqual(previous);
@@ -96,7 +100,7 @@ export default function privacyConsentTest(): void {
 
     it('openingAndClosingTheFullPolicyNeverPersistsAgreement', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       expect(consent.snapshot().policyText).assertEqual(port.policy);
@@ -111,7 +115,7 @@ export default function privacyConsentTest(): void {
 
     it('decliningKeepsTheGateClosedAndAllowsAnExplicitLaterReconsideration', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       consent.decline();
@@ -131,10 +135,10 @@ export default function privacyConsentTest(): void {
 
     it('decliningAndRestartingDoesNotInventAStoredAgreement', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.decline();
-      const restarted = new PrivacyConsent(port);
+      const restarted = createPrivacyConsent(port);
       restarted.restore();
       remainsBlocked(restarted);
       expect(restarted.snapshot().reviewed).assertFalse();
@@ -143,7 +147,7 @@ export default function privacyConsentTest(): void {
 
     it('successfulAgreementSurvivesRestartAndDuplicateAcceptanceDoesNotWriteAgain', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       consent.accept();
@@ -151,7 +155,7 @@ export default function privacyConsentTest(): void {
       expect(port.writes.length).assertEqual(1);
       expect(port.durable).assertEqual(PRIVACY_POLICY_REVISION);
       port.cached = port.durable;
-      const restarted = new PrivacyConsent(port);
+      const restarted = createPrivacyConsent(port);
       restarted.restore();
       expect(restarted.snapshot().accepted).assertTrue();
       expect(port.policyReads).assertEqual(1);
@@ -161,7 +165,7 @@ export default function privacyConsentTest(): void {
       const port = new MemoryPrivacyConsentPort();
       port.cached = PRIVACY_POLICY_REVISION;
       port.readFails = true;
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       rejects((): void => consent.restore());
       expect(consent.snapshot().storageFailure).assertEqual(PrivacyConsentFailure.Read);
       expect(consent.snapshot().ready).assertFalse();
@@ -177,7 +181,7 @@ export default function privacyConsentTest(): void {
     it('invalidStoredValuesRemainIntactAndBlockedUntilTheyCanBeRecovered', 0, () => {
       const port = new MemoryPrivacyConsentPort();
       port.cached = 'true';
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       rejects((): void => consent.restore());
       expect(port.cached).assertEqual('true');
       expect(consent.snapshot().storageFailure).assertEqual(PrivacyConsentFailure.Read);
@@ -191,7 +195,7 @@ export default function privacyConsentTest(): void {
 
     it('failedPolicyReadIsVisibleAndRetryDoesNotImplicitlyAccept', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       port.policyReadFails = true;
       rejects((): void => consent.openPolicy());
@@ -210,7 +214,7 @@ export default function privacyConsentTest(): void {
 
     it('emptyAndIncompletePolicyResourcesCannotEnableAcceptance', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       port.policy = '';
       rejects((): void => consent.openPolicy());
@@ -222,9 +226,39 @@ export default function privacyConsentTest(): void {
       expect(port.writes.length).assertEqual(0);
     });
 
+    it('aTruncatedOrEditedPolicyCannotPersistTheApprovedRevision', 0, () => {
+      const original = privacyPolicyFixture();
+      const heading = '政策更新与说明范围';
+      const changed = [
+        original.substring(0, original.lastIndexOf(heading) + heading.length),
+        original.replace('2026年10月11日', '2026年10月12日'),
+        original + 'Additional unapproved policy text.\n'
+      ];
+      for (const text of changed) {
+        const port = new MemoryPrivacyConsentPort();
+        port.policy = text;
+        const consent = createPrivacyConsent(port);
+        consent.restore();
+        rejects((): void => consent.openPolicy());
+        expect(consent.snapshot().policyFailed).assertTrue();
+        expect(consent.snapshot().reviewed).assertFalse();
+        expect(consent.snapshot().reviewing).assertFalse();
+        expect(consent.snapshot().policyText).assertEqual('');
+        rejects((): void => consent.accept());
+        remainsBlocked(consent);
+        expect(port.writes.length).assertEqual(0);
+        port.policy = original.replace(/\n/g, '\r\n');
+        consent.openPolicy();
+        expect(consent.snapshot().policyFailed).assertFalse();
+        remainsBlocked(consent);
+        consent.accept();
+        expect(port.durable).assertEqual(PRIVACY_POLICY_REVISION);
+      }
+    });
+
     it('failedPutRemainsBlockedEvenWhenCompensationSucceeds', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       port.failBeforeCacheAt = 1;
@@ -244,7 +278,7 @@ export default function privacyConsentTest(): void {
 
     it('failedFlushNeverAdmitsTheDirtyPreferencesCache', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       port.writesToFail = 1;
@@ -263,7 +297,7 @@ export default function privacyConsentTest(): void {
 
     it('retryRepairsTheLastConfirmedValueBeforeReadingAnUnconfirmedCachedAgreement', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       port.writesToFail = 1;
@@ -283,7 +317,7 @@ export default function privacyConsentTest(): void {
 
     it('repeatedCompensationFailureRequiresRecoveryAndANewExplicitAgreement', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       port.writesToFail = 3;
@@ -307,7 +341,7 @@ export default function privacyConsentTest(): void {
       const previous = '1'.repeat(64);
       port.cached = previous;
       port.durable = previous;
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       port.writesToFail = 1;
@@ -319,7 +353,7 @@ export default function privacyConsentTest(): void {
 
     it('aReadFailureAfterCompensationStillPreventsAdmission', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       consent.openPolicy();
       port.writesToFail = 2;
@@ -337,7 +371,7 @@ export default function privacyConsentTest(): void {
 
     it('changingARenderedSnapshotCannotInventConsentOrPolicyReview', 0, () => {
       const port = new MemoryPrivacyConsentPort();
-      const consent = new PrivacyConsent(port);
+      const consent = createPrivacyConsent(port);
       consent.restore();
       const rendered = consent.snapshot();
       rendered.accepted = true;

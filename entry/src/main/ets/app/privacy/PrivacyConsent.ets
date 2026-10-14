@@ -1,4 +1,5 @@
-import { PRIVACY_POLICY_REVISION, validatePrivacyPolicyText } from './PrivacyPolicy';
+import { fingerprintPrivacyPolicyText, PrivacyPolicyFingerprint, PRIVACY_POLICY_REVISION,
+  validatePrivacyPolicyText } from './PrivacyPolicy';
 
 export enum PrivacyConsentFailure {
   None = 'none',
@@ -26,12 +27,14 @@ export class PrivacyConsentState {
 
 export class PrivacyConsent {
   private port: PrivacyConsentPort;
+  private fingerprint: PrivacyPolicyFingerprint;
   private state: PrivacyConsentState = new PrivacyConsentState();
   private confirmedRevision: string = '';
   private rollbackPending: boolean = false;
 
-  constructor(port: PrivacyConsentPort) {
+  constructor(port: PrivacyConsentPort, fingerprint: PrivacyPolicyFingerprint = fingerprintPrivacyPolicyText) {
     this.port = port;
+    this.fingerprint = fingerprint;
   }
 
   snapshot(): PrivacyConsentState {
@@ -75,7 +78,7 @@ export class PrivacyConsent {
   openPolicy(): void {
     try {
       const text = this.port.readPolicy();
-      validatePrivacyPolicyText(text);
+      validatePrivacyPolicyText(text, this.fingerprint);
       this.state.policyText = text;
       this.state.policyFailed = false;
       this.state.reviewed = true;

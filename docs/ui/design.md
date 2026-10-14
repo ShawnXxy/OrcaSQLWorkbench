@@ -150,6 +150,10 @@ decision.
 
 `PrivacyConsentStore` uses a separate `orcasql_privacy` Preferences store containing only
 `accepted_policy_revision`. Its value is the SHA-256 of the LF-normalized packaged policy text.
+Runtime policy validation hashes that same complete UTF-8 text before it can be displayed as
+reviewed. Only CRLF-to-LF line endings are normalized for the fingerprint; trailing whitespace,
+body edits, missing final paragraphs, and appended content are not discarded. A mismatch or
+digest error follows the visible policy-read failure path and cannot enable agreement.
 An absent preference or a different valid revision requires review; no default agreement is
 written. Read/validation failures block admission. Agreement becomes current only after
 `putSync` **and** `flushSync` succeed. A failed save compensates to the last confirmed revision;
@@ -166,8 +170,13 @@ and a viewport-bounded layout (92% width, at most 680 vp and 90% height); action
 
 Registered `PrivacyConsent` and `PrivacyPolicy` Hypium suites cover first/subsequent launch,
 revision changes, refusal, reader dismissal, policy errors, read/put/flush/compensation failures,
-and retry without implicit agreement. `npm run test:localization` additionally checks policy
-fingerprint/resource parity, the root initialization boundary, and the gate admission callback.
+heading-preserving truncation/body edits, LF/CRLF compatibility, and retry without implicit
+agreement. `npm run test:localization` additionally executes the policy/consent modules against
+real SHA-256-backed platform shims and checks complete fixture/resource parity, the root
+initialization boundary, and the gate admission callback. Local Hypium's default encoder/digest
+providers return empty bytes; its privacy suites therefore inject independently pinned fingerprint
+vectors, which the Node gate checks against real UTF-8 SHA-256 results. Production keeps the
+native encoder/digest as the default fingerprint provider.
 These checks and native compilation do not establish device accessibility, legal compliance, or
 marketplace acceptance. Physical/distribution checks remain in [roadmap U5](../roadmap.md#u5);
 the AGC custom-versus-hosted choice and policy URL require [operator confirmation](../release/release-prerequisites.md#privacy-notice-before-appgallery-resubmission).

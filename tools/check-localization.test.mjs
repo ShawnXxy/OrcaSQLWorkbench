@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -292,6 +293,117 @@ function privacyMethod(source, name) {
   assert.ok(body, name);
   return new Script(`(function(action) {${body.replace(/ as (?:Object|common\.Context)/g, '')}}).call(target, action)`);
 }
+
+function privacyRuntime() {
+  const source = ['PrivacyPolicy.ets', 'PrivacyConsent.ets']
+    .map(file => privacySource(file).replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/^export /gm, ''))
+    .join('\n');
+  return new Script(`${stripTypeScriptTypes(source, { mode: 'transform' })}
+    ({ validatePrivacyPolicyText, privacyPolicyParagraphs, PrivacyConsent });`).runInNewContext({
+    cryptoFramework: {
+      createMd(algorithm) {
+        assert.equal(algorithm, 'SHA256');
+        const digest = createHash('sha256');
+        return {
+          updateSync(blob) { digest.update(blob.data); },
+          digestSync() { return { data: new Uint8Array(digest.digest()) }; }
+        };
+      }
+    },
+    util: { TextEncoder: class { encodeInto(text) { return new Uint8Array(Buffer.from(text, 'utf8')); } } }
+  }, { timeout: 1000 });
+}
+
+function approvedPrivacyText() {
+  return readFileSync(path.join(resourceRoot, 'rawfile', 'privacy', 'policy-zh-Hans.txt'), 'utf8')
+    .replace(/\r\n/g, '\n');
+}
+
+function changedPrivacyTexts() {
+  const text = approvedPrivacyText();
+  const lastHeading = '政策更新与说明范围';
+  return [
+    text.slice(0, text.lastIndexOf(lastHeading) + lastHeading.length),
+    text.replace('2026年10月11日', '2026年10月12日'),
+    text + 'Additional unapproved policy text.\n',
+    text.replace(/\n$/, '')
+  ];
+}
+
+test('policy validation rejects trailing truncation and changed text even when every heading remains', () => {
+  const { validatePrivacyPolicyText } = privacyRuntime();
+  for (const text of changedPrivacyTexts()) {
+    assert.throws(() => validatePrivacyPolicyText(text), /Privacy policy/);
+  }
+});
+
+test('an unverified policy cannot become reviewed or persist the approved consent revision', () => {
+  const { PrivacyConsent } = privacyRuntime();
+  for (const text of changedPrivacyTexts()) {
+    const writes = [];
+    const consent = new PrivacyConsent({
+      readRevision: () => '',
+      writeRevision: revision => { writes.push(revision); },
+      readPolicy: () => text
+    });
+    consent.restore();
+    assert.throws(() => consent.openPolicy(), /Privacy policy/);
+    const state = consent.snapshot();
+    assert.equal(state.policyFailed, true);
+    assert.equal(state.reviewed, false);
+    assert.equal(state.reviewing, false);
+    assert.equal(state.policyText, '');
+    assert.throws(() => consent.accept(), /reviewed/);
+    assert.equal(consent.snapshot().accepted, false);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('the approved LF and CRLF text validate and native policy fixtures match the complete resource', () => {
+  const text = approvedPrivacyText();
+  const runtime = privacyRuntime();
+  const fixtureSource = readFileSync(path.join(root, 'entry', 'src', 'test', 'app', 'PrivacyPolicyFixture.ets'), 'utf8')
+    .replace(/^export /gm, '').replace(/\r\n/g, '\n');
+  const { fixture, fingerprint } = new Script(`${stripTypeScriptTypes(fixtureSource)};
+    ({ fixture: privacyPolicyFixture(), fingerprint: privacyPolicyFixtureFingerprint });`)
+    .runInNewContext({}, { timeout: 1000 });
+  assert.equal(fixture, text);
+  for (const original of [text, ...changedPrivacyTexts(), text + '\n']) {
+    assert.equal(fingerprint(original), createHash('sha256').update(original, 'utf8').digest('hex'));
+  }
+  for (const original of [text, text.replace(/\n/g, '\r\n')]) {
+    assert.doesNotThrow(() => runtime.validatePrivacyPolicyText(original));
+    const writes = [];
+    const consent = new runtime.PrivacyConsent({
+      readRevision: () => '',
+      writeRevision: revision => { writes.push(revision); },
+      readPolicy: () => original
+    });
+
+    consent.restore();
+    consent.openPolicy();
+    assert.equal(consent.snapshot().reviewed, true);
+    assert.equal(writes.length, 0);
+    consent.accept();
+    assert.deepEqual(writes, [createHash('sha256').update(text, 'utf8').digest('hex')]);
+  }
+});
+
+test('digest failures keep the policy unreviewed and cannot persist consent', () => {
+  const { PrivacyConsent } = privacyRuntime();
+  const writes = [];
+  const consent = new PrivacyConsent({
+    readRevision: () => '',
+    writeRevision: revision => { writes.push(revision); },
+    readPolicy: () => approvedPrivacyText()
+  }, () => { throw new Error('Synthetic SHA-256 failure.'); });
+  consent.restore();
+  assert.throws(() => consent.openPolicy(), /Synthetic SHA-256 failure/);
+  assert.equal(consent.snapshot().policyFailed, true);
+  assert.equal(consent.snapshot().reviewed, false);
+  assert.throws(() => consent.accept(), /reviewed/);
+  assert.deepEqual(writes, []);
+});
 
 test('the complete offline Chinese policy is bound to its consent revision and real published source', () => {
   const policy = privacySource('PrivacyPolicy.ets');
