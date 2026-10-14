@@ -1,0 +1,22 @@
+sequenceDiagram
+  participant Ab as EntryAbility (UI)
+  participant Ix as Index (UI)
+  participant Pg as PrivacyGate (UI)
+  participant CC as EngineRpcClient (UI)
+  participant W as engine.worker (Worker)
+  Ab->>Ix: loadContent('app/pages/Index')
+  Ix->>Pg: Mount gate and restore privacy decision
+  Note over Ab,Pg: Before admission, hilog only - no file sinks or Worker
+  Pg->>Pg: Recover current consent or flush explicit agreement
+  alt Decision is ready and accepted
+    Pg->>Ix: onAccepted()
+    Ix->>Ix: initializeAfterPrivacy: enableFileSink(logDir,'main',level)
+    Ix->>Ix: Recover connection profiles and mount business shell
+    opt Later work requires the lazy engine client
+      Ix->>CC: Construct EngineRpcClient(logDir,level)
+      CC->>W: postMessage {op:'init', logDir, logLevel}
+      W->>W: handleInit: setLevel + enableFileSink(logDir,'engine',level)
+    end
+  else Not agreed, or policy/storage recovery failed
+    Note over Ix,Pg: Gate remains - no file sinks or Worker
+  end

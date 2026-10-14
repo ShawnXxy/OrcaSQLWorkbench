@@ -67,9 +67,14 @@ intentionally excluded.
 
 | File | Purpose |
 |---|---|
-| `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that initializes logging and window color mode before loading the root page. |
+| `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that restores application language and window color mode before loading the privacy-gated root page; file logging waits for privacy admission. |
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
+| `src/main/ets/app/privacy/PrivacyConsent.ets` | First-launch decision state with explicit policy review, revision-bound consent, fail-closed persistence recovery, and independent snapshots. |
+| `src/main/ets/app/privacy/PrivacyConsentStore.ets` | Preferences consent adapter and bounded offline policy-resource reader; retains pending compensation across gate recreation. |
+| `src/main/ets/app/privacy/PrivacyGate.ets` | Prominent startup gate with native full-policy reading, explicit agree/refuse/exit actions, and visible retryable failures. |
+| `src/main/ets/app/privacy/PrivacyPolicy.ets` | Published policy source and fingerprint, bounded text validation, and original paragraph/heading presentation model. |
+| `src/main/ets/app/privacy/PrivacyPolicyView.ets` | Shared native policy content and the read-only Preferences policy dialog. |
 | `src/main/ets/app/services/ProfileContextCoordinator.ets` | Shared execution/command/transaction authorization for endpoint saves, disconnect, and delete; retains requests through explicit transaction choices and rejects stale session replies. |
 | `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
 | `src/main/ets/app/services/SavedConnectionOpener.ets` | Opens current saved connections only after a successful credential read and projects failures only onto the originating active load. |
@@ -111,7 +116,7 @@ intentionally excluded.
 | `src/main/ets/features/sql-editor/components/CodeEditorHost.ets` | Hosts the local CodeMirror `Web` view and the versioned native bridge. |
 | `src/main/ets/features/sql-editor/components/ResultPane.ets` | Renders results, messages, history, copy/export, and retention-pressure actions. |
 | `src/main/ets/features/sql-editor/components/SqlWorkspace.ets` | Composes tabs, toolbar, editor, results, sessions, transactions, persistence, and adaptive layout. |
-| `src/main/ets/features/sql-editor/dialog/PreferencesDialog.ets` | Presents SQL editor settings through the shell-owned editor context. |
+| `src/main/ets/features/sql-editor/dialog/PreferencesDialog.ets` | Presents application language, read-only privacy-policy access, and SQL editor settings through the shell-owned editor context. |
 
 ### SQL editor data
 

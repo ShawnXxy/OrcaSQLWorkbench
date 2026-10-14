@@ -5,14 +5,6 @@ import { AppLanguageService } from '../services/AppLanguageService';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    // Logger.level is already build-aware (set in the core from BuildProfile);
-    // attach the rotating, PII-free file sink in the app sandbox.
-    try {
-      Logger.enableFileSink(this.context.filesDir + '/logs', 'main', Logger.level);
-    } catch (err) {
-      Logger.w(LogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(err as Object));
-    }
-
     AppLanguageService.initialize(this.context);
 
     try {

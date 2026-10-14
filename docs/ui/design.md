@@ -143,6 +143,66 @@ query, field values, and focus. Language changes do not reconnect sessions, exec
 workspace snapshots, or rename saved profiles, documents, or database objects. Server diagnostics
 remain verbatim.
 
+### 1.3 First-launch privacy notice
+
+The root page renders an application-owned native **privacy gate** before mounting the business
+shell. It reuses the published [OrcaSQL Workbench privacy policy](https://orcasql-workbench.github.io/privacy/):
+the approved Simplified Chinese text, effective **2026-10-11**, applicable version **0.1.0**.
+`resources/rawfile/privacy/policy-zh-Hans.txt` contains the complete policy body, including table
+captions and entries; website navigation and the repeated footer are omitted. Its wording is
+unchanged apart from whitespace/layout. No legal translation or new developer/data-processing
+claims are added. Chinese and English controls both identify the original Chinese document.
+
+`app/privacy/PrivacyGate.ets` lets users read the complete policy offline, explicitly **Agree and
+continue**, choose **Not now**, or **Exit application**. The agreement button remains disabled
+until the policy resource has successfully opened. Opening the document is not evidence that the
+user read or understood it; agreement still requires a separate button action. There is no default
+agreement, checkbox, timer, or Enter-to-agree shortcut. Opening/closing the reader, declining,
+returning, and closing the application do not save agreement. Declining leaves the gate visible;
+users may read again and reconsider or exit. Root Back is consumed while the business shell is
+unavailable.
+
+Before admission, the ability restores application language and configures window appearance.
+The gate reads only its decision preference and, on request, the bundled public policy. Existing
+system-log lifecycle/error diagnostics remain available. The rotating file-log sink, saved
+connection recovery, and mounting of the workspace are deferred to `Index.initializeAfterPrivacy`.
+The Worker remains lazy; there is no automatic database connection or SQL execution at admission.
+The root initializes once after either a confirmed existing decision or a successfully saved new
+decision.
+
+`PrivacyConsentStore` uses a separate `orcasql_privacy` Preferences store containing only
+`accepted_policy_revision`. Its value is the SHA-256 of the LF-normalized packaged policy text.
+Runtime policy validation hashes that same complete UTF-8 text before it can be displayed as
+reviewed. Only CRLF-to-LF line endings are normalized for the fingerprint; trailing whitespace,
+body edits, missing final paragraphs, and appended content are not discarded. A mismatch or
+digest error follows the visible policy-read failure path and cannot enable agreement.
+An absent preference or a different valid revision requires review; no default agreement is
+written. Read/validation failures block admission. Agreement becomes current only after
+`putSync` **and** `flushSync` succeed. A failed save compensates to the last confirmed revision;
+if compensation fails, Retry repairs that revision before reading Preferences again, rather than
+promoting a dirty cache. The controller is retained across gate recreation within the process.
+Failures are logged using error tokens, displayed in the gate, and require recovery plus a fresh
+explicit decision. Policy-read and exit failures also remain visible and retryable.
+
+**Preferences > Privacy policy > Read privacy policy** reuses `PrivacyPolicyContent` in a read-only
+dialog, independently of editor visibility. It does not change consent or reload application work.
+Both reading surfaces use native selectable text, vertical scrolling, keyboard-focusable controls,
+and a viewport-bounded layout (92% width, at most 680 vp and 90% height); actions have at least
+44/48-vp heights. The full policy is never ellipsized.
+
+Registered `PrivacyConsent` and `PrivacyPolicy` Hypium suites cover first/subsequent launch,
+revision changes, refusal, reader dismissal, policy errors, read/put/flush/compensation failures,
+heading-preserving truncation/body edits, LF/CRLF compatibility, and retry without implicit
+agreement. `npm run test:localization` additionally executes the policy/consent modules against
+real SHA-256-backed platform shims and checks complete fixture/resource parity, the root
+initialization boundary, and the gate admission callback. Local Hypium's default encoder/digest
+providers return empty bytes; its privacy suites therefore inject independently pinned fingerprint
+vectors, which the Node gate checks against real UTF-8 SHA-256 results. Production keeps the
+native encoder/digest as the default fingerprint provider.
+These checks and native compilation do not establish device accessibility, legal compliance, or
+marketplace acceptance. Physical/distribution checks remain in [roadmap U5](../roadmap.md#u5);
+the AGC custom-versus-hosted choice and policy URL require [operator confirmation](../release/release-prerequisites.md#privacy-notice-before-appgallery-resubmission).
+
 ## 2. Connection manager + dialog
 
 This is the **v1 milestone surface** — rendered visually in [mockup.html](./mockup.html).
