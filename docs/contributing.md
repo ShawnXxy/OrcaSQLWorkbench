@@ -74,6 +74,23 @@ npm run build:core
 npm run build:entry
 ```
 
+### Application and store icons
+
+Keep the AppScope and entry foreground/background PNG pairs synchronized. After changing those
+resources, regenerate the flattened store artwork and run its toolchain-free check:
+
+```powershell
+npm run export:appgallery-icon
+npm run check:appgallery-icon
+```
+
+The export is `docs/ui/assets/orcasql-workbench-appgallery.png`, a 1024 × 1024 RGB PNG on the
+solid `#103A5C` application background. Upload that file manually when replacing the AGC submission
+icon; do not upload the intentionally transparent `foreground.png`. The export command neither
+modifies the app's layered/startup resources nor contacts AGC. See
+[application identity](ui/design.md#11-application-identity) for resource roles, reference checks,
+and the distinction between local verification and marketplace review.
+
 ### Manual unsigned CI
 
 `.github/workflows/build.yml` accepts only manual dispatch from `master` on `windows-2022`.
@@ -284,6 +301,7 @@ review approval or marketplace publication. The shared manifest deliberately kee
 |---|---|---|
 | `npm run check` | **The full local gate.** Runs the Node gate, HAR/production-HAP/test-HAP builds, and both Hypium suites. | Yes |
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
+| `npm run test:localization` | Resource/locale parity, preserved native presentation, offline privacy-policy fingerprint, and first-launch admission wiring regressions | No |
 | `npm run test:branch-workflow` | Offline routing, fixed-candidate, workflow-shape, and guarded promotion regressions; no remote writes | No |
 | `npm run check:branch-policy` | Workflow-only read-only policy check from the pinned `master` workflow commit; accepts only trusted `pull_request_target` context and a clean checkout; promotion PRs also require Git objects and workflow-run proof | No |
 | `npm run promote:branch -- --check` / `--create` | Guarded manual-workflow entry point; checks inputs or creates only a frozen branch and PR after activation and candidate validation; see §9 | No |

@@ -310,3 +310,16 @@ test('theme preference labels are localized and wired through the shell to works
   assert.ok(preferences.includes('this.onThemeSelected(index)'));
   assert.ok(preferences.includes('this.context.themeIndex'));
 });
+
+test('the integrated gate retains appearance, privacy, and store-icon checks', () => {
+  const { scripts } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const steps = scripts['check:sql-editor'].split(' && ');
+  for (const command of ['npm run test:app-theme', 'npm run test:localization',
+    'npm run check:appgallery-icon']) {
+    assert.equal(steps.filter(step => step === command).length, 1, command);
+  }
+  const suite = readFileSync(path.join(root, 'entry', 'src', 'test', 'app', 'List.test.ets'), 'utf8');
+  for (const name of ['systemThemeTest', 'privacyConsentTest', 'privacyPolicyTest']) {
+    assert.ok(suite.includes(`${name}();`), name);
+  }
+});

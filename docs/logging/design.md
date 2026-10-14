@@ -5,7 +5,7 @@
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
 | **Code** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + internal sinks, public API exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
 | **Companion docs** | [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#11-error-handling) (typed error model) · [../roadmap.md](../roadmap.md#43-logging) (remaining work) |
-| **Last updated** | 2026-10-10 |
+| **Last updated** | 2026-10-14 |
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating file in the app sandbox designed to exclude raw sensitive values; device audit pending** (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
 
@@ -280,18 +280,35 @@ MySQL call sites apply these bounded formatters/contracts:
 
 - **Home:** `orcasql_core/src/main/ets/core/diagnostics/` (`Logger.ets`, `LogSink.ets`, `HilogSink.ets`, `FileSink.ets`). [orcasql_core/Index.ets](../../orcasql_core/Index.ets) exports the facade, levels, tags, domain, and sink contract; concrete sink classes remain internal. `entry` imports the public API through `@arkdb/mysql`.
 - **Portability preserved:** the engine calls `Logger.d/i/w/e` but **never** calls `enableFileSink`. With no file sink configured it is `hilog`-only — a CLI/ohpm consumer gets clean default behavior and zero app coupling. The HAR's "UI-free / independently shippable" contract ([../architecture.md](../architecture.md#44-reusability--distribution-portability-contract)) is intact: `hilog` is a diagnostic kit, not UI.
-- **Per-thread instances:** each context configures its own `Logger.level` and `FileSink`. The UI initializes in `EntryAbility.onCreate` and passes log directory + level to the Worker in a flat `@Sendable` `init` message ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)).
+- **Per-thread instances:** each context configures its own `Logger.level` and `FileSink`. The UI enables its `main` file sink in [`Index.initializeAfterPrivacy`](../../entry/src/main/ets/app/pages/Index.ets), only after [`PrivacyGate`](../../entry/src/main/ets/app/privacy/PrivacyGate.ets) reports a ready, accepted decision: either the stored current revision was recovered or a new explicit agreement was successfully flushed. Before admission, ability and privacy-gate diagnostics use `hilog` only; neither file sink nor the Worker is initialized. The startup decision and failure recovery are described in [UI design §1.4](../ui/design.md#14-first-launch-privacy-notice).
+- **Lazy Worker initialization:** privacy admission restores connection profiles and mounts the business shell; it does not start the Worker or automatically connect to a database. When later work requires `Index.engineClientInstance`, the [`EngineRpcClient`](../../entry/src/main/ets/infrastructure/rpc/EngineRpcClient.ets) constructor creates the Worker and sends `logDir` and `logLevel` in the flat `@Sendable` `init` message ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)). [`engine.worker.handleInit`](../../entry/src/main/ets/workers/engine.worker.ets) sets the level and enables its `engine` file sink.
 - **Convergence without plumbing:** `hilog` already merges both threads; the two files share a directory and are correlated by timestamp + RPC `id`. No log-forwarding channel is introduced.
+
+Editable sequence source: [startup.mmd](startup.mmd).
 
 ```mermaid
 sequenceDiagram
   participant Ab as EntryAbility (UI)
+  participant Ix as Index (UI)
+  participant Pg as PrivacyGate (UI)
   participant CC as EngineRpcClient (UI)
   participant W as engine.worker (Worker)
-  Ab->>Ab: enableFileSink(filesDir/logs,'main')  %% level already build-aware at load
-  CC->>W: postMessage {op:'init', logDir, level}
-  W->>W: Logger.setLevel(level) + enableFileSink(logDir,'engine')
-  Note over Ab,W: thereafter every layer just calls Logger.*; hilog merges, files are per-thread
+  Ab->>Ix: loadContent('app/pages/Index')
+  Ix->>Pg: Mount gate and restore privacy decision
+  Note over Ab,Pg: Before admission, hilog only - no file sinks or Worker
+  Pg->>Pg: Recover current consent or flush explicit agreement
+  alt Decision is ready and accepted
+    Pg->>Ix: onAccepted()
+    Ix->>Ix: initializeAfterPrivacy: enableFileSink(logDir,'main',level)
+    Ix->>Ix: Recover connection profiles and mount business shell
+    opt Later work requires the lazy engine client
+      Ix->>CC: Construct EngineRpcClient(logDir,level)
+      CC->>W: postMessage {op:'init', logDir, logLevel}
+      W->>W: handleInit: setLevel + enableFileSink(logDir,'engine',level)
+    end
+  else Not agreed, or policy/storage recovery failed
+    Note over Ix,Pg: Gate remains - no file sinks or Worker
+  end
 ```
 
 ---
@@ -341,8 +358,9 @@ still allowing a UI line and its Worker/engine lines to be stitched across the t
 
 | Phase | Where | Action |
 |---|---|---|
-| **Startup (UI)** | `EntryAbility.onCreate` | `enableFileSink(filesDir+'/logs','main',level)` (earliest point with `Context`). The level itself is already set by the build-aware static initialiser in `Logger.ets`, so no `setLevel` call is needed here. |
-| **Worker spawn** | `EngineRpcClient` ctor → `init` msg → `engine.worker` | Worker sets its level from the message and calls `enableFileSink(logDir,'engine',level)`. |
+| **Before privacy admission (UI)** | `EntryAbility.onCreate` → `Index` / `PrivacyGate` | Restore language and configure window appearance; keep lifecycle/privacy diagnostics `hilog`-only. No file sink, saved-connection recovery, business shell, or Worker is initialized. |
+| **Privacy admission (UI)** | `PrivacyGate.onAccepted` → `Index.initializeAfterPrivacy` | Only a ready, accepted decision enables `enableFileSink(logDir,'main',Logger.level)`, then connection-profile recovery and the business shell. A new agreement requires successful Preferences flush; refusal or recovery failure leaves the gate in place. The level is already build-aware in `Logger.ets`. A file-sink initialization failure is tokenized in `hilog` and does not prevent the admitted shell from loading. |
+| **Worker spawn (lazy, after admission)** | `Index.engineClientInstance` → `EngineRpcClient` ctor → `init` msg → `engine.worker.handleInit` | Later database work creates the Worker; admission alone does not. The `init` message supplies `logDir` and `logLevel`; the Worker sets its level and calls `enableFileSink(logDir,'engine',level)` for the supplied non-empty directory. |
 | **Worker terminal signal** | `EngineRpcClient.failWorker()` | Mark the client terminated before callbacks, terminate once, clear and reject all pending requests, then invoke the failure listener once. Later RPCs reject before posting. |
 | **Steady state** | every layer | call `Logger.d/i/w/e/f(tag, message)` only. |
 | **Runtime tune** | programmatic callers | `Logger.setLevel(...)`; no settings UI exposes it today. |

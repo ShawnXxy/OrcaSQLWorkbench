@@ -2115,6 +2115,78 @@
     {
       "name": "validation_tls_version",
       "value": "Unsupported TLS version: %1$s"
+    },
+    {
+      "name": "privacy_policy",
+      "value": "Privacy policy"
+    },
+    {
+      "name": "privacy_notice_title",
+      "value": "Read the privacy policy before continuing"
+    },
+    {
+      "name": "privacy_notice_description",
+      "value": "Welcome to OrcaSQL Workbench. Open and read the complete privacy policy, then decide whether to agree. Saved connections and the SQL workspace load only after you explicitly agree and your decision is successfully saved."
+    },
+    {
+      "name": "privacy_read_policy",
+      "value": "Read privacy policy"
+    },
+    {
+      "name": "privacy_policy_original_language",
+      "value": "The published policy is in Simplified Chinese. Its original text is available below in full, including offline."
+    },
+    {
+      "name": "privacy_policy_source",
+      "value": "Published policy source (copyable URL)"
+    },
+    {
+      "name": "privacy_close_policy",
+      "value": "Close privacy policy"
+    },
+    {
+      "name": "privacy_back_to_decision",
+      "value": "Back to privacy decision"
+    },
+    {
+      "name": "privacy_decision_description",
+      "value": "Opening or closing the policy is not agreement. Make an explicit choice after reading; no agreement is selected by default."
+    },
+    {
+      "name": "privacy_accept_continue",
+      "value": "Agree and continue"
+    },
+    {
+      "name": "privacy_decline",
+      "value": "Not now"
+    },
+    {
+      "name": "privacy_declined_description",
+      "value": "You have not agreed to the privacy policy. Saved connections and the SQL workspace have not loaded. You can read the policy again and reconsider, or exit the application."
+    },
+    {
+      "name": "privacy_exit",
+      "value": "Exit application"
+    },
+    {
+      "name": "privacy_consent_read_failed",
+      "value": "Your saved privacy decision could not be read. Connections and the SQL workspace have not loaded. Retry recovery before continuing."
+    },
+    {
+      "name": "privacy_consent_save_failed",
+      "value": "Your privacy decision could not be confirmed as saved. Connections and the SQL workspace have not loaded. Retry recovery, then read the policy again and explicitly agree."
+    },
+    {
+      "name": "privacy_policy_read_failed",
+      "value": "The complete privacy policy could not be read. Retry reading it; agreement is unavailable until the policy can be displayed."
+    },
+    {
+      "name": "privacy_action_failed",
+      "value": "The privacy decision action did not complete. The application has not continued. Read the policy again or retry."
+    },
+    {
+      "name": "privacy_exit_failed",
+      "value": "The application could not exit. The privacy policy is still not agreed to. Retry exiting or close the window using the system."
     }
   ]
 }
