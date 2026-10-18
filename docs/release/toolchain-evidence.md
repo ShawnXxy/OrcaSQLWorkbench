@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Scope** | Evidence required before hosted HarmonyOS builds and Hypium tests are enabled |
-| **Machine-readable record** | [`toolchain-evidence.json`](toolchain-evidence.json) |
+| **Machine-readable record** | [`release/config/toolchain-evidence.json`](../../release/config/toolchain-evidence.json) |
 | **Historical local evidence** | 2026-08-23; preserved without re-dating the record |
 | **Handoff / public-source review** | 2026-09-20 |
 | **Status** | Blocked on the archive distribution and hosted-runner inputs listed below |

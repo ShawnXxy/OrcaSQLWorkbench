@@ -14,7 +14,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     throw new Error('setup input requires schemaVersion 1 and root');
   }
   await operations.verifyRoot();
-  const record = await readJsonWithin(root, 'docs/release/toolchain-evidence.json');
+  const record = await readJsonWithin(root, 'release/config/toolchain-evidence.json');
   const contract = object(record.hostedSetup, 'approved hostedSetup contract (not yet configured)');
   const archive = object(contract.archive, 'hosted archive contract');
   const layout = object(contract.layout, 'hosted archive layout');

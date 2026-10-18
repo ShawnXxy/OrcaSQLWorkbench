@@ -473,7 +473,7 @@ test('version transactions preserve a replacement lock and stop further mutation
 async function fixture(t, overrides = {}) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-version-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const path of ['docs/release', 'AppScope', 'orcasql_core', 'tools', '.github/workflows']) {
+  for (const path of ['release/config', 'AppScope', 'orcasql_core', 'tools', '.github/workflows']) {
     await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
   }
   const policy = {
@@ -483,13 +483,13 @@ async function fixture(t, overrides = {}) {
     maximumVersionCode: 100000, preReleasePolicy: 'reject', updateCorePackageVersion: true,
     references: ['synthetic owner contract'], ...overrides
   };
-  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify({
+  await fs.writeFile(join(root, 'release', 'config', 'release-prerequisites.json'), JSON.stringify({
     schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
       appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
     tagVersionPolicy: policy, githubRelease: { approved: false }, signing: { approved: false },
     appGallery: { approved: false }
   }));
-  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+  await fs.writeFile(join(root, 'release', 'config', 'toolchain-evidence.json'),
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }));
   await fs.writeFile(join(root, 'AppScope', 'app.json5'),
     '{"app":{"vendor":"example","versionName":"1.0.0","versionCode":1}}\n');

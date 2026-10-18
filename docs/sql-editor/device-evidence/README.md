@@ -1,10 +1,18 @@
 # SQL editor target-device evidence
 
-This directory stores the repository contract for roadmap S3.
+This directory documents the repository contract for roadmap S3. Machine records live under
+`release/`, outside the documentation tree.
 
-- `schema.json` defines one row per device fixture and scenario.
-- `matrix.json` contains all required tablet and 2in1 rows.
-- `artifacts/` is reserved for sanitized UTF-8 evidence referenced by executed rows.
+- [`editor-device-evidence.schema.json`](../../../release/schemas/editor-device-evidence.schema.json)
+  defines one row per device fixture and scenario.
+- [`matrix.json`](../../../release/evidence/mysql-v1/projections/sql-editor/matrix.json)
+  contains all required tablet and 2in1 rows, generated from the
+  [MySQL v1 evidence campaign](../../release/mysql-v1-evidence.md).
+- `release/evidence/mysql-v1/projections/sql-editor/artifacts/` holds generated sanitized UTF-8
+  evidence copies referenced by executed rows, when present.
+
+Regenerate the matrix and copied artifacts with `node tools/project-mysql-v1-evidence.mjs`
+after reviewing canonical campaign changes; do not maintain a second evidence authority here.
 
 Run `npm run check:editor-evidence` to validate completeness, blocked-row shape, repetition counts, artifact paths and SHA-256 digests, and bounded privacy rules. A passing check validates the stored package only. It does not establish target-device behavior.
 

@@ -411,7 +411,7 @@ test('comment-only sources, approvals and a fake passed flag cannot certify deli
   for (const path of sources.keys()) {
     await write(root, path, path.endsWith('.mjs') ? '// approved implementation\n' : '# approved\n');
   }
-  await write(root, 'docs/release/mysql-v1-evidence/campaign.json',
+  await write(root, 'release/evidence/mysql-v1/campaign.json',
     JSON.stringify({ passed: true, status: 'executed' }));
   await write(root, 'tools/check-mysql-v1-evidence.mjs', 'process.exit(0);\n');
   await tagSources(root);
@@ -427,16 +427,16 @@ test('a valid blocked campaign cannot become certified by changing only its stat
   await writeSources(root);
   await tagSources(root);
   for (const path of [
-    'docs/release/mysql-v1-acceptance.json',
-    'docs/release/artifact-storage.json',
-    'docs/release/release-prerequisites.json',
-    'docs/connector/evidence/required-cases.json'
+    'release/contracts/mysql-v1-acceptance.json',
+    'release/config/artifact-storage.json',
+    'release/config/release-prerequisites.json',
+    'release/contracts/connector-required-cases.json'
   ]) {
     await write(root, path, await readFile(join(repoRoot, ...path.split('/')), 'utf8'));
   }
   const campaign = JSON.parse(await readFile(
-    join(repoRoot, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json'), 'utf8'));
-  const campaignPath = 'docs/release/mysql-v1-evidence/campaign.json';
+    join(repoRoot, 'release', 'evidence', 'mysql-v1', 'campaign.json'), 'utf8'));
+  const campaignPath = 'release/evidence/mysql-v1/campaign.json';
   await write(root, campaignPath, JSON.stringify(campaign));
   const blocked = await deliveryReadiness(root, approvedCapabilities);
   assert.equal(blocked.certificationComplete, false);

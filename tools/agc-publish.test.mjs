@@ -26,7 +26,7 @@ test('AppGallery rejects non-exact flags, cross-lane flags, and unapproved polic
     });
     await assert.rejects(run({ root: fixture.root, environment }, adapter), /must equal/);
   }
-  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
   const document = JSON.parse(await readFile(path, 'utf8'));
   document.appGallery.approved = false;
   await writeFile(path, JSON.stringify(document));
@@ -40,7 +40,7 @@ test('AppGallery rejects linked approval records introduced after admission befo
       const fixture = await publicationFixture(subtest);
       const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-agc-approval-'));
       subtest.after(() => rm(outside, { recursive: true, force: true }));
-      const record = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      const record = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
       fixture.adapter.provider.resolveIdentity = () => assert.fail('linked approval must not start provider work');
       await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
         if (kind === 'ancestor-link') {
@@ -99,7 +99,7 @@ test('duplicate default campaign status cannot authorize publication or reach it
   delete fixture.adapter.readCampaign;
   let validations = 0;
   fixture.adapter.validateCampaign = () => { validations++; return []; };
-  const path = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json');
+  const path = join(fixture.root, 'release', 'evidence', 'mysql-v1', 'campaign.json');
   await mkdir(dirname(path), { recursive: true });
   const original = JSON.stringify(campaign);
   assert.ok(original.includes('"status":"executed"'));
@@ -240,7 +240,7 @@ test('default campaign reads reject linked, oversized or malformed records befor
       const fixture = await publicationFixture(subtest);
       const document = JSON.stringify(fixture.adapter.readCampaign());
       delete fixture.adapter.readCampaign;
-      const directory = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence');
+      const directory = join(fixture.root, 'release', 'evidence', 'mysql-v1');
       const record = join(directory, 'campaign.json');
       await mkdir(directory, { recursive: true });
       await writeFile(record, document);
@@ -291,7 +291,7 @@ test('default campaign reads retain the established 4 MiB campaign limit and the
       const fixture = await publicationFixture(subtest);
       const campaign = fixture.adapter.readCampaign();
       delete fixture.adapter.readCampaign;
-      const directory = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence');
+      const directory = join(fixture.root, 'release', 'evidence', 'mysql-v1');
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, 'campaign.json'), JSON.stringify(campaign).padEnd(byteLength, ' '));
       const validate = fixture.adapter.validateCampaign;
@@ -313,7 +313,7 @@ test('default campaign reads retain the established 4 MiB campaign limit and the
 
 test('an explicitly injected campaign reader remains independent from the default campaign file', async (t) => {
   const fixture = await publicationFixture(t);
-  const directory = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence');
+  const directory = join(fixture.root, 'release', 'evidence', 'mysql-v1');
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'campaign.json'), 'not the explicitly injected campaign');
   const readCampaign = fixture.adapter.readCampaign;
@@ -1431,8 +1431,8 @@ async function publicationFixture(t, { realTimers = false } = {}) {
   };
   prerequisites.appGallery = contract;
   for (const [path, content] of [
-    ['docs/release/release-prerequisites.json', JSON.stringify(prerequisites)],
-    ['docs/release/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
+    ['release/config/release-prerequisites.json', JSON.stringify(prerequisites)],
+    ['release/config/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
     ['AppScope/app.json5', '{app:{vendor:"fixture-owner"}}'],
     ['build-profile.json5', '{app:{signingConfigs:[]}}']
   ]) {
@@ -1541,7 +1541,7 @@ async function publicationFixture(t, { realTimers = false } = {}) {
 }
 
 async function patchContract(fixture, patch) {
-  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
   const document = JSON.parse(await readFile(path, 'utf8'));
   Object.assign(document.appGallery, patch);
   await writeFile(path, JSON.stringify(document));

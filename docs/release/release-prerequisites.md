@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Scope** | Human/external decisions, their existing record fields, and the evidence needed to activate and certify each release lane |
-| **Machine-readable record** | [`release-prerequisites.json`](release-prerequisites.json) |
+| **Machine-readable record** | [`release/config/release-prerequisites.json`](../../release/config/release-prerequisites.json) |
 | **Last reviewed** | 2026-10-05 |
 | **Status** | Local APP identity/build, preview version mapping and primary-signing configuration are approved; hosted acquisition, fallback, AGC API publication and executed certification remain blocked |
 
@@ -14,7 +14,7 @@ Keep the current false/null/empty records until the responsible owner has actual
 reviewed the evidence. Do not create synthetic approvals to make a gate green.
 
 This is the owner handoff for the existing [acceptance contract](mysql-v1-acceptance.md),
-[campaign/schema](mysql-v1-evidence/README.md), [toolchain record](toolchain-evidence.md), and
+[campaign/schema](mysql-v1-evidence.md), [toolchain record](toolchain-evidence.md), and
 [artifact store](artifact-storage.md), not a second campaign or implementation backlog.
 Implementation status belongs in [current release design](design.md); unfinished engineering
 belongs in [the roadmap](../roadmap.md#46-build--release).
@@ -141,8 +141,8 @@ in [release design](design.md).
 ## Non-secret owner inputs
 
 Field paths in the next two tables are relative to
-[`mysql-v1-evidence/campaign.json`](mysql-v1-evidence/campaign.json). Its
-[`schema.json`](mysql-v1-evidence/schema.json) is authoritative: do not invent owner, approval-date,
+[`release/evidence/mysql-v1/campaign.json`](../../release/evidence/mysql-v1/campaign.json). Its
+[`schema`](../../release/schemas/mysql-v1-campaign.schema.json) is authoritative: do not invent owner, approval-date,
 or observation fields. Put owner/date/provenance in the sanitized attestation or referenced
 procedure document where the existing contract permits it. Attestation/evidence references contain
 exactly `path` and lowercase `sha256`; files are regular sanitized UTF-8 beneath the unified
@@ -213,7 +213,7 @@ interfaces; approved native producers and truthful human capture are separate pr
 ### Release and provider ownership
 
 Except for the first row, field paths below are relative to
-[`release-prerequisites.json`](release-prerequisites.json). `references` must identify the actual
+[`release/config/release-prerequisites.json`](../../release/config/release-prerequisites.json). `references` must identify the actual
 owner/primary-source decision and retrieval or approval date; they are not a place for credentials.
 Do not mark a partially decided section approved.
 
@@ -381,7 +381,7 @@ AppGallery publication record.
 The engineering owners confirmed the interfaces below. They are integration dependencies, not
 scripts supplied by this documentation change: use them only after their source/tests are in the
 reviewed checkout. A missing entry point or provider is an engineering blocker, not permission to
-invent a shell runner. The [campaign README](mysql-v1-evidence/README.md) and
+invent a shell runner. The [campaign guide](mysql-v1-evidence.md) and
 [logging design](../logging/design.md) own the detailed execution/receipt/private-capture schemas.
 The exact migration manifest/snapshot/backup key sets are declared in
 `tools\verify-mysql-v1-migration.mjs`; examples in `tools\mysql-v1-verifier-test-fixtures.mjs`

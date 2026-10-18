@@ -109,7 +109,7 @@ from deterministic source coverage.
 <!-- mysql-v1-evidence-projection:start -->
 ## Unified MySQL v1 campaign projection
 
-Generated from `docs/release/mysql-v1-evidence/campaign.json`.
+Generated from `release/evidence/mysql-v1/campaign.json`.
 The summary intentionally excludes observations, artifact text, device models, server versions,
 authentication profiles, TLS profiles, endpoints, and process or metric values.
 

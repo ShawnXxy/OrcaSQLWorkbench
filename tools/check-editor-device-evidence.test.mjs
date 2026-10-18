@@ -12,7 +12,7 @@ import {
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const runtimeRoot = join(repoRoot, 'tools', '.tmp-check-editor-device-evidence');
-const evidenceRoot = join(repoRoot, 'docs', 'sql-editor', 'device-evidence');
+const evidenceRoot = join(repoRoot, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor');
 const matrixPath = join(evidenceRoot, 'matrix.json');
 
 test('accepts a complete sanitized device campaign', async (t) => {
@@ -147,7 +147,7 @@ function createExecutedCampaign(relativePath, sha256) {
 }
 
 async function createArtifactFixture(t, name) {
-  const root = join(runtimeRoot, name, 'docs', 'sql-editor', 'device-evidence');
+  const root = join(runtimeRoot, name, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor');
   const artifacts = join(root, 'artifacts');
   await rm(join(runtimeRoot, name), { recursive: true, force: true });
   await mkdir(artifacts, { recursive: true });

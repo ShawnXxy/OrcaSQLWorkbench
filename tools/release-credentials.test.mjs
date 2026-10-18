@@ -64,8 +64,8 @@ test('adapter, provider and identity validators reject incomplete and ambiguous 
   });
   await assert.rejects(readApprovedContract(root, 'signing', { reference: 'fixture' }),
     { code: 'RELEASE_CONTRACT_INVALID' });
-  await fs.mkdir(join(root, 'docs', 'release'), { recursive: true });
-  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'),
+  await fs.mkdir(join(root, 'release', 'config'), { recursive: true });
+  await fs.writeFile(join(root, 'release', 'config', 'release-prerequisites.json'),
     JSON.stringify({ schemaVersion: 1, signing: { approved: true, references: ['fixture'] } }));
   assert.equal((await readApprovedContract(root, 'signing', { reference: 'fixture' })).approved, true);
   await assert.rejects(readApprovedContract(root, 'signing', { reference: 'unknown' }),
@@ -74,8 +74,8 @@ test('adapter, provider and identity validators reject incomplete and ambiguous 
 
 test('approved contract reads honor root checkpoints before and after successful or failed reads', async (t) => {
   const root = await temporaryRoot(t);
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
-  await fs.mkdir(join(root, 'docs', 'release'), { recursive: true });
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
+  await fs.mkdir(join(root, 'release', 'config'), { recursive: true });
   await fs.writeFile(path, JSON.stringify({
     schemaVersion: 1, signing: { approved: true, references: ['fixture'] }
   }));
@@ -102,8 +102,8 @@ test('approved contract reads honor root checkpoints before and after successful
 
 test('approved contract reads enforce the existing 1 MiB repository-document bound and strict decoding', async (t) => {
   const root = await temporaryRoot(t);
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
-  await fs.mkdir(join(root, 'docs', 'release'), { recursive: true });
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
+  await fs.mkdir(join(root, 'release', 'config'), { recursive: true });
   const document = JSON.stringify({
     schemaVersion: 1, signing: { approved: true, references: ['fixture'] }
   });
@@ -866,7 +866,7 @@ test('publication evidence default uses the trusted checker and rejects blocked/
   const root = await temporaryRoot(t);
   const identity = { releaseTag: 'fixture-v1', sourceCommit: 'b'.repeat(40), sourceFingerprint: 'c'.repeat(64) };
   await assert.rejects(verifyPublicationEvidence({ root }, identity, {}), { code: 'RELEASE_EVIDENCE_REQUIRED' });
-  const path = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  const path = join(root, 'release', 'evidence', 'mysql-v1');
   await fs.mkdir(path, { recursive: true });
   await fs.writeFile(join(path, 'campaign.json'), '{"status":"blocked"}');
   await assert.rejects(verifyPublicationEvidence({ root }, identity, {}), { code: 'RELEASE_EVIDENCE_REQUIRED' });
@@ -909,7 +909,7 @@ test('publication evidence root checkpoints surround evidence access without mas
 
 test('default campaign link rejection retains both root checkpoints and does not mask root replacement', async (t) => {
   const root = await temporaryRoot(t);
-  const directory = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  const directory = join(root, 'release', 'evidence', 'mysql-v1');
   await fs.mkdir(directory, { recursive: true });
   const record = join(directory, 'campaign.json');
   await fs.writeFile(record, '{}');

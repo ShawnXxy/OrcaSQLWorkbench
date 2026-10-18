@@ -1123,7 +1123,7 @@ async function successfulNodeCommand(check) {
   }
   if (check.id === 'campaign-scenarios') {
     const acceptance = JSON.parse(await readFile(
-      join(check.cwd, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+      join(check.cwd, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'));
     const nativeFiles = new Map([
       ['worker-exit-recovery', 'CampaignRecoveryDevice.test.ets'],
       ['editor-retained-state', 'WorkspaceDevice.test.ets'],
@@ -1172,8 +1172,8 @@ async function successfulNodeCommand(check) {
 
 async function createRunnableFixture(t) {
   const root = await createScaffold(t);
-  await writeFixture(root, 'docs/release/mysql-v1-acceptance.json',
-    await readFile(join(repositoryRoot, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+  await writeFixture(root, 'release/contracts/mysql-v1-acceptance.json',
+    await readFile(join(repositoryRoot, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'));
   for (const path of CODE_COMPLETENESS_CONTRACT.implementations) {
     await writeFixture(root, path, `
 export function implementation(value) {
@@ -1245,14 +1245,14 @@ async function createScaffold(t) {
   for (const path of [
     'AppScope/app.json5',
     'build-profile.json5',
-    'docs/release/toolchain-evidence.json'
+    'release/config/toolchain-evidence.json'
   ]) {
     await writeFixture(root, path, await readFile(join(repositoryRoot, path), 'utf8'));
   }
   const appProfile = JSON.parse(await readFile(join(root, 'AppScope', 'app.json5'), 'utf8'));
   appProfile.app.vendor = 'example';
   await writeFixture(root, 'AppScope/app.json5', JSON.stringify(appProfile));
-  await writeFixture(root, 'docs/release/release-prerequisites.json', JSON.stringify(blockedReleasePrerequisites()));
+  await writeFixture(root, 'release/config/release-prerequisites.json', JSON.stringify(blockedReleasePrerequisites()));
   await mkdir(join(root, '.github', 'workflows'), { recursive: true });
   await mkdir(join(root, 'tools'), { recursive: true });
   await writeFixture(root, '.gitignore', '**/build\n**/.test\n');

@@ -305,7 +305,7 @@ try {
     $null = Get-CanonicalPath $releaseRoot
     [IO.Directory]::CreateDirectory($signingTemporaryDirectory) | Out-Null
     $signingTemporaryDirectory = Get-CanonicalPath $signingTemporaryDirectory
-    $policy = Get-Content -LiteralPath (Join-Path $RepositoryRoot 'docs/release/release-prerequisites.json') -Raw |
+    $policy = Get-Content -LiteralPath (Join-Path $RepositoryRoot 'release/config/release-prerequisites.json') -Raw |
         ConvertFrom-Json -Depth 30
     $store = Read-PrivateBytes $KeyStorePath
     $certificate = Read-PrivateBytes $CertificatePath

@@ -9,14 +9,14 @@ import { connectorEvidenceViolations } from './check-connector-evidence.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const runtimeRoot = join(repoRoot, 'tools', '.tmp-check-connector-evidence');
-const evidenceRoot = join(repoRoot, 'docs', 'connector', 'evidence');
+const evidenceRoot = join(repoRoot, 'release', 'evidence', 'mysql-v1', 'projections', 'connector');
 const matrixPath = join(evidenceRoot, 'live-compatibility-matrix.json');
 const requiredCases = JSON.parse(await readFile(
-  join(evidenceRoot, 'required-cases.json'),
+  join(repoRoot, 'release', 'contracts', 'connector-required-cases.json'),
   'utf8'
 ));
 const campaign = JSON.parse(await readFile(
-  join(repoRoot, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json'),
+  join(repoRoot, 'release', 'evidence', 'mysql-v1', 'campaign.json'),
   'utf8'
 ));
 const matrixCaseIds = requiredCases.cases.flatMap((value) => [
@@ -147,7 +147,8 @@ test('rejects a zero commit when any row is executed', async (t) => {
 test('rejects artifact paths outside the artifacts directory', async (t) => {
   const fixture = await createArtifactFixture(t, 'outside-artifacts');
   const value = createExecutedCampaign('artifacts\\..\\..\\outside.txt', fixture.sha256);
-  assert.match((await connectorEvidenceViolations(value, fixture.root)).join('\n'), /under docs\/connector\/evidence\/artifacts/);
+  assert.match((await connectorEvidenceViolations(value, fixture.root)).join('\n'),
+    /under release\/evidence\/mysql-v1\/projections\/connector\/artifacts/);
 });
 
 test('rejects artifact digest mismatches', async (t) => {
@@ -398,7 +399,7 @@ function createBlockedCampaign() {
 }
 
 async function createArtifactFixture(t, name, content = `fixture ${name}\n`) {
-  const root = join(runtimeRoot, name, 'docs', 'connector', 'evidence');
+  const root = join(runtimeRoot, name, 'release', 'evidence', 'mysql-v1', 'projections', 'connector');
   const artifacts = join(root, 'artifacts');
   await rm(join(runtimeRoot, name), { recursive: true, force: true });
   await mkdir(artifacts, { recursive: true });

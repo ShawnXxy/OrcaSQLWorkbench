@@ -457,17 +457,17 @@ export function mysqlV1EvidenceViolations(
 
   const repositoryRoot = resolve(evidenceRoot, '..', '..', '..');
   const acceptance = readJsonContract(
-    join(repositoryRoot, 'docs', 'release', 'mysql-v1-acceptance.json'),
+    join(repositoryRoot, 'release', 'contracts', 'mysql-v1-acceptance.json'),
     'acceptance contract',
     violations
   );
   const requiredCasesDocument = readJsonContract(
-    join(repositoryRoot, 'docs', 'connector', 'evidence', 'required-cases.json'),
+    join(repositoryRoot, 'release', 'contracts', 'connector-required-cases.json'),
     'required connector cases',
     violations
   );
   const storage = readJsonContract(
-    join(repositoryRoot, 'docs', 'release', 'artifact-storage.json'),
+    join(repositoryRoot, 'release', 'config', 'artifact-storage.json'),
     'artifact storage contract',
     violations
   );
@@ -476,7 +476,7 @@ export function mysqlV1EvidenceViolations(
     options.requireAppGalleryPublication === true;
   const releasePrerequisites = publicationValidationRequested
     ? readJsonContract(
-      join(repositoryRoot, 'docs', 'release', 'release-prerequisites.json'),
+      join(repositoryRoot, 'release', 'config', 'release-prerequisites.json'),
       'release prerequisites',
       violations,
       MAX_APPROVAL_BYTES
@@ -951,7 +951,7 @@ function validateAcceptanceContract(acceptance, violations) {
   );
   requireExact(
     acceptance.requiredConnectorCaseSource,
-    'docs/connector/evidence/required-cases.json',
+    'release/contracts/connector-required-cases.json',
     'acceptance contract.requiredConnectorCaseSource',
     violations
   );
@@ -2998,7 +2998,7 @@ function plainObject(value) {
 }
 
 function defaultEvidenceRoot() {
-  return join(DEFAULT_ROOT, 'docs', 'release', 'mysql-v1-evidence');
+  return join(DEFAULT_ROOT, 'release', 'evidence', 'mysql-v1');
 }
 
 function parseArguments(args) {
@@ -3051,7 +3051,7 @@ function main(args) {
     process.stderr.write(`${error.message}\n`);
     return 1;
   }
-  const evidenceRoot = join(resolve(options.root), 'docs', 'release', 'mysql-v1-evidence');
+  const evidenceRoot = join(resolve(options.root), 'release', 'evidence', 'mysql-v1');
   let document;
   try {
     document = readRepositoryJson(join(evidenceRoot, 'campaign.json'), 'campaign');
@@ -3111,7 +3111,7 @@ function main(args) {
     }
     try {
       const prerequisites = readRepositoryJson(
-        join(resolve(options.root), 'docs', 'release', 'release-prerequisites.json'),
+        join(resolve(options.root), 'release', 'config', 'release-prerequisites.json'),
         'release prerequisites', MAX_APPROVAL_BYTES);
       if (prerequisites.tagVersionPolicy?.approved === true &&
         typeof prerequisites.tagVersionPolicy.tagPattern === 'string') {
