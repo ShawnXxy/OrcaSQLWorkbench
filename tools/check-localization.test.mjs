@@ -299,7 +299,9 @@ function privacyRuntime() {
     .map(file => privacySource(file).replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/^export /gm, ''))
     .join('\n');
   return new Script(`${stripTypeScriptTypes(source, { mode: 'transform' })}
-    ({ validatePrivacyPolicyText, privacyPolicyParagraphs, PrivacyConsent });`).runInNewContext({
+    ({ validatePrivacyPolicyText, privacyPolicyParagraphs, PrivacyConsent,
+      policyRevision: PRIVACY_POLICY_REVISION, policyHeadings: POLICY_HEADINGS,
+      policyUrl: PRIVACY_POLICY_URL });`).runInNewContext({
     cryptoFramework: {
       createMd(algorithm) {
         assert.equal(algorithm, 'SHA256');
@@ -319,12 +321,16 @@ function approvedPrivacyText() {
     .replace(/\r\n/g, '\n');
 }
 
+function approvedPrivacyManifest() {
+  return JSON.parse(readFileSync(path.join(root, 'docs', 'ui', 'privacy-policy-source.json'), 'utf8')).manifest;
+}
+
 function changedPrivacyTexts() {
   const text = approvedPrivacyText();
-  const lastHeading = '政策更新与说明范围';
+  const lastHeading = approvedPrivacyManifest().headings.at(-1);
   return [
     text.slice(0, text.lastIndexOf(lastHeading) + lastHeading.length),
-    text.replace('2026年10月11日', '2026年10月12日'),
+    text.slice(0, -2) + (text.at(-2) === '!' ? '?' : '!') + '\n',
     text + 'Additional unapproved policy text.\n',
     text.replace(/\n$/, '')
   ];
@@ -405,27 +411,19 @@ test('digest failures keep the policy unreviewed and cannot persist consent', ()
   assert.deepEqual(writes, []);
 });
 
-test('the complete offline Chinese policy is bound to its consent revision and real published source', () => {
-  const policy = privacySource('PrivacyPolicy.ets');
-  const revision = policy.match(/PRIVACY_POLICY_REVISION: string =\s*'([a-f0-9]{64})'/)?.[1];
-  assert.ok(revision);
+test('the complete offline Chinese policy is bound to its generated manifest and consent revision', () => {
+  const runtime = privacyRuntime();
   const text = readFileSync(path.join(resourceRoot, 'rawfile', 'privacy', 'policy-zh-Hans.txt'), 'utf8')
     .replace(/\r\n/g, '\n');
-  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), revision);
+  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), runtime.policyRevision);
   assert.ok(Buffer.byteLength(text, 'utf8') <= 65536);
-  assert.ok(text.includes('2026年10月11日'));
-  assert.ok(text.includes('0.1.0'));
-  const headings = policy.match(/const POLICY_HEADINGS: string\[\] = \[([\s\S]*?)\];/)?.[1];
-  assert.ok(headings);
-  for (const [, heading] of headings.matchAll(/'([^']+)'/g)) {
+  const manifest = approvedPrivacyManifest();
+  assert.equal(runtime.policyRevision, manifest.sha256);
+  assert.deepEqual(Array.from(runtime.policyHeadings), manifest.headings);
+  for (const heading of manifest.headings) {
     assert.ok(text.split('\n\n').includes(heading), heading);
   }
-  assert.ok(text.includes('ohos.permission.INTERNET'));
-  assert.ok(text.includes('ohos.permission.FILE_ACCESS_PERSIST'));
-  assert.ok(text.includes('当前实现的保留规则'));
-  assert.ok(text.includes('本声明不限制您依法享有的权利。'));
-  assert.ok(policy.includes("'https://orcasql-workbench.github.io/privacy/'"));
-  assert.ok(!policy.includes('shawnxxy.github.io/orcasql-workbench-site'));
+  assert.equal(runtime.policyUrl, manifest.policyUrl);
 });
 
 test('both locales expose explicit decisions, recovery and the original policy language without default agreement', () => {

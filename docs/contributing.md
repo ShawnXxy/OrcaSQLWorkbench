@@ -91,6 +91,69 @@ modifies the app's layered/startup resources nor contacts AGC. See
 [application identity](ui/design.md#11-application-identity) for resource roles, reference checks,
 and the distinction between local verification and marketplace review.
 
+### Privacy policy synchronization
+
+Edit policy wording only in `privacy/policy-zh-Hans.json` in
+`OrcaSQL-Workbench/orcasql-workbench.github.io`, not the bundled TXT, generated `PrivacyPolicy.ets`
+metadata region or `PrivacyPolicyFixture.ets`.
+The website produces `site/privacy/manifest.json`, `site/privacy/policy-zh-Hans.txt` and immutable
+revision archives. The app records the exact imported source commit and manifest in
+`docs/ui/privacy-policy-source.json`.
+
+```powershell
+# Import and verify the published website revision; no Git commits, pushes or PRs
+npm run sync:privacy-policy
+
+# Check the bundled snapshot and derived metadata/fixtures without network access
+npm run check:privacy-policy
+
+# Repair generated metadata/fixtures from the already imported snapshot
+npm run generate:privacy-policy
+
+# Require a real published source pin before distributing a package
+npm run check:privacy-policy -- --require-published
+```
+
+`sync:privacy-policy` resolves website `main` to one immutable commit, downloads both exports at
+that commit and compares them with the published archived revision before replacing any app file.
+Missing/unpublished exports, invalid UTF-8, unsupported manifests, oversized responses and digest
+mismatches fail visibly. It does not scrape HTML or execute code from the website repository.
+Exports allow up to 65,536 UTF-8 text bytes, 2–64 headings of at most 200 UTF-16 code units each,
+and a 32,768-byte wire manifest. The stored source snapshot has a separate 65,536-byte bound
+to accommodate its provenance fields and nested JSON indentation without widening the wire limit.
+Unrelated website changes do not move an existing policy pin or generate a needless update.
+Both the resource and generated native test vectors use the complete LF-normalized text without
+trimming. A changed text fingerprint keeps the existing explicit re-consent behavior.
+
+`.github/workflows/privacy-policy-sync.yml` checks daily at 02:41 UTC and supports manual dispatch
+from `master`. It checks policy/consent behavior and runs the PR action targeting `master`,
+limited to the four generated snapshot files on `automation/privacy-policy-sync`. The action runs
+even on unchanged imports so obsolete sync PRs can close instead of retaining superseded wording.
+Reserve that branch for automation; edit wording upstream and use separate branches for code changes.
+It never merges, signs, builds or publishes a package.
+
+One-time operator setup: publish the website's generated exports and configure the repository
+secret `PRIVACY_POLICY_SYNC_TOKEN` with contents/pull-requests write access limited to
+`ShawnXxy/OrcaSQLWorkbench`. Use a dedicated fine-grained PAT and rotate it before its configured
+expiry; this workflow does not mint GitHub App installation tokens.
+No credential or permission is created by the tooling. A missing writer token fails with a setup
+error instead of pretending PR synchronization succeeded. The dedicated credential is needed for
+the existing `pull_request_target` branch-policy workflow to receive the automation's PR events;
+GitHub documents [token-trigger behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+Review/merge remains a human decision.
+
+For coordinated unpublished website changes, preview its generated exports locally:
+
+```powershell
+node tools\sync-privacy-policy.mjs --local-site C:\path\to\website
+```
+
+This explicitly records `sourceCommit: null`. Offline development checks accept the content-pinned
+preview, but `--require-published` rejects it. After the website changes are committed, pushed and
+successfully deployed by an authorized operator, the normal sync command replaces the preview with
+an actual source pin. Installed apps remain offline: this workflow updates future packages only.
+Legal compliance, marketplace configuration and target-device acceptance remain separate checks.
+
 ### Manual unsigned CI
 
 `.github/workflows/build.yml` accepts only manual dispatch from `master` on `windows-2022`.
@@ -302,6 +365,8 @@ review approval or marketplace publication. The shared manifest deliberately kee
 | `npm run check` | **The full local gate.** Runs the Node gate, HAR/production-HAP/test-HAP builds, and both Hypium suites. | Yes |
 | `npm run check:sql-editor` | **The fast CI gate.** Runs the toolchain-free checks below. | No |
 | `npm run test:localization` | Resource/locale parity, preserved native presentation, offline privacy-policy fingerprint, and first-launch admission wiring regressions | No |
+| `npm run check:privacy-policy` | Offline generated policy/manifest/fixture consistency and synchronization regressions; included in the fast gate; add `-- --require-published` to reject unpublished previews | No |
+| `npm run sync:privacy-policy` | Downloads an immutable website revision, verifies the deployed archive and updates the local snapshot; no Git or publication writes | No |
 | `npm run test:branch-workflow` | Offline routing, fixed-candidate, workflow-shape, and guarded promotion regressions; no remote writes | No |
 | `npm run check:branch-policy` | Workflow-only read-only policy check from the pinned `master` workflow commit; accepts only trusted `pull_request_target` context and a clean checkout; promotion PRs also require Git objects and workflow-run proof | No |
 | `npm run promote:branch -- --check` / `--create` | Guarded manual-workflow entry point; checks inputs or creates only a frozen branch and PR after activation and candidate validation; see §9 | No |

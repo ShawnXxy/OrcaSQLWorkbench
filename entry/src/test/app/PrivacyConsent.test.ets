@@ -2,7 +2,8 @@ import { describe, expect, it } from '@ohos/hypium';
 import { PrivacyConsent, PrivacyConsentFailure, PrivacyConsentPort } from
   '../../main/ets/app/privacy/PrivacyConsent';
 import { PRIVACY_POLICY_REVISION } from '../../main/ets/app/privacy/PrivacyPolicy';
-import { privacyPolicyFixture, privacyPolicyFixtureFingerprint } from './PrivacyPolicyFixture';
+import { privacyPolicyFixture, privacyPolicyFixtureEditedText, privacyPolicyFixtureFingerprint,
+  PRIVACY_POLICY_FIXTURE_LAST_HEADING } from './PrivacyPolicyFixture';
 
 function createPrivacyConsent(port: PrivacyConsentPort): PrivacyConsent {
   return new PrivacyConsent(port, privacyPolicyFixtureFingerprint);
@@ -228,10 +229,10 @@ export default function privacyConsentTest(): void {
 
     it('aTruncatedOrEditedPolicyCannotPersistTheApprovedRevision', 0, () => {
       const original = privacyPolicyFixture();
-      const heading = '政策更新与说明范围';
+      const heading = PRIVACY_POLICY_FIXTURE_LAST_HEADING;
       const changed = [
         original.substring(0, original.lastIndexOf(heading) + heading.length),
-        original.replace('2026年10月11日', '2026年10月12日'),
+        privacyPolicyFixtureEditedText(),
         original + 'Additional unapproved policy text.\n'
       ];
       for (const text of changed) {

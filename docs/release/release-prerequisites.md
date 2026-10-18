@@ -42,8 +42,11 @@ All physical acceptance and marketplace requirements below remain independent.
 ### Privacy notice before AppGallery resubmission
 
 The application now uses its own first-launch privacy gate and the published Chinese policy at
-**https://orcasql-workbench.github.io/privacy/**. The offline text retains the published effective
-date **2026-10-11** and applicable version **0.1.0**; no English legal text has been verified.
+**https://orcasql-workbench.github.io/privacy/**. The offline text and its effective date come from
+the generated website snapshot recorded in
+[`../ui/privacy-policy-source.json`](../ui/privacy-policy-source.json), with a revision-specific
+online source. No applicable app version is added when the policy is version-neutral; no English
+legal text has been verified.
 Controls are localized, while the English reader explicitly identifies the original Chinese text.
 Implementation and failure behavior are described in [UI design](../ui/design.md#14-first-launch-privacy-notice).
 
@@ -62,8 +65,10 @@ and the [personal-information FAQ](https://developer.huawei.com/consumer/cn/doc/
 the operator should check the current applicable text and actual distribution configuration.
 
 Before resubmission, confirm the packaged body matches the owner-approved published policy and
-the application's actual behavior. Policy edits require updating the bundled text and its
-`PRIVACY_POLICY_REVISION` fingerprint, so an older decision cannot silently authorize new wording.
+the application's actual behavior. Run `npm run check:privacy-policy -- --require-published` to
+reject a local unpublished preview. The [synchronization workflow](../contributing.md#privacy-policy-synchronization)
+updates the bundled text, `PRIVACY_POLICY_REVISION` fingerprint and test vectors together, so an
+older decision cannot silently authorize new wording; do not maintain those copies manually.
 Complete the [physical first-launch checks](../roadmap.md#u5) in the distributed build.
 Source checks, injected persistence tests, unsigned HAP/test-HAP compilation, and an accessible
 policy webpage do not establish legal compliance or review approval.

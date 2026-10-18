@@ -182,12 +182,25 @@ approval evidence; the remaining physical checks are tracked in [U4](../roadmap.
 ### 1.4 First-launch privacy notice
 
 The root page renders an application-owned native **privacy gate** before mounting the business
-shell. It reuses the published [OrcaSQL Workbench privacy policy](https://orcasql-workbench.github.io/privacy/):
-the approved Simplified Chinese text, effective **2026-10-11**, applicable version **0.1.0**.
-`resources/rawfile/privacy/policy-zh-Hans.txt` contains the complete policy body, including table
-captions and entries; website navigation and the repeated footer are omitted. Its wording is
-unchanged apart from whitespace/layout. No legal translation or new developer/data-processing
-claims are added. Chinese and English controls both identify the original Chinese document.
+shell. It uses a generated snapshot of the Simplified Chinese
+[OrcaSQL Workbench privacy policy](https://orcasql-workbench.github.io/privacy/).
+The website repository owns the editable policy source; its generated text and manifest feed
+`resources/rawfile/privacy/policy-zh-Hans.txt`, the marked metadata region in `PrivacyPolicy.ets`,
+and the native digest fixtures. [`privacy-policy-source.json`](privacy-policy-source.json)
+records the effective date, ordered headings, complete-text SHA-256, immutable policy URL and
+upstream source commit. No applicable app version is invented when the source has none.
+The text includes metadata, table captions, headings, row labels and entries; website navigation
+and the repeated footer are omitted. No legal translation or new data-processing claims are added.
+Chinese and English controls both identify the original Chinese document.
+
+The daily/manual `privacy-policy-sync.yml` workflow resolves the website's `main` once, downloads
+both exports at that exact commit and verifies them against the published immutable revision.
+Only then does it generate a reviewable app PR; it never merges the PR or releases an app.
+Unrelated website commits leave an existing policy pin unchanged. `npm run check:privacy-policy`
+checks all generated app outputs offline and is included in the fast CI gate.
+See [contributing](../contributing.md#privacy-policy-synchronization) for activation and local commands.
+An explicitly imported local website preview records `sourceCommit: null`, not a fictitious
+published commit; `--require-published` rejects it until a real published import replaces it.
 
 `app/privacy/PrivacyGate.ets` lets users read the complete policy offline, explicitly **Agree and
 continue**, choose **Not now**, or **Exit application**. The agreement button remains disabled
@@ -198,6 +211,7 @@ returning, and closing the application do not save agreement. Declining leaves t
 users may read again and reconsider or exit. Root Back is consumed while the business shell is
 unavailable.
 
+Synchronization is build/CI tooling only; installed apps do not fetch the website.
 Before admission, the ability restores application language and configures window appearance.
 The gate reads only its decision preference and, on request, the bundled public policy. Existing
 system-log lifecycle/error diagnostics remain available. The rotating file-log sink, saved
