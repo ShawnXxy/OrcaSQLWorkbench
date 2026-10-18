@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Contract status** | Frozen; release evidence pending |
-| **Machine-readable contract** | [`mysql-v1-acceptance.json`](mysql-v1-acceptance.json) |
+| **Machine-readable contract** | [`release/contracts/mysql-v1-acceptance.json`](../../release/contracts/mysql-v1-acceptance.json) |
 | **Last updated** | 2026-10-13 |
 
 This document freezes the product scope, accepted limitations, and evidence required for the
@@ -89,7 +89,7 @@ Preferences and are expected to restore; passwords use Asset Store Kit and must 
 destination device.
 
 `requiredConnectorCaseSource` intentionally names
-`docs/connector/evidence/required-cases.json`, the immutable case-definition input created by the
+`release/contracts/connector-required-cases.json`, the immutable case-definition input created by the
 later evidence-contract task before any checker consumes this contract. The existing
 `live-compatibility-matrix.json` contains device fixtures, verdicts, observations, and evidence, so
 it remains a result projection rather than the source of required cases.

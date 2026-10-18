@@ -212,12 +212,12 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     appGalleryReady: false
   };
   const prerequisites = await readJson(
-    repositoryRoot, 'docs/release/release-prerequisites.json',
+    repositoryRoot, 'release/config/release-prerequisites.json',
     'release prerequisites',
     violations, policySnapshots
   );
   const toolchain = await readJson(
-    repositoryRoot, 'docs/release/toolchain-evidence.json',
+    repositoryRoot, 'release/config/toolchain-evidence.json',
     'toolchain evidence',
     violations, policySnapshots
   );

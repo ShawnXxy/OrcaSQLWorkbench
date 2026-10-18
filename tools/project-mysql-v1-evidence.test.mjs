@@ -24,9 +24,9 @@ import {
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const campaignPath = join(
   repoRoot,
-  'docs',
   'release',
-  'mysql-v1-evidence',
+  'evidence',
+  'mysql-v1',
   'campaign.json'
 );
 const campaignTemplate = JSON.parse(await readFile(campaignPath, 'utf8'));
@@ -126,10 +126,10 @@ test('projects structured observations and rewrites artifact paths without embed
     );
     assert.ok(projections.artifactCopies.some((copy) =>
       copy.destinationPath ===
-      'docs/connector/evidence/artifacts/connector-pass/run.txt'));
+      'release/evidence/mysql-v1/projections/connector/artifacts/connector-pass/run.txt'));
     assert.ok(projections.artifactCopies.some((copy) =>
       copy.destinationPath ===
-      'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'));
+      'release/evidence/mysql-v1/projections/sql-editor/artifacts/editor-pass/run.txt'));
     const serialized = JSON.stringify(projections);
     assert.doesNotMatch(serialized, /artifact-private-content/);
     assert.doesNotMatch(projections.serverMetricsMarkdown, /private-model|private-auth/);
@@ -224,9 +224,9 @@ test('preserves nested artifact paths when basenames match', () => {
   assert.deepEqual(
     projections.artifactCopies.map((copy) => copy.destinationPath),
     [
-      'docs/connector/evidence/artifacts/connector-pass/logs/result.txt',
-      'docs/connector/evidence/artifacts/connector-pass/screenshots/result.txt',
-      'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'
+      'release/evidence/mysql-v1/projections/connector/artifacts/connector-pass/logs/result.txt',
+      'release/evidence/mysql-v1/projections/connector/artifacts/connector-pass/screenshots/result.txt',
+      'release/evidence/mysql-v1/projections/sql-editor/artifacts/editor-pass/run.txt'
     ]
   );
 });
@@ -238,9 +238,9 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     const campaign = createProjectionCampaign();
     const sourcePath = join(
       root,
-      'docs',
       'release',
-      'mysql-v1-evidence',
+      'evidence',
+      'mysql-v1',
       'artifacts',
       'run.txt'
     );
@@ -251,6 +251,7 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     for (const run of campaign.runs.filter((value) => value.evidence.length > 0)) {
       run.evidence[0].sha256 = artifactSha;
     }
+    await mkdir(join(root, 'docs'), { recursive: true });
     await writeFile(join(root, 'docs', 'roadmap.md'), '# Existing roadmap\n\nKeep this text.\n',
       'utf8');
 
@@ -261,8 +262,8 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     );
 
     for (const relativePath of [
-      'docs/connector/evidence/live-compatibility-matrix.json',
-      'docs/sql-editor/device-evidence/matrix.json',
+      'release/evidence/mysql-v1/projections/connector/live-compatibility-matrix.json',
+      'release/evidence/mysql-v1/projections/sql-editor/matrix.json',
       'docs/server-metrics/evidence.md',
       'docs/roadmap.md'
     ]) {
@@ -277,8 +278,8 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     );
 
     for (const relativePath of [
-      'docs/connector/evidence/artifacts/connector-pass/run.txt',
-      'docs/sql-editor/device-evidence/artifacts/editor-pass/run.txt'
+      'release/evidence/mysql-v1/projections/connector/artifacts/connector-pass/run.txt',
+      'release/evidence/mysql-v1/projections/sql-editor/artifacts/editor-pass/run.txt'
     ]) {
       const path = join(root, ...relativePath.split('/'));
       const metadata = await lstat(path);
@@ -292,12 +293,12 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
 
     for (const [path, expected, mutate] of [
       [
-        join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
+        join(root, 'release', 'evidence', 'mysql-v1', 'projections', 'connector', 'live-compatibility-matrix.json'),
         /connector projection is stale/,
         (value) => `${value}\n`
       ],
       [
-        join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
+        join(root, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor', 'matrix.json'),
         /editor projection is stale/,
         (value) => `${value}\n`
       ],
@@ -322,9 +323,11 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
 
     const connectorProjection = join(
       root,
-      'docs',
-      'connector',
+      'release',
       'evidence',
+      'mysql-v1',
+      'projections',
+      'connector',
       'live-compatibility-matrix.json'
     );
     const connectorText = await readFile(connectorProjection, 'utf8');
@@ -337,9 +340,11 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
 
     const copiedArtifact = join(
       root,
-      'docs',
-      'connector',
+      'release',
       'evidence',
+      'mysql-v1',
+      'projections',
+      'connector',
       'artifacts',
       'connector-pass',
       'run.txt'
@@ -353,9 +358,11 @@ test('writer creates regular byte-for-byte copies and preserves non-generated ro
     await writeMysqlV1EvidenceProjections(campaign, root);
     const staleArtifact = join(
       root,
-      'docs',
-      'connector',
+      'release',
       'evidence',
+      'mysql-v1',
+      'projections',
+      'connector',
       'artifacts',
       'removed-run',
       'stale.txt'
@@ -402,12 +409,13 @@ test('rejects a linked ancestor above a projection artifact root', async (t) => 
   t.after(() => rm(root, { recursive: true, force: true }));
   const outside = await mkdtemp(join(tmpdir(), 'orcasql-projection-outside-'));
   t.after(() => rm(outside, { recursive: true, force: true }));
-  await mkdir(join(root, 'docs'), { recursive: true });
-  await mkdir(join(outside, 'evidence', 'artifacts'), { recursive: true });
-  const sentinel = join(outside, 'evidence', 'artifacts', 'sentinel.txt');
+  const projectionsRoot = join(root, 'release', 'evidence', 'mysql-v1', 'projections');
+  await mkdir(projectionsRoot, { recursive: true });
+  await mkdir(join(outside, 'artifacts'), { recursive: true });
+  const sentinel = join(outside, 'artifacts', 'sentinel.txt');
   await writeFile(sentinel, 'outside\n', 'utf8');
   try {
-    await symlink(outside, join(root, 'docs', 'connector'), 'junction');
+    await symlink(outside, join(projectionsRoot, 'connector'), 'junction');
   } catch (error) {
     if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error?.code)) {
       t.skip(`junction creation unavailable: ${error.code}`);
@@ -460,9 +468,9 @@ test('rejects hard-linked artifact and Markdown projection destinations', async 
   const campaign = createProjectionCampaign();
   const sourcePath = join(
     root,
-    'docs',
     'release',
-    'mysql-v1-evidence',
+    'evidence',
+    'mysql-v1',
     'artifacts',
     'run.txt'
   );
@@ -481,9 +489,11 @@ test('rejects hard-linked artifact and Markdown projection destinations', async 
   await writeFile(outsideArtifact, 'outside artifact\n', 'utf8');
   const projectedArtifact = join(
     root,
-    'docs',
-    'connector',
+    'release',
     'evidence',
+    'mysql-v1',
+    'projections',
+    'connector',
     'artifacts',
     'connector-pass',
     'run.txt'

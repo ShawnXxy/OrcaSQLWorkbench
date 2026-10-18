@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Script } from 'node:vm';
+import { PRIVACY_SOURCE_FILES } from './sync-privacy-policy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resourceRoot = path.join(root, 'entry', 'src', 'main', 'resources');
@@ -322,7 +323,7 @@ function approvedPrivacyText() {
 }
 
 function approvedPrivacyManifest() {
-  return JSON.parse(readFileSync(path.join(root, 'docs', 'ui', 'privacy-policy-source.json'), 'utf8')).manifest;
+  return JSON.parse(readFileSync(path.join(root, PRIVACY_SOURCE_FILES.snapshot), 'utf8')).manifest;
 }
 
 function changedPrivacyTexts() {

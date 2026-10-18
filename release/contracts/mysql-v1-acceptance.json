@@ -9,7 +9,7 @@
     "mysql-8.4",
     "mysql-9"
   ],
-  "requiredConnectorCaseSource": "docs/connector/evidence/required-cases.json",
+  "requiredConnectorCaseSource": "release/contracts/connector-required-cases.json",
   "requiredConnectorDeviceTypes": [
     "tablet",
     "2in1"

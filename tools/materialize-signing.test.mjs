@@ -90,7 +90,7 @@ test('APP signing rejects missing or inconsistent build identity before secret a
       if (kind === 'version') manifest.application.versionCode = 1000002;
       if (kind === 'artifact') manifest.artifact.sha256 = '9'.repeat(64);
       if (kind === 'unapproved') {
-        const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+        const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
         const contract = JSON.parse(await readFile(path, 'utf8'));
         contract.localAppBuild.approved = false;
         await writeFile(path, JSON.stringify(contract));
@@ -230,7 +230,7 @@ test('signing rejects every non-exact flag before adapter getters or policy read
 
 test('signing rejects unapproved and malformed policy before lazy adapter construction', async (t) => {
   const fixture = await signingFixture(t);
-  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
   const document = JSON.parse(await readFile(path, 'utf8'));
   for (const change of [
     () => { document.signing.approved = false; },
@@ -246,7 +246,7 @@ test('signing rejects unapproved and malformed policy before lazy adapter constr
 test('duplicate approval fields introduced after preflight cannot authorize signing', async (t) => {
   for (const duplicate of ['"approved":false,"approved":true', '"approved":false,"\\u0061pproved":true']) {
     const fixture = await signingFixture(t);
-    const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+    const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
     const original = await readFile(path, 'utf8');
     assert.ok(original.includes('"approved":true'));
     await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
@@ -263,7 +263,7 @@ test('primary rejects linked approval records introduced after admission before 
       const fixture = await signingFixture(subtest);
       const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-approval-'));
       subtest.after(() => rm(outside, { recursive: true, force: true }));
-      const record = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      const record = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
       let constructed = 0;
       await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
         constructed++;
@@ -857,7 +857,7 @@ test('repository root mismatch keeps precedence over a concurrent output-parent 
   await mkdir(parent, { recursive: true });
   fixture.adapter.input.outputPath = join(parent, 'result.hap');
   const contract = JSON.parse(await readFile(
-    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'), 'utf8')).signing;
+    join(fixture.root, 'release', 'config', 'release-prerequisites.json'), 'utf8')).signing;
   let rootChanged = false;
   fixture.adapter.verifyRoot = async () => {
     if (rootChanged) {
@@ -932,7 +932,7 @@ test('signing root checkpoints stop staging, execution or output promotion while
     await t.test(phase, async (subtest) => {
       const fixture = await signingFixture(subtest);
       const contract = JSON.parse(await readFile(
-        join(fixture.root, 'docs', 'release', 'release-prerequisites.json'), 'utf8')).signing;
+        join(fixture.root, 'release', 'config', 'release-prerequisites.json'), 'utf8')).signing;
       let rootChanged = false;
       let checks = 0;
       fixture.adapter.verifyRoot = async () => {
@@ -1343,8 +1343,8 @@ async function signingFixture(t) {
     references: ['offline-fixture-owner-contract']
   };
   for (const [path, content] of [
-    ['docs/release/release-prerequisites.json', JSON.stringify(prerequisites)],
-    ['docs/release/toolchain-evidence.json', JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false })],
+    ['release/config/release-prerequisites.json', JSON.stringify(prerequisites)],
+    ['release/config/toolchain-evidence.json', JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false })],
     ['AppScope/app.json5', '{app:{vendor:"example"}}'],
     ['build-profile.json5', '{app:{signingConfigs:[]}}']
   ]) {
@@ -1411,7 +1411,7 @@ async function signingFixture(t) {
 async function appSigningFixture(t) {
   const fixture = await signingFixture(t);
   const { adapter } = fixture;
-  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
   const previous = JSON.parse(await readFile(path, 'utf8'));
   await writeFile(path, JSON.stringify({ ...manualAppPrerequisites(), signing: previous.signing }));
   const application = {

@@ -237,7 +237,7 @@ function readRegularEvidenceFile(absolutePath, original, maximumBytes) {
 
 export function readMysqlV1VerificationContract(kind) {
   const contracts = {
-    acceptance: ['docs', 'release', 'mysql-v1-acceptance.json'],
+    acceptance: ['release', 'contracts', 'mysql-v1-acceptance.json'],
     'backup-exclusion': ['entry', 'src', 'main', 'resources', 'base', 'profile', 'backup_config.json']
   };
   evidenceCheck(Object.hasOwn(contracts, kind), 'contract: unsupported verification contract');

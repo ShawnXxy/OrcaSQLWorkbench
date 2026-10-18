@@ -70,16 +70,16 @@ export async function writeFixtureJson(path, value) {
 export async function createCampaignFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-campaign-executor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const evidenceRoot = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  const evidenceRoot = join(root, 'release', 'evidence', 'mysql-v1');
   await mkdir(join(evidenceRoot, 'artifacts'), { recursive: true });
   for (const path of [
-    'docs/release/mysql-v1-acceptance.json',
-    'docs/connector/evidence/required-cases.json'
+    'release/contracts/mysql-v1-acceptance.json',
+    'release/contracts/connector-required-cases.json'
   ]) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), await readFile(join(ROOT, path)));
   }
-  await writeFixtureJson(join(root, 'docs', 'release', 'artifact-storage.json'), {
+  await writeFixtureJson(join(root, 'release', 'config', 'artifact-storage.json'), {
     schemaVersion: 1, approved: true, provider: 'offline-fixture-store',
     authenticationMode: 'none', recordIdPattern: '^[A-Za-z0-9._/-]+$',
     uploadCommand: '& $env:MYSQL_V1_UPLOAD_TOOL $env:MYSQL_V1_ARTIFACT_PATH ' +
@@ -103,7 +103,7 @@ export async function createCampaignFixture(t) {
   git(['-c', 'core.autocrlf=false', 'add', '--', 'entry']);
   git(['-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'Offline source fixture']);
   const campaign = JSON.parse(await readFile(join(ROOT,
-    'docs', 'release', 'mysql-v1-evidence', 'campaign.json'), 'utf8'));
+    'release', 'evidence', 'mysql-v1', 'campaign.json'), 'utf8'));
   campaign.status = 'frozen';
   campaign.buildMode = 'release';
   campaign.gitCommit = git(['rev-parse', 'HEAD']);
@@ -171,7 +171,7 @@ export function deviceSelectorApprovalFixture(device, selector, toolSha256 = sha
 
 export async function completeFunctionalFixture(fixture) {
   const acceptance = JSON.parse(await readFile(
-    join(fixture.root, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+    join(fixture.root, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'));
   const evidence = await writeReceipt(fixture, 'earlier-offline-functional-fixture.txt',
     'syntheticFixtureOnly=true\n');
   for (const row of fixture.campaign.runs) {

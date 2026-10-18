@@ -186,7 +186,7 @@ shell. It uses a generated snapshot of the Simplified Chinese
 [OrcaSQL Workbench privacy policy](https://orcasql-workbench.github.io/privacy/).
 The website repository owns the editable policy source; its generated text and manifest feed
 `resources/rawfile/privacy/policy-zh-Hans.txt`, the marked metadata region in `PrivacyPolicy.ets`,
-and the native digest fixtures. [`privacy-policy-source.json`](privacy-policy-source.json)
+and the native digest fixtures. [`privacy-policy-source.json`](../../release/config/privacy-policy-source.json)
 records the effective date, ordered headings, complete-text SHA-256, immutable policy URL and
 upstream source commit. No applicable app version is invented when the source has none.
 The text includes metadata, table captions, headings, row labels and entries; website navigation

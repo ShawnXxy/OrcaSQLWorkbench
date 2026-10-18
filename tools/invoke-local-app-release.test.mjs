@@ -375,7 +375,7 @@ async function launcherFixture(t, mode = 'success') {
     approved: true, primaryMechanism: 'harmonyos-sdk-hap-sign-tool-v1',
     references: ['synthetic-contract']
   };
-  await save(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify(prerequisites));
+  await save(join(root, 'release', 'config', 'release-prerequisites.json'), JSON.stringify(prerequisites));
   await save(join(root, '.gitignore'), mode === 'unignored-temp' ? '*.p12\n*.p7b\n*.cer\n' : '/.release-output/\n');
   const initialized = spawnSync('git', ['init', '--quiet', root], { encoding: 'utf8', windowsHide: true });
   assert.equal(initialized.status, 0, initialized.stderr);

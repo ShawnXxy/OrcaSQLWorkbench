@@ -25,7 +25,7 @@ export const run = defineReleaseOperation('harReleaseReady', async (adapter) => 
     throw new Error('HAR asset name must be a portable .har filename');
   }
   const contract = object((await readJsonWithin(root,
-    'docs/release/release-prerequisites.json')).githubRelease, 'GitHub Release contract');
+    'release/config/release-prerequisites.json')).githubRelease, 'GitHub Release contract');
   const provider = object(contract.provider, 'GitHub provider binding (not yet configured)');
   const archive = object(contract.har, 'approved HAR layout');
   if (contract.approved !== true || contract.idempotencyRule !== 'reuse-identical-draft-v1' ||

@@ -42,7 +42,7 @@ test('duplicate toolchain approval fields introduced after preflight fail before
   for (const duplicate of ['"redistributionApproved":false,"redistributionApproved":true',
     '"redistributionApproved":false,"\\u0072edistributionApproved":true']) {
     const fixture = await setupFixture(t);
-    const path = join(fixture.root, 'docs', 'release', 'toolchain-evidence.json');
+    const path = join(fixture.root, 'release', 'config', 'toolchain-evidence.json');
     const original = await fs.readFile(path, 'utf8');
     assert.ok(original.includes('"redistributionApproved":true'));
     await assert.rejects(run({ root: fixture.root }, async () => {
@@ -1162,7 +1162,7 @@ async function fileBackedPublicFixture(t) {
 async function setupFixture(t, { modes = {} } = {}) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-setup-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const path of ['docs/release', 'AppScope', 'tools', '.github/workflows']) {
+  for (const path of ['release/config', 'AppScope', 'tools', '.github/workflows']) {
     await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
   }
   const bytes = gzipSync(tar([
@@ -1181,11 +1181,11 @@ async function setupFixture(t, { modes = {} } = {}) {
       maximumEntries: 20, maximumEntryBytes: 4096, maximumExpandedBytes: 65536 }
   } };
   const input = { schemaVersion: 1, archivePath: 'archive.tgz', destination: 'installed' };
-  const save = () => fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+  const save = () => fs.writeFile(join(root, 'release', 'config', 'toolchain-evidence.json'),
     JSON.stringify(record));
   await save();
   await fs.writeFile(join(root, 'archive.tgz'), bytes);
-  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify({
+  await fs.writeFile(join(root, 'release', 'config', 'release-prerequisites.json'), JSON.stringify({
     schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
       appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
     tagVersionPolicy: { approved: false }, githubRelease: { approved: false },

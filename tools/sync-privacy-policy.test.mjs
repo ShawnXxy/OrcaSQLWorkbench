@@ -359,6 +359,7 @@ test('automation outputs contain the actual published pin and never authorize a 
 });
 
 test('the offline gate includes generation checks and covers every policy input on both CI triggers', async () => {
+  assert.equal(PRIVACY_SOURCE_FILES.snapshot, 'release/config/privacy-policy-source.json');
   const { scripts } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   assert.equal(scripts['check:sql-editor'].split(' && ')
     .filter(value => value === 'npm run check:privacy-policy').length, 1);
@@ -366,7 +367,7 @@ test('the offline gate includes generation checks and covers every policy input 
     'node --test tools/sync-privacy-policy.test.mjs && node tools/sync-privacy-policy.mjs --check');
   const workflow = await readFile(join(root, '.github', 'workflows', 'sql-editor-checks.yml'), 'utf8');
   for (const path of ['entry/src/main/resources/rawfile/privacy/**', 'entry/src/test/**',
-    'docs/ui/privacy-policy-source.json']) {
+    'release/**']) {
     assert.equal(workflow.split(`'${path}'`).length - 1, 2, path);
   }
 });

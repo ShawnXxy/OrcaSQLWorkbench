@@ -762,7 +762,7 @@ test('HAR repository and packaged manifests continue to support valid Unicode te
 async function releaseFixture(t, manifest = { name: '@arkdb/mysql', version: '2.3.4', main: 'Index.ets' }) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-har-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const path of ['docs/release', 'AppScope', 'orcasql_core', 'tools', '.github/workflows']) {
+  for (const path of ['release/config', 'AppScope', 'orcasql_core', 'tools', '.github/workflows']) {
     await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
   }
   const bytes = tar([['package/oh-package.json5', JSON.stringify(manifest)],
@@ -787,10 +787,10 @@ async function releaseFixture(t, manifest = { name: '@arkdb/mysql', version: '2.
         maximumBytes: 65536, maximumEntries: 20, maximumEntryBytes: 8192, maximumExpandedBytes: 65536 }
     }, signing: { approved: false }, appGallery: { approved: false }
   };
-  const save = () => fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'),
+  const save = () => fs.writeFile(join(root, 'release', 'config', 'release-prerequisites.json'),
     JSON.stringify(policy));
   await save();
-  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+  await fs.writeFile(join(root, 'release', 'config', 'toolchain-evidence.json'),
     '{"schemaVersion":1,"hostedConfigurationReady":true}');
   await fs.writeFile(join(root, 'AppScope', 'app.json5'),
     '{"app":{"vendor":"example","versionName":"2.3.4","versionCode":23}}');

@@ -57,7 +57,7 @@
             "delete-branch": false,
             "draft": false,
             "maintainer-can-modify": false,
-            "add-paths": "docs/ui/privacy-policy-source.json\nentry/src/main/resources/rawfile/privacy/policy-zh-Hans.txt\nentry/src/main/ets/app/privacy/PrivacyPolicy.ets\nentry/src/test/app/PrivacyPolicyFixture.ets",
+            "add-paths": "release/config/privacy-policy-source.json\nentry/src/main/resources/rawfile/privacy/policy-zh-Hans.txt\nentry/src/main/ets/app/privacy/PrivacyPolicy.ets\nentry/src/test/app/PrivacyPolicyFixture.ets",
             "commit-message": "chore: synchronize the bundled privacy policy\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
             "title": "Synchronize the bundled privacy policy",
             "body": "Generated from website commit [${{ steps.sync.outputs.source_commit }}](https://github.com/OrcaSQL-Workbench/orcasql-workbench.github.io/commit/${{ steps.sync.outputs.source_commit }}).\n\nPolicy revision: `${{ steps.sync.outputs.policy_revision }}`.\n\n[Read the matching immutable policy](${{ steps.sync.outputs.policy_url }}).\n\nReview the policy wording before merging. A changed text fingerprint requires a new explicit decision in the app. This PR does not approve legal compliance, release a package, or change AGC settings."

@@ -120,7 +120,7 @@ test('injected factory receives the same root/environment and is invoked after s
 test('CLI and direct operations reject a different repository before version mutation', async (t) => {
   const root = await fixture(t, true);
   const foreignRoot = await fixture(t, true);
-  await fs.writeFile(join(foreignRoot, 'docs', 'release', 'toolchain-evidence.json'), '{invalid');
+  await fs.writeFile(join(foreignRoot, 'release', 'config', 'toolchain-evidence.json'), '{invalid');
   const manifest = join(foreignRoot, 'AppScope', 'app.json5');
   const original = await fs.readFile(manifest);
   for (const invoke of [
@@ -218,7 +218,7 @@ test('rejects ambiguous CLI arguments rather than guessing flags, shells, or ada
 
 test('setup command forwarding is lazy and cannot duplicate input-file arguments', async (t) => {
   const root = await fixture(t, true);
-  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+  await fs.writeFile(join(root, 'release', 'config', 'toolchain-evidence.json'),
     '{"schemaVersion":1,"hostedConfigurationReady":true}');
   let calls = 0;
   await assert.rejects(runReleaseCli({ root, argv: ['setup-harmonyos', '--', '--mode', 'module'] },
@@ -282,10 +282,10 @@ test('main emits bounded operation results or explicit errors with accurate exit
 async function fixture(t, approved) {
   const root = await fs.mkdtemp(join(tmpdir(), 'orcasql-cli-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const path of ['docs/release', 'AppScope', 'tools', '.github/workflows']) {
+  for (const path of ['release/config', 'AppScope', 'tools', '.github/workflows']) {
     await fs.mkdir(join(root, ...path.split('/')), { recursive: true });
   }
-  await fs.writeFile(join(root, 'docs', 'release', 'release-prerequisites.json'), JSON.stringify({
+  await fs.writeFile(join(root, 'release', 'config', 'release-prerequisites.json'), JSON.stringify({
     schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
       appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
     tagVersionPolicy: { approved, tagPattern: '^release-test$',
@@ -295,7 +295,7 @@ async function fixture(t, approved) {
       updateCorePackageVersion: false, references: ['synthetic owner mapping'] },
     githubRelease: { approved: false }, signing: { approved: false }, appGallery: { approved: false }
   }));
-  await fs.writeFile(join(root, 'docs', 'release', 'toolchain-evidence.json'),
+  await fs.writeFile(join(root, 'release', 'config', 'toolchain-evidence.json'),
     '{"schemaVersion":1,"hostedConfigurationReady":false}');
   await fs.writeFile(join(root, 'AppScope', 'app.json5'),
     '{"app":{"vendor":"example","versionName":"1.0.0","versionCode":1}}');

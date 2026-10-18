@@ -57,7 +57,7 @@ test('unapproved unsigned workflow cannot add authority or skip its admission st
 });
 
 test('unsigned build input supplies bounded tasks and no local machine paths or credentials', async () => {
-  const input = JSON.parse(await readFile(new URL('../docs/release/hosted-build-input.json', import.meta.url), 'utf8'));
+  const input = JSON.parse(await readFile(new URL('../release/config/hosted-build-input.json', import.meta.url), 'utf8'));
   assert.deepEqual(input, {
     schemaVersion: 1,
     downloadPath: 'build/harmonyos-toolchain.zip',
@@ -238,7 +238,7 @@ async function buildFixture(t) {
     'build-profile.json5': JSON.stringify({ app: { signingConfigs: [] } }),
     'AppScope/app.json5': JSON.stringify({ app: { vendor: 'example', bundleName: 'dev.example.fixture' } }),
     'entry/src/main/ets/App.ets': 'synthetic source',
-    'docs/release/release-prerequisites.json': JSON.stringify({
+    'release/config/release-prerequisites.json': JSON.stringify({
       schemaVersion: 1, enablement: { signingVariable: 'RELEASE_SIGNING_ENABLED',
         appGalleryVariable: 'RELEASE_AGC_ENABLED', enabledValue: 'true' },
       tagVersionPolicy: { approved: false }, githubRelease: { approved: false },
@@ -251,7 +251,7 @@ async function buildFixture(t) {
     { name: 'tool/ohpm.bat', mode: 0o100700 },
     { name: 'sdk/default/file' }
   ], true);
-  files['docs/release/toolchain-evidence.json'] = JSON.stringify({
+  files['release/config/toolchain-evidence.json'] = JSON.stringify({
     schemaVersion: 1, hostedConfigurationReady: true, hostedSetup: {
       schemaVersion: 1,
       access: { mode: 'preprovisioned-local', redistributionApproved: true,

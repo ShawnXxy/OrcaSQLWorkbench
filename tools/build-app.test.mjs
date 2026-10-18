@@ -253,8 +253,8 @@ async function buildFixture(t) {
     bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0', versionCode: 1000001
   } }));
   await save('entry/src/main/ets/App.ets', 'synthetic source');
-  await save('docs/release/release-prerequisites.json', JSON.stringify(manualAppPrerequisites()));
-  await save('docs/release/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}');
+  await save('release/config/release-prerequisites.json', JSON.stringify(manualAppPrerequisites()));
+  await save('release/config/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}');
   await save('.fixture-tools/sdk/default/openharmony/toolchains/oh-uni-package.json',
     '{"apiVersion":"24","version":"6.1.1.125","releaseType":"Release"}');
   const toolchain = {};

@@ -38,7 +38,7 @@ reference, not a plan. Remaining work for every module lives in [`roadmap.md`](r
 | **SQL editor** — CodeMirror host, execution, result grid | [`sql-editor/design.md`](sql-editor/design.md) | `entry/.../features/sql-editor/` + `resources/rawfile/editor/` |
 | **Logging** — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
 | **UI shell** — app shell and adaptive layout | [`ui/design.md`](ui/design.md) · [mockup](ui/mockup.html) | `entry/` · [README](../entry/README.md) |
-| **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` |
+| **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` · `release/` |
 | **Server metrics** — read-only server monitoring | [`server-metrics/design.md`](server-metrics/design.md) · [live compatibility evidence](server-metrics/evidence.md) | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
 
 > **Preview the UI without building.** Open [`ui/mockup.html`](ui/mockup.html) in any browser. The
@@ -57,12 +57,19 @@ docs/architecture.md          System architecture and rationale
 docs/roadmap.md               Future plan + pending backlog + current limitations
 docs/contributing.md          Environment, build, tests, conventions
 docs/release/mysql-v1-acceptance.md    Frozen MySQL v1 product and evidence contract
-docs/release/mysql-v1-acceptance.json  Machine-readable release coverage matrix
+docs/release/mysql-v1-evidence.md      Campaign contract and operator guidance
 docs/release/development-release.html  Interactive development-to-delivery guide (中文)
 docs/release/development-release.workflow.json  Editable source for the lifecycle guide
+docs/release/development-release.LICENSE.txt    Lifecycle viewer license notice
 docs/<area>/design.md         How the shipped feature area works
 docs/server-metrics/evidence.md  Blocked server-metrics live compatibility matrix
 docs/ui/mockup.html           Interactive UI preview
+release/config/              Operational release policy, toolchain, storage, and build inputs
+release/contracts/           MySQL v1 acceptance and immutable connector case definitions
+release/schemas/             Campaign, connector, and editor JSON schemas
+release/evidence/mysql-v1/campaign.json  Canonical campaign and approval/evidence state
+release/evidence/mysql-v1/artifacts/    Sanitized attestations and run evidence, when present
+release/evidence/mysql-v1/projections/  Generated connector/editor JSON and artifact copies
 entry/README.md               HAP day-to-day reference + production file map
 orcasql_core/README.md        HAR day-to-day reference + production file map
 ```
@@ -79,6 +86,16 @@ Folders under `docs/` are feature areas, not HarmonyOS module boundaries. This k
 such as `ui/mockup.html` beside their design while the two code-module READMEs own the detailed
 production file maps.
 
+`docs/` holds design notes, developer documentation, and supporting illustrations, not operational
+release data. The lifecycle guide's `.workflow.json`, HTML, and license stay together because the
+JSON is editable documentation source. Machine contracts, configuration, schemas, and sanitized
+evidence live under `release/`. The campaign is the sole evidence authority; its connector/editor
+JSON and artifact copies are generated projections, while server-metrics and roadmap prose stays
+in `docs/`. See the [campaign guide](release/mysql-v1-evidence.md) for the projection boundary.
+Absent evidence is not represented by empty artifact directories or invented records. Binaries and
+private operator inputs do not belong in tracked evidence; local APP outputs remain under the
+ignored `.release-output/` tree.
+
 Each code module has a `README.md`
 ([`orcasql_core/README.md`](../orcasql_core/README.md),
 [`entry/README.md`](../entry/README.md)) for day-to-day reference and file-level navigation.
@@ -94,14 +111,15 @@ Each code module has a `README.md`
 | `docs/sql-editor/` | `entry/.../features/sql-editor/` + `entry/.../resources/rawfile/editor/` |
 | `docs/logging/` | `orcasql_core/.../core/diagnostics/` |
 | `docs/ui/` | `entry/.../app/` (shell) + `entry/.../features/connections/` |
-| `docs/release/` | `.github/workflows/` · `.github/actions/` · `tools/` |
+| `docs/release/` | `.github/workflows/` · `.github/actions/` · `tools/` · `release/` |
 | `docs/server-metrics/` | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
 
 ---
 
 ## Where to work
 
-Source lives in `src/main/ets`, `src/main/resources`, the module manifests, and `docs`.
+Production source lives in `src/main/ets`, `src/main/resources`, and the module manifests.
+Developer documentation belongs in `docs/`; operational release records belong in `release/`.
 
 Do not hand-edit `build/`, `oh_modules/`, `.preview/`, `**/BuildProfile.ets`,
 `oh-package-lock.json5`, or the generated CodeMirror bundle under

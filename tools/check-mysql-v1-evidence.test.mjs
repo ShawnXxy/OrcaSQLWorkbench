@@ -19,14 +19,14 @@ import {
 } from './check-mysql-v1-evidence.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const evidenceRoot = join(repoRoot, 'docs', 'release', 'mysql-v1-evidence');
+const evidenceRoot = join(repoRoot, 'release', 'evidence', 'mysql-v1');
 const campaignPath = join(evidenceRoot, 'campaign.json');
 const campaignTemplate = JSON.parse(await readFile(campaignPath, 'utf8'));
 const acceptanceTemplate = JSON.parse(await readFile(
-  join(repoRoot, 'docs', 'release', 'mysql-v1-acceptance.json'),
+  join(repoRoot, 'release', 'contracts', 'mysql-v1-acceptance.json'),
   'utf8'
 ));
-const requiredCasesPath = join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json');
+const requiredCasesPath = join(repoRoot, 'release', 'contracts', 'connector-required-cases.json');
 const checkerPath = join(repoRoot, 'tools', 'check-mysql-v1-evidence.mjs');
 
 test('approved devices require fixture-bound reviewed selector evidence, not generic attestation text', async (t) => {
@@ -133,12 +133,28 @@ test('canonical evidence and projection CLIs reject duplicate decoded campaign f
   }
 });
 
+test('evidence and projection CLIs never fall back to a campaign under docs', async (t) => {
+  const fixture = await createFrozenFixture(t, 'obsolete-campaign');
+  await writeCliCampaign(fixture, fixture.campaign);
+  const previous = join(fixture.root, 'docs', 'release', 'mysql-v1-evidence', 'campaign.json');
+  await mkdir(dirname(previous), { recursive: true });
+  await rename(join(fixture.evidenceRoot, 'campaign.json'), previous);
+  const checker = runChecker(fixture.root, []);
+  assert.equal(checker.status, 1);
+  assert.match(checker.stderr, /campaign:/);
+  const projection = spawnSync(process.execPath, [
+    join(repoRoot, 'tools', 'project-mysql-v1-evidence.mjs'), '--root', fixture.root, '--dry-run'
+  ], { encoding: 'utf8', windowsHide: true });
+  assert.equal(projection.status, 1);
+  assert.match(projection.stderr, /ENOENT|does not exist|missing/);
+});
+
 test('canonical JSON contracts reject symbolic and hard-link aliases', async (t) => {
   for (const [path, label] of [
-    ['docs/release/mysql-v1-acceptance.json', 'acceptance contract'],
-    ['docs/connector/evidence/required-cases.json', 'required connector cases'],
-    ['docs/release/artifact-storage.json', 'artifact storage contract'],
-    ['docs/release/release-prerequisites.json', 'release prerequisites']
+    ['release/contracts/mysql-v1-acceptance.json', 'acceptance contract'],
+    ['release/contracts/connector-required-cases.json', 'required connector cases'],
+    ['release/config/artifact-storage.json', 'artifact storage contract'],
+    ['release/config/release-prerequisites.json', 'release prerequisites']
   ]) {
     for (const kind of ['symbolic', 'hard', 'parent']) {
       await t.test(`${label}:${kind}`, async (subtest) => {
@@ -342,7 +358,7 @@ test('required connector cases are immutable non-observation definitions', async
 test('artifact storage remains explicitly blocked until an approved provider contract exists',
   async () => {
     const storage = JSON.parse(await readFile(
-      join(repoRoot, 'docs', 'release', 'artifact-storage.json'),
+      join(repoRoot, 'release', 'config', 'artifact-storage.json'),
       'utf8'
     ));
     assert.deepEqual(storage, {
@@ -363,7 +379,8 @@ test('artifact storage remains explicitly blocked until an approved provider con
   });
 
 test('campaign JSON schema contains every campaign phase and release-only record', async () => {
-  const schema = JSON.parse(await readFile(join(evidenceRoot, 'schema.json'), 'utf8'));
+  const schema = JSON.parse(await readFile(
+    join(repoRoot, 'release', 'schemas', 'mysql-v1-campaign.schema.json'), 'utf8'));
   assert.deepEqual(
     schema.properties.status.enum,
     ['blocked', 'frozen', 'functional-executed', 'executed']
@@ -520,7 +537,7 @@ test('cli enforces exact campaign stages with controlled failing and passing fix
 
     await writeCliCampaign(labReady, labReady.campaign);
     await writeJson(
-      join(labReady.root, 'docs', 'release', 'artifact-storage.json'),
+      join(labReady.root, 'release', 'config', 'artifact-storage.json'),
       {
         schemaVersion: 1,
         approved: false,
@@ -542,7 +559,7 @@ test('cli enforces exact campaign stages with controlled failing and passing fix
       /lab-ready gate requires operational artifact storage/
     );
     await writeJson(
-      join(labReady.root, 'docs', 'release', 'artifact-storage.json'),
+      join(labReady.root, 'release', 'config', 'artifact-storage.json'),
       labReady.storage
     );
 
@@ -749,8 +766,8 @@ test('rejects missing and unrecognized acceptance coverage fields instead of wea
     const fixture = await createFrozenFixture(t, 'acceptance-shape');
     const acceptancePath = join(
       fixture.root,
-      'docs',
       'release',
+      'contracts',
       'mysql-v1-acceptance.json'
     );
 
@@ -1589,7 +1606,7 @@ test('binds publication evidence to the approved destination and successful stat
   publication.resultStatus = 'published';
   fixture.releasePrerequisites.appGallery.approved = false;
   await writeJson(
-    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'),
+    join(fixture.root, 'release', 'config', 'release-prerequisites.json'),
     fixture.releasePrerequisites
   );
   assert.match(
@@ -1631,7 +1648,7 @@ test('binds AppGallery artifact type and size limits to signed HAP metadata', as
 
   fixture.releasePrerequisites.appGallery.acceptedArtifactType = 'har';
   await writeJson(
-    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'),
+    join(fixture.root, 'release', 'config', 'release-prerequisites.json'),
     fixture.releasePrerequisites
   );
   assert.match(
@@ -1643,7 +1660,7 @@ test('binds AppGallery artifact type and size limits to signed HAP metadata', as
   fixture.releasePrerequisites.appGallery.artifactSizeLimitBytes =
     signedRun.signedArtifact.byteLength - 1;
   await writeJson(
-    join(fixture.root, 'docs', 'release', 'release-prerequisites.json'),
+    join(fixture.root, 'release', 'config', 'release-prerequisites.json'),
     fixture.releasePrerequisites
   );
   assert.match(
@@ -1765,7 +1782,7 @@ test('binds manifest resolution to the requested tag and artifact role', async (
 test('storage operations and frozen evidence reject an unapproved or incomplete store',
   async (t) => {
     const blockedStorage = JSON.parse(await readFile(
-      join(repoRoot, 'docs', 'release', 'artifact-storage.json'),
+      join(repoRoot, 'release', 'config', 'artifact-storage.json'),
       'utf8'
     ));
     assert.match(
@@ -1854,7 +1871,7 @@ test('storage operations and frozen evidence reject an unapproved or incomplete 
       await createPublicationRun(frozen, signedRun, 'unapproved-storage-publication')
     ];
     await writeJson(
-      join(frozen.root, 'docs', 'release', 'artifact-storage.json'),
+      join(frozen.root, 'release', 'config', 'artifact-storage.json'),
       blockedStorage
     );
     const frozenResult = mysqlV1EvidenceViolations(
@@ -2013,15 +2030,16 @@ function deviceType(campaign, run) {
 async function createFrozenFixture(t, name) {
   const root = await mkdtemp(join(tmpdir(), `orcasql-mysql-v1-${name}-`));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const temporaryEvidenceRoot = join(root, 'docs', 'release', 'mysql-v1-evidence');
+  await mkdir(join(root, 'docs'), { recursive: true });
+  const temporaryEvidenceRoot = join(root, 'release', 'evidence', 'mysql-v1');
   await mkdir(join(temporaryEvidenceRoot, 'artifacts'), { recursive: true });
   await writeJson(
-    join(root, 'docs', 'release', 'mysql-v1-acceptance.json'),
-    JSON.parse(await readFile(join(repoRoot, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'))
+    join(root, 'release', 'contracts', 'mysql-v1-acceptance.json'),
+    JSON.parse(await readFile(join(repoRoot, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'))
   );
   await writeJson(
-    join(root, 'docs', 'connector', 'evidence', 'required-cases.json'),
-    JSON.parse(await readFile(join(repoRoot, 'docs', 'connector', 'evidence', 'required-cases.json'), 'utf8'))
+    join(root, 'release', 'contracts', 'connector-required-cases.json'),
+    JSON.parse(await readFile(join(repoRoot, 'release', 'contracts', 'connector-required-cases.json'), 'utf8'))
   );
   const storage = {
     schemaVersion: 1,
@@ -2042,9 +2060,9 @@ async function createFrozenFixture(t, name) {
     secretNames: [],
     references: ['internal-test-contract']
   };
-  await writeJson(join(root, 'docs', 'release', 'artifact-storage.json'), storage);
+  await writeJson(join(root, 'release', 'config', 'artifact-storage.json'), storage);
   const releasePrerequisites = JSON.parse(await readFile(
-    join(repoRoot, 'docs', 'release', 'release-prerequisites.json'),
+    join(repoRoot, 'release', 'config', 'release-prerequisites.json'),
     'utf8'
   ));
   releasePrerequisites.appGallery = {
@@ -2066,7 +2084,7 @@ async function createFrozenFixture(t, name) {
     references: ['internal-appgallery-contract']
   };
   await writeJson(
-    join(root, 'docs', 'release', 'release-prerequisites.json'),
+    join(root, 'release', 'config', 'release-prerequisites.json'),
     releasePrerequisites
   );
 

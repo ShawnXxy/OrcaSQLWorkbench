@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
-| **Code** | `.github/workflows/` · `package.json` · `tools/` · HarmonyOS build profiles |
+| **Code and records** | `.github/workflows/` · `package.json` · `tools/` · `release/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
 | **Last updated** | 2026-10-11 |
 | **Status** | Local source-bound APP build and shared HAP/APP signing with manual AGC handoff are implemented; hosted acquisition/execution, real release signing, physical certification and publication remain unestablished |
@@ -11,6 +11,11 @@
 This document describes the implemented automation and its current guards. Remaining engineering
 bindings, external inputs, activation, and executed certification belong in
 [roadmap §4.6](../roadmap.md#46-build--release).
+
+Operational release configuration, machine contracts, schemas, and sanitized campaign data live
+under `release/`; see the [repository layout](../README.md#documentation-structure) and
+[campaign guide](mysql-v1-evidence.md). This directory contains design notes, developer/operator
+documentation, and their supporting diagram assets, not a second copy of those machine records.
 
 The [interactive development-to-delivery guide](development-release.html) illustrates these
 boundaries in Chinese. Download/open the HTML locally in a browser; it embeds its viewer and
@@ -60,7 +65,8 @@ test:signing-secrets
   -> generated CodeMirror bundle consistency check
 ```
 
-It does not invoke Hvigor. Its path filter includes `orcasql_core/**`, `docs/release/**`, all
+It does not invoke Hvigor. Its path filter includes `orcasql_core/**`, `release/**`,
+`docs/release/**`, all
 workflow files, the setup action, target-test sources, `AppScope/app.json5`, and
 `build-profile.json5`, so those changes run the same Node gate on PRs and lifecycle-branch
 pushes. Ordinary feature pushes retain only the lightweight unfiltered signing check until a PR
@@ -203,7 +209,7 @@ implemented; approved acquisition and actual hosted execution remain
 [R3–R6](../roadmap.md#r3).
 
 `tools/check-release-readiness.mjs` and `tools/release-workflow.test.mjs` are toolchain-free. They
-validate [`release-prerequisites.json`](release-prerequisites.json) and derive independent
+validate [`release/config/release-prerequisites.json`](../../release/config/release-prerequisites.json) and derive independent
 `appBuildReady`, `hostedCiReady`, `harReleaseReady`, `signingReady`, `fallbackReady`, and `appGalleryReady`
 capabilities. These describe approval/configuration, not whether implementation files may exist.
 Unsigned acquisition/build execution depends on hosted CI readiness; its exact preflight-only
@@ -813,7 +819,7 @@ lock, receipt and candidate effects and cleanup. Same-byte replacement directori
 custody through a fresh admission; uncertain or displaced files are preserved rather than blindly
 removed. This is a local identity checkpoint, not an atomic filesystem snapshot.
 The private HDC selector and actual executable bytes must match the independently reviewed
-[install-approval v2 attestation](mysql-v1-evidence/README.md) before installation. Requests and
+[install-approval v2 attestation](mysql-v1-evidence.md) before installation. Requests and
 receipts bind the approved fixture and attestation/selector/tool digests without recording the raw
 selector or tool path. Approval and executable identity are rechecked across installation;
 caller-supplied tool hashes are not authority. Selector-only approved records need renewed review,
@@ -845,7 +851,7 @@ the campaign's default-runner and `native-hilog-contract` blockers remain explic
 ## 4. Ownership
 
 - Workflow YAML should remain orchestration-only; reusable local behavior belongs in `tools/*.mjs`.
-- Non-secret release inputs and approval state belong in `release-prerequisites.json`; the companion
+- Non-secret release inputs and approval state belong in `release/config/release-prerequisites.json`; the companion
   Markdown file explains the missing decisions.
 - Build and test commands are documented once in `docs/contributing.md`.
 - Current automation behavior belongs here.

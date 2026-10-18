@@ -10,7 +10,7 @@ import {
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const PRIVACY_SOURCE_REPOSITORY = 'OrcaSQL-Workbench/orcasql-workbench.github.io';
 export const PRIVACY_SOURCE_FILES = Object.freeze({
-  snapshot: 'docs/ui/privacy-policy-source.json',
+  snapshot: 'release/config/privacy-policy-source.json',
   text: 'entry/src/main/resources/rawfile/privacy/policy-zh-Hans.txt',
   runtime: 'entry/src/main/ets/app/privacy/PrivacyPolicy.ets',
   fixture: 'entry/src/test/app/PrivacyPolicyFixture.ets'
