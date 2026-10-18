@@ -49,9 +49,15 @@ the browser is unavailable. Playwright is a development dependency and is not bu
 | `orcasql_core/` | Headless driver (HAR), package name `@arkdb/mysql` |
 | `tools/` | Node tooling — architecture guard, test runner, CodeMirror bundle build |
 | `docs/` | Architecture, roadmap, and feature-area design documents |
+| `release/` | Operational configuration, machine contracts, schemas, and sanitized release evidence |
 
 `orcasql_core` imports no UI code and must stay extractable without change. See
 [`architecture.md` §4.4](architecture.md#44-reusability--distribution-portability-contract).
+
+Keep design notes and developer documentation in `docs/`, including their supporting illustrations.
+Use the [release data layout](README.md#documentation-structure) for machine records, not companion
+JSON copies under `docs/`. The [campaign guide](release/mysql-v1-evidence.md) identifies the single
+canonical campaign, generated machine projections, and prose projections.
 
 ### Generated and vendored — never hand-edit
 
@@ -99,7 +105,7 @@ Environment, signing Secrets, or AGC credentials. While acquisition is unapprove
 stops at that preflight rather than creating an unsigned-success artifact.
 
 Once the toolchain contract is approved, `npm run build:unsigned-ci` uses
-`docs/release/hosted-build-input.json` to restore ohpm dependencies and clean-build a release HAR and
+`release/config/hosted-build-input.json` to restore ohpm dependencies and clean-build a release HAR and
 unsigned HAP. It verifies the source commit/fingerprint and package structure before writing
 `build/ci-unsigned/manifest.json`. Only those two packages and the manifest are selected for
 artifact upload. This does not create a signed `.app`, run device tests, or publish an application.
@@ -110,6 +116,12 @@ The workflow separately provisions Temurin `21.0.8+9`; the CLI archive contains 
 This unsigned Java choice does not change the existing SDK signing provider's runtime contract.
 See [toolchain evidence](release/toolchain-evidence.md#inspected-windows-cli-candidate-2026-10-05)
 for the inspected archive and the unresolved automatic-download requirement.
+
+The setup composite separately names `release/config/hosted-setup-input.json`, an operator-supplied
+setup input that is not committed. It is not an alias for the tracked unsigned-build input above.
+The dormant HAR workflow also names uncommitted `release/config/version-input.json` and
+`release/config/har-release-input.json` operation inputs. Their references do not create those
+files, choose providers, or supply missing approvals.
 
 > **Use the real compiler, not just the editor.** The VS Code / DevEco language service misses
 > several ArkTS restrictions that Hvigor rejects. A change that looks clean in the editor can still

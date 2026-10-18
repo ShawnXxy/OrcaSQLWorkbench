@@ -276,7 +276,7 @@ Workspace drafts, query history, and document URI bindings live under
 Connection profiles and SQL editor settings use `@ohos.data.preferences` and are expected to
 restore, while passwords use Asset Store Kit and must be absent on a destination device. Execute
 the approved platform backup/migration flow and compare every outcome with
-[`release/mysql-v1-acceptance.json`](release/mysql-v1-acceptance.json).
+[`release/contracts/mysql-v1-acceptance.json`](../release/contracts/mysql-v1-acceptance.json).
 `tools/verify-mysql-v1-migration.mjs` implements bounded, independently bound concrete snapshot
 and explicit-absence comparisons. It does not perform backup/migration or replace a physical
 observation; procedure execution/capture bindings remain part of [R14](#r14).

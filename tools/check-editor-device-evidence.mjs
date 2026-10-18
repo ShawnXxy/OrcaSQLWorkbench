@@ -260,7 +260,7 @@ function validateArtifact(artifact, artifactPath, root, artifactsRoot, violation
   }
   const resolvedPath = resolve(root, normalizedPath);
   if (!isStrictDescendant(artifactsRoot, resolvedPath)) {
-    violations.push(`${artifactPath}.path: artifact path must stay under docs/sql-editor/device-evidence/artifacts`);
+    violations.push(`${artifactPath}.path: artifact path must stay under release/evidence/mysql-v1/projections/sql-editor/artifacts`);
     return;
   }
   if (!existsSync(resolvedPath)) {
@@ -376,7 +376,7 @@ function pushUnexpectedPropertyViolations(value, allowedKeys, path, violations) 
 }
 
 function defaultEvidenceRoot() {
-  return join(defaultRepositoryRoot(), 'docs', 'sql-editor', 'device-evidence');
+  return join(defaultRepositoryRoot(), 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor');
 }
 
 function defaultRepositoryRoot() {

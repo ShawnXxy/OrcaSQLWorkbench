@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Record** | [`artifact-storage.json`](artifact-storage.json) |
+| **Record** | [`release/config/artifact-storage.json`](../../release/config/artifact-storage.json) |
 | **Owner handoff reviewed** | 2026-09-20 |
 | **Status** | Unapproved; no provider, access, retention or command decision is supplied here |
 
@@ -102,7 +102,7 @@ candidate metadata.
 4. **Freeze and execute using those identities.** Run `npm run check:mysql-v1-frozen` only after
    the explicit owner-reviewed freeze. The functional campaign's unsigned source identity and
    the later annotated release-tag identity may differ only within the production-fingerprint
-   rules in the [campaign contract](mysql-v1-evidence/README.md). Keep raw private logs, backups,
+   rules in the [campaign contract](mysql-v1-evidence.md). Keep raw private logs, backups,
    dataset values and credential-bearing material out of committed evidence.
 5. **Promote signed output only after real verification.** The signing owner records the
    independently verified signed HAP, signature result and separate signature-evidence object.

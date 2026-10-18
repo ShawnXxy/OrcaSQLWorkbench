@@ -266,7 +266,7 @@ export function connectorEvidenceViolations(document, evidenceRoot = defaultEvid
 
       const resolvedPath = resolve(root, normalizedPath);
       if (!isStrictDescendant(artifactsRoot, resolvedPath)) {
-        violations.push(`${artifactPath}: artifact path must stay under docs/connector/evidence/artifacts`);
+        violations.push(`${artifactPath}: artifact path must stay under release/evidence/mysql-v1/projections/connector/artifacts`);
         return;
       }
       if (!existsSync(resolvedPath)) {
@@ -310,7 +310,7 @@ export function connectorEvidenceViolations(document, evidenceRoot = defaultEvid
 }
 
 function defaultEvidenceRoot() {
-  return join(defaultRepositoryRoot(), 'docs', 'connector', 'evidence');
+  return join(defaultRepositoryRoot(), 'release', 'evidence', 'mysql-v1', 'projections', 'connector');
 }
 
 function defaultRepositoryRoot() {

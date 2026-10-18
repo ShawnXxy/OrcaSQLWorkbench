@@ -16,13 +16,13 @@ import {
 } from './source-fingerprint.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const EVIDENCE = 'docs/release/mysql-v1-evidence';
+const EVIDENCE = 'release/evidence/mysql-v1';
 const CAMPAIGN = `${EVIDENCE}/campaign.json`;
 const INPUTS = [
   CAMPAIGN,
-  'docs/release/mysql-v1-acceptance.json',
-  'docs/connector/evidence/required-cases.json',
-  'docs/release/artifact-storage.json'
+  'release/contracts/mysql-v1-acceptance.json',
+  'release/contracts/connector-required-cases.json',
+  'release/config/artifact-storage.json'
 ];
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_RECEIPT_BYTES = 256 * 1024;

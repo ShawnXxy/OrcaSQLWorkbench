@@ -316,7 +316,7 @@ test('missing primary SDK emits a concrete observation and an alternative SDK fa
 
 test('default SDK fallback rejects fallback-only approval before any credential or provider effects', async (t) => {
   const fixture = await sdkFixture(t);
-  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
   const document = JSON.parse(await fs.readFile(path, 'utf8'));
   const blocked = blockedReleasePrerequisites().signing;
   document.signing = {
@@ -356,7 +356,7 @@ test('default SDK fallback blocks missing or unapproved credential mappings befo
       f.adapter.input.sdk.credentialNames.keyPassword = f.credentialNames.storePassword;
     }],
     ['unapproved mapped secret', async (f) => {
-      const path = join(f.root, 'docs', 'release', 'release-prerequisites.json');
+      const path = join(f.root, 'release', 'config', 'release-prerequisites.json');
       const document = JSON.parse(await fs.readFile(path, 'utf8'));
       document.signing.secretNames = document.signing.secretNames.filter((value) => value !== f.credentialNames.profile);
       await fs.writeFile(path, JSON.stringify(document));
@@ -613,8 +613,8 @@ async function sdkFixture(t) {
     references: ['offline-fixture-owner-contract']
   };
   for (const [path, content] of [
-    ['docs/release/release-prerequisites.json', JSON.stringify(prerequisites)],
-    ['docs/release/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
+    ['release/config/release-prerequisites.json', JSON.stringify(prerequisites)],
+    ['release/config/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
     ['AppScope/app.json5', '{app:{vendor:"example"}}'],
     ['build-profile.json5', '{app:{signingConfigs:[]}}']
   ]) {

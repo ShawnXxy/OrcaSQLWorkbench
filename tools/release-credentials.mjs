@@ -150,7 +150,7 @@ export async function readApprovedContract(root, section, binding, verifyRoot) {
   let failure;
   try {
     const { readJsonWithin } = await import('./release-io.mjs');
-    document = await readJsonWithin(root, 'docs/release/release-prerequisites.json');
+    document = await readJsonWithin(root, 'release/config/release-prerequisites.json');
   } catch {
     failure = new ReleaseOperationError('RELEASE_CONTRACT_INVALID', 'Cannot read the approved release contract');
   }
@@ -726,7 +726,7 @@ export async function verifyPublicationEvidence(adapter, identity, artifact) {
   await adapter.verifyRoot?.();
   let campaign;
   let failure;
-  const evidenceRoot = join(adapter.root, 'docs', 'release', 'mysql-v1-evidence');
+  const evidenceRoot = join(adapter.root, 'release', 'evidence', 'mysql-v1');
   const requirements = {
     requireExecuted: true, requireSignedSmoke: true, requireAppGalleryPublication: false,
     expectedReleaseTag: identity.releaseTag,
@@ -738,7 +738,7 @@ export async function verifyPublicationEvidence(adapter, identity, artifact) {
     if (adapter.readCampaign === undefined) {
       const { parseJsonDocument, readFileWithin } = await import('./release-io.mjs');
       const { bytes } = await readFileWithin(
-        adapter.root, 'docs/release/mysql-v1-evidence/campaign.json', MAX_CAMPAIGN_BYTES);
+        adapter.root, 'release/evidence/mysql-v1/campaign.json', MAX_CAMPAIGN_BYTES);
       campaign = parseJsonDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'campaign');
     } else {
       campaign = await adapter.readCampaign();

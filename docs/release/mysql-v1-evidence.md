@@ -1,15 +1,29 @@
 # MySQL v1 evidence campaign
 
-This directory is the source of truth for the consolidated API-24 release campaign.
+This document describes the consolidated API-24 release campaign. Operational data lives outside
+`docs/`, with one canonical campaign and no fallback copies in the documentation tree.
 
-- `schema.json` describes the committed campaign document.
-- `campaign.json` stores fixture declarations, procedures, functional runs, signed-HAP smoke runs,
+- [`release/evidence/mysql-v1/campaign.json`](../../release/evidence/mysql-v1/campaign.json)
+  stores fixture declarations, procedures, functional runs, signed-HAP smoke runs,
   synthetic-dataset approval, and AppGallery publication records.
-- `artifacts/` accepts sanitized UTF-8 attestations and run evidence only. HAR and HAP binaries are
-  never committed or scanned as text.
-- `../mysql-v1-acceptance.json` owns required MySQL versions and scenario coverage.
-- `../artifact-storage.json` owns the persistent binary-storage contract.
-- `../../connector/evidence/required-cases.json` owns immutable connector case definitions.
+- [`release/schemas/mysql-v1-campaign.schema.json`](../../release/schemas/mysql-v1-campaign.schema.json)
+  describes the committed campaign document.
+- `release/evidence/mysql-v1/artifacts/` accepts sanitized UTF-8 attestations and run evidence
+  only, when present. HAR and HAP binaries are never committed or scanned as text.
+- [`release/contracts/mysql-v1-acceptance.json`](../../release/contracts/mysql-v1-acceptance.json)
+  owns required MySQL versions and scenario coverage.
+- [`release/config/artifact-storage.json`](../../release/config/artifact-storage.json)
+  owns the persistent binary-storage contract.
+- [`release/contracts/connector-required-cases.json`](../../release/contracts/connector-required-cases.json)
+  owns immutable connector case definitions.
+
+Generated connector and editor data lives under `release/evidence/mysql-v1/projections/connector/`
+and `release/evidence/mysql-v1/projections/sql-editor/`, respectively. Those directories retain
+`live-compatibility-matrix.json` and `matrix.json`, with copied artifacts below their own
+`artifacts/` roots. Their schemas live in `release/schemas/`; their human-readable instructions
+remain under [connector evidence](../connector/evidence/README.md) and
+[editor evidence](../sql-editor/device-evidence/README.md). Do not hand-edit result projections.
+Server-metrics and roadmap Markdown projections remain documentation.
 
 Run `npm run check:mysql-v1-evidence` to validate the campaign. The normal command permits a fully
 blocked scaffold and does not require built binaries. Passing this generic evidence check does not
@@ -32,9 +46,9 @@ stale files from the two generated artifact roots, and check mode rejects unexpe
 repeated Markdown projection markers.
 
 Blocked runs contain no observations, procedure results, or artifacts. Executed evidence must use
-approved fixtures and procedures, sanitized regular UTF-8 files below this directory's
-`artifacts/` root, and matching lowercase SHA-256 digests. Binary metadata refers only to opaque
-persistent-storage record IDs plus committed five-line UTF-8 attestations.
+approved fixtures and procedures, sanitized regular UTF-8 files below the canonical
+`release/evidence/mysql-v1/artifacts/` root, and matching lowercase SHA-256 digests. Binary metadata
+refers only to opaque persistent-storage record IDs plus committed five-line UTF-8 attestations.
 Canonical text artifact reads use the shared descriptor-based custody checks: a regular single-link
 file, stable exact identity before/after reading, link-free ancestry, and at most 4 MiB per file,
 matching the campaign executor. Existing artifact text decoding remains separate from the stricter
@@ -95,7 +109,7 @@ caller-requested tag, artifact role, and expected source commit.
 
 `tools/project-mysql-v1-evidence.mjs` derives the connector, SQL editor, server-metrics, and roadmap
 views. Generated connector and editor artifacts are byte-for-byte regular copies beneath their
-existing canonical artifact roots; projections never embed artifact contents or sensitive fixture
+canonical projection artifact roots; projections never embed artifact contents or sensitive fixture
 details. The path below the unified `artifacts/` root is preserved below each run directory, so
 same-basename files from different evidence subdirectories remain distinct. Projection roots are
 validated against the canonical repository before traversal, deletion, or copy. Each device fixture
@@ -136,7 +150,7 @@ reject the planned versioning step.
 
 ## Executor and read-only preflight
 
-[`mysql-v1-campaign.mjs`](../../../tools/mysql-v1-campaign.mjs) consumes the immutable acceptance
+[`mysql-v1-campaign.mjs`](../../tools/mysql-v1-campaign.mjs) consumes the immutable acceptance
 and connector case definitions above. It does not create fixtures, approve procedures, freeze
 binaries, execute signing or publication, or automatically advance a campaign stage.
 
@@ -255,7 +269,7 @@ Negative TLS rows pass only when the observed outcome matches their required rej
 
 ## Concrete HDC installation boundary
 
-[`mysql-v1-hdc-install.mjs`](../../../tools/mysql-v1-hdc-install.mjs) exports
+[`mysql-v1-hdc-install.mjs`](../../tools/mysql-v1-hdc-install.mjs) exports
 `createMysqlV1HdcInstallPorts({ root, procedureIds, runtime }, runProcess?)`.
 `procedureIds` has the non-secret keys `installProductionHap` and `installTestHap`.
 The optional process port is an offline system-boundary test seam; the default implementation
@@ -342,7 +356,7 @@ boundary tests. Private bundle roots must be local and outside the repository.
 The migration verifier's successful observation must exactly equal `backupMigrationExpected`.
 Its observation validation alone does not prove platform execution or hash the actual backup
 archive: those remain the native producer's responsibilities. The operator/private input schema
-and custody requirements are documented in the [release handoff](../release-prerequisites.md).
+and custody requirements are documented in the [release handoff](release-prerequisites.md).
 The independent verifier CLIs use `--input`, `--manifest`, and `--expected`; they do not mutate
 campaign records.
 

@@ -237,8 +237,8 @@ const { editorEvidenceViolations } = await import(new URL('check-editor-device-e
 const violations = await findArchitectureViolations(root);
 violations.push(...(await releaseConfigurationReadiness(root)).violations);
 for (const [segments, file, check] of [
-  [['docs', 'connector', 'evidence'], 'live-compatibility-matrix.json', connectorEvidenceViolations],
-  [['docs', 'sql-editor', 'device-evidence'], 'matrix.json', editorEvidenceViolations]
+  [['release', 'evidence', 'mysql-v1', 'projections', 'connector'], 'live-compatibility-matrix.json', connectorEvidenceViolations],
+  [['release', 'evidence', 'mysql-v1', 'projections', 'sql-editor'], 'matrix.json', editorEvidenceViolations]
 ]) {
   const evidenceRoot = join(root, ...segments);
   violations.push(...check(JSON.parse(await readFile(join(evidenceRoot, file), 'utf8')), evidenceRoot));
@@ -697,7 +697,7 @@ async function runCheck(check, artifactRoot, runCommand) {
   if (check.kind === 'campaign-inventory') {
     try {
       const acceptance = JSON.parse(await readFile(
-        join(check.cwd, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+        join(check.cwd, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'));
       scenarioCoverage = inspectScenarioInventory(
         JSON.parse(stdout), acceptance, check.nativeRegistrations, violations);
     } catch (error) {

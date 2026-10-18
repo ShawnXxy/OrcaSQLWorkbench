@@ -115,7 +115,7 @@ flowchart LR
 | 服务器指标（只读监控） | `orcasql_core/.../metrics/` · `entry/.../features/server-metrics/` | [`server-metrics/design.md`](docs/server-metrics/design.md) |
 | 日志与诊断 | `orcasql_core/.../core/diagnostics/` | [`logging/design.md`](docs/logging/design.md) |
 | UI 外壳 | `entry/` | [`ui/design.md`](docs/ui/design.md) · [交互原型](docs/ui/mockup.html) |
-| 构建与发布 | `.github/` · `tools/` | [`release/design.md`](docs/release/design.md) |
+| 构建与发布 | `.github/` · `tools/` · `release/` | [`release/design.md`](docs/release/design.md) |
 
 ---
 

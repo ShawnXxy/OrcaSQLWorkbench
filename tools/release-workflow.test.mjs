@@ -20,6 +20,83 @@ test('accepts the repository while unsupported release paths remain absent', () 
   assert.match(result.stdout, /Release automation remains safely blocked\./);
 });
 
+test('keeps operational release records outside the documentation tree', async () => {
+  const movedRecords = [
+    ['docs/release/release-prerequisites.json', 'release/config/release-prerequisites.json'],
+    ['docs/release/toolchain-evidence.json', 'release/config/toolchain-evidence.json'],
+    ['docs/release/artifact-storage.json', 'release/config/artifact-storage.json'],
+    ['docs/release/hosted-build-input.json', 'release/config/hosted-build-input.json'],
+    ['docs/release/mysql-v1-acceptance.json', 'release/contracts/mysql-v1-acceptance.json'],
+    ['docs/connector/evidence/required-cases.json', 'release/contracts/connector-required-cases.json'],
+    ['docs/release/mysql-v1-evidence/schema.json', 'release/schemas/mysql-v1-campaign.schema.json'],
+    ['docs/connector/evidence/schema.json', 'release/schemas/connector-evidence.schema.json'],
+    ['docs/sql-editor/device-evidence/schema.json', 'release/schemas/editor-device-evidence.schema.json'],
+    ['docs/release/mysql-v1-evidence/campaign.json', 'release/evidence/mysql-v1/campaign.json'],
+    ['docs/connector/evidence/live-compatibility-matrix.json',
+      'release/evidence/mysql-v1/projections/connector/live-compatibility-matrix.json'],
+    ['docs/sql-editor/device-evidence/matrix.json',
+      'release/evidence/mysql-v1/projections/sql-editor/matrix.json']
+  ];
+  for (const [previous, current] of movedRecords) {
+    JSON.parse(await readFile(join(repoRoot, ...current.split('/')), 'utf8'));
+    await assert.rejects(nativeFs.promises.lstat(join(repoRoot, ...previous.split('/'))),
+      { code: 'ENOENT' }, previous);
+  }
+  for (const path of [
+    'docs/release/mysql-v1-evidence.md',
+    'docs/release/development-release.workflow.json',
+    'docs/release/development-release.html',
+    'docs/release/development-release.LICENSE.txt',
+    'docs/connector/evidence/README.md',
+    'docs/connector/evidence/fixtures.md',
+    'docs/sql-editor/device-evidence/README.md'
+  ]) {
+    assert.equal((await nativeFs.promises.lstat(join(repoRoot, ...path.split('/')))).isFile(),
+      true, path);
+  }
+  const acceptance = JSON.parse(await readFile(
+    join(repoRoot, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'));
+  assert.equal(acceptance.requiredConnectorCaseSource, 'release/contracts/connector-required-cases.json');
+});
+
+test('release entry points keep setup and build inputs distinct under release/config', async () => {
+  const { scripts } = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+  assert.equal(scripts['build:unsigned-ci'],
+    'node tools/release-cli.mjs build-unsigned --input release/config/hosted-build-input.json');
+  const action = JSON.parse(await readFile(
+    join(repoRoot, '.github', 'actions', 'setup-harmonyos', 'action.yml'), 'utf8'));
+  assert.equal(action.runs.steps[0].run,
+    'node tools/release-cli.mjs setup-harmonyos --input release/config/hosted-setup-input.json');
+  const workflow = JSON.parse(await readFile(
+    join(repoRoot, '.github', 'workflows', 'release.yml'), 'utf8'));
+  assert.equal(workflow.jobs['draft-har'].if, false);
+  assert.deepEqual(workflow.jobs['draft-har'].steps.filter((step) => step.run).map((step) => step.run), [
+    'node tools/release-cli.mjs set-app-version --input release/config/version-input.json',
+    'node tools/release-cli.mjs setup-harmonyos --input release/config/hosted-build-input.json',
+    'node tools/release-cli.mjs release-har --input release/config/har-release-input.json'
+  ]);
+});
+
+test('obsolete documentation approvals cannot replace missing release configuration', async (t) => {
+  for (const [name, label] of [
+    ['release-prerequisites.json', 'release prerequisites'],
+    ['toolchain-evidence.json', 'toolchain evidence']
+  ]) {
+    await t.test(name, async (subtest) => {
+      const root = await createBlockedFixture(subtest);
+      await approveSigning(root, { fallback: false });
+      assert.equal((await releaseConfigurationReadiness(root)).capabilities.signingReady, true);
+      const previous = join(root, 'docs', 'release', name);
+      await mkdir(dirname(previous), { recursive: true });
+      await rename(join(root, 'release', 'config', name), previous);
+      const readiness = await releaseConfigurationReadiness(root);
+      assert.ok(Object.values(readiness.capabilities).every((ready) => ready === false));
+      assert.ok(readiness.violations.some((violation) => violation.startsWith(`${label}:`)),
+        readiness.violations.join('\n'));
+    });
+  }
+});
+
 test('admits only the exact code-completeness gate and fixture test entry points', async (t) => {
   const root = await createBlockedFixture(t);
   for (const name of ['check-mysql-v1-code-complete.mjs', 'check-mysql-v1-code-complete.test.mjs']) {
@@ -218,18 +295,18 @@ test('admits guarded source but rejects unapproved activation before adapter acc
 });
 
 test('readiness never authorizes an external or multiply linked approval document', async (t) => {
-  for (const kind of ['leaf', 'release-directory', 'docs-directory', 'hardlink']) {
+  for (const kind of ['leaf', 'config-directory', 'release-directory', 'hardlink']) {
     await t.test(kind, async (subtest) => {
       const root = await createBlockedFixture(subtest);
       const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-approval-'));
       subtest.after(() => rm(outside, { recursive: true, force: true }));
       await approveSigning(root, { fallback: false });
-      const document = join(root, 'docs', 'release', 'release-prerequisites.json');
+      const document = join(root, 'release', 'config', 'release-prerequisites.json');
       if (kind === 'hardlink') {
         await link(document, join(outside, 'approval.json'));
       } else {
         const source = kind === 'leaf' ? document :
-          kind === 'release-directory' ? join(root, 'docs', 'release') : join(root, 'docs');
+          kind === 'config-directory' ? join(root, 'release', 'config') : join(root, 'release');
         const target = join(outside, 'approved');
         await rename(source, target);
         await symlink(target, source,
@@ -249,7 +326,7 @@ test('readiness never authorizes an external or multiply linked approval documen
 test('readiness rejects oversized approval records before constructing an adapter', async (t) => {
   const root = await createBlockedFixture(t);
   await approveSigning(root, { fallback: false });
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   await writeFile(path, await readFile(path, 'utf8') + ' '.repeat(1024 * 1024));
   let factories = 0;
   const run = defineReleaseOperation('signingReady', async (adapter) => adapter());
@@ -265,7 +342,7 @@ test('ambiguous decoded approval keys never authorize a guarded adapter', async 
     '"approved": false, "\\u0061pproved": true']) {
     const root = await createBlockedFixture(t);
     await approveSigning(root, { fallback: false });
-    const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+    const path = join(root, 'release', 'config', 'release-prerequisites.json');
     const original = await readFile(path, 'utf8');
     assert.ok(original.includes('"approved": true'));
     await writeFile(path, original.replace('"approved": true', duplicate));
@@ -421,7 +498,7 @@ test('root identity is checked after readiness reads and before any adapter fact
   let replaced = false;
   t.mock.method(nativeFs.promises, 'open', async (path, ...args) => {
     const handle = await originalOpen(path, ...args);
-    if (path !== join(root, 'docs', 'release', 'toolchain-evidence.json')) return handle;
+    if (path !== join(root, 'release', 'config', 'toolchain-evidence.json')) return handle;
     return {
       stat: (options) => handle.stat(options),
       read: (...parameters) => handle.read(...parameters),
@@ -459,18 +536,18 @@ test('admitted approval files cannot change parent custody or contents during la
       });
       await assert.rejects(run({ root }, async () => {
         if (mutation === 'parent') {
-          const directory = join(root, 'docs', 'release');
+          const directory = join(root, 'release', 'config');
           const saved = join(root, 'original-policy');
           await rename(directory, saved);
           await cp(saved, directory, { recursive: true });
         } else if (mutation === 'file') {
-          const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+          const path = join(root, 'release', 'config', 'release-prerequisites.json');
           const saved = join(root, 'original-policy.json');
           await rename(path, saved);
           await nativeFs.promises.copyFile(saved, path);
         } else {
           const name = mutation === 'prerequisites' ? 'release-prerequisites.json' : 'toolchain-evidence.json';
-          const path = join(root, 'docs', 'release', name);
+          const path = join(root, 'release', 'config', name);
           await writeFile(path, await readFile(path, 'utf8') + '\n');
         }
         return { root, perform() { effects++; return 'must not execute'; } };
@@ -488,7 +565,7 @@ test('effect checkpoints retain the admitted policy rather than accepting later 
   await approveHostedCi(root);
   let effects = 0;
   const run = defineReleaseOperation('hostedCiReady', async (operations) => {
-    const path = join(root, 'docs', 'release', 'toolchain-evidence.json');
+    const path = join(root, 'release', 'config', 'toolchain-evidence.json');
     await writeFile(path, '{"schemaVersion":1,"hostedConfigurationReady":true,"replacement":true}');
     await operations.verifyRoot();
     effects++;
@@ -610,7 +687,7 @@ test('configuration exposes only its existing report fields while retaining opaq
   assert.deepEqual(readiness.violations, []);
   assert.equal(Object.getOwnPropertyDescriptor(readiness, 'verifyPolicy').writable, false);
   await readiness.verifyPolicy();
-  const path = join(root, 'docs', 'release', 'toolchain-evidence.json');
+  const path = join(root, 'release', 'config', 'toolchain-evidence.json');
   await writeFile(path, await readFile(path, 'utf8') + '\n');
   await assert.rejects(readiness.verifyPolicy(), /policy or reviewed source changed/);
 });
@@ -778,9 +855,9 @@ test('does not activate a sibling lane through shared signing approval or flags'
 test('activates version mutation only from its own approved policy', async (t) => {
   const root = await createBlockedFixture(t);
   await approveDraftRelease(root);
-  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+  await writeFixture(root, 'release/config/toolchain-evidence.json',
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }, null, 2) + '\n');
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.githubRelease.approved = false;
   await writeFile(path, JSON.stringify(prerequisites, null, 2) + '\n', 'utf8');
@@ -865,7 +942,7 @@ test('manual APP approval fails closed before adapter access', async (t) => {
     await t.test(label, async (subtest) => {
       const root = await createBlockedFixture(subtest);
       await approveManualApp(root);
-      const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+      const path = join(root, 'release', 'config', 'release-prerequisites.json');
       const prerequisites = JSON.parse(await readFile(path, 'utf8'));
       change(prerequisites);
       await writeFile(path, JSON.stringify(prerequisites));
@@ -894,7 +971,7 @@ test('manual APP readiness retains the application and policy snapshots', async 
       const readiness = await releaseConfigurationReadiness(root);
       assert.equal(readiness.capabilities.appBuildReady, true);
       const path = field === 'policy'
-        ? join(root, 'docs', 'release', 'release-prerequisites.json')
+        ? join(root, 'release', 'config', 'release-prerequisites.json')
         : join(root, 'AppScope', 'app.json5');
       const document = JSON.parse(await readFile(path, 'utf8'));
       if (field === 'policy') document.localAppBuild.approved = false;
@@ -908,7 +985,7 @@ test('manual APP readiness retains the application and policy snapshots', async 
 test('rejects malformed approved policy before sensitive operations', async (t) => {
   const root = await createBlockedFixture(t);
   await approveSigning(root, { fallback: false });
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.signing.secretNames = [];
   prerequisites.enablement.enabledValue = 'TRUE';
@@ -938,7 +1015,7 @@ test('rechecks policy on every operation and propagates adapter failures', async
     perform: () => { throw failure; }
   }), (error) => error === failure);
 
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   const effects = [];
   for (const approved of [false, 'true']) {
@@ -1139,7 +1216,8 @@ test('runs the fast CI gate when release evidence changes', async () => {
     '.github/workflows/**',
     'AppScope/app.json5',
     'build-profile.json5',
-    'docs/release/**'
+    'docs/release/**',
+    'release/**'
   ]) {
     assert.equal(workflowPathCount(workflow, path), 2);
   }
@@ -1386,11 +1464,11 @@ test('rejects an alternate workflow filename while release prerequisites are blo
 
 test('rejects a release workflow before the GitHub Release contract is approved', async (t) => {
   const root = await createBlockedFixture(t);
-  const toolchainPath = join(root, 'docs', 'release', 'toolchain-evidence.json');
+  const toolchainPath = join(root, 'release', 'config', 'toolchain-evidence.json');
   await writeFile(toolchainPath,
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n',
     'utf8');
-  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisitesPath = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
   prerequisites.tagVersionPolicy = {
     approved: true,
@@ -1454,7 +1532,7 @@ test('rejects signing configuration and tooling before signing is approved', asy
 
 test('rejects partially configured fallback details', async (t) => {
   const root = await createBlockedFixture(t);
-  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisitesPath = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
   prerequisites.signing = {
     approved: true,
@@ -1531,7 +1609,7 @@ test('rejects unguarded fallback and AppGallery source while allowing offline te
 
 test('requires an exact AppGallery success status when publication is approved', async (t) => {
   const root = await createBlockedFixture(t);
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.appGallery = {
     approved: true,
@@ -1737,7 +1815,7 @@ test('does not accept blocked values masked by nested JSON5 properties', async (
 
 test('rejects unsupported toolchain evidence schema versions', async (t) => {
   const root = await createBlockedFixture(t);
-  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+  await writeFixture(root, 'release/config/toolchain-evidence.json',
     JSON.stringify({ schemaVersion: 2, hostedConfigurationReady: false }, null, 2) + '\n');
 
   const result = runChecker(root);
@@ -1848,7 +1926,7 @@ test('decodes JSON5 unicode and hexadecimal string escapes', () => {
 
 test('rejects drift from the specified enablement variables and exact enabled value', async (t) => {
   const root = await createBlockedFixture(t);
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.enablement = {
     signingVariable: 'SIGNING_ENABLED',
@@ -1868,10 +1946,10 @@ async function createBlockedFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-release-readiness-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
-  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+  await writeFixture(root, 'release/config/toolchain-evidence.json',
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: false }, null, 2) + '\n');
   const prerequisites = JSON.stringify(blockedReleasePrerequisites(), null, 2);
-  await writeFixture(root, 'docs/release/release-prerequisites.json', prerequisites);
+  await writeFixture(root, 'release/config/release-prerequisites.json', prerequisites);
   await writeFixture(root, 'AppScope/app.json5',
     '{ "app": { "vendor": "example" } }\n');
   await writeFixture(root, 'build-profile.json5',
@@ -1881,7 +1959,7 @@ async function createBlockedFixture(t) {
 
 async function approveDraftRelease(root) {
   await approveHostedCi(root);
-  const prerequisitesPath = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const prerequisitesPath = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(prerequisitesPath, 'utf8'));
   prerequisites.tagVersionPolicy = {
     approved: true,
@@ -1902,7 +1980,7 @@ async function approveDraftRelease(root) {
 }
 
 async function approveManualApp(root) {
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.applicationIdentity = {
     approved: true, bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', artifactType: 'app',
@@ -1927,7 +2005,7 @@ async function approveManualApp(root) {
 }
 
 async function approveHostedCi(root) {
-  await writeFixture(root, 'docs/release/toolchain-evidence.json',
+  await writeFixture(root, 'release/config/toolchain-evidence.json',
     JSON.stringify({ schemaVersion: 1, hostedConfigurationReady: true }, null, 2) + '\n');
 }
 
@@ -1936,7 +2014,7 @@ async function approveSigning(root, {
   fallback = true,
   references = true
 } = {}) {
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.signing = {
     approved: true,
@@ -1956,7 +2034,7 @@ async function approveSigning(root, {
 }
 
 async function approveAppGallery(root) {
-  const path = join(root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.appGallery = {
     approved: true,

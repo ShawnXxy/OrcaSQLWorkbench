@@ -28,7 +28,7 @@
     "audit:mysql-v1-logs": "node tools/audit-mysql-v1-logs.mjs",
     "verify:mysql-v1-migration": "node tools/verify-mysql-v1-migration.mjs",
     "setup:hosted": "node tools/release-cli.mjs setup-harmonyos",
-    "build:unsigned-ci": "node tools/release-cli.mjs build-unsigned --input docs/release/hosted-build-input.json",
+    "build:unsigned-ci": "node tools/release-cli.mjs build-unsigned --input release/config/hosted-build-input.json",
     "release:app:build": "node tools/release-cli.mjs build-app",
     "release:app:local": "pwsh -NoProfile -File tools/invoke-local-app-release.ps1",
     "test:toolchain-zip": "node --test tools/toolchain-zip.test.mjs",

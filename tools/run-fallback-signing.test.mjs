@@ -20,7 +20,7 @@ test('fallback exact flag and its independent approval reject before adapter acc
       root: fixture.root, environment: { RELEASE_SIGNING_ENABLED: value, RELEASE_AGC_ENABLED: 'true' }
     }, adapter), /must equal the exact string "true"/);
   }
-  const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+  const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
   const prerequisites = JSON.parse(await readFile(path, 'utf8'));
   prerequisites.signing.approved = false;
   await writeFile(path, JSON.stringify(prerequisites));
@@ -34,7 +34,7 @@ test('fallback rejects post-admission linked approval records before confirmatio
       const fixture = await fallbackFixture(subtest);
       const outside = await mkdtemp(join(tmpdir(), 'orcasql-outside-fallback-approval-'));
       subtest.after(() => rm(outside, { recursive: true, force: true }));
-      const record = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      const record = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
       fixture.adapter.provider.resolveIdentity = () => assert.fail('linked approval must not start provider work');
       fixture.adapter.protectDirectory = () => assert.fail('linked approval must not start credential staging');
       await assert.rejects(run({ root: fixture.root, environment: enabled }, async () => {
@@ -231,7 +231,7 @@ test('fallback rejects wrong release identity, mechanism and unapproved primary 
       'RELEASE_IDENTITY_CHANGED'],
     [(fixture) => { fixture.adapter.input.binding.mechanism = 'another-signer'; }, 'RELEASE_CONTRACT_INVALID'],
     [async (fixture) => {
-      const path = join(fixture.root, 'docs', 'release', 'release-prerequisites.json');
+      const path = join(fixture.root, 'release', 'config', 'release-prerequisites.json');
       const document = JSON.parse(await readFile(path, 'utf8'));
       Object.assign(document.signing, {
         primaryMechanism: 'approved-primary', configurationFields: ['fixture'], fileTypes: ['fixture'],
@@ -290,8 +290,8 @@ async function fallbackFixture(t) {
     fallbackTrigger: 'fixture-pre-sign-unavailable', references: ['offline-fixture-owner-contract']
   });
   for (const [path, content] of [
-    ['docs/release/release-prerequisites.json', JSON.stringify(prerequisites)],
-    ['docs/release/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
+    ['release/config/release-prerequisites.json', JSON.stringify(prerequisites)],
+    ['release/config/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}'],
     ['AppScope/app.json5', '{app:{vendor:"example"}}'],
     ['build-profile.json5', '{app:{signingConfigs:[]}}']
   ]) {

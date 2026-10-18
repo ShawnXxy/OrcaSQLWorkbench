@@ -11,7 +11,7 @@ import {
 
 const script = fileURLToPath(new URL('verify-mysql-v1-migration.mjs', import.meta.url));
 const acceptance = JSON.parse(readFileSync(
-  new URL('../docs/release/mysql-v1-acceptance.json', import.meta.url), 'utf8'));
+  new URL('../release/contracts/mysql-v1-acceptance.json', import.meta.url), 'utf8'));
 
 test('concrete backup/restore and device migration observations match frozen acceptance', (t) => {
   for (const purpose of ['restore-backup', 'migrate-device']) {

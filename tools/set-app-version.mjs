@@ -15,7 +15,7 @@ export const run = defineReleaseOperation('tagVersionReady', async (adapter) => 
     throw new Error('version input requires schemaVersion 1, root, and a safe release tag');
   }
   const policy = object((await readJsonWithin(root,
-    'docs/release/release-prerequisites.json')).tagVersionPolicy, 'tag policy');
+    'release/config/release-prerequisites.json')).tagVersionPolicy, 'tag policy');
   if (policy.approved !== true || typeof policy.tagPattern !== 'string' ||
     policy.tagPattern.length > 512 || !policy.tagPattern.startsWith('^') ||
     !policy.tagPattern.endsWith('$') || !['allow', 'reject'].includes(policy.preReleasePolicy) ||

@@ -17,7 +17,7 @@ import { mysqlV1EvidenceViolations } from './check-mysql-v1-evidence.mjs';
 import { checkMysqlV1EvidenceProjections } from './project-mysql-v1-evidence.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const CAMPAIGN = new URL('../docs/release/mysql-v1-evidence/campaign.json', import.meta.url);
+const CAMPAIGN = new URL('../release/evidence/mysql-v1/campaign.json', import.meta.url);
 
 test('executor rejects byte-identical directory-chain replacements before acquiring its lock', async (t) => {
   for (const scope of ['repository', 'release-parent', 'evidence-root']) {
@@ -468,7 +468,7 @@ test('preflight leaves the complete blocked campaign unchanged and refuses execu
 
 test('offline inventory covers every acceptance scenario without claiming physical execution', async () => {
   const acceptance = JSON.parse(await readFile(
-    new URL('../docs/release/mysql-v1-acceptance.json', import.meta.url), 'utf8'));
+    new URL('../release/contracts/mysql-v1-acceptance.json', import.meta.url), 'utf8'));
   const inventory = campaignScenarioInventory();
   assert.equal(inventory.length, 20);
   assert.deepEqual(inventory.map((entry) => entry.scenarioId).sort(),
@@ -561,7 +561,7 @@ test('migration dispatch independently binds the destination, backup and canonic
   const row = fixture.campaign.runs.find((value) => value.scenarioId === 'backup-restore-migration');
   const destination = fixture.campaign.devices.find((device) => device.fixtureId !== row.deviceFixture).fixtureId;
   const acceptance = JSON.parse(await readFile(
-    join(fixture.root, 'docs', 'release', 'mysql-v1-acceptance.json'), 'utf8'));
+    join(fixture.root, 'release', 'contracts', 'mysql-v1-acceptance.json'), 'utf8'));
   const ports = fixturePorts(fixture, (_receipt, request) => request.measurement
     ? { privateBundle: { inputRoot: join(dirname(fixture.root), 'private-offline-fixture'),
       manifestPath: 'migration.json' } }
@@ -749,7 +749,7 @@ test('input or production-source changes stop sequencing before the next operati
         if (request.binding.procedurePurpose !== 'install-production-hap') return;
         const path = target === 'source' ? fixture.source
           : target === 'campaign' ? join(fixture.evidenceRoot, 'campaign.json')
-            : join(fixture.root, 'docs', 'release', 'artifact-storage.json');
+            : join(fixture.root, 'release', 'config', 'artifact-storage.json');
         await writeFile(path, `${await readFile(path, 'utf8')}\n`);
       });
       await assert.rejects(executeMysqlV1Campaign({

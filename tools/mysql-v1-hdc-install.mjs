@@ -279,7 +279,7 @@ function assertLocalRegularPath(path, directory) {
 function writeInstallReceipt(admission, request, observedExitCode, revalidateCustody) {
   const { root, deviceApproval } = admission;
   revalidateCustody();
-  const artifacts = join(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts');
+  const artifacts = join(root, 'release', 'evidence', 'mysql-v1', 'artifacts');
   const artifactsIdentity = assertLocalRegularPath(artifacts, true);
   const directory = join(artifacts, request.binding.attemptId);
   revalidateCustody();

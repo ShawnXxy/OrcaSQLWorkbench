@@ -80,13 +80,13 @@ export async function writeMysqlV1EvidenceProjections(document, repositoryRoot =
   }
   await writeJson(
     root,
-    join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
+    join(root, 'release', 'evidence', 'mysql-v1', 'projections', 'connector', 'live-compatibility-matrix.json'),
     projections.connector,
     'connector projection'
   );
   await writeJson(
     root,
-    join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
+    join(root, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor', 'matrix.json'),
     projections.editor,
     'editor projection'
   );
@@ -116,14 +116,14 @@ export async function checkMysqlV1EvidenceProjections(
   const violations = [];
   await compareProjectionFile(
     root,
-    join(root, 'docs', 'connector', 'evidence', 'live-compatibility-matrix.json'),
+    join(root, 'release', 'evidence', 'mysql-v1', 'projections', 'connector', 'live-compatibility-matrix.json'),
     `${JSON.stringify(projections.connector, null, 2)}\n`,
     'connector projection',
     violations
   );
   await compareProjectionFile(
     root,
-    join(root, 'docs', 'sql-editor', 'device-evidence', 'matrix.json'),
+    join(root, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor', 'matrix.json'),
     `${JSON.stringify(projections.editor, null, 2)}\n`,
     'editor projection',
     violations
@@ -170,7 +170,7 @@ function projectConnectorRun(run, document, devices, copies) {
     value.observation = structuredClone(run.connectorCase.observation);
     value.evidence = projectEvidence(
       run,
-      'docs/connector/evidence/artifacts',
+      'release/evidence/mysql-v1/projections/connector/artifacts',
       copies
     );
   }
@@ -196,7 +196,7 @@ function projectEditorRun(run, document, devices, copies) {
     verdict: run.verdict,
     evidence: run.verdict === 'blocked'
       ? []
-      : projectEvidence(run, 'docs/sql-editor/device-evidence/artifacts', copies)
+      : projectEvidence(run, 'release/evidence/mysql-v1/projections/sql-editor/artifacts', copies)
   };
   if (run.verdict === 'blocked') {
     value.blockedReason = run.blockedReason;
@@ -210,7 +210,7 @@ function projectEvidence(run, destinationRoot, copies) {
     const sourceRelativePath = normalized.slice('artifacts/'.length);
     const relativeArtifactPath = `artifacts/${run.runId}/${sourceRelativePath}`;
     copies.push({
-      sourcePath: `docs/release/mysql-v1-evidence/${normalized}`,
+      sourcePath: `release/evidence/mysql-v1/${normalized}`,
       destinationPath: `${destinationRoot}/${run.runId}/${sourceRelativePath}`,
       sha256: artifact.sha256
     });
@@ -227,7 +227,7 @@ function projectServerMetricsMarkdown(document, devices, servers) {
     SERVER_METRICS_START,
     '## Unified MySQL v1 campaign projection',
     '',
-    'Generated from `docs/release/mysql-v1-evidence/campaign.json`.',
+    'Generated from `release/evidence/mysql-v1/campaign.json`.',
     'The summary intentionally excludes observations, artifact text, device models, server versions,',
     'authentication profiles, TLS profiles, endpoints, and process or metric values.',
     '',
@@ -338,7 +338,7 @@ function deduplicateCopies(copies) {
 }
 
 async function copyArtifact(root, copy) {
-  const sourceRoot = resolve(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts');
+  const sourceRoot = resolve(root, 'release', 'evidence', 'mysql-v1', 'artifacts');
   await assertSafeProjectionRoot(root, sourceRoot);
   const source = safeRepositoryPath(root, copy.sourcePath);
   if (!isStrictDescendant(sourceRoot, source)) {
@@ -364,8 +364,8 @@ async function copyArtifact(root, copy) {
 
   const destination = safeRepositoryPath(root, copy.destinationPath);
   const allowedDestinationRoots = [
-    resolve(root, 'docs', 'connector', 'evidence', 'artifacts'),
-    resolve(root, 'docs', 'sql-editor', 'device-evidence', 'artifacts')
+    resolve(root, 'release', 'evidence', 'mysql-v1', 'projections', 'connector', 'artifacts'),
+    resolve(root, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor', 'artifacts')
   ];
   const allowedRoot = allowedDestinationRoots.find((allowed) =>
     isStrictDescendant(allowed, destination));
@@ -420,7 +420,7 @@ async function validateProjectedArtifact(root, copy, violations) {
     sourceBytes = await readContainedRegularFile(
       root,
       copy.sourcePath,
-      resolve(root, 'docs', 'release', 'mysql-v1-evidence', 'artifacts'),
+      resolve(root, 'release', 'evidence', 'mysql-v1', 'artifacts'),
       'projection source'
     );
   } catch (error) {
@@ -438,8 +438,8 @@ async function validateProjectedArtifact(root, copy, violations) {
   try {
     const destination = safeRepositoryPath(root, copy.destinationPath);
     const allowedRoots = [
-      resolve(root, 'docs', 'connector', 'evidence', 'artifacts'),
-      resolve(root, 'docs', 'sql-editor', 'device-evidence', 'artifacts')
+      resolve(root, 'release', 'evidence', 'mysql-v1', 'projections', 'connector', 'artifacts'),
+      resolve(root, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor', 'artifacts')
     ];
     const allowedRoot = allowedRoots.find((value) =>
       isStrictDescendant(value, destination));
@@ -510,8 +510,8 @@ async function pruneStaleProjectedArtifacts(root, copies) {
 
 function projectionArtifactRoots(root) {
   return [
-    resolve(root, 'docs', 'connector', 'evidence', 'artifacts'),
-    resolve(root, 'docs', 'sql-editor', 'device-evidence', 'artifacts')
+    resolve(root, 'release', 'evidence', 'mysql-v1', 'projections', 'connector', 'artifacts'),
+    resolve(root, 'release', 'evidence', 'mysql-v1', 'projections', 'sql-editor', 'artifacts')
   ];
 }
 
@@ -838,9 +838,9 @@ async function main(args) {
   try {
     options = parseArguments(args);
     const root = resolve(options.root);
-    const { bytes } = await readFileWithin(root, 'docs/release/mysql-v1-evidence/campaign.json', 4 * 1024 * 1024);
+    const { bytes } = await readFileWithin(root, 'release/evidence/mysql-v1/campaign.json', 4 * 1024 * 1024);
     const campaign = parseJsonDocument(new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'campaign');
-    const evidenceRoot = join(root, 'docs', 'release', 'mysql-v1-evidence');
+    const evidenceRoot = join(root, 'release', 'evidence', 'mysql-v1');
     const violations = mysqlV1EvidenceViolations(campaign, evidenceRoot);
     if (violations.length > 0) {
       throw new Error(
