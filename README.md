@@ -2,11 +2,7 @@
 
 **鸿蒙原生数据库客户端 —— 用纯 ArkTS 实现的 MySQL 图形化工作台**
 
-OrcaSQL Workbench 是一款面向 **HarmonyOS NEXT** 的原生数据库客户端，定位与 MySQL Workbench、
-DBeaver、Navicat 相同：连接数据库、浏览对象、编写并执行 SQL、查看结果。它优先适配 **PC / 2in1**
-形态，并自适应平板。v1 正式支持 **MySQL**；**MariaDB 兼容性为实验性**，不阻塞 MySQL v1。
-MariaDB 的 `ed25519` 认证与服务器指标不受支持。完整验收契约见
-[`docs/release/mysql-v1-acceptance.md`](docs/release/mysql-v1-acceptance.md)。
+OrcaSQL Workbench 是一款面向 **HarmonyOS NEXT** 的原生数据库客户端，定位与 MySQL Workbench、 DBeaver、Navicat 相同：连接数据库、浏览对象、编写并执行 SQL、查看结果。它优先适配 **PC / 2in1** 形态，并自适应平板。v1 正式支持 **MySQL**；**MariaDB 兼容性为实验性**，不阻塞 MySQL v1。 MariaDB 的 `ed25519` 认证与服务器指标不受支持。完整验收契约见 [`docs/release/mysql-v1-acceptance.md`](docs/release/mysql-v1-acceptance.md)。
 
 > 📖 English documentation index: [`docs/README.md`](docs/README.md)
 
@@ -14,18 +10,13 @@ MariaDB 的 `ed25519` 认证与服务器指标不受支持。完整验收契约�
 
 ## 为什么这个项目值得存在
 
-HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js —— 没有 `net`、`tls`、`crypto`、
-`stream`、`Buffer`，也没有 npm 运行时解析；ArkTS 还禁止结构化类型、`any`、原型赋值、
-`Function.call/apply/bind`、`globalThis` 和动态 `require`。这些限制由 Hvigor 编译器强制执行，
-不是 lint 规则。
+HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js —— 没有 `net`、`tls`、`crypto`、 `stream`、`Buffer`，也没有 npm 运行时解析；ArkTS 还禁止结构化类型、`any`、原型赋值、 `Function.call/apply/bind`、`globalThis` 和动态 `require`。这些限制由 Hvigor 编译器强制执行， 不是 lint 规则。
 
-但鸿蒙**确实**提供了原始 TCP/TLS 套接字（`@ohos.net.socket`）和加密框架
-（`@kit.CryptoArchitectureKit`）。因此本项目采取的路线是：
+但鸿蒙**确实**提供了原始 TCP/TLS 套接字（`@ohos.net.socket`）和加密框架 （`@kit.CryptoArchitectureKit`）。因此本项目采取的路线是：
 
 > 把 MIT 协议的 `mysql2` / `mysqljs` 驱动的**协议层移植**到纯 ArkTS，运行在 Worker 线程上。
 
-这是**移植**，不是照着协议规范重写，也不是原样运行 JS。所以在协议代码里看到
-「从零写不会这么写」的地方，通常正是移植在忠实于原实现——这是刻意的。
+这是**移植**，不是照着协议规范重写，也不是原样运行 JS。所以在协议代码里看到 「从零写不会这么写」的地方，通常正是移植在忠实于原实现——这是刻意的。
 
 已评估并否决的替代方案（详见 [`docs/architecture.md`](docs/architecture.md) §3）：
 
@@ -45,18 +36,11 @@ HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js �
 | **M3 生产就绪** | 🚧 进行中 —— TLS 已实现；真实 TLS 服务器矩阵、CI 编译 ArkTS、发布自动化待完成 |
 | **M4 服务器指标** | 🚧 进行中 —— MySQL 5.7/8.x/9.x 源选择与确定性覆盖已实现；实时兼容性证据待完成；MariaDB 指标不受支持 |
 
-> ⚠️ **TLS 代码路径已实现，但尚未完成真机与真实 TLS 服务器矩阵验证。**
-> `SslMode` 会严格控制升级、证书链校验与主机名校验；投入生产前请在目标设备上通过
-> **Test Connection** 验证实际服务器。详见 [路线图 C4](docs/roadmap.md#c4)。
+> ⚠️ **TLS 代码路径已实现，但尚未完成真机与真实 TLS 服务器矩阵验证。** `SslMode` 会严格控制升级、证书链校验与主机名校验；投入生产前请在目标设备上通过 **Test Connection** 验证实际服务器。详见 [路线图 C4](docs/roadmap.md#c4)。
 >
-> 仓库内的兼容性证据契约与 `npm run check:connector-evidence` 只校验证据文档结构、阻塞行脚手架、制品路径/SHA-256
-> 规则与隐私约束，不等于兼容性结论。C4 / C5 / C9 / C10 的最终结论仍需在获批的 API 24 真机上，
-> 走生产 `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` 路径，并配合经操作员
-> 核验的隔离合成夹具；其中 C5 仅记录实验性 MariaDB 兼容性，不阻塞 MySQL v1。详见
-> [`docs/connector/evidence/README.md`](docs/connector/evidence/README.md)。
+> 仓库内的兼容性证据契约与 `npm run check:connector-evidence` 只校验证据文档结构、阻塞行脚手架、制品路径/SHA-256 规则与隐私约束，不等于兼容性结论。C4 / C5 / C9 / C10 的最终结论仍需在获批的 API 24 真机上， 走生产 `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` 路径，并配合经操作员 核验的隔离合成夹具；其中 C5 仅记录实验性 MariaDB 兼容性，不阻塞 MySQL v1。详见 [`docs/connector/evidence/README.md`](docs/connector/evidence/README.md)。
 
-完整的模块状态、待办事项与已知限制，以路线图为准：
-**[`docs/roadmap.md`](docs/roadmap.md)**
+完整的模块状态、待办事项与已知限制，以路线图为准： **[`docs/roadmap.md`](docs/roadmap.md)**
 
 ---
 
@@ -88,18 +72,13 @@ flowchart LR
 
 三条不可动摇的架构约束：
 
-1. **所有套接字与网络工作都在 Worker 线程上**，UI 线程永不阻塞；跨越 Worker 边界的只能是扁平的
-   `@Sendable` DTO。
-2. **`orcasql_core` 不引用任何 UI 代码**，它使用稳定包名 `@arkdb/mysql` 并保持可独立发布，
-   必须能原样抽离。`orcasql_core/Index.ets` 是它**唯一**的公开边界，深层导入会破坏这一契约。
-3. **数据库中立**：UI 与 Worker 只依赖 `DbConnection` / `DbDriverFactory` / `MetadataProvider`
-   与能力标志；`DriverRegistry.ets` 是全仓库唯一允许 import 具体驱动工厂的文件，代码中不允许出现
-   `driverId === 'mysql'` 这类分支。
+1. **所有套接字与网络工作都在 Worker 线程上**，UI 线程永不阻塞；跨越 Worker 边界的只能是扁平的 `@Sendable` DTO。
+2. **`orcasql_core` 不引用任何 UI 代码**，它使用稳定包名 `@arkdb/mysql` 并保持可独立发布， 必须能原样抽离。`orcasql_core/Index.ets` 是它**唯一**的公开边界，深层导入会破坏这一契约。
+3. **数据库中立**：UI 与 Worker 只依赖 `DbConnection` / `DbDriverFactory` / `MetadataProvider` 与能力标志；`DriverRegistry.ets` 是全仓库唯一允许 import 具体驱动工厂的文件，代码中不允许出现 `driverId === 'mysql'` 这类分支。
 
 这些约束由 [`tools/check-architecture.mjs`](tools/check-architecture.mjs) 静态校验，每个 PR 都会跑。
 
-完整的架构论证、ArkTS 语言限制、线程模型、可移植性契约与安全设计：
-**[`docs/architecture.md`](docs/architecture.md)**
+完整的架构论证、ArkTS 语言限制、线程模型、可移植性契约与安全设计： **[`docs/architecture.md`](docs/architecture.md)**
 
 ---
 
@@ -136,22 +115,18 @@ $env:PATH = "C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:PATH
     assembleHap --no-daemon
 ```
 
-完整的环境配置、构建/测试命令、代码约定与文档规范：
-**[`docs/contributing.md`](docs/contributing.md)**
+完整的环境配置、构建/测试命令、代码约定与文档规范： **[`docs/contributing.md`](docs/contributing.md)**
 
 ---
 
 ## 参与贡献
 
 1. 先读 [`docs/contributing.md`](docs/contributing.md)（环境、命令、ArkTS 约定、文档规范）。
-2. 从 [`docs/roadmap.md`](docs/roadmap.md) §4「待办清单」挑选任务 —— 每一条都带有代码引用，
-   可以自行核实是否仍然成立。
+2. 从 [`docs/roadmap.md`](docs/roadmap.md) §4「待办清单」挑选任务 —— 每一条都带有代码引用， 可以自行核实是否仍然成立。
 3. 改动前先读对应模块的 `design.md`，改动后同步更新它。
 4. 提交前跑 `npm run check:sql-editor`。
 
-> **文档语言策略。** 只有本项目入口（本 README）提供中文。`docs/` 下的架构、路线图与各模块设计
-> 文档**统一使用英文**：双语深度设计文档必然会失步，而过期的译文比没有译文更糟；何况其中的标识符、
-> ArkTS/HarmonyOS API 名称与 MySQL 协议术语本身就是英文。
+> **文档语言策略。** 只有本项目入口（本 README）提供中文。`docs/` 下的架构、路线图与各模块设计 文档**统一使用英文**：双语深度设计文档必然会失步，而过期的译文比没有译文更糟；何况其中的标识符、 ArkTS/HarmonyOS API 名称与 MySQL 协议术语本身就是英文。
 
 ---
 

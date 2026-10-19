@@ -1,9 +1,6 @@
 # `@arkdb/mysql` — OrcaSQL MySQL Connector (`orcasql_core`)
 
-A **pure-ArkTS MySQL driver for HarmonyOS**, packaged as a **headless, UI-free HAR**.
-It implements the MySQL client/server wire protocol directly on HarmonyOS sockets and
-crypto — no Node.js, no native C — so any HarmonyOS project can open a MySQL connection,
-authenticate, run SQL, and read typed result sets.
+A **pure-ArkTS MySQL driver for HarmonyOS**, packaged as a **headless, UI-free HAR**. It implements the MySQL client/server wire protocol directly on HarmonyOS sockets and crypto — no Node.js, no native C — so any HarmonyOS project can open a MySQL connection, authenticate, run SQL, and read typed result sets.
 
 | | |
 |---|---|
@@ -13,29 +10,17 @@ authenticate, run SQL, and read typed result sets.
 | **Status** | Plain TCP, in-handshake TLS, and the MySQL server-metrics adapter are implemented. Live TLS/MariaDB/cancellation verdicts and server-metrics compatibility remain unverified. See [status](#current-status). |
 | **Design docs** | [../docs/connector/design.md](../docs/connector/design.md) · [../docs/server-metrics/design.md](../docs/server-metrics/design.md) · [server-metrics live evidence](../docs/server-metrics/evidence.md) · [../docs/roadmap.md](../docs/roadmap.md#41-connector) · [../docs/architecture.md](../docs/architecture.md) |
 
-The source separates database-neutral contracts under `src/main/ets/core/` from the
-MySQL/MariaDB implementation under `src/main/ets/mysql/`. The package remains `@arkdb/mysql`;
-the neutral folder can be extracted to `@arkdb/core` once a second driver proves the boundary.
+The source separates database-neutral contracts under `src/main/ets/core/` from the MySQL/MariaDB implementation under `src/main/ets/mysql/`. The package remains `@arkdb/mysql`; the neutral folder can be extracted to `@arkdb/core` once a second driver proves the boundary.
 
-> **Why pure ArkTS?** HarmonyOS isn't Node.js and ships no network MySQL driver, but it
-> exposes raw TCP/TLS sockets (`@ohos.net.socket`) and a crypto framework
-> (`@kit.CryptoArchitectureKit`). This module ports the protocol layer of the MIT-licensed
-> `mysql2`/`mysqljs` onto those Kits. Full rationale in
-> [../docs/architecture.md](../docs/architecture.md#3-connecting-to-mysql-from-harmonyos).
+> **Why pure ArkTS?** HarmonyOS isn't Node.js and ships no network MySQL driver, but it exposes raw TCP/TLS sockets (`@ohos.net.socket`) and a crypto framework (`@kit.CryptoArchitectureKit`). This module ports the protocol layer of the MIT-licensed `mysql2`/`mysqljs` onto those Kits. Full rationale in [../docs/architecture.md](../docs/architecture.md#3-connecting-to-mysql-from-harmonyos).
 >
-> **Evidence boundary.** `npm run check:connector-evidence` validates the repository evidence
-> package only — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. Live C4/C5/C9/C10
-> verdicts still require the production `ConnectionDialog` → `EngineRpcClient` → Worker →
-> `MySqlConnection` path on approved physical API-24 devices against operator-verified isolated
-> synthetic fixtures.
+> **Evidence boundary.** `npm run check:connector-evidence` validates the repository evidence package only — document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. Live C4/C5/C9/C10 verdicts still require the production `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path on approved physical API-24 devices against operator-verified isolated synthetic fixtures.
 
 ---
 
 ## Public API
 
-Everything is re-exported from the package barrel ([`Index.ets`](./Index.ets)). Consumers
-import **only** from the package name — never internal paths — so the driver can later move
-from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub release with no consumer change.
+Everything is re-exported from the package barrel ([`Index.ets`](./Index.ets)). Consumers import **only** from the package name — never internal paths — so the driver can later move from in-repo source (`file:../orcasql_core`) to an ohpm/GitHub release with no consumer change.
 
 ```typescript
 import {
@@ -54,15 +39,11 @@ import {
 } from '@arkdb/mysql';
 ```
 
-Application infrastructure should prefer `DbConnection` and `DbDriverFactory`. Concrete
-`MySqlConnection` imports belong only in a driver composition root.
+Application infrastructure should prefer `DbConnection` and `DbDriverFactory`. Concrete `MySqlConnection` imports belong only in a driver composition root.
 
 ### Connection
 
-`MySqlConnection` is the exported concrete implementation and can be created directly or through
-`createMySqlConnection()` / `MySqlDriverFactory`. Application infrastructure should prefer the
-factory and neutral `DbConnection` contract. A connection is **not thread-safe** — run one instance
-per Worker session and keep requests serialized.
+`MySqlConnection` is the exported concrete implementation and can be created directly or through `createMySqlConnection()` / `MySqlDriverFactory`. Application infrastructure should prefer the factory and neutral `DbConnection` contract. A connection is **not thread-safe** — run one instance per Worker session and keep requests serialized.
 
 ```typescript
 function createMySqlConnection(config: ConnectionConfig, password: string): MySqlConnection;
@@ -83,58 +64,31 @@ class MySqlConnection {
 }
 ```
 
-The **password is never part of `ConnectionConfig`** — it is passed separately to the factory.
-The host app stores it in the Asset Store Kit, keyed by `ConnectionConfig.id`.
+The **password is never part of `ConnectionConfig`** — it is passed separately to the factory. The host app stores it in the Asset Store Kit, keyed by `ConnectionConfig.id`.
 
-`query()` is the buffered compatibility API used by metadata callers. It now collects the bounded
-`queryStream()` events, preserves additional protocol result sets under `additionalResults`, and
-returns normalized autocommit/transaction status. Streaming sinks are awaited to provide engine-level
-backpressure; row, decoded-byte, result-count, and synchronization-drain budgets are configurable.
-Awaiting a sink does not pause socket delivery. The neutral transport has a separate bounded
-receive queue and fails closed on overflow, including while a sink is awaiting an ACK; see
-[transport policy](../docs/connector/design.md#2-transport-layer).
+`query()` is the buffered compatibility API used by metadata callers. It now collects the bounded `queryStream()` events, preserves additional protocol result sets under `additionalResults`, and returns normalized autocommit/transaction status. Streaming sinks are awaited to provide engine-level backpressure; row, decoded-byte, result-count, and synchronization-drain budgets are configurable. Awaiting a sink does not pause socket delivery. The neutral transport has a separate bounded receive queue and fails closed on overflow, including while a sink is awaiting an ACK; see [transport policy](../docs/connector/design.md#2-transport-layer).
 
 ### Driver factory and metadata
 
-`MySqlDriverFactory` implements the neutral `DbDriverFactory` contract. It creates connections,
-publishes capability flags, and creates metadata/execution-control adapters. The metadata provider owns
-metadata SQL, including ordered table indexes and foreign keys. Scoped names use bounded UTF-8 hex
-literals instead of SQL-mode-dependent backslash escaping. `MySqlExecutionController` alone owns fixed
-`KILL QUERY` construction, so the application Worker contains no MySQL SQL. `supportsGracefulCancel` is
-`true`, so the UI offers cancellation; the
-live cancel/reuse/race test matrix that would confirm the control-connection path under load is still
-outstanding — see [roadmap C9](../docs/roadmap.md#c9).
+`MySqlDriverFactory` implements the neutral `DbDriverFactory` contract. It creates connections, publishes capability flags, and creates metadata/execution-control adapters. The metadata provider owns metadata SQL, including ordered table indexes and foreign keys. Scoped names use bounded UTF-8 hex literals instead of SQL-mode-dependent backslash escaping. `MySqlExecutionController` alone owns fixed `KILL QUERY` construction, so the application Worker contains no MySQL SQL. `supportsGracefulCancel` is `true`, so the UI offers cancellation; the live cancel/reuse/race test matrix that would confirm the control-connection path under load is still outstanding — see [roadmap C9](../docs/roadmap.md#c9).
 
 ### Server metrics
 
-`DbDriverFactory.createServerMetricsProvider(connection)` returns the neutral
-`ServerMetricsProvider` contract when `capabilities.supportsServerMetrics` is `true`. Its category
-snapshots use exact `bigint` gauges and counters, bounded process and replication rows, and typed
-availability without raw server errors. Application code uses this neutral seam and must not import
-an internal MySQL provider. The fixed MySQL statements, product selection, fields, units, session
-ownership, RPC contract, and privacy boundary are documented in
-[../docs/server-metrics/design.md](../docs/server-metrics/design.md). The blocked live compatibility
-matrix is [../docs/server-metrics/evidence.md](../docs/server-metrics/evidence.md).
+`DbDriverFactory.createServerMetricsProvider(connection)` returns the neutral `ServerMetricsProvider` contract when `capabilities.supportsServerMetrics` is `true`. Its category snapshots use exact `bigint` gauges and counters, bounded process and replication rows, and typed availability without raw server errors. Application code uses this neutral seam and must not import an internal MySQL provider. The fixed MySQL statements, product selection, fields, units, session ownership, RPC contract, and privacy boundary are documented in [../docs/server-metrics/design.md](../docs/server-metrics/design.md). The blocked live compatibility matrix is [../docs/server-metrics/evidence.md](../docs/server-metrics/evidence.md).
 
 ### Configuration model
 
-`ConnectionConfig` is **one universal type for every engine** (common core + `driverId` tag +
-optional engine-specific fields), with defaults, `validate()`, and `clone()`. It is a **plain
-class** (not `@Sendable`) — only small flat `@Sendable` DTOs cross the UI↔Worker bridge. Field
-shapes are documented in [../docs/connector/design.md](../docs/connector/design.md#9-configuration-model).
+`ConnectionConfig` is **one universal type for every engine** (common core + `driverId` tag + optional engine-specific fields), with defaults, `validate()`, and `clone()`. It is a **plain class** (not `@Sendable`) — only small flat `@Sendable` DTOs cross the UI↔Worker bridge. Field shapes are documented in [../docs/connector/design.md](../docs/connector/design.md#9-configuration-model).
 
 ### Errors
 
-All failures surface as a typed `OrcaSqlError { kind, code?, sqlState?, message }`, where
-`kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`. Server
-`ERR` packets carry the MySQL error code + 5-char SQLSTATE + message verbatim.
+All failures surface as a typed `OrcaSqlError { kind, code?, sqlState?, message }`, where `kind ∈ { Network, Tls, Auth, Protocol, Server, Timeout, Cancelled, Validation }`. Server `ERR` packets carry the MySQL error code + 5-char SQLSTATE + message verbatim.
 
 ---
 
 ## Architecture
 
-The engine has one strict dependency rule: **MySQL implementation may depend on core; core never
-depends on MySQL**. The package barrel composes both surfaces.
+The engine has one strict dependency rule: **MySQL implementation may depend on core; core never depends on MySQL**. The package barrel composes both surfaces.
 
 ```
 core/                              database-neutral, extractable contracts
@@ -170,8 +124,7 @@ mysql/                             MySQL/MariaDB-only implementation
 
 ## Production file map
 
-Paths below are relative to `orcasql_core/`. Tests, manifests, and generated build files are
-intentionally excluded.
+Paths below are relative to `orcasql_core/`. Tests, manifests, and generated build files are intentionally excluded.
 
 ### Package boundary and neutral core
 
@@ -232,48 +185,26 @@ intentionally excluded.
 A `connect()` call runs this sequence:
 
 1. **TCP connect** to `host:port` with `connectTimeoutMs` (`TcpTransport`).
-2. **Read Handshake v10** — salt, capability flags, default auth plugin, charset. The server
-   **family** (MySQL vs MariaDB) is detected from the version string (`5.5.5-` prefix → MariaDB,
-   prefix stripped).
-3. **Apply `SslMode`.** When selected and offered by the server, send `CLIENT_SSL`, write the
-   SSL Request, and upgrade the same `TCPSocket` to `TLSSocket` before credentials.
+2. **Read Handshake v10** — salt, capability flags, default auth plugin, charset. The server **family** (MySQL vs MariaDB) is detected from the version string (`5.5.5-` prefix → MariaDB, prefix stripped).
+3. **Apply `SslMode`.** When selected and offered by the server, send `CLIENT_SSL`, write the SSL Request, and upgrade the same `TCPSocket` to `TLSSocket` before credentials.
 4. **Compute the auth response** for the server's plugin:
    - `mysql_native_password` — SHA-1 scramble.
-   - `caching_sha2_password` — fast path (SHA-256 scramble); full path requests the server's
-     RSA public key and sends `RSA-OAEP(pwd ⊕ salt)` on plaintext, or sends the password inside TLS.
+   - `caching_sha2_password` — fast path (SHA-256 scramble); full path requests the server's RSA public key and sends `RSA-OAEP(pwd ⊕ salt)` on plaintext, or sends the password inside TLS.
    - `AuthSwitchRequest` is handled by recomputing with the new plugin + salt.
 5. **Send the Handshake Response** and read OK / ERR.
 
-After authentication, `query(sql)` sends `COM_QUERY` and parses the text protocol result set into
-a `QueryResult` (`columns`, `rows`, `executionTimeMs`, …). `ping()`, `useDatabase()`, and `close()`
-map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
+After authentication, `query(sql)` sends `COM_QUERY` and parses the text protocol result set into a `QueryResult` (`columns`, `rows`, `executionTimeMs`, …). `ping()`, `useDatabase()`, and `close()` map to `COM_PING` / `COM_INIT_DB` / `COM_QUIT`.
 
 ### Current status
 
-- ✅ **Plain-TCP connect**, `mysql_native_password`, `caching_sha2_password` (fast + RSA full),
-  `COM_QUERY` text result sets, `PING`/`INIT_DB`/`QUIT`, utf8mb4 typed values.
-- ✅ **Editor-safe query foundation:** bounded awaited chunks, classic/deprecated EOF status,
-  multiple protocol result sets, normalized transaction status, row/byte/result/drain safety caps,
-  and recoverable ordinary server errors.
-- ✅ **Protocol regression coverage:** fixed-width and length-encoded codecs, NULL/string boundaries,
-  fragmented and 16 MiB packet framing, sequence reset/wrap, native/caching-SHA2 vectors, cyclic
-  password obfuscation, and randomized OAEP expectations run in the HAR test target. Immutable
-  upstream references and fixed bytes are recorded in
-  [protocol-test-provenance.md](../docs/connector/protocol-test-provenance.md).
-- ✅ **TLS implementation:** strict `SslMode` negotiation, in-place TCP→TLS upgrade, system/custom
-  CA validation, optional client certificate/key, TLS 1.2/1.3 selection, and explicit hostname
-  verification. `MySqlDriverFactory` reports `supportsSsl = true`.
-- ✅ **Runtime-verified** against MySQL 8.0.44 (Azure) over plain TCP through the object browser
-  (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
-- ✅ **Repository evidence contract/checker** stored under
-  [../docs/connector/evidence/README.md](../docs/connector/evidence/README.md) for C4/C5/C9/C10.
-- ✅ **Server metrics implementation:** neutral provider contracts and capability, fixed MySQL-only
-  queries, exact counters, and explicit MariaDB `unsupported` category results. Deterministic
-  coverage is recorded in [../docs/server-metrics/evidence.md](../docs/server-metrics/evidence.md);
-  it does not establish MySQL or MariaDB live compatibility.
-- ⚠️ Still unverified on a target device/live server: TLS and caching-SHA2 full auth over TLS;
-  caching-SHA2 RSA full auth, MariaDB, cancellation races/session reuse, and large edge
-  results.
+- ✅ **Plain-TCP connect**, `mysql_native_password`, `caching_sha2_password` (fast + RSA full), `COM_QUERY` text result sets, `PING`/`INIT_DB`/`QUIT`, utf8mb4 typed values.
+- ✅ **Editor-safe query foundation:** bounded awaited chunks, classic/deprecated EOF status, multiple protocol result sets, normalized transaction status, row/byte/result/drain safety caps, and recoverable ordinary server errors.
+- ✅ **Protocol regression coverage:** fixed-width and length-encoded codecs, NULL/string boundaries, fragmented and 16 MiB packet framing, sequence reset/wrap, native/caching-SHA2 vectors, cyclic password obfuscation, and randomized OAEP expectations run in the HAR test target. Immutable upstream references and fixed bytes are recorded in [protocol-test-provenance.md](../docs/connector/protocol-test-provenance.md).
+- ✅ **TLS implementation:** strict `SslMode` negotiation, in-place TCP→TLS upgrade, system/custom CA validation, optional client certificate/key, TLS 1.2/1.3 selection, and explicit hostname verification. `MySqlDriverFactory` reports `supportsSsl = true`.
+- ✅ **Runtime-verified** against MySQL 8.0.44 (Azure) over plain TCP through the object browser (`caching_sha2_password` fast auth, `SHOW DATABASES`, and `information_schema` results).
+- ✅ **Repository evidence contract/checker** stored under [../docs/connector/evidence/README.md](../docs/connector/evidence/README.md) for C4/C5/C9/C10.
+- ✅ **Server metrics implementation:** neutral provider contracts and capability, fixed MySQL-only queries, exact counters, and explicit MariaDB `unsupported` category results. Deterministic coverage is recorded in [../docs/server-metrics/evidence.md](../docs/server-metrics/evidence.md); it does not establish MySQL or MariaDB live compatibility.
+- ⚠️ Still unverified on a target device/live server: TLS and caching-SHA2 full auth over TLS; caching-SHA2 RSA full auth, MariaDB, cancellation races/session reuse, and large edge results.
 
 Remaining connector work is tracked in [../docs/roadmap.md § 4.1](../docs/roadmap.md#41-connector).
 
@@ -300,9 +231,7 @@ try {
 }
 ```
 
-> **Threading.** In OrcaSQL the connection lives on a Worker thread; the UI talks to it through a
-> Promise-based RPC bridge (`EngineRpcClient` ↔ `engine.worker.ets`). The driver itself is transport-agnostic
-> about that — it just needs `ohos.permission.INTERNET` declared by the host app.
+> **Threading.** In OrcaSQL the connection lives on a Worker thread; the UI talks to it through a Promise-based RPC bridge (`EngineRpcClient` ↔ `engine.worker.ets`). The driver itself is transport-agnostic about that — it just needs `ohos.permission.INTERNET` declared by the host app.
 
 ---
 
@@ -328,11 +257,7 @@ To consume it from the app, `entry/oh-package.json5` references it by path and i
 ## Conventions
 
 - **Headless:** no UI / ArkUI imports in this module — keeps it independently testable and reusable.
-- **Import by package name only** (`@arkdb/mysql`), never internal paths — preserves the portability
-  contract ([../docs/architecture.md](../docs/architecture.md#44-reusability--distribution-portability-contract)).
+- **Import by package name only** (`@arkdb/mysql`), never internal paths — preserves the portability contract ([../docs/architecture.md](../docs/architecture.md#44-reusability--distribution-portability-contract)).
 - **One universal `ConnectionConfig`** for all engines; no per-engine config subtypes.
-- **Neutral dependency rule:** application/Worker code uses `DbConnection`, `DbDriverFactory`,
-  `MetadataProvider`, `ServerMetricsProvider`, and capability flags. Only a composition root selects
-  `MySqlDriverFactory`; the internal `MySqlServerMetricsProvider` is not part of the public API.
-- The wire protocol is shared between MySQL and MariaDB; the engine detects the server family, but
-  MariaDB is **not offered as a separate UI engine** in the current build.
+- **Neutral dependency rule:** application/Worker code uses `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, and capability flags. Only a composition root selects `MySqlDriverFactory`; the internal `MySqlServerMetricsProvider` is not part of the public API.
+- The wire protocol is shared between MySQL and MariaDB; the engine detects the server family, but MariaDB is **not offered as a separate UI engine** in the current build.

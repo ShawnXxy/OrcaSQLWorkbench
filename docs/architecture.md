@@ -9,12 +9,7 @@
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |
 
-> **Cross-cutting reference.** The frozen release scope is in
-> [release/mysql-v1-acceptance.md](./release/mysql-v1-acceptance.md). For module detail see
-> [connector/design.md](./connector/design.md), [ui/design.md](./ui/design.md), and
-> [server-metrics/design.md](./server-metrics/design.md). The blocked server-metrics live matrix is
-> in [server-metrics/evidence.md](./server-metrics/evidence.md); remaining work is in
-> [roadmap.md](./roadmap.md).
+> **Cross-cutting reference.** The frozen release scope is in [release/mysql-v1-acceptance.md](./release/mysql-v1-acceptance.md). For module detail see [connector/design.md](./connector/design.md), [ui/design.md](./ui/design.md), and [server-metrics/design.md](./server-metrics/design.md). The blocked server-metrics live matrix is in [server-metrics/evidence.md](./server-metrics/evidence.md); remaining work is in [roadmap.md](./roadmap.md).
 
 ---
 
@@ -23,10 +18,7 @@
 OrcaSQL is a native HarmonyOS database client — conceptually equivalent to **MySQL Workbench, DBeaver, and Navicat** — built for HarmonyOS tablets and PC/2in1 devices. It lets a DBA or developer connect to remote database servers, browse schema objects, run SQL, and inspect results.
 
 - **Audience:** DBAs and developers who manage/maintain MySQL servers.
-- **v1 product contract:** MySQL v1; MariaDB compatibility is experimental. Candidate fixtures cover
-  MySQL 5.7, 8.0 before and after 8.0.22, 8.4 LTS, and 9.x. MariaDB does not block the MySQL release
-  and is not offered as a separate selectable engine. MariaDB `ed25519` authentication and server
-  metrics are unsupported. PostgreSQL would be a separate driver.
+- **v1 product contract:** MySQL v1; MariaDB compatibility is experimental. Candidate fixtures cover MySQL 5.7, 8.0 before and after 8.0.22, 8.4 LTS, and 9.x. MariaDB does not block the MySQL release and is not offered as a separate selectable engine. MariaDB `ed25519` authentication and server metrics are unsupported. PostgreSQL would be a separate driver.
 
 ### 1.1 What we learned from existing clients
 
@@ -166,17 +158,14 @@ flowchart TB
 
 ### 4.2 Module layout
 
-Two HarmonyOS modules define the build boundary. Documentation is organized by feature area;
-the module READMEs provide the file-level maps.
+Two HarmonyOS modules define the build boundary. Documentation is organized by feature area; the module READMEs provide the file-level maps.
 
 | Module | Type | Responsibility |
 |---|---|---|
 | `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, result grid, and Server Metrics page. |
 | `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL implementation under `mysql/`, including experimental MariaDB family detection and MySQL server-metrics providers. **No UI imports**; its package name is **`@arkdb/mysql`**. |
 
-> Keeping `orcasql_core` UI-free allows non-UI consumers and later package distribution without
-> introducing an application dependency. It is consumed as **`@arkdb/mysql`** (build module/folder
-> `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract).
+> Keeping `orcasql_core` UI-free allows non-UI consumers and later package distribution without introducing an application dependency. It is consumed as **`@arkdb/mysql`** (build module/folder `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract).
 
 **Source layout** (current):
 
@@ -226,29 +215,13 @@ OrcaSQL/
 
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
 - `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
-- The UI talks to the Worker through `EngineRpcClient`, using flat `@Sendable` request, response,
-  and event DTOs. Live connector classes never cross the boundary.
-- `SessionRegistry` owns browser, editor, control, and dedicated metrics sessions. A per-session
-  promise queue prevents overlapping commands on one connection while independent sessions can
-  progress concurrently. Each profile has at most one `metrics:<profileId>` session; it has its own
-  `DbConnection` and `ServerMetricsProvider`.
-- Stream events carry their profile, session, run, and statement identity. The UI drops stale or
-  detached callbacks and acknowledges each bounded row chunk before the Worker continues.
-- Metrics use versioned flat `@Sendable` request and response envelopes, not stream events. The
-  Worker and UI strictly bound and decode every payload before it reaches metrics state; a response
-  must match its profile, session, and request identity. The feature detail is in
-  [server-metrics/design.md](./server-metrics/design.md).
-- The SQL editor's detailed lifecycle, persistence, cancellation, and result ownership belong in
-  [sql-editor/design.md](./sql-editor/design.md); metadata cache behavior belongs in
-  [object-browser/design.md](./object-browser/design.md).
+- The UI talks to the Worker through `EngineRpcClient`, using flat `@Sendable` request, response, and event DTOs. Live connector classes never cross the boundary.
+- `SessionRegistry` owns browser, editor, control, and dedicated metrics sessions. A per-session promise queue prevents overlapping commands on one connection while independent sessions can progress concurrently. Each profile has at most one `metrics:<profileId>` session; it has its own `DbConnection` and `ServerMetricsProvider`.
+- Stream events carry their profile, session, run, and statement identity. The UI drops stale or detached callbacks and acknowledges each bounded row chunk before the Worker continues.
+- Metrics use versioned flat `@Sendable` request and response envelopes, not stream events. The Worker and UI strictly bound and decode every payload before it reaches metrics state; a response must match its profile, session, and request identity. The feature detail is in [server-metrics/design.md](./server-metrics/design.md).
+- The SQL editor's detailed lifecycle, persistence, cancellation, and result ownership belong in [sql-editor/design.md](./sql-editor/design.md); metadata cache behavior belongs in [object-browser/design.md](./object-browser/design.md).
 
-The repository-only connector evidence check lives in
-[connector/evidence/README.md](./connector/evidence/README.md) and runs via
-`npm run check:connector-evidence`. A passing check confirms the stored document shape, blocked-row scaffolding, artifact
-path/SHA-256 rules, and privacy constraints. It does **not** validate live compatibility. C4,
-C5, C9, and C10 verdicts require exercising the production `ConnectionDialog` →
-`EngineRpcClient` → Worker → `MySqlConnection` path on approved physical API-24 devices
-against operator-verified isolated synthetic fixtures.
+The repository-only connector evidence check lives in [connector/evidence/README.md](./connector/evidence/README.md) and runs via `npm run check:connector-evidence`. A passing check confirms the stored document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. It does **not** validate live compatibility. C4, C5, C9, and C10 verdicts require exercising the production `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path on approved physical API-24 devices against operator-verified isolated synthetic fixtures.
 
 ```mermaid
 sequenceDiagram
@@ -267,10 +240,7 @@ sequenceDiagram
 
 ### 4.4 Reusability & distribution (portability contract)
 
-The connector is developed **in-repo, alongside the app** (as designated), but it is a
-self-contained, **publishable HAR** — a standalone MySQL driver with experimental MariaDB protocol
-compatibility that another HarmonyOS project can reuse. Its package name is **`@arkdb/mysql`**
-(the build module/folder stays `orcasql_core` — folder name ≠ package name).
+The connector is developed **in-repo, alongside the app** (as designated), but it is a self-contained, **publishable HAR** — a standalone MySQL driver with experimental MariaDB protocol compatibility that another HarmonyOS project can reuse. Its package name is **`@arkdb/mysql`** (the build module/folder stays `orcasql_core` — folder name ≠ package name).
 
 **A driver family.** New data sources follow the same pattern under the `@arkdb` scope, so consumer code looks the same regardless of engine:
 
@@ -280,19 +250,12 @@ compatibility that another HarmonyOS project can reuse. Its package name is **`@
 | `@arkdb/core` | future extracted package for the proven contents of today's `orcasql_core/src/main/ets/core/` |
 | `@arkdb/postgres`, `@arkdb/redis`, … | future drivers, same pattern |
 
-Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`,
-and capability flags over the universal models. Application features and the Worker depend on those
-contracts; only `entry/.../infrastructure/driver/DriverRegistry.ets` selects concrete factories.
-MySQL wire/auth/metadata/metrics/value behavior stays under `mysql/`; a future PostgreSQL
-implementation lives in its own package and never shares protocol code with MySQL.
+Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, and capability flags over the universal models. Application features and the Worker depend on those contracts; only `entry/.../infrastructure/driver/DriverRegistry.ets` selects concrete factories. MySQL wire/auth/metadata/metrics/value behavior stays under `mysql/`; a future PostgreSQL implementation lives in its own package and never shares protocol code with MySQL.
 
 **Portability contract.** The driver must be swappable from in-repo source to a published package **with zero changes to consumer code**. Four rules guarantee it:
 
 1. **Import only via the package name** — `import { MySqlConnection } from '@arkdb/mysql'` — and **never** deep-import internal paths (`.../src/main/ets/...`). Internals (`transport/`, `protocol/`, `auth/`, `command/`) are not exported.
-2. **The public API is the only contract:** neutral interfaces (`DbConnection`, `DbDriverFactory`,
-   `MetadataProvider`, `ServerMetricsProvider`, capabilities), canonical models
-   (`ConnectionConfig`, `DatabaseContext`, result/server/error/metrics models), plus concrete driver
-   factories/classes for composition roots. Everything else is private and may change.
+2. **The public API is the only contract:** neutral interfaces (`DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, capabilities), canonical models (`ConnectionConfig`, `DatabaseContext`, result/server/error/metrics models), plus concrete driver factories/classes for composition roots. Everything else is private and may change.
 3. **No reverse dependency:** the driver has **no UI imports** and no dependency on `entry`, so it lifts out untouched.
 4. **Stable package name.** The import specifier is the `name` field in the driver's `oh-package.json5`. Only the dependency *value* changes across channels; the `import` lines do not:
 
@@ -308,18 +271,13 @@ implementation lives in its own package and never shares protocol code with MySQ
 
 ## 5. Security
 
-- **Permissions:** `entry/src/main/module.json5` requests `ohos.permission.INTERNET` for database
-  sockets and `ohos.permission.FILE_ACCESS_PERSIST` so user-selected document/certificate URI access
-  can be retained.
+- **Permissions:** `entry/src/main/module.json5` requests `ohos.permission.INTERNET` for database sockets and `ohos.permission.FILE_ACCESS_PERSIST` so user-selected document/certificate URI access can be retained.
 - **Credential storage:** passwords and key files are stored via the **Asset Store Kit (HUKS-backed)** — never in plaintext preferences and never embedded in the saved `ConnectionConfig`.
 - **TLS verification:** honor `SslMode` strictly — `VERIFY_CA` validates the server certificate chain against the supplied CA; `VERIFY_IDENTITY` additionally checks the hostname. `DISABLED`/`PREFERRED`/`REQUIRED` follow MySQL semantics.
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
 - **SQL injection scope:** the SQL editor runs user-authored SQL by design. For *app-generated* statements (object browser, metrics), use parameter/identifier escaping (sqlstring-style), and prepared statements once the binary protocol lands.
 - **Local SQL privacy:** recoverable drafts and capped per-statement history live only under `filesDir/sql-editor-private`, which is explicitly excluded from backup/restore. Their schemas cannot represent credentials, result rows/parameter values, runtime sessions, or resumable transaction state; SQL text is never logged.
-- **Metrics privacy:** metric values, derived rates, raw metrics payloads, metric SQL, raw server
-  errors, process data, replication-source fields, users, hosts, database names, and process
-  identifiers are neither logged nor persisted. Metrics state retains only current and preceding
-  successful samples in memory.
+- **Metrics privacy:** metric values, derived rates, raw metrics payloads, metric SQL, raw server errors, process data, replication-source fields, users, hosts, database names, and process identifiers are neither logged nor persisted. Metrics state retains only current and preceding successful samples in memory.
 - **Secrets in logs:** passwords, salts, and key material must never be logged. Protocol tracing (debug) redacts the auth phase.
 
 ---
@@ -346,10 +304,7 @@ No third-party **runtime** ArkTS packages are required for the connector itself.
 
 - Node-based architecture and SQL-editor web checks run in CI.
 - ArkTS/Hypium suites exist under both modules and run locally through `npm run test:ohos`.
-- Live server, target-device, TLS, cancellation-race, supported-MySQL-version, experimental
-  MariaDB, and server-metrics compatibility evidence is not reproducible from CI today. The
-  authoritative pending checks and limitations are in
-  [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
+- Live server, target-device, TLS, cancellation-race, supported-MySQL-version, experimental MariaDB, and server-metrics compatibility evidence is not reproducible from CI today. The authoritative pending checks and limitations are in [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
 - Commands and contributor expectations belong in [contributing.md](./contributing.md#4-checks-and-tests).
 
 ---
