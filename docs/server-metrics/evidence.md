@@ -63,9 +63,7 @@ Accepted artifacts contain no metric values, process details, connection locatio
 <!-- mysql-v1-evidence-projection:start -->
 ## Unified MySQL v1 campaign projection
 
-Generated from `release/evidence/mysql-v1/campaign.json`.
-The summary intentionally excludes observations, artifact text, device models, server versions,
-authentication profiles, TLS profiles, endpoints, and process or metric values.
+Generated from `release/evidence/mysql-v1/campaign.json`. The summary intentionally excludes observations, artifact text, device models, server versions, authentication profiles, TLS profiles, endpoints, and process or metric values.
 
 | Scenario | Coverage | Requirements | Status |
 |---|---|---|---|

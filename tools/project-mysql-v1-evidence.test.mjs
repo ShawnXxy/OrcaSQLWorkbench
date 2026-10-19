@@ -66,6 +66,12 @@ test('projects the blocked campaign into connector, editor, metrics, and roadmap
 
   assert.match(projections.serverMetricsMarkdown, /server-metrics-overview-processes/);
   assert.match(projections.serverMetricsMarkdown, /\| blocked \|/);
+  assert.equal(
+    projections.serverMetricsMarkdown.split('\n\n')[1],
+    'Generated from `release/evidence/mysql-v1/campaign.json`. ' +
+    'The summary intentionally excludes observations, artifact text, device models, server versions, ' +
+    'authentication profiles, TLS profiles, endpoints, and process or metric values.'
+  );
   assert.match(projections.roadmapSummaryMarkdown, /Blocked requirement IDs/);
   assert.match(projections.roadmapSummaryMarkdown, /C4/);
   const blockedRequirements = projections.roadmapSummaryMarkdown
