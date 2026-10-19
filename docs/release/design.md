@@ -22,11 +22,12 @@ Open work and activation requirements belong in [roadmap §4.6](../roadmap.md#46
 | Term | Meaning |
 |---|---|
 | Candidate | The exact source commit selected for the next package. |
+| Baseline | The annotated stable tag and exact commit used to calculate a new version. |
 | Version PR | A PR that proposes version metadata for review, not publication. |
 | `versionName` | The readable APP version, such as `0.1.2`. |
 | `versionCode` | The increasing APP number shared by preview and stable preparations. |
 | Annotated tag | A release label saved as a Git tag object for the final reviewed commit. |
-| Ledger | The saved record of assigned source, tag, version, and code identities. |
+| Ledger | The saved record of assigned source, baseline, tag, version, and code identities. |
 | Manifest | A record that links a package and its hash to the tagged source. |
 | Receipt | A record that binds an operation to its source, inputs, and run attempt. |
 
@@ -84,6 +85,8 @@ This workflow is disabled by default. A successful push check does not enable it
 
 Promotion selects a fixed commit. New commits on `master` do not enter the selected preview automatically.
 
+Changes to app labels or release configuration can be promoted without other code changes. Generated version changes alone do not create a promotion.
+
 ```mermaid
 flowchart TD
     accTitle: Guarded version preparation
@@ -126,11 +129,15 @@ The ledger assigns codes across both release types. Stable preparation does not 
 
 RC numbers also account for existing annotated tags and explicit mappings. A new ledger does not reset assigned RC names.
 
+Existing stable mappings reserve their version names, even before tag publication.
+
 ### Failed preparations
 
 Keep existing ledger entries. Do not delete them to recover a code.
 
 A retry keeps the same source, tag, and code. A new candidate cannot reuse an assigned stable version.
+
+The ledger records the original baseline. Reruns keep that baseline after another lane publishes.
 
 A new validated attempt can update the existing PR's receipt. Its source, version metadata, and commit stay unchanged.
 

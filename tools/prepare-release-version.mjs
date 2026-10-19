@@ -113,8 +113,12 @@ function compareVersions(left, right) {
 
 async function planFromSource(git, branch, sourceSha, ledgerSha, selectedBaseline) {
   const { parseJson5Document } = await import('./check-release-readiness.mjs');
+  const ledger = ledgerDocument(git, ledgerSha);
+  const reserved = ledger.reservations.find(entry => entry.branch === branch && entry.sourceSha === sourceSha);
   const releases = appReleaseTags(git);
-  const baseline = selectedBaseline ?? baselineVersion(git, sourceSha, branch, releases);
+  const baseline = selectedBaseline ?? (reserved
+    ? { tag: reserved.baselineTag, sha: reserved.baselineSha }
+    : baselineVersion(git, sourceSha, branch, releases));
   if (git(['cat-file', '-t', `refs/tags/${baseline.tag}`]) !== 'tag' ||
       git(['rev-parse', `refs/tags/${baseline.tag}^{commit}`]) !== baseline.sha ||
       !SHA.test(git(['merge-base', sourceSha, baseline.sha]))) {
@@ -145,7 +149,7 @@ async function planFromSource(git, branch, sourceSha, ledgerSha, selectedBaselin
     releasedCode, ...mappedCodes);
   return planReleaseVersion({
     branch, sourceSha, baselineTag: baseline.tag, baselineSha: baseline.sha,
-    commits: sourceHistory(git, baseline.sha, sourceSha), ledger: ledgerDocument(git, ledgerSha),
+    commits: sourceHistory(git, baseline.sha, sourceSha), ledger,
     currentVersionCode, maximumVersionCode: prerequisites.tagVersionPolicy?.maximumVersionCode,
     knownTags: [...new Set([...releases.map(release => release.tag), ...Object.keys(values)])]
   });
@@ -226,6 +230,7 @@ export async function promotionVersionMetadata(api, git, plan, baseSha) {
   }
   const ancestor = git(['merge-base', baseSha, plan.sourceSha]);
   const files = [];
+  let hasNonVersionChanges = false;
   for (const path of VERSION_FILES) {
     const original = projection(gitText(git, ancestor, path), path);
     const target = projection(gitText(git, baseSha, path), path);
@@ -234,10 +239,11 @@ export async function promotionVersionMetadata(api, git, plan, baseSha) {
     if (!containsTargetChanges(original, target, source)) {
       throw new Error(`target configuration in ${path} needs a specific backport before promotion`);
     }
+    hasNonVersionChanges ||= !isDeepStrictEqual(target, source);
     files.push({ path, text: sourceText });
   }
   return { baseSha, normalizedSha: gitObjects(git, baseSha, files,
-    'Normalize ledger-proven version metadata for promotion\n').headSha };
+    'Normalize ledger-proven version metadata for promotion\n').headSha, hasNonVersionChanges };
 
   function projection(text, path) {
     if (path === VERSION_FILES[0]) {
@@ -339,7 +345,8 @@ export async function verifyVersionPreparation(value, { api, git }, completed = 
   const currentLedgerSha = await protectedLedger(api);
   const ledger = appendOnlyLedger(git, receipt.ledgerSha, currentLedgerSha);
   const reservation = ledger.reservations.find(entry => entry.branch === receipt.branch && entry.sourceSha === receipt.sourceSha);
-  if (!reservation || ['tag', 'versionName', 'versionCode', 'headSha'].some(key => reservation[key] !== receipt[key])) {
+  if (!reservation || ['baselineTag', 'baselineSha', 'tag', 'versionName', 'versionCode', 'headSha']
+    .some(key => reservation[key] !== receipt[key])) {
     throw new Error('version receipt does not match its durable reservation');
   }
   const plan = await planFromSource(git, receipt.branch, receipt.sourceSha, currentLedgerSha,
@@ -426,7 +433,8 @@ export async function prepareReleaseVersion(event, environment, mode, adapters) 
   if (bound && versionPreparationDigest(bound) !== versionPreparationDigest(receipt)) {
     throw new Error('prepared version content differs from the validated plan');
   }
-  const reservation = { branch: plan.branch, sourceSha: plan.sourceSha, tag: plan.tag,
+  const reservation = { branch: plan.branch, sourceSha: plan.sourceSha,
+    baselineTag: plan.baselineTag, baselineSha: plan.baselineSha, tag: plan.tag,
     versionName: plan.versionName, versionCode: plan.versionCode, headSha: receipt.headSha };
   const existing = ledger.reservations.find(entry => entry.branch === plan.branch && entry.sourceSha === plan.sourceSha);
   if (existing ? JSON.stringify(existing) !== JSON.stringify(reservation) : currentLedgerSha !== receipt.ledgerSha) {

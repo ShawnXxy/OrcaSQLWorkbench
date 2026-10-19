@@ -53,7 +53,7 @@ const NODE_SUITES = [
   { path: 'tools/branch-policy.test.mjs', sources: ['tools/branch-policy.mjs', 'tools/check-branch-policy.mjs'] },
   { path: 'tools/promote-branch.test.mjs', sources: ['tools/promote-branch.mjs', 'tools/branch-workflow.mjs'] },
   { path: 'tools/release-version.test.mjs', sources: ['tools/release-version.mjs'] },
-  { path: 'tools/prepare-release-version.test.mjs', sources: ['tools/prepare-release-version.mjs'], timeout: 600_000 },
+  { path: 'tools/prepare-release-version.test.mjs', sources: ['tools/prepare-release-version.mjs'], timeout: 900_000 },
   { path: 'tools/check-mysql-v1-code-complete.test.mjs', sources: [] },
   { path: 'tools/check-architecture.test.mjs', sources: [] },
   { path: 'tools/check-signing-secrets.test.mjs', sources: [] },

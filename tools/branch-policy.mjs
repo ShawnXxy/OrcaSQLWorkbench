@@ -268,7 +268,8 @@ export function verifyPromotionTree(git, plan, baseSha, metadata) {
   git(['merge-base', '--is-ancestor', plan.sourceSha, `refs/remotes/origin/${plan.sourceBranch}`]);
   let target = baseSha;
   if (metadata !== undefined) {
-    if (metadata.baseSha !== baseSha || typeof metadata.normalizedSha !== 'string' ||
+    if (metadata.baseSha !== baseSha || typeof metadata.hasNonVersionChanges !== 'boolean' ||
+        typeof metadata.normalizedSha !== 'string' ||
         !SHA.test(metadata.normalizedSha) ||
         git(['show', '--no-patch', '--format=%P', metadata.normalizedSha]) !== baseSha ||
         git(['diff', '--name-only', '-z', baseSha, metadata.normalizedSha], undefined, true)
@@ -294,7 +295,7 @@ export function verifyPromotionTree(git, plan, baseSha, metadata) {
     }
     throw error;
   }
-  if (git(['rev-parse', `${target}^{tree}`]) === merged) {
+  if (git(['rev-parse', `${target}^{tree}`]) === merged && metadata?.hasNonVersionChanges !== true) {
     throw new Error('Candidate has no content changes against the target; do not manufacture an empty promotion PR.');
   }
   return merged;

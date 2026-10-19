@@ -183,6 +183,72 @@ test('bootstrap skips both published and mapped manual RC identities', async (t)
   }
 });
 
+test('manual stable mappings remain reserved during bootstrap', async (t) => {
+  const f = await fixture(t, { branch: 'release/0.1.2', manualStable: true });
+  const checked = await f.run('--check');
+  assert.equal(checked.plan.tag, 'v0.1.2');
+  assert.equal(checked.plan.versionCode, 1000003);
+  f.bind(checked);
+  await f.run('--create');
+  const policy = JSON.parse(f.git(['show', `${checked.receipt.headSha}:release/config/release-prerequisites.json`]));
+  assert.deepEqual(JSON.parse(policy.tagVersionPolicy.versionCodeMapping).values, {
+    'v0.1.0': 1000001, 'v0.1.1': 1000002, 'v0.1.2': 1000003
+  });
+  const retainedLedger = f.state.ledgerSha;
+  f.select('release/0.1.2', f.sourceSha, 92);
+  const replay = await f.run('--check');
+  assert.equal(replay.plan.tag, 'v0.1.2');
+  assert.equal(replay.plan.versionCode, 1000003);
+  assert.equal(replay.receipt.headSha, checked.receipt.headSha);
+  assert.equal(f.state.ledgerSha, retainedLedger);
+});
+
+test('full reruns restore the reserved baseline after another lane publishes', async (t) => {
+  const { verifyVersionPreparation } = await load();
+  for (const retainedPr of [true, false]) {
+    await t.test(retainedPr ? 'retained PR' : 'failure before PR creation', async subtest => {
+      const f = await fixture(subtest);
+      const first = await f.run('--check');
+      f.bind(first);
+      f.state.failPull = !retainedPr;
+      if (retainedPr) await f.run('--create');
+      else await assert.rejects(f.run('--create'), /fixture PR failure/);
+      const failedProducer = { ...f.state.producer, status: 'completed', conclusion: 'failure' };
+      f.state.failPull = false;
+      f.select('release/0.1.1', f.sourceSha, 92);
+      const stable = await f.run('--check');
+      f.bind(stable);
+      await f.run('--create');
+      f.git(['tag', '-a', 'v0.1.1', stable.receipt.headSha, '-m', 'later stable publication']);
+      const retainedLedger = f.state.ledgerSha;
+      f.select('stage', f.sourceSha, 93);
+      const read = f.adapters.api;
+      f.adapters.api = (method, path) => path === `${prefix}/actions/runs/91`
+        ? Promise.resolve(failedProducer) : read(method, path);
+      const replay = await f.run('--check');
+      assert.equal(replay.status, 'prepared');
+      assert.equal(replay.receipt.baselineTag, 'v0.1.0');
+      assert.equal(replay.receipt.baselineSha, f.policySha);
+      assert.equal(replay.receipt.headSha, first.receipt.headSha);
+      assert.equal(replay.plan.tag, 'v0.1.1-rc.1');
+      assert.equal(replay.plan.versionCode, 1000002);
+      const reservation = JSON.parse(f.git(['show', `${retainedLedger}:ledger.json`])).reservations[0];
+      assert.equal(reservation.baselineTag, 'v0.1.0');
+      assert.equal(reservation.baselineSha, f.policySha);
+      f.bind(replay);
+      assert.equal((await f.run('--create')).status, retainedPr ? 'existing-pr' : 'created-pr');
+      assert.equal(f.state.ledgerSha, retainedLedger);
+      assert.equal(f.state.heads.get('version/1000002'), first.receipt.headSha);
+      assert.equal(f.state.pulls.length, 2);
+      assert.equal(f.writes.filter(call => call.method === 'PATCH' && call.path.includes('/git/refs/')).length, 2);
+      f.state.producer.status = 'completed';
+      f.state.producer.conclusion = 'success';
+      f.state.createStatus = 'completed';
+      await verifyVersionPreparation(replay.receipt, f.adapters);
+    });
+  }
+});
+
 test('master only proposes a version and maintenance-only candidates allocate nothing', async (t) => {
   for (const [branch, message, status] of [
     ['master', 'feat(editor): add completion', 'proposed'],
@@ -321,6 +387,37 @@ test('successive master promotions discard only ledger-proven metadata and still
   assert.deepEqual(promoted.commit.parents, [fixedStage, complete]);
 });
 
+test('manifest-only promotions retain functional source configuration', async (t) => {
+  const { preparePromotionCandidate, promotionPlan } = await import('./branch-policy.mjs');
+  const f = await fixture(t);
+  const first = await f.run('--check');
+  f.bind(first);
+  await f.run('--create');
+  const stage = f.git(['commit-tree', f.git(['rev-parse', `${first.receipt.headSha}^{tree}`]),
+    '-p', f.sourceSha, '-p', first.receipt.headSha, '-m', 'Merge prepared preview metadata']);
+  f.git(['update-ref', 'refs/remotes/origin/master', f.sourceSha]);
+  const unchanged = promotionPlan({ channel: 'stage', version: '0.1.1', source_sha: f.sourceSha });
+  await assert.rejects(preparePromotionCandidate(f.adapters, unchanged, stage, 93, 1), /no content changes/);
+  for (const path of ['AppScope/app.json5', 'release/config/release-prerequisites.json']) {
+    await t.test(path, async () => {
+      f.git(['checkout', '--quiet', '--detach', f.sourceSha]);
+      const absolute = join(f.directory, ...path.split('/'));
+      const document = JSON.parse(await readFile(absolute, 'utf8'));
+      if (path === 'AppScope/app.json5') document.app.label = 'new-functional-label';
+      else document.githubRelease.references = ['new functional release configuration'];
+      await writeFile(absolute, JSON.stringify(document));
+      f.git(['commit', '--quiet', '-am', 'fix(app): update functional manifest configuration']);
+      const sourceSha = f.git(['rev-parse', 'HEAD']);
+      f.git(['update-ref', 'refs/remotes/origin/master', sourceSha]);
+      f.git(['checkout', '--quiet', '--detach', f.policySha]);
+      const plan = promotionPlan({ channel: 'stage', version: '0.1.1', source_sha: sourceSha });
+      const candidate = await preparePromotionCandidate(f.adapters, plan, stage, 94, 1);
+      assert.equal(candidate.commit.tree, f.git(['rev-parse', `${sourceSha}^{tree}`]));
+      assert.deepEqual(candidate.commit.parents, [stage, sourceSha]);
+    });
+  }
+});
+
 test('unapproved policy, stale candidates, untrusted checks, and missing protection stop all remote writes', async (t) => {
   const unapproved = await fixture(t, { approved: false });
   await assert.rejects(unapproved.run('--check'), /explicitly approved/);
@@ -375,7 +472,8 @@ test('a global-ledger race is rejected without overwriting an allocation or crea
   f.bind(checked);
   const originalLedger = f.state.ledgerSha;
   const newer = f.commitLedger({ schemaVersion: 1, floor: 1000001, reservations: [{
-    branch: 'release/0.9.0', sourceSha: f.policySha, tag: 'v0.9.0',
+    branch: 'release/0.9.0', sourceSha: f.policySha, baselineTag: 'v0.1.0',
+    baselineSha: f.policySha, tag: 'v0.9.0',
     versionName: '0.9.0', versionCode: 1000002, headSha: f.sourceSha
   }] }, originalLedger);
   f.state.ledgerSha = newer;
@@ -651,7 +749,7 @@ test('workflow outputs preserve runner data and the CLI stays disabled before to
 
 async function fixture(t, {
   branch = 'stage', message = 'fix(ui): repair focus', approved = true, extraMapping = false,
-  manualPreview = false, previewTag = true
+  manualPreview = false, previewTag = true, manualStable = false
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'orcasql-version-preparation-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -678,6 +776,10 @@ async function fixture(t, {
     },
     githubRelease: { approved: false }, appGallery: { approved: false }
   };
+  if (manualStable) {
+    prerequisites.tagVersionPolicy.versionCodeMapping =
+      '{"values":{"v0.1.0":1000001,"v0.1.1":1000002}}';
+  }
   const policy = { schemaVersion: 1, approved, ledgerBranch: VERSION_LEDGER_BRANCH,
     breakingChange: 'major', nonConventionalCommits: 'patch-with-warning' };
   await writeFile(join(directory, 'AppScope', 'app.json5'), app);
@@ -734,7 +836,9 @@ async function fixture(t, {
     const tree = git(['mktree'], `100644 blob ${blob}\tledger.json\n`);
     return git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', 'Reserve release version']);
   };
-  state.ledgerSha = commitLedger({ schemaVersion: 1, floor: manualPreview ? 1000002 : 1000001, reservations: [] });
+  state.ledgerSha = commitLedger({
+    schemaVersion: 1, floor: manualPreview || manualStable ? 1000002 : 1000001, reservations: []
+  });
   git(['update-ref', `refs/remotes/origin/${VERSION_LEDGER_BRANCH}`, state.ledgerSha]);
   const reference = (ref, sha) => ({ ref: `refs/heads/${ref}`, object: { type: 'commit', sha } });
   const api = async (method, path) => {

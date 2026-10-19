@@ -85,9 +85,9 @@ test('preview tags advance RC sequence and share the global code counter with st
   assert.equal(first.versionName, '0.1.1');
   assert.equal(first.versionCode, 1000002);
   const ledger = { schemaVersion: 1, floor: 1000001, reservations: [
-    { branch: 'stage', sourceSha: head, tag: 'v0.1.1-rc.1',
+    { branch: 'stage', sourceSha: head, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1-rc.1',
       versionName: '0.1.1', versionCode: 1000002, headSha: 'd'.repeat(40) },
-    { branch: 'release/0.1.1', sourceSha: 'e'.repeat(40), tag: 'v0.1.1',
+    { branch: 'release/0.1.1', sourceSha: 'e'.repeat(40), baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1',
       versionName: '0.1.1', versionCode: 1000003, headSha: 'f'.repeat(40) }
   ] };
   const next = planReleaseVersion(input({ ledger }));
@@ -98,7 +98,7 @@ test('preview tags advance RC sequence and share the global code counter with st
 
 test('a retry reuses the reserved identity rather than incrementing RC or versionCode', async () => {
   const { planReleaseVersion } = await planner();
-  const reservation = { branch: 'stage', sourceSha: source, tag: 'v0.1.1-rc.1',
+  const reservation = { branch: 'stage', sourceSha: source, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1-rc.1',
     versionName: '0.1.1', versionCode: 1000002, headSha: head };
   const plan = planReleaseVersion(input({ ledger: {
     schemaVersion: 1, floor: 1000001, reservations: [reservation]
@@ -115,7 +115,7 @@ test('stable preparation must match the frozen branch and cannot replace a prepa
   assert.equal(stable.channel, 'stable');
   assert.throws(() => planReleaseVersion(input({ branch: 'release/0.2.0' })), /frozen release version/);
   const ledger = { schemaVersion: 1, floor: 1000001, reservations: [{
-    branch: 'release/0.1.1', sourceSha: head, tag: 'v0.1.1',
+    branch: 'release/0.1.1', sourceSha: head, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1',
     versionName: '0.1.1', versionCode: 1000002, headSha: 'd'.repeat(40)
   }] };
   assert.throws(() => planReleaseVersion(input({ branch: 'release/0.1.1', ledger })), /already prepared/);
@@ -124,7 +124,7 @@ test('stable preparation must match the frozen branch and cannot replace a prepa
 test('new candidates advance past sealed stable preparations without deleting or reusing allocations', async () => {
   const { planReleaseVersion } = await planner();
   const ledger = { schemaVersion: 1, floor: 1000001, reservations: [{
-    branch: 'release/0.1.1', sourceSha: head, tag: 'v0.1.1',
+    branch: 'release/0.1.1', sourceSha: head, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1',
     versionName: '0.1.1', versionCode: 1000002, headSha: 'd'.repeat(40)
   }] };
   const before = JSON.stringify(ledger);
@@ -141,13 +141,13 @@ test('new candidates advance past sealed stable preparations without deleting or
 test('retries replay their original allocation even after later stable preparations seal more versions', async () => {
   const { planReleaseVersion } = await planner();
   const ledger = { schemaVersion: 1, floor: 1000001, reservations: [
-    { branch: 'stage', sourceSha: 'd'.repeat(40), tag: 'v0.1.1-rc.1',
+    { branch: 'stage', sourceSha: 'd'.repeat(40), baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1-rc.1',
       versionName: '0.1.1', versionCode: 1000002, headSha: 'e'.repeat(40) },
-    { branch: 'release/0.1.1', sourceSha: head, tag: 'v0.1.1',
+    { branch: 'release/0.1.1', sourceSha: head, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1',
       versionName: '0.1.1', versionCode: 1000003, headSha: 'f'.repeat(40) },
-    { branch: 'release/0.1.2', sourceSha: source, tag: 'v0.1.2',
+    { branch: 'release/0.1.2', sourceSha: source, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.2',
       versionName: '0.1.2', versionCode: 1000004, headSha: 'd'.repeat(40) },
-    { branch: 'release/0.1.3', sourceSha: 'e'.repeat(40), tag: 'v0.1.3',
+    { branch: 'release/0.1.3', sourceSha: 'e'.repeat(40), baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.3',
       versionName: '0.1.3', versionCode: 1000005, headSha: 'f'.repeat(40) }
   ] };
   const stable = planReleaseVersion(input({ branch: 'release/0.1.2', ledger }));
@@ -170,10 +170,33 @@ test('RC identities account for manual tags and mappings independently of the bo
   assert.equal(plan.versionCode, 1000003);
 });
 
+test('manual stable mapping identities are sealed before selecting new versions', async () => {
+  const { planReleaseVersion } = await planner();
+  const options = {
+    ledger: { schemaVersion: 1, floor: 1000002, reservations: [] },
+    currentVersionCode: 1000002, knownTags: ['v0.1.0', 'v0.1.1']
+  };
+  const preview = planReleaseVersion(input(options));
+  assert.equal(preview.tag, 'v0.1.2-rc.1');
+  assert.equal(preview.versionCode, 1000003);
+  assert.equal(planReleaseVersion(input({ ...options, branch: 'master' })).versionName, '0.1.2');
+  assert.equal(planReleaseVersion(input({ ...options, branch: 'release/0.1.2' })).tag, 'v0.1.2');
+  assert.throws(() => planReleaseVersion(input({ ...options, branch: 'release/0.1.1' })), /already prepared/);
+  const reservation = { branch: 'stage', sourceSha: source, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.2-rc.1',
+    versionName: '0.1.2', versionCode: 1000003, headSha: head };
+  const replay = planReleaseVersion(input({
+    ...options, ledger: { ...options.ledger, reservations: [reservation] },
+    knownTags: [...options.knownTags, 'v0.1.2', 'v0.1.3']
+  }));
+  assert.equal(replay.tag, 'v0.1.2-rc.1');
+  assert.equal(replay.versionCode, 1000003);
+});
+
 test('sealed-version advancement and RC selection remain bounded and validate their identity inputs', async () => {
   const { planReleaseVersion } = await planner();
   const ledger = { schemaVersion: 1, floor: 1000001, reservations: [{
-    branch: 'release/0.1.999999999', sourceSha: head, tag: 'v0.1.999999999',
+    branch: 'release/0.1.999999999', sourceSha: head, baselineTag: 'v0.1.999999998',
+    baselineSha: baseline, tag: 'v0.1.999999999',
     versionName: '0.1.999999999', versionCode: 1000002, headSha: 'd'.repeat(40)
   }] };
   assert.throws(() => planReleaseVersion(input({
@@ -190,7 +213,7 @@ test('sealed-version advancement and RC selection remain bounded and validate th
 
 test('the allocator rejects malformed, reordered, duplicated, or exhausted ledgers', async () => {
   const { planReleaseVersion, validateVersionLedger } = await planner();
-  const entry = { branch: 'stage', sourceSha: source, tag: 'v0.1.1-rc.1',
+  const entry = { branch: 'stage', sourceSha: source, baselineTag: 'v0.1.0', baselineSha: baseline, tag: 'v0.1.1-rc.1',
     versionName: '0.1.1', versionCode: 1000002, headSha: head };
   for (const ledger of [
     null, {}, { schemaVersion: 2, floor: 1, reservations: [] },
@@ -205,6 +228,27 @@ test('the allocator rejects malformed, reordered, duplicated, or exhausted ledge
   ]) assert.throws(() => validateVersionLedger(ledger), /ledger|reservation/);
   assert.throws(() => planReleaseVersion(input({ maximumVersionCode: 1000001 })), /exhausted/);
   assert.throws(() => planReleaseVersion(input({ currentVersionCode: 1000005 })), /ledger.*behind/);
+});
+
+test('reservations require an immutable stable baseline for replay', async () => {
+  const { planReleaseVersion, validateVersionLedger } = await planner();
+  const entry = { branch: 'stage', sourceSha: source, tag: 'v0.1.1-rc.1',
+    versionName: '0.1.1', versionCode: 1000002, headSha: head };
+  assert.throws(() => validateVersionLedger({
+    schemaVersion: 1, floor: 1000001, reservations: [entry]
+  }), /reservation/);
+  const reservation = { ...entry, baselineTag: 'v0.1.0', baselineSha: baseline };
+  const ledger = { schemaVersion: 1, floor: 1000001, reservations: [reservation] };
+  assert.deepEqual(validateVersionLedger(ledger), ledger);
+  for (const change of [
+    { baselineTag: 'v0.1.0-rc.1' }, { baselineTag: ['v0.1.0'] },
+    { baselineSha: 'missing' }, { baselineSha: [baseline] }
+  ]) {
+    assert.throws(() => validateVersionLedger({ ...ledger, reservations: [{ ...reservation, ...change }] }),
+      /reservation/);
+  }
+  assert.throws(() => planReleaseVersion(input({ ledger, baselineTag: 'v0.0.9' })), /reserved baseline/);
+  assert.throws(() => planReleaseVersion(input({ ledger, baselineSha: 'd'.repeat(40) })), /reserved baseline/);
 });
 
 test('generated mappings preserve existing approvals and native JSON5 while leaving the core independent', async () => {

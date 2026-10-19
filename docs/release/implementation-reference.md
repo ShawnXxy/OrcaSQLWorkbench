@@ -84,6 +84,8 @@ The contributor-facing branch roles, bootstrap, fix backports and dispatch comma
 
 After a version-only merge, promotion validation admits generated metadata drift only when the protected ledger and exact reconstructed version tree prove its origin. A temporary local comparison commit normalizes those two files to the selected source; no remote comparison ref is created. Non-version configuration changes are checked against the common ancestor and must already be present in the selected source. Other target code still passes the ordinary merge-tree/backport check. This permits repeated `master` batches without backporting generated version metadata and preserves the actual promotion head's exact-source tree and version-2 receipt. Shared control/output operations live in `tools/branch-workflow.mjs`, separate from either CLI entry point.
 
+The empty-promotion check keeps non-version manifest differences separate from comparison normalization. Changes to app labels or release configuration remain promotable; generated-only churn remains empty.
+
 `promote-branch.mjs` admits only a manually dispatched, clean exact checkout with explicit `BRANCH_PROMOTION_ENABLED === 'true'`. It requires existing protected branches and active rulesets, checks source ancestry and the proposed merge tree, and exports a version-2 plan and canonical SHA-256 as preparation-job outputs. The validation job receives the same plan, rechecks its base/head and runs the toolchain-free gate. Its evaluated name incorporates the plan digest. Creation and PR checking require a successful preparation job and exactly one successful candidate job with that digest in the matching run-attempt inventory. Run identity is checked again after reading jobs; source-only success cannot certify a changed version/base.
 
 Creation does not choose a new base. It reproduces the validated head locally, compares the returned Git commit-object SHA/tree/parents, and creates a new attempt-scoped head and manual PR. The read-only creation preflight uses `PROMOTION_PREFLIGHT_TOKEN`; the three possible write operations (immutable commit object, new ref, PR) use the job's ordinary token. Missing activation, plan evidence, controls, credentials or Actions/job permissions fail without remote writes. Observed controls, target/source identities and plan evidence are rechecked at each write boundary. A failure after an object/head/PR has been created preserves it for inspection, not automatic deletion. Within-attempt retries reuse identical open work; fresh dispatches/full reruns have distinct frozen heads and cannot overwrite prior receipts. Creation-only reruns cannot substitute an earlier attempt's outputs or successful job.
@@ -132,9 +134,11 @@ The installed SDK produced an unsigned preview APP on 2026-10-05. A separate dis
 
 The gate requires a clean Git checkout and committed implementations and tests. It binds each run to the commit, tree, complete tracked-input digest, and production-source fingerprint; source changes, hidden Git index flags, and ignored untracked replacements invalidate the assessment. It runs the exact registered Node suites sequentially without instrumentation, rejecting empty, failed, skipped, cancelled, or todo results. A separate fresh pass captures executable coverage for the new tooling. Both passes must succeed: instrumented success cannot substitute for ordinary execution. Coverage supports the behavioral checks; it is not implementation certification. Each required Node suite must execute at least two passing tests. The supporting per-source regression floors are 80% lines, 60% branches, and at least one executed function. They are a coarse regression tripwire, not a definition of completeness, and do not replace positive/negative behavior, default operation wiring, or scenario obligations. An unexercised default adapter is not excused by a high aggregate percentage. The shared `release-policy.mjs` guard is a required implementation and has a separate coverage pass mapped to `release-workflow.test.mjs`; passing ordinary tests cannot replace missing or below-floor policy coverage.
 
-Registered Node suites have a 300,000 ms process deadline, except `mysql-v1-hdc-install.test.mjs` and `prepare-release-version.test.mjs`, which have 600,000 ms for each ordinary and coverage pass. The suite-specific budget applies to both executions without changing their commands or assertions. A timeout, nonzero exit, incomplete TAP report, or insufficient coverage still fails the check and stops later execution. There is no command-line deadline override.
+Registered Node suites have a 300,000 ms process deadline. `mysql-v1-hdc-install.test.mjs` has 600,000 ms; `prepare-release-version.test.mjs` has 900,000 ms. Each suite-specific budget applies to both ordinary and coverage passes without changing commands or assertions. A timeout, nonzero exit, incomplete TAP report, or insufficient coverage still fails the check and stops later execution. There is no command-line deadline override.
 
 On Windows with Node.js `v22.19.0`, the unchanged HDC suite measured 310,949.3102 ms ordinarily and 289,005.379 ms with coverage on 2026-09-23; both executed all 121 tests without failures, skips, cancellations, or todos. The earlier assessment stopped this suite after 300,012 ms; a separate run of that unchanged suite completed in 370,156.5612 ms. The 600,000 ms budget leaves headroom above these observations; it is not a timing guarantee on other machines. The adjacent campaign suite measured 164,383.2614 ms ordinarily and 167,092.1059 ms with coverage, so its 300,000 ms budget is unchanged. A separate HDC profile recorded 85 isolated Git fixture setups and repeated production-source validation. Fixture setup and validation remain uncached; the HDC operation's 120-second deadline and 5-second termination grace are unchanged.
+
+On 2026-10-19, serial Windows coverage recorded 693,851.7892 ms across the preparation suite's 26 top-level tests. This exceeds its former 600,000 ms budget. The 900,000 ms budget keeps bounded execution for the expanded regression set. Timeout handling and required coverage remain unchanged.
 
 Independent checks preserve repository architecture and evidence consistency, compare campaign scenario/assertion coverage with the acceptance contract, follow actual unconditional native registry calls, and require the named recovery cases. They also test disabled release operations before any adapter or factory access. Concrete default-provider and capture-scope inspections can report implementation blockers even when injected-adapter tests pass. Missing physical campaign runners, native HiLog verification, or release provider bindings are engineering gaps, not approvals.
 
@@ -212,9 +216,9 @@ Header types are case-insensitive; breaking-footer tokens retain their uppercase
 Unclassified commits are reported by SHA and counted in the PR body, with an explicit patch
 policy rather than being silently omitted.
 
-Development/preview planning uses the highest annotated stable tag, including a tag on a
+New development/preview planning uses the highest annotated stable tag, including a tag on a
 separate frozen release lane. History is the source commits not already in that released
-commit; merging a release branch back into `master` is unnecessary. Stable preparation uses
+commit; merging a release branch back into `master` is unnecessary. New stable preparation uses
 the highest stable baseline below the version named by its branch and rejects an already
 tagged target. Each baseline must retain its annotated commit identity, related history,
 and matching APP version. The code high-water mark is independent of this SemVer selection:
@@ -227,6 +231,8 @@ reserved `v0.1.1` over baseline `v0.1.0` makes the next fix candidate propose `0
 the matching release lane without inventing a `v0.1.1` tag. The original reservation is retained.
 Retries replay the ledger prefix preceding their original allocation, so later seals do not
 renumber an existing source or change its code.
+
+Existing stable mapping keys also seal their version names, even before publication. Replay preserves its assigned identity when that stable version is subsequently published.
 
 RC sequencing considers annotated APP tags and explicit mapping keys as well as ledger
 reservations. Bootstrapping the code floor therefore does not reset an existing manual RC
@@ -249,7 +255,7 @@ the separate preflight credential to inspect full no-bypass rule details before 
 The dedicated `release-version-ledger` branch contains only `ledger.json`. Its append-only
 reservations are the shared counter for both channels; the floor covers previously assigned
 codes, including manual mappings and the released APP. A reservation binds source, lane, tag,
-native version, code, and exact generated head. Preparation/create jobs share a digest-bound
+original stable `baselineTag`/`baselineSha`, native version, code, and exact generated head. Preparation/create jobs share a digest-bound
 receipt. Ledger advancement is a non-forced fast-forward, and all lanes share one non-cancelling
 workflow concurrency group with `queue: max`. GitHub documents a bound of 100 pending runs;
 [overflow recovery](release-prerequisites.md#queued-preparation-recovery) preserves the exact
@@ -267,6 +273,7 @@ no authority.
 Verification uses the current append-only ledger while preserving the receipt's original baseline and allocation. The ledger must still cover every published code. A new validated attempt can replace the receipt marker on a matching retained PR. This preserves owner text, source, head, tag, and code. Recovery rechecks the PR identity and body before updating and verifies the returned identity and receipt. Failed or earlier producer attempts remain invalid for policy approval.
 
 Retries reuse a reservation and immutable head; failed writes retain evidence for reconciliation.
+A retry restores the baseline from its reservation before reading source history. Later publication cannot replace it, including after a failure before PR creation. Missing or changed reservation baselines are rejected.
 A fresh checkout regenerates an unreferenced prepared commit instead of requiring a failed
 attempt's local objects. A merged version-only tree is recognized without allocating another
 RC/code, preventing recursive release preparation. Recognition binds the original source

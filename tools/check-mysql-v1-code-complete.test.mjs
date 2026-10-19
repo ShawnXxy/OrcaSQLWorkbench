@@ -878,7 +878,8 @@ test('HDC and version preparation deadlines cover slow fixtures without raising 
     const version = commands.find((check) => check.id === 'prepare-release-version');
     const versionCoverage = commands.find((check) => check.id === 'coverage-prepare-release-version');
     for (const check of [version, versionCoverage]) {
-      assert.equal(check.timeout, 600_000, check.id);
+      assert.equal(check.timeout, 900_000, check.id);
+      assert.ok(check.timeout > 693_851.7892, `${check.id}: ${check.timeout}ms deadline`);
     }
     assert.deepEqual(version.sources, []);
     assert.deepEqual(versionCoverage.sources, ['tools/prepare-release-version.mjs']);
@@ -890,10 +891,11 @@ test('HDC and version preparation deadlines cover slow fixtures without raising 
     }
   });
 
-test('HDC deadlines still record and halt on real timeouts, nonzero exits, and incomplete TAP',
+test('suite-specific deadlines still record and halt on real timeouts, nonzero exits, and incomplete TAP',
   async (t) => {
     const root = await createRunnableFixture(t);
-    for (const id of ['mysql-v1-hdc-install', 'coverage-mysql-v1-hdc-install']) {
+    for (const id of ['mysql-v1-hdc-install', 'coverage-mysql-v1-hdc-install',
+      'prepare-release-version', 'coverage-prepare-release-version']) {
       for (const failure of ['timeout', 'nonzero', 'incomplete-tap']) {
         await t.test(`${id}: ${failure}`, async () => {
           const executed = [];

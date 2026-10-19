@@ -36,8 +36,11 @@ export function validateVersionLedger(ledger) {
   const identities = new Set();
   const tags = new Set();
   for (const entry of ledger.reservations) {
-    exact(entry, ['branch', 'sourceSha', 'tag', 'versionName', 'versionCode', 'headSha'], 'version reservation');
-    if (!isSha(entry.sourceSha) || !isSha(entry.headSha) ||
+    exact(entry, ['branch', 'sourceSha', 'baselineTag', 'baselineSha', 'tag',
+      'versionName', 'versionCode', 'headSha'], 'version reservation');
+    if (!isSha(entry.sourceSha) || !isSha(entry.headSha) || !isSha(entry.baselineSha) ||
+        typeof entry.baselineTag !== 'string' || !entry.baselineTag.startsWith('v') ||
+        !VERSION.test(entry.baselineTag.slice(1)) ||
         entry.sourceSha === entry.headSha || typeof entry.versionName !== 'string' ||
         typeof entry.tag !== 'string' || !VERSION.test(entry.versionName) ||
         !Number.isSafeInteger(entry.versionCode) || entry.versionCode <= previous ||
@@ -45,7 +48,7 @@ export function validateVersionLedger(ledger) {
         !(entry.branch === 'stage' && new RegExp(`^v${entry.versionName.replaceAll('.', '\\.')}-rc\\.[1-9]\\d{0,8}$`).test(entry.tag) ||
           entry.branch === `release/${entry.versionName}` && entry.tag === `v${entry.versionName}`) ||
         identities.has(`${entry.branch}:${entry.sourceSha}`) || tags.has(entry.tag)) {
-      throw new Error('version reservation identity, tag, or increasing counter is invalid');
+      throw new Error('version reservation identity, baseline, tag, or increasing counter is invalid');
     }
     previous = entry.versionCode;
     identities.add(`${entry.branch}:${entry.sourceSha}`);
@@ -72,6 +75,11 @@ export function planReleaseVersion(input) {
   integer(currentVersionCode, 'currentVersionCode', maximumVersionCode);
   const latestCode = ledger.reservations.at(-1)?.versionCode ?? ledger.floor;
   if (currentVersionCode > latestCode) throw new Error('version ledger is behind the current application versionCode');
+  const reservationIndex = ledger.reservations.findIndex(entry => entry.branch === branch && entry.sourceSha === sourceSha);
+  const reserved = ledger.reservations[reservationIndex];
+  if (reserved && (reserved.baselineTag !== baselineTag || reserved.baselineSha !== baselineSha)) {
+    throw new Error('reserved baseline differs from the immutable candidate');
+  }
   let bump = 0;
   const unclassified = [];
   for (const commit of commits) {
@@ -98,10 +106,13 @@ export function planReleaseVersion(input) {
   const index = 3 - bump;
   parts[index]++;
   for (let offset = index + 1; offset < 3; offset++) parts[offset] = 0;
-  const reservationIndex = ledger.reservations.findIndex(entry => entry.branch === branch && entry.sourceSha === sourceSha);
   // Replays use only the history that preceded their original allocation.
   const preceding = reservationIndex < 0 ? ledger.reservations : ledger.reservations.slice(0, reservationIndex);
-  const sealed = new Set(preceding.filter(entry => entry.branch.startsWith('release/')).map(entry => entry.tag));
+  const sealed = new Set([
+    ...preceding.filter(entry => entry.branch.startsWith('release/')).map(entry => entry.tag),
+    ...knownTags.filter(tag => tag.startsWith('v') && VERSION.test(tag.slice(1)) &&
+      (!reserved || tag !== `v${reserved.versionName}`))
+  ]);
   let versionName = parts.join('.');
   while (sealed.has(`v${versionName}`)) {
     parts[2]++;
@@ -115,7 +126,6 @@ export function planReleaseVersion(input) {
     }
     throw new Error(`frozen release version must match the calculated ${versionName}`);
   }
-  const reserved = ledger.reservations[reservationIndex];
   if (reserved) {
     if (reserved.versionName !== versionName) throw new Error('reserved version differs from the immutable candidate');
     return { ...result, status: 'prepared', versionName, tag: reserved.tag, versionCode: reserved.versionCode };
@@ -138,9 +148,9 @@ export function planReleaseVersion(input) {
 export function versionPreparationReceipt(value) {
   exact(value, ['schemaVersion', 'branch', 'sourceSha', 'baselineTag', 'baselineSha', 'tag',
     'versionName', 'versionCode', 'headSha', 'policySha', 'ledgerSha', 'runId', 'runAttempt'], 'version receipt');
-  const { branch, sourceSha, tag, versionName, versionCode, headSha } = value;
+  const { branch, sourceSha, baselineTag, baselineSha, tag, versionName, versionCode, headSha } = value;
   validateVersionLedger({ schemaVersion: 1, floor: versionCode - 1,
-    reservations: [{ branch, sourceSha, tag, versionName, versionCode, headSha }] });
+    reservations: [{ branch, sourceSha, baselineTag, baselineSha, tag, versionName, versionCode, headSha }] });
   if (value.schemaVersion !== 1 || ![value.baselineSha, value.policySha, value.ledgerSha].every(isSha) ||
       typeof value.baselineTag !== 'string' || !value.baselineTag.startsWith('v') ||
       !VERSION.test(value.baselineTag.slice(1))) throw new Error('invalid version receipt source or baseline');
