@@ -264,6 +264,8 @@ The trusted PR checker reconstructs the exact generated commit, verifies its res
 and requires the matching successful producer attempt. Branch names or PR text alone confer
 no authority.
 
+Verification uses the current append-only ledger while preserving the receipt's original baseline and allocation. The ledger must still cover every published code. A new validated attempt can replace the receipt marker on a matching retained PR. This preserves owner text, source, head, tag, and code. Recovery rechecks the PR identity and body before updating and verifies the returned identity and receipt. Failed or earlier producer attempts remain invalid for policy approval.
+
 Retries reuse a reservation and immutable head; failed writes retain evidence for reconciliation.
 A fresh checkout regenerates an unreferenced prepared commit instead of requiring a failed
 attempt's local objects. A merged version-only tree is recognized without allocating another

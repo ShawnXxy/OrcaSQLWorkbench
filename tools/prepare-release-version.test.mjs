@@ -106,6 +106,40 @@ test('promoting a prepared preview finalizes a stable version with the next glob
   assert.equal(f.state.pulls.length, 2);
 });
 
+test('version PR verification survives higher-code publication from another release lane', async (t) => {
+  const { verifyVersionPreparation } = await load();
+  const f = await fixture(t);
+  const preview = await f.run('--check');
+  f.bind(preview);
+  await f.run('--create');
+  f.select('release/0.1.1', f.sourceSha, 92);
+  const stable = await f.run('--check');
+  f.bind(stable);
+  await f.run('--create');
+  f.git(['tag', '-a', 'v0.1.1', stable.receipt.headSha, '-m', 'published separate stable lane']);
+  assert.equal(stable.receipt.versionCode, 1000003);
+  const retainedLedger = f.state.ledgerSha;
+  const writes = f.writes.length;
+  f.state.producer.id = 91;
+  f.state.producer.status = 'completed';
+  f.state.producer.conclusion = 'success';
+  f.state.createStatus = 'completed';
+  f.bind(preview);
+  assert.deepEqual(await verifyVersionPreparation(preview.receipt, f.adapters), preview.receipt);
+  assert.equal(f.state.pulls[0].head.sha, preview.receipt.headSha);
+  assert.equal(f.state.ledgerSha, retainedLedger);
+  assert.equal(f.writes.length, writes);
+  f.git(['checkout', '--quiet', '--detach', stable.receipt.headSha]);
+  await writeFile(join(f.directory, 'AppScope', 'app.json5'),
+    '{"app":{"vendor":"Orcas","versionName":"0.1.2","versionCode":1000004}}\n');
+  f.git(['commit', '--quiet', '-am', 'chore(release): publish an unrecorded code']);
+  f.git(['tag', '-a', 'v0.1.2', '-m', 'unrecorded later publication']);
+  f.git(['checkout', '--quiet', '--detach', f.policySha]);
+  await assert.rejects(verifyVersionPreparation(preview.receipt, f.adapters), /ledger.*behind/);
+  assert.equal(f.state.ledgerSha, retainedLedger);
+  assert.equal(f.writes.length, writes);
+});
+
 test('a corrected candidate can use the next patch lane after a failed stable preparation', async (t) => {
   const f = await fixture(t, { branch: 'release/0.1.1' });
   const first = await f.run('--check');
@@ -376,6 +410,155 @@ test('failed PR creation retains its reservation and retries never allocate anot
   assert.equal(f.writes.filter(call => call.method === 'PATCH').length, 1);
 });
 
+test('retained version PRs recover failed responses and full reruns without changing their assignment', async (t) => {
+  const { verifyVersionPreparation } = await load();
+  for (const response of ['lost', 'invalid']) {
+    await t.test(response, async subtest => {
+      const f = await fixture(subtest);
+      const first = await f.run('--check');
+      f.bind(first);
+      const write = f.adapters.writer;
+      f.adapters.writer = async (method, path, body) => {
+        const result = await write(method, path, body);
+        if (method === 'POST' && path === `${prefix}/pulls`) {
+          if (response === 'lost') throw new Error('fixture persisted PR response lost');
+          return { ...result, body: 'fixture invalid PR response' };
+        }
+        return result;
+      };
+      await assert.rejects(f.run('--create'),
+        response === 'lost' ? /persisted PR response lost/ : /created version PR identity differs/);
+      assert.equal(f.state.pulls.length, 1);
+      const retainedLedger = f.state.ledgerSha;
+      const retainedHead = f.state.pulls[0].head.sha;
+      f.state.pulls[0].body += '\n\nOwner note: keep the inspected candidate.\n';
+      const retainedProse = f.state.pulls[0].body.replace(/<!-- orcasql-version:[^\r\n]*? -->/, '');
+      const failedProducer = { ...f.state.producer, status: 'completed', conclusion: 'failure' };
+      const read = f.adapters.api;
+      f.adapters.api = (method, path) => path === `${prefix}/actions/runs/91`
+        ? Promise.resolve(failedProducer) : read(method, path);
+      f.environment.GITHUB_RUN_ID = '92';
+      f.state.producer.id = 92;
+      delete f.environment.VERSION_PLAN;
+      const retry = await f.run('--check');
+      f.bind(retry);
+      assert.equal((await f.run('--create')).status, 'existing-pr');
+      let receipt = pullRequestRoute({
+        repository: { full_name: BRANCH_REPOSITORY }, pull_request: f.state.pulls[0]
+      }).receipt;
+      assert.equal(receipt.runId, 92);
+      assert.equal(receipt.runAttempt, 1);
+      assert.equal(receipt.tag, 'v0.1.1-rc.1');
+      assert.equal(receipt.versionCode, 1000002);
+      assert.equal(receipt.headSha, retainedHead);
+      assert.equal(f.state.pulls[0].body.replace(/<!-- orcasql-version:[^\r\n]*? -->/, ''), retainedProse);
+      f.state.producer.status = 'completed';
+      f.state.producer.conclusion = 'success';
+      f.state.createStatus = 'completed';
+      await verifyVersionPreparation(receipt, f.adapters);
+      f.environment.GITHUB_RUN_ATTEMPT = '2';
+      f.state.producer.run_attempt = 2;
+      f.state.producer.status = 'in_progress';
+      f.state.producer.conclusion = null;
+      f.state.createStatus = 'in_progress';
+      delete f.environment.VERSION_PLAN;
+      const rerun = await f.run('--check');
+      f.bind(rerun);
+      assert.equal((await f.run('--create')).status, 'existing-pr');
+      receipt = pullRequestRoute({
+        repository: { full_name: BRANCH_REPOSITORY }, pull_request: f.state.pulls[0]
+      }).receipt;
+      assert.equal(receipt.runId, 92);
+      assert.equal(receipt.runAttempt, 2);
+      assert.equal(receipt.headSha, retainedHead);
+      assert.equal(receipt.versionCode, 1000002);
+      assert.equal(f.state.ledgerSha, retainedLedger);
+      assert.equal(f.state.pulls.length, 1);
+      assert.equal(f.writes.filter(call => call.method === 'PATCH' &&
+        call.path.includes('/git/refs/')).length, 1);
+      assert.equal(f.state.pulls[0].body.replace(/<!-- orcasql-version:[^\r\n]*? -->/, ''), retainedProse);
+      const writes = f.writes.length;
+      assert.equal((await f.run('--create')).status, 'existing-pr');
+      assert.equal(f.writes.length, writes, 'an unchanged receipt must not be rewritten');
+      f.state.producer.status = 'completed';
+      f.state.producer.conclusion = 'success';
+      f.state.createStatus = 'completed';
+      await verifyVersionPreparation(receipt, f.adapters);
+    });
+  }
+});
+
+test('existing version PR full reruns bind the current producer attempt', async (t) => {
+  const f = await fixture(t);
+  const first = await f.run('--check');
+  f.bind(first);
+  await f.run('--create');
+  f.state.producer.status = 'completed';
+  f.state.producer.conclusion = 'success';
+  f.state.createStatus = 'completed';
+  f.environment.GITHUB_RUN_ATTEMPT = '2';
+  f.state.producer.run_attempt = 2;
+  f.state.producer.status = 'in_progress';
+  f.state.producer.conclusion = null;
+  f.state.createStatus = 'in_progress';
+  delete f.environment.VERSION_PLAN;
+  const rerun = await f.run('--check');
+  f.bind(rerun);
+  const writes = f.writes.length;
+  const retainedLedger = f.state.ledgerSha;
+  const originalBody = f.state.pulls[0].body;
+  f.state.producer.status = 'completed';
+  f.state.producer.conclusion = 'failure';
+  await assert.rejects(f.run('--create'), /producer/);
+  assert.equal(f.writes.length, writes);
+  f.state.producer.status = 'in_progress';
+  f.state.producer.conclusion = null;
+  for (const change of [
+    { sourceSha: f.policySha }, { headSha: 'd'.repeat(40) }, { versionCode: 1000003 },
+    { versionName: '0.1.2', tag: 'v0.1.2-rc.1' }
+  ]) {
+    f.state.pulls[0].body = originalBody.replace(/<!-- orcasql-version:[^\r\n]*? -->/,
+      `<!-- orcasql-version:${JSON.stringify({ ...first.receipt, ...change })} -->`);
+    await assert.rejects(f.run('--create'), /assignment differs/);
+    assert.equal(f.writes.length, writes);
+  }
+  f.state.pulls[0].body = originalBody;
+  const read = f.adapters.api;
+  let pullReads = 0;
+  f.adapters.api = async (method, path) => {
+    if (path === `${prefix}/pulls/71` && ++pullReads === 2) {
+      f.state.pulls[0].body += '\nOwner changed the review notes during preflight.\n';
+    }
+    return read(method, path);
+  };
+  await assert.rejects(f.run('--create'), /changed during receipt recovery/);
+  assert.equal(f.writes.length, writes);
+  assert.equal(f.state.pulls[0].body, originalBody + '\nOwner changed the review notes during preflight.\n');
+  f.adapters.api = read;
+  const write = f.adapters.writer;
+  f.adapters.writer = async (method, path, body) => {
+    const result = await write(method, path, body);
+    return method === 'PATCH' && path === `${prefix}/pulls/71`
+      ? { ...result, body: 'fixture invalid receipt update response' } : result;
+  };
+  await assert.rejects(f.run('--create'), /receipt update differs/);
+  f.adapters.writer = write;
+  const beforeRetry = f.writes.length;
+  assert.equal((await f.run('--create')).status, 'existing-pr');
+  const receipt = pullRequestRoute({
+    repository: { full_name: BRANCH_REPOSITORY }, pull_request: f.state.pulls[0]
+  }).receipt;
+  assert.equal(receipt.runId, 91);
+  assert.equal(receipt.runAttempt, 2);
+  assert.equal(receipt.versionCode, 1000002);
+  assert.equal(receipt.headSha, first.receipt.headSha);
+  assert.equal(f.state.ledgerSha, retainedLedger);
+  assert.equal(f.writes.length, beforeRetry);
+  assert.equal(f.state.pulls[0].body.replace(/<!-- orcasql-version:[^\r\n]*? -->/, ''),
+    originalBody.replace(/<!-- orcasql-version:[^\r\n]*? -->/, '') +
+      '\nOwner changed the review notes during preflight.\n');
+});
+
 test('merging generated version metadata does not recursively prepare another release', async (t) => {
   const f = await fixture(t);
   const checked = await f.run('--check');
@@ -560,12 +743,12 @@ async function fixture(t, {
     if (path === `${prefix}/actions/permissions/workflow`) return { can_approve_pull_request_reviews: state.actionsPr };
     if (path === `${prefix}/actions/runs/77`) return state.trigger;
     if (path === `${prefix}/actions/runs/${state.producer.id}`) return state.producer;
-    if (path === `${prefix}/actions/runs/${state.producer.id}/attempts/1/jobs?per_page=100`) return { total_count: 2, jobs: [
+    if (path === `${prefix}/actions/runs/${state.producer.id}/attempts/${state.producer.run_attempt}/jobs?per_page=100`) return { total_count: 2, jobs: [
       { name: VERSION_PREPARE_JOB, status: 'completed', conclusion: 'success', run_id: state.producer.id,
-        run_attempt: 1, head_sha: policySha },
+        run_attempt: state.producer.run_attempt, head_sha: policySha },
       { name: state.receipt ? versionPreparationJob(state.receipt) : VERSION_CREATE_JOB,
         status: state.createStatus, conclusion: state.createStatus === 'completed' ? 'success' : null,
-        run_id: state.producer.id, run_attempt: 1, head_sha: policySha }
+        run_id: state.producer.id, run_attempt: state.producer.run_attempt, head_sha: policySha }
     ] };
     if (path.startsWith(`${prefix}/branches/`)) {
       const name = decodeURIComponent(path.slice(`${prefix}/branches/`.length));
@@ -591,7 +774,13 @@ async function fixture(t, {
     }
     if (path.startsWith(`${prefix}/pulls?`)) {
       const query = new URL(`https://fixture.invalid/${path}`).searchParams;
-      return state.pulls.filter(pr => query.get('head') === `ShawnXxy:${pr.head.ref}` && query.get('base') === pr.base.ref);
+      return structuredClone(state.pulls.filter(pr =>
+        query.get('head') === `ShawnXxy:${pr.head.ref}` && query.get('base') === pr.base.ref));
+    }
+    if (path.startsWith(`${prefix}/pulls/`)) {
+      const pr = state.pulls.find(item => String(item.number) === path.slice(`${prefix}/pulls/`.length));
+      if (!pr) throw Object.assign(new Error('not found'), { status: 404 });
+      return structuredClone(pr);
     }
     throw new Error(`unexpected fixture read ${path}`);
   };
@@ -628,12 +817,20 @@ async function fixture(t, {
     }
     if (method === 'POST' && path === `${prefix}/pulls`) {
       if (state.failPull) throw new Error('fixture PR failure');
-      const pr = { ...body, number: 71, html_url: `https://github.com/${BRANCH_REPOSITORY}/pull/71`,
+      const number = 71 + state.pulls.length;
+      const pr = { ...body, number, html_url: `https://github.com/${BRANCH_REPOSITORY}/pull/${number}`,
         state: 'open', merged_at: null, auto_merge: null,
         head: { ref: body.head, sha: state.heads.get(body.head), repo: { full_name: BRANCH_REPOSITORY } },
         base: { ref: body.base, sha: state.sourceHead, repo: { full_name: BRANCH_REPOSITORY } } };
       state.pulls.push(pr);
       return pr;
+    }
+    if (method === 'PATCH' && path.startsWith(`${prefix}/pulls/`)) {
+      assert.deepEqual(Object.keys(body), ['body'], 'recovery may update only the retained receipt body');
+      const pr = state.pulls.find(item => String(item.number) === path.slice(`${prefix}/pulls/`.length));
+      if (!pr) throw Object.assign(new Error('not found'), { status: 404 });
+      pr.body = body.body;
+      return structuredClone(pr);
     }
     throw new Error(`unexpected fixture write ${method} ${path}`);
   };

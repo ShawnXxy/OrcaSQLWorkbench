@@ -342,7 +342,7 @@ export async function verifyVersionPreparation(value, { api, git }, completed = 
   if (!reservation || ['tag', 'versionName', 'versionCode', 'headSha'].some(key => reservation[key] !== receipt[key])) {
     throw new Error('version receipt does not match its durable reservation');
   }
-  const plan = await planFromSource(git, receipt.branch, receipt.sourceSha, receipt.ledgerSha,
+  const plan = await planFromSource(git, receipt.branch, receipt.sourceSha, currentLedgerSha,
     { tag: receipt.baselineTag, sha: receipt.baselineSha });
   if (['tag', 'versionName', 'versionCode'].some(key => plan[key] !== receipt[key]) ||
       (await versionCommit(git, plan)).headSha !== receipt.headSha) {
@@ -461,15 +461,44 @@ export async function prepareReleaseVersion(event, environment, mode, adapters) 
     throw new Error('existing version preparation branch changed; it is never overwritten');
   }
   if (pulls.length === 1) {
-    const prior = pulls[0];
+    const number = integer(pulls[0]?.number, 'existing version PR number', Number.MAX_SAFE_INTEGER);
+    const path = `${PREFIX}/pulls/${number}`;
+    const assertPull = pr => {
+      if (!head || pr?.number !== number || pr.state !== 'open' || pr.merged_at !== null ||
+          pr.head?.sha !== receipt.headSha || pr.head.ref !== headBranch ||
+          pr.head.repo?.full_name !== BRANCH_REPOSITORY || pr.base?.ref !== plan.branch ||
+          pr.base.sha !== plan.sourceSha || pr.base.repo?.full_name !== BRANCH_REPOSITORY ||
+          pr.auto_merge !== null || pr.draft !== false || pr.maintainer_can_modify !== false ||
+          typeof pr.body !== 'string' ||
+          pullUrl(pr) !== `https://github.com/${BRANCH_REPOSITORY}/pull/${number}`) {
+        throw new Error('existing version PR differs or is closed; inspect the retained work');
+      }
+    };
+    const prior = await api('GET', path);
+    assertPull(prior);
     const markers = [...(prior.body ?? '').matchAll(/<!-- orcasql-version:([^\r\n]*?) -->/g)];
-    if (!head || markers.length !== 1 || prior.state !== 'open' || prior.merged_at !== null ||
-        prior.head?.sha !== receipt.headSha || prior.head.ref !== headBranch ||
-        prior.head.repo?.full_name !== BRANCH_REPOSITORY || prior.base?.ref !== plan.branch ||
-        prior.base.sha !== plan.sourceSha || prior.auto_merge !== null) {
-      throw new Error('existing version PR differs or is closed; inspect the retained work');
+    if (markers.length !== 1) throw new Error('existing version PR must retain exactly one version receipt');
+    const previous = versionPreparationReceipt(parseJsonDocument(markers[0][1], 'prior version receipt'));
+    if (['branch', 'sourceSha', 'baselineTag', 'baselineSha', 'tag', 'versionName', 'versionCode', 'headSha']
+      .some(key => previous[key] !== receipt[key])) {
+      throw new Error('existing version PR assignment differs; inspect the retained work');
     }
-    await verifyVersionPreparation(parseJsonDocument(markers[0][1], 'prior version receipt'), operations, prior.body !== body);
+    appendOnlyLedger(git, previous.ledgerSha, currentLedgerSha);
+    await verifyVersionPreparation(receipt, operations, false);
+    if (versionPreparationDigest(previous) !== versionPreparationDigest(receipt)) {
+      await verifyWrite();
+      const current = await api('GET', path);
+      assertPull(current);
+      if (current.body !== prior.body) {
+        throw new Error('existing version PR changed during receipt recovery; inspect the retained work');
+      }
+      const rebound = prior.body.replace(markers[0][0], `<!-- orcasql-version:${JSON.stringify(receipt)} -->`);
+      const updated = await writer('PATCH', path, { body: rebound });
+      assertPull(updated);
+      if (updated.body !== rebound) {
+        throw new Error('version PR receipt update differs; inspect the retained work');
+      }
+    }
     return { status: 'existing-pr', plan, receipt, url: pullUrl(prior) };
   }
   if (!head) await createObjects(writer, prepared.objects, verifyWrite);

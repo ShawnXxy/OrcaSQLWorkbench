@@ -132,6 +132,8 @@ Keep existing ledger entries. Do not delete them to recover a code.
 
 A retry keeps the same source, tag, and code. A new candidate cannot reuse an assigned stable version.
 
+A new validated attempt can update the existing PR's receipt. Its source, version metadata, and commit stay unchanged.
+
 The planner skips assigned stable versions. It advances the calculated version by patch steps when needed.
 
 For example, an assigned `v0.1.1` makes the next fix candidate propose `0.1.2`, even before `v0.1.1` is tagged.
