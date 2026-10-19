@@ -8,7 +8,7 @@ OrcaSQL Workbench 是一款面向 **HarmonyOS NEXT** 的原生数据库客户端
 
 ---
 
-## 为什么这个项目值得存在
+## 为什么会想做这个项目
 
 HarmonyOS 上**没有**可用的网络型 MySQL 驱动。鸿蒙不是 Node.js —— 没有 `net`、`tls`、`crypto`、 `stream`、`Buffer`，也没有 npm 运行时解析；ArkTS 还禁止结构化类型、`any`、原型赋值、 `Function.call/apply/bind`、`globalThis` 和动态 `require`。这些限制由 Hvigor 编译器强制执行， 不是 lint 规则。
 

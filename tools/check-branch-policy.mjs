@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   BRANCH_REPOSITORY, branchGit, branchGithub, pullRequestRoute,
-  readBranchEvent, validatePromotionRun, verifyPromotionHead
+  preparePromotionCandidate, readBranchEvent, validatePromotionRun
 } from './branch-policy.mjs';
 
 export async function checkBranchPolicy(event, environment, adapters) {
@@ -27,7 +27,12 @@ export async function checkBranchPolicy(event, environment, adapters) {
   }
   if (route.kind === 'promotion') {
     await validatePromotionRun(operations.api, route, route.receipt, true);
-    verifyPromotionHead(operations.git, route, route.receipt);
+    await preparePromotionCandidate(operations, route, route.receipt.baseSha,
+      route.receipt.runId, route.receipt.runAttempt, route.receipt);
+  }
+  if (route.kind === 'version-preparation') {
+    const { verifyVersionPreparation } = await import('./prepare-release-version.mjs');
+    await verifyVersionPreparation(route.receipt, operations);
   }
   return route;
 }

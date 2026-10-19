@@ -5,7 +5,7 @@
 | **Status** | Living document — the single source of truth for *what is left to do* |
 | **Scope** | MySQL v1; MariaDB compatibility is experimental and non-blocking |
 | **Companion docs** | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) · [`architecture.md`](architecture.md) · feature-area [`design.md`](README.md#feature-area-documentation) · [`contributing.md`](contributing.md) |
-| **Last updated** | 2026-10-13 |
+| **Last updated** | 2026-10-19 |
 
 > **How to read this document.** Sections [§2](#2-what-is-built-today) and [§3](#3-future-plan) describe direction. Sections [§4](#4-pending-backlog) and [§5](#5-current-limitations) are the operative parts: every backlog item and every limitation carries a **code reference** so it can be re-verified against the tree rather than trusted. If a claim here disagrees with the code, the code wins — fix this file.
 >
@@ -157,6 +157,20 @@ Version mutation operations are separately gated by the tag/version approval use
 <a id="r15"></a>**R15** — Activate and execute the prepared branch lifecycle with enforced private-repository rulesets, existing reviewed `stage`/`release/*` baselines, strict **Branch policy** requirements, no bypass actors, explicitly approved Actions PR creation, and a verified read-only `PROMOTION_PREFLIGHT_TOKEN`. Enable `BRANCH_PROMOTION_ENABLED` only after those controls exist. The current private-Free operating choice leaves promotion disabled and uses [manual review/local delivery](contributing.md#private-free-manual-mode); this activation work is not a prerequisite for that path. The 2026-10-10 live reads showed only `master` in the lifecycle branch inventory, unprotected; ruleset/protection APIs returned HTTP 403 with an upgrade requirement, and Actions PR approval permission was false. Those observations do not establish an enforcement or hosted-execution certificate. The policy checker now executes from the pinned trusted `master` workflow commit, separate from ordinary PR candidate tests. First review/bootstrap it into `master` and exercise a subsequent PR, including candidate package/checker/workflow tampering and logged head/base/policy identities. Its read-only default-branch job does not establish a head-bound required status report; establish that independent binding and exercise the actual rule/check association before activation. Execute positive/negative actual workflow and automated-PR check behavior before treating this as an operational promotion lane. Include successive merge-commit promotions in both lanes, the deterministic commit-object SHA returned by GitHub, evaluated digest-bound job names/run-attempt records, changed-base rejection and full-rerun preparation. Local Git and API fixtures cover these contracts but do not establish those hosted results. See `tools/promote-branch.mjs`, `.github/workflows/branch-policy.yml`, `.github/workflows/branch-promotion.yml` and [contributing §9](contributing.md#9-development-branches-and-promotion).
 
 <a id="r16"></a>**R16** — Bind accepted preview/release candidates to native/device acceptance, explicit increasing version mappings, final signed artifacts and authorized distribution channels. The first-phase branch workflow runs only the toolchain-free gate; it does not alter existing master-only unsigned builds or restrict local signing to a release lane. The existing `release-signing` environment allowed only `master` in the 2026-10-10 read. Environment branch/tag controls, preview application/data identity, hosted/native source acceptance and final package verification need explicit owner decisions and execution, not merely new branch names. Preserve the independent guards in `tools/release-policy.mjs`, `tools/build-app.mjs`, `tools/materialize-signing.mjs` and `tools/set-app-version.mjs`; do not bypass [R3-R12](#r3).
+
+<a id="r17"></a>**R17** — Activate and exercise the implemented version-preparation controller.
+`tools/release-version.mjs`, `tools/prepare-release-version.mjs` and
+`.github/workflows/version-preparation.yml` provide Conventional Commit planning, global
+durable code reservations and trusted version-only PRs; the new
+`release/config/version-automation.json` policy remains unapproved and
+`RELEASE_VERSIONING_ENABLED` remains a separate activation gate. Establish R15 first,
+approve RC Git-tag/native-version mappings, bootstrap/protect the data-only
+`release-version-ledger` branch at the existing high-water code, and execute real
+successful/failed/racing/retried preparations and generated-PR policy checks. Local Git/API
+fixtures do not establish hosted API/permission behavior. Bind the final reviewed version
+merge to annotated tagging, accepted native/device evidence and authorized channels under
+R16/R8-R12; no APP publishing workflow is enabled by this preparation implementation.
+See the [owner contract](release/release-prerequisites.md#automated-version-preparation-contract).
 
 ---
 

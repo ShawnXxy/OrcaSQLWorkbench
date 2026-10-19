@@ -1,0 +1,100 @@
+{
+  "name": "Release version preparation",
+  "on": {
+    "workflow_run": {
+      "workflows": [
+        "SQL editor checks"
+      ],
+      "types": [
+        "completed"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "read",
+    "actions": "read"
+  },
+  "concurrency": {
+    "group": "release-version-preparation",
+    "cancel-in-progress": false,
+    "queue": "max"
+  },
+  "jobs": {
+    "prepare": {
+      "name": "Prepare release version plan",
+      "if": "github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.head_branch == 'master' || github.event.workflow_run.head_branch == 'stage' || startsWith(github.event.workflow_run.head_branch, 'release/')) && vars.RELEASE_VERSIONING_ENABLED == 'true'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "outputs": {
+        "plan": "${{ steps.plan.outputs.plan }}",
+        "plan_digest": "${{ steps.plan.outputs.plan_digest }}",
+        "needed": "${{ steps.plan.outputs.needed }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": 22
+          }
+        },
+        {
+          "id": "plan",
+          "run": "node tools/prepare-release-version.mjs --check",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "RELEASE_VERSIONING_ENABLED": "${{ vars.RELEASE_VERSIONING_ENABLED }}",
+            "BRANCH_PROMOTION_ENABLED": "${{ vars.BRANCH_PROMOTION_ENABLED }}"
+          }
+        }
+      ]
+    },
+    "create": {
+      "name": "Create release version PR (${{ needs.prepare.outputs.plan_digest }})",
+      "needs": [
+        "prepare"
+      ],
+      "if": "needs.prepare.outputs.needed == 'true'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "permissions": {
+        "contents": "write",
+        "pull-requests": "write",
+        "actions": "read"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "${{ github.workflow_sha }}",
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": {
+            "node-version": 22
+          }
+        },
+        {
+          "run": "node tools/prepare-release-version.mjs --create",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}",
+            "PROMOTION_PREFLIGHT_TOKEN": "${{ secrets.PROMOTION_PREFLIGHT_TOKEN }}",
+            "RELEASE_VERSIONING_ENABLED": "${{ vars.RELEASE_VERSIONING_ENABLED }}",
+            "BRANCH_PROMOTION_ENABLED": "${{ vars.BRANCH_PROMOTION_ENABLED }}",
+            "VERSION_PLAN": "${{ needs.prepare.outputs.plan }}"
+          }
+        }
+      ]
+    }
+  }
+}

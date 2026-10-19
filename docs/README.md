@@ -33,7 +33,7 @@ Each design document describes **how the shipped module actually works** — it 
 | **SQL editor** — CodeMirror host, execution, result grid | [`sql-editor/design.md`](sql-editor/design.md) | `entry/.../features/sql-editor/` + `resources/rawfile/editor/` |
 | **Logging** — HiLog + rotating file sink; raw-value redaction and device audit remain incomplete | [`logging/design.md`](logging/design.md) | `orcasql_core/.../core/diagnostics/` |
 | **UI shell** — app shell and adaptive layout | [`ui/design.md`](ui/design.md) · [mockup](ui/mockup.html) | `entry/` · [README](../entry/README.md) |
-| **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` · `release/` |
+| **Build & release** — workflows, terms, and current limits | [Guide](release/design.md) · [Implementation reference](release/implementation-reference.md) | `.github/` · `tools/` · `release/` |
 | **Server metrics** — read-only server monitoring | [`server-metrics/design.md`](server-metrics/design.md) · [live compatibility evidence](server-metrics/evidence.md) | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
 
 > **Preview the UI without building.** Open [`ui/mockup.html`](ui/mockup.html) in any browser. The top switcher shows Connections, the interactive SQL Workspace, Connection Detail, Choose Engine, and New Connection. Its state selector demonstrates running/cancellation, truncation, error/disconnect, memory pressure, transactions, and recovery. Nothing contacts a database.
@@ -48,6 +48,8 @@ docs/README.md                This index
 docs/architecture.md          System architecture and rationale
 docs/roadmap.md               Future plan + pending backlog + current limitations
 docs/contributing.md          Environment, build, tests, conventions
+docs/release/design.md        Short release guide, terms, and inline Mermaid workflows
+docs/release/implementation-reference.md  Detailed release contracts and safety rules
 docs/release/mysql-v1-acceptance.md    Frozen MySQL v1 product and evidence contract
 docs/release/mysql-v1-evidence.md      Campaign contract and operator guidance
 docs/release/development-release.html  Interactive development-to-delivery guide (中文)

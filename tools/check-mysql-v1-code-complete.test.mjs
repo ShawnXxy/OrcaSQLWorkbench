@@ -852,7 +852,7 @@ test('build and package implementations require separate executable coverage', a
   assert.equal(commands.some((check) => check.id === 'coverage-invoke-local-app-release'), false);
 });
 
-test('HDC ordinary and coverage deadlines cover the observed runtime without raising other suites',
+test('HDC and version preparation deadlines cover slow fixtures without raising unrelated suites',
   async (t) => {
     const root = await createRunnableFixture(t);
     const commands = [];
@@ -875,8 +875,17 @@ test('HDC ordinary and coverage deadlines cover the observed runtime without rai
     assert.deepEqual(ordinary.sources, []);
     assert.deepEqual(coverage.sources, ['tools/mysql-v1-hdc-install.mjs']);
     assert.ok(commands.indexOf(ordinary) < commands.indexOf(coverage));
+    const version = commands.find((check) => check.id === 'prepare-release-version');
+    const versionCoverage = commands.find((check) => check.id === 'coverage-prepare-release-version');
+    for (const check of [version, versionCoverage]) {
+      assert.equal(check.timeout, 600_000, check.id);
+    }
+    assert.deepEqual(version.sources, []);
+    assert.deepEqual(versionCoverage.sources, ['tools/prepare-release-version.mjs']);
+    assert.ok(commands.indexOf(version) < commands.indexOf(versionCoverage));
+    const slow = new Set([ordinary.id, coverage.id, version.id, versionCoverage.id]);
     for (const check of commands.filter((check) =>
-      check.kind === 'node-test' && !check.id.includes('mysql-v1-hdc-install'))) {
+      check.kind === 'node-test' && !slow.has(check.id))) {
       assert.equal(check.timeout, 300_000, check.id);
     }
   });

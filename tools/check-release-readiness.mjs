@@ -74,9 +74,14 @@ const REVIEWED_TOOL_PATHS = new Set([
   'export-appgallery-icon.test.mjs',
   'branch-policy.mjs',
   'branch-policy.test.mjs',
+  'branch-workflow.mjs',
   'check-branch-policy.mjs',
   'promote-branch.mjs',
   'promote-branch.test.mjs',
+  'release-version.mjs',
+  'release-version.test.mjs',
+  'prepare-release-version.mjs',
+  'prepare-release-version.test.mjs',
   'app-release-artifact.mjs',
   'app-release-artifact.test.mjs',
   'invoke-local-app-release.ps1',
@@ -415,7 +420,7 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
   for (const name of workflowNames) {
     const content = await readText(
       repositoryRoot, `.github/workflows/${name}`, name, violations, policySnapshots);
-    if (name === 'branch-policy.yml' || name === 'branch-promotion.yml') {
+    if (name === 'branch-policy.yml' || name === 'branch-promotion.yml' || name === 'version-preparation.yml') {
       if (content !== null) {
         const violation = branchWorkflowViolation(name, content);
         if (violation !== null) violations.push(`${name} ${violation}`);
