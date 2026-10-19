@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Script } from 'node:vm';
-import { PRIVACY_SOURCE_FILES } from './sync-privacy-policy.mjs';
+import {
+  PRIVACY_SOURCE_FILES, PRIVACY_SOURCE_REPOSITORY, validatePrivacyPolicyManifest, writePrivacyPolicy
+} from './sync-privacy-policy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const resourceRoot = path.join(root, 'entry', 'src', 'main', 'resources');
@@ -295,9 +299,9 @@ function privacyMethod(source, name) {
   return new Script(`(function(action) {${body.replace(/ as (?:Object|common\.Context)/g, '')}}).call(target, action)`);
 }
 
-function privacyRuntime() {
-  const source = ['PrivacyPolicy.ets', 'PrivacyConsent.ets']
-    .map(file => privacySource(file).replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/^export /gm, ''))
+function privacyRuntime(policySource = privacySource('PrivacyPolicy.ets')) {
+  const source = [policySource, privacySource('PrivacyConsent.ets')]
+    .map(moduleSource => moduleSource.replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/^export /gm, ''))
     .join('\n');
   return new Script(`${stripTypeScriptTypes(source, { mode: 'transform' })}
     ({ validatePrivacyPolicyText, privacyPolicyParagraphs, PrivacyConsent,
@@ -394,6 +398,53 @@ test('the approved LF and CRLF text validate and native policy fixtures match th
     consent.accept();
     assert.deepEqual(writes, [createHash('sha256').update(text, 'utf8').digest('hex')]);
   }
+});
+
+test('imported byte-limit policies validate with LF and CRLF without widening the UTF-8 budget', async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'orcasql-policy-runtime-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const file of Object.values(PRIVACY_SOURCE_FILES)) {
+    await mkdir(path.dirname(path.join(directory, file)), { recursive: true });
+    await cp(path.join(root, file), path.join(directory, file));
+  }
+  const prefix = 'ASCII policy\n\nFinal heading\n\n';
+  const text = prefix + 'x'.repeat(65536 - Buffer.byteLength(prefix) - 1) + '\n';
+  const revision = createHash('sha256').update(text, 'utf8').digest('hex');
+  const manifest = {
+    schemaVersion: 1, locale: 'zh-Hans', effectiveDate: '2026-10-11',
+    policyFile: 'policy-zh-Hans.txt', sha256: revision, headings: ['ASCII policy', 'Final heading'],
+    policyUrl: `https://orcasql-workbench.github.io/privacy/versions/${revision}/`
+  };
+  assert.equal(Buffer.byteLength(text, 'utf8'), 65536);
+  validatePrivacyPolicyManifest(manifest, text);
+  await writePrivacyPolicy({
+    schemaVersion: 1, repository: PRIVACY_SOURCE_REPOSITORY, sourceCommit: null, manifest
+  }, text, directory);
+  const runtime = privacyRuntime(readFileSync(path.join(directory, PRIVACY_SOURCE_FILES.runtime), 'utf8'));
+  assert.equal(runtime.policyRevision, revision);
+  const crlf = text.replace(/\n/g, '\r\n');
+  assert.ok(crlf.length > 65536);
+  for (const original of [text, crlf]) {
+    assert.doesNotThrow(() => runtime.validatePrivacyPolicyText(original));
+    const writes = [];
+    const consent = new runtime.PrivacyConsent({
+      readRevision: () => '',
+      writeRevision: value => { writes.push(value); },
+      readPolicy: () => original
+    });
+    consent.restore();
+    consent.openPolicy();
+    consent.accept();
+    assert.deepEqual(writes, [revision]);
+  }
+  const multibyteOverflow = text.replace('x', '\u00e9');
+  assert.equal(multibyteOverflow.length, 65536);
+  assert.equal(Buffer.byteLength(multibyteOverflow, 'utf8'), 65537);
+  for (const original of [multibyteOverflow, multibyteOverflow.replace(/\n/g, '\r\n')]) {
+    assert.throws(() => runtime.validatePrivacyPolicyText(original), /Privacy policy text is too large/);
+  }
+  assert.throws(() => runtime.validatePrivacyPolicyText(text + 'x'), /Privacy policy/);
+  assert.throws(() => runtime.validatePrivacyPolicyText(text.trim()), /revision does not match/);
 });
 
 test('digest failures keep the policy unreviewed and cannot persist consent', () => {

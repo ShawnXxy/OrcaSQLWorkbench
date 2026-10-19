@@ -223,7 +223,9 @@ decision.
 `PrivacyConsentStore` uses a separate `orcasql_privacy` Preferences store containing only
 `accepted_policy_revision`. Its value is the SHA-256 of the LF-normalized packaged policy text.
 Runtime policy validation hashes that same complete UTF-8 text before it can be displayed as
-reviewed. Only CRLF-to-LF line endings are normalized for the fingerprint; trailing whitespace,
+reviewed. The string-length check follows CRLF-to-LF normalization; the fingerprint still enforces
+a 65,536-byte limit on complete normalized UTF-8 content. Only CRLF-to-LF line endings are
+normalized for the fingerprint; trailing whitespace,
 body edits, missing final paragraphs, and appended content are not discarded. A mismatch or
 digest error follows the visible policy-read failure path and cannot enable agreement.
 An absent preference or a different valid revision requires review; no default agreement is

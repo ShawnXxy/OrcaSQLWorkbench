@@ -50,10 +50,10 @@ export function fingerprintPrivacyPolicyText(text: string): string {
 
 export function validatePrivacyPolicyText(text: string,
   fingerprint: PrivacyPolicyFingerprint = fingerprintPrivacyPolicyText): void {
-  if (text.length === 0 || text.length > 65536 || text.indexOf('\uFFFD') >= 0) {
+  const normalized = text.replace(/\r\n/g, '\n');
+  if (normalized.length === 0 || normalized.length > 65536 || normalized.indexOf('\uFFFD') >= 0) {
     throw new Error('Privacy policy text is unavailable or invalid.');
   }
-  const normalized = text.replace(/\r\n/g, '\n');
   const paragraphs = normalized.trim().split('\n\n');
   for (const heading of POLICY_HEADINGS) {
     if (paragraphs.indexOf(heading) < 0) throw new Error('Privacy policy is incomplete.');
