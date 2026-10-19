@@ -51,17 +51,11 @@ src/main/
 └─ module.json5                 Ability, device, and permission declarations
 ```
 
-Target-device SQL-editor tests live under `src/ohosTest/ets/test/sql-editor/`. The root and scoped
-`List.test.ets` registries are checked by `npm run check:ohos-tests`. The current suites exercise
-app-sandbox workspace recovery, retained tab and failure-projection state, stale snapshot rejection,
-and the 50,000-row ArkUI data source. `npm run build:ohos-test` compiles the test HAP. No approved
-physical-device install/run command is recorded yet; the blocked execution matrix and prerequisites are in
-[`docs/sql-editor/device-evidence/`](../docs/sql-editor/device-evidence/README.md).
+Target-device SQL-editor tests live under `src/ohosTest/ets/test/sql-editor/`. The root and scoped `List.test.ets` registries are checked by `npm run check:ohos-tests`. The current suites exercise app-sandbox workspace recovery, retained tab and failure-projection state, stale snapshot rejection, and the 50,000-row ArkUI data source. `npm run build:ohos-test` compiles the test HAP. No approved physical-device install/run command is recorded yet; the blocked execution matrix and prerequisites are in [`docs/sql-editor/device-evidence/`](../docs/sql-editor/device-evidence/README.md).
 
 ## Production file map
 
-Paths below are relative to `entry/`. Tests, resources, and generated editor assets are
-intentionally excluded.
+Paths below are relative to `entry/`. Tests, resources, and generated editor assets are intentionally excluded.
 
 ### Application shell
 
@@ -225,35 +219,14 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 
 1. `EntryAbility` initializes logging and loads `app/pages/Index`.
 2. `Index` loads saved connection profiles and renders app shell, workspace, and capability-gated Server Metrics features.
-3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error,
-   message-deserialization failure, posting failure, and explicit termination drain pending work
-   through one idempotent cleanup path.
+3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error, message-deserialization failure, posting failure, and explicit termination drain pending work through one idempotent cleanup path.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
 5. Browser, editor, control, and dedicated metrics sessions run through independent promise queues in `SessionRegistry`; one profile has at most one `metrics:<profileId>` connection.
-6. Metadata requests use the driver's `MetadataProvider`; tables expand lazily into Columns,
-   Indexes, and Foreign Keys, and MySQL SQL does not live in the app module.
-7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
-	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
+6. Metadata requests use the driver's `MetadataProvider`; tables expand lazily into Columns, Indexes, and Foreign Keys, and MySQL SQL does not live in the app module.
+7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
 8. The active tab combines in-memory retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized and exportable; only documents and private history persist across restarts.
-9. A completed response remains available after a later Worker exit, but stale UI state changes,
-   chunk acknowledgements, and remaining script statements are suppressed until explicit reconnect.
-   Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client
-   and reject when that client terminates. Tab teardown does not spawn a replacement Worker, and
-   run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an
-   unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or
-   malformed protocol messages terminate the Worker. Valid late/unknown request identities are
-   ignored, while known responses and stream events must match their pending operation and full
-   execution context. Result events validate result-set identity and contiguous chunk sequences;
-   payload-decoding failures terminate and settle the stream instead of waiting for an ACK.
-   Worker-suppressed continuation records an interrupted run and publishes a dedicated status and
-   accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error
-   outcomes. Force-disconnect completion is scoped to its originating session generation, and the
-   tab rejects new runs and session commands until that request settles. Profile teardown also waits
-   for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
-10. Server Metrics opens its dedicated session on demand. Its versioned bounded RPC responses preserve
-   exact unsigned counters as decimal strings; the page retains only current and preceding successful
-   samples in memory, stops polling and drops stale responses during teardown, and never persists or
-   logs metrics values.
+9. A completed response remains available after a later Worker exit, but stale UI state changes, chunk acknowledgements, and remaining script statements are suppressed until explicit reconnect. Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client and reject when that client terminates. Tab teardown does not spawn a replacement Worker, and run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or malformed protocol messages terminate the Worker. Valid late/unknown request identities are ignored, while known responses and stream events must match their pending operation and full execution context. Result events validate result-set identity and contiguous chunk sequences; payload-decoding failures terminate and settle the stream instead of waiting for an ACK. Worker-suppressed continuation records an interrupted run and publishes a dedicated status and accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. Force-disconnect completion is scoped to its originating session generation, and the tab rejects new runs and session commands until that request settles. Profile teardown also waits for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
+10. Server Metrics opens its dedicated session on demand. Its versioned bounded RPC responses preserve exact unsigned counters as decimal strings; the page retains only current and preceding successful samples in memory, stops polling and drops stale responses during teardown, and never persists or logs metrics values.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 
@@ -278,5 +251,4 @@ Avoid returning feature coordination to `Index.ets`; new features should own the
 - [`src/main/module.json5`](src/main/module.json5) registers abilities and `ohos.permission.INTERNET`.
 - [`src/main/resources/base/profile/main_pages.json`](src/main/resources/base/profile/main_pages.json) registers `app/pages/Index`.
 - [`oh-package.json5`](oh-package.json5) maps `@arkdb/mysql` to the local `orcasql_core` HAR.
-- [`../tools/sql-editor-web/`](../tools/sql-editor-web/README.md) owns the pinned Web source and
-	deterministic generator. Files under `src/main/resources/rawfile/editor/` are generated.
+- [`../tools/sql-editor-web/`](../tools/sql-editor-web/README.md) owns the pinned Web source and deterministic generator. Files under `src/main/resources/rawfile/editor/` are generated.

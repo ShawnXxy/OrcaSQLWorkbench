@@ -9,17 +9,7 @@
 
 OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating file in the app sandbox designed to exclude raw sensitive values; device audit pending** (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
 
-> **Status: implemented.** The “baseline / today” descriptions in §2 are the
-> **pre-implementation state** that motivated this design — the unified `Logger`,
-> `hilog`/rotating file sinks across both threads, typed bridge errors, silent-catch handling, and
-> architecture guards are present. Known transport and ability exception paths use
-> `Logger.errorToken()`, and the guard rejects raw error extraction or interpolation inside
-> `Logger.*` calls. Authentication plugin diagnostics are allowlisted/masked, packet anomalies carry
-> numeric sequence/length fields only, and buffered/streaming query failures include safe typed
-> metadata plus elapsed duration. Handshake, Worker connect, and UI open-session diagnostics omit
-> server version strings without changing the version exposed through `ServerInfo` and RPC to the UI.
-> Deterministic mask values remain pseudonymous correlation tokens,
-> and the on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
+> **Status: implemented.** The “baseline / today” descriptions in §2 are the **pre-implementation state** that motivated this design — the unified `Logger`, `hilog`/rotating file sinks across both threads, typed bridge errors, silent-catch handling, and architecture guards are present. Known transport and ability exception paths use `Logger.errorToken()`, and the guard rejects raw error extraction or interpolation inside `Logger.*` calls. Authentication plugin diagnostics are allowlisted/masked, packet anomalies carry numeric sequence/length fields only, and buffered/streaming query failures include safe typed metadata plus elapsed duration. Handshake, Worker connect, and UI open-session diagnostics omit server version strings without changing the version exposed through `ServerInfo` and RPC to the UI. Deterministic mask values remain pseudonymous correlation tokens, and the on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
 
 > **Why this is its own doc.** Logging is *cross-cutting* — not a user-visible milestone — but it follows the repo's feature-area pattern ([docs/README.md](../README.md)): one `design.md` per area describing the shipped system.
 
@@ -31,8 +21,7 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 
 - **One Logger, everywhere** — UI, view-model/RPC, Worker, stores, abilities, **and** the engine — with consistent levels, tags, and formatting.
 - **Two sinks:** `hilog` (always on) + an **opt-in rotating file** in the app sandbox.
-- **Exclude raw sensitive values on disk; device audit pending** — passwords stay outside log
-  messages, while host/user/schema/SQL values use pseudonymous correlation tokens.
+- **Exclude raw sensitive values on disk; device audit pending** — passwords stay outside log messages, while host/user/schema/SQL values use pseudonymous correlation tokens.
 - **Spans both threads** without a new channel — `hilog` aggregates natively; the file sink runs per-thread.
 - **Keeps `orcasql_core` portable** — the engine logs through the same facade but defaults to `hilog`-only, so a CLI/ohpm consumer is unaffected.
 - **Build-aware verbosity** — chatty in debug, quiet in release, overridable at runtime.
@@ -49,10 +38,7 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 
 ## 2. Design rationale
 
-Logging must work across the UI and Worker contexts without creating another cross-thread channel,
-and persisted diagnostics must be safe before they reach any sink. A shared facade in the headless
-HAR therefore performs level gating and source redaction, while each runtime context configures its
-own native and file sinks.
+Logging must work across the UI and Worker contexts without creating another cross-thread channel, and persisted diagnostics must be safe before they reach any sink. A shared facade in the headless HAR therefore performs level gating and source redaction, while each runtime context configures its own native and file sinks.
 
 ---
 
@@ -106,10 +92,7 @@ LW --> FSW["FileSink → engine.log"]
 
 ## 4. The `Logger` facade
 
-A small static facade. Each call composes a **single intended-redacted message string** (no `printf`
-varargs — that keeps the file and `hilog` content byte-identical and sidesteps ArkTS format-typing
-friction). Sensitive values use `mask()` and exception text uses `errorToken()` at the call site
-under the architecture guard (§7).
+A small static facade. Each call composes a **single intended-redacted message string** (no `printf` varargs — that keeps the file and `hilog` content byte-identical and sidesteps ArkTS format-typing friction). Sensitive values use `mask()` and exception text uses `errorToken()` at the call site under the architecture guard (§7).
 
 ```typescript
 export enum LogLevel { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3, FATAL = 4, OFF = 5 }
@@ -152,11 +135,7 @@ Logger.i('Orcas.Rpc', `<- ${resp.op} id=${resp.id} ok=${resp.ok} dur=${ms}ms`); 
 Logger.e('Orcas.App', `loadDatabases failed conn=${connId} host=${Logger.mask(host)} error=${Logger.errorToken(error)}`);
 ```
 
-> **Why no varargs / `%{public}s` at the call site.** hilog's privacy formatting is powerful but
-> only redacts inside *its* output. Persisted files still need source redaction, so call sites are
-> designed to use `mask()` / `errorToken()` and hand both sinks the same intended-redacted string.
-> The architecture guard enforces known raw-error forms; the on-device audit must still verify
-> raw-value exclusion before release.
+> **Why no varargs / `%{public}s` at the call site.** hilog's privacy formatting is powerful but only redacts inside *its* output. Persisted files still need source redaction, so call sites are designed to use `mask()` / `errorToken()` and hand both sinks the same intended-redacted string. The architecture guard enforces known raw-error forms; the on-device audit must still verify raw-value exclusion before release.
 
 ---
 
@@ -219,26 +198,12 @@ Logger.enableFileSink(dirPath: string, baseName: string, level: LogLevel): void;
 
 ## 7. Privacy & redaction model
 
-The file sink is designed to exclude **raw sensitive values**, and `hilog` should not leak secrets
-in release. The output is not anonymous: `mask()` and `errorToken()` produce pseudonymous
-correlation tokens. The on-device audit required by the release contract remains pending. The
-rules:
+The file sink is designed to exclude **raw sensitive values**, and `hilog` should not leak secrets in release. The output is not anonymous: `mask()` and `errorToken()` produce pseudonymous correlation tokens. The on-device audit required by the release contract remains pending. The rules:
 
 1. **Secrets are never passed to the Logger.** Passwords (`RpcRequest.password`, `SecretStore` values), auth scrambles, RSA ciphertext, and the handshake salt **must not appear in any message**. This is absolute.
-2. **Sensitive identifiers and errors use pseudonymous tokens.** Host/IP, user,
-   schema/table/object names, and **SQL text** should use `Logger.mask()`; exception and RPC error
-   text should use `Logger.errorToken()` when correlation is useful. For non-empty values, both
-   return the first four hex characters of an unkeyed FNV-1a hash; empty values return the fixed
-   `#empty` marker. The hash token is deterministic, dictionary-guessable, and
-   collision-prone; it supports correlation but is not anonymization or a non-reversible privacy
-   boundary.
+2. **Sensitive identifiers and errors use pseudonymous tokens.** Host/IP, user, schema/table/object names, and **SQL text** should use `Logger.mask()`; exception and RPC error text should use `Logger.errorToken()` when correlation is useful. For non-empty values, both return the first four hex characters of an unkeyed FNV-1a hash; empty values return the fixed `#empty` marker. The hash token is deterministic, dictionary-guessable, and collision-prone; it supports correlation but is not anonymization or a non-reversible privacy boundary.
 3. **Non-sensitive identifiers stay public.** Our generated `connId` (a UUID, not user data), op names, RPC `id`, counts, durations, booleans, `OrcaSqlErrorKind`, MySQL error `code`/`sqlState`, and `ConnectionState` are logged in the clear — they carry the troubleshooting signal.
-4. **Server version strings are excluded from diagnostics.** The server controls their suffixes,
-   which may contain sensitive identifiers or control characters. Handshake logs retain only
-   the detected family and allowlisted/masked authentication plugin; Worker connect logs retain
-   the connection ID and session count, and UI open-session logs retain the outcome and connection
-   ID. The parsed version remains unchanged in `ServerInfo`,
-   RPC responses, UI display, and capability decisions.
+4. **Server version strings are excluded from diagnostics.** The server controls their suffixes, which may contain sensitive identifiers or control characters. Handshake logs retain only the detected family and allowlisted/masked authentication plugin; Worker connect logs retain the connection ID and session count, and UI open-session logs retain the outcome and connection ID. The parsed version remains unchanged in `ServerInfo`, RPC responses, UI display, and capability decisions.
 
 | Value | File / hilog | Mechanism |
 |---|---|---|
@@ -250,29 +215,14 @@ rules:
 
 MySQL call sites apply these bounded formatters/contracts:
 
-- The INFO handshake message is exactly `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`.
-  It contains no version field or suffix. `ConnectionDiagnostics.test.ets` drives the real
-  `connect()` call through socket mocks to a registered capture sink at INFO, covering ordinary
-  versions, synthetic suffixes, control characters, MariaDB normalization, and plugin masking;
-  it also checks the unchanged server metadata and a subsequent ping.
-- `authPluginLogValue()` preserves only `mysql_native_password` and
-  `caching_sha2_password`; every other plugin string becomes a `Logger.mask()` token.
-- `queryFailureDiagnostic()` emits only error kind, a valid optional numeric code, a valid optional
-  uppercase alphanumeric 5-character SQLSTATE, a bounded non-negative integer duration, and
-  `Logger.errorToken(error)`. SQL text and server-message text are excluded.
-- `PacketChannel` sequence and logical-size anomaly records contain numeric
-  expected/actual or current/next/maximum fields only; payload bytes and decoded text are excluded.
+- The INFO handshake message is exactly `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`. It contains no version field or suffix. `ConnectionDiagnostics.test.ets` drives the real `connect()` call through socket mocks to a registered capture sink at INFO, covering ordinary versions, synthetic suffixes, control characters, MariaDB normalization, and plugin masking; it also checks the unchanged server metadata and a subsequent ping.
+- `authPluginLogValue()` preserves only `mysql_native_password` and `caching_sha2_password`; every other plugin string becomes a `Logger.mask()` token.
+- `queryFailureDiagnostic()` emits only error kind, a valid optional numeric code, a valid optional uppercase alphanumeric 5-character SQLSTATE, a bounded non-negative integer duration, and `Logger.errorToken(error)`. SQL text and server-message text are excluded.
+- `PacketChannel` sequence and logical-size anomaly records contain numeric expected/actual or current/next/maximum fields only; payload bytes and decoded text are excluded.
 
-> **Guarded call-site policy.** `check-architecture.mjs` inspects `Logger.d/i/w/e/f` calls and rejects
-> raw `.message` / `.errorMessage` access, `asMessage(error)`, `JSON.stringify(error)`,
-> `String(error)`, and direct interpolation of `error`, `err`, or `e`. It permits
-> `Logger.errorToken()`, `Logger.mask()`, typed error kind/code/SQLSTATE metadata, durations, counts,
-> and raw detail in surfaced `OrcaSqlError` values that are not persisted as diagnostics.
+> **Guarded call-site policy.** `check-architecture.mjs` inspects `Logger.d/i/w/e/f` calls and rejects raw `.message` / `.errorMessage` access, `asMessage(error)`, `JSON.stringify(error)`, `String(error)`, and direct interpolation of `error`, `err`, or `e`. It permits `Logger.errorToken()`, `Logger.mask()`, typed error kind/code/SQLSTATE metadata, durations, counts, and raw detail in surfaced `OrcaSqlError` values that are not persisted as diagnostics.
 
-> The model is **redact-at-source**: the same intended-redacted string feeds both sinks, so the design
-> does not rely on a sink's formatting flags. The zero-sensitive-log device audit must confirm that
-> raw canary values are absent before release; it cannot establish that deterministic correlation
-> tokens are anonymous.
+> The model is **redact-at-source**: the same intended-redacted string feeds both sinks, so the design does not rely on a sink's formatting flags. The zero-sensitive-log device audit must confirm that raw canary values are absent before release; it cannot establish that deterministic correlation tokens are anonymous.
 
 ---
 
@@ -326,8 +276,7 @@ sequenceDiagram
 Logging exposes failures, but two structural gaps make them hard to trace; this module also fixes them:
 
 1. **Preserve typed errors across the Worker boundary.** `RpcResponse` carries `errorKind/errorCode/errorSqlState/errorMessage` ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)); `EngineRpcClient` reconstructs the typed error so UI and logs retain classification.
-2. **Worker resilience.** [engine.worker.ets](../../entry/src/main/ets/workers/engine.worker.ets) logs uncaught escapes. The locally installed API-24 SDK `6.1.1.125` declares `ThreadWorker.onexit?: (code: number) => void`, and the locally verified HAP build accepts that assignment; the installed toolchain is recorded in [release/toolchain-evidence.md](../release/toolchain-evidence.md). `EngineRpcClient` installs it through the nominal `EngineWorkerPort` adapter. Exit, error, message-deserialization failure, posting failure, and explicit termination share one idempotent cleanup path that terminates the Worker, cancels pending timers, rejects pending requests, and notifies the application once. An initialization-post failure defers that notification until construction has returned, so callers receive a rejected operation instead of a synchronous constructor escape. Diagnostics include only a static signal name, the public numeric exit code when present, and tokenized exceptions.
-   Deterministic tests exercise the nominal port and lifecycle cleanup; target-device callback delivery remains the [G5](../roadmap.md#g5) evidence blocker.
+2. **Worker resilience.** [engine.worker.ets](../../entry/src/main/ets/workers/engine.worker.ets) logs uncaught escapes. The locally installed API-24 SDK `6.1.1.125` declares `ThreadWorker.onexit?: (code: number) => void`, and the locally verified HAP build accepts that assignment; the installed toolchain is recorded in [release/toolchain-evidence.md](../release/toolchain-evidence.md). `EngineRpcClient` installs it through the nominal `EngineWorkerPort` adapter. Exit, error, message-deserialization failure, posting failure, and explicit termination share one idempotent cleanup path that terminates the Worker, cancels pending timers, rejects pending requests, and notifies the application once. An initialization-post failure defers that notification until construction has returned, so callers receive a rejected operation instead of a synchronous constructor escape. Diagnostics include only a static signal name, the public numeric exit code when present, and tokenized exceptions. Deterministic tests exercise the nominal port and lifecycle cleanup; target-device callback delivery remains the [G5](../roadmap.md#g5) evidence blocker.
 3. **Close the silent catches.** The ~9 empty/return-only handlers get a deliberate level: best-effort `close()` failures → `DEBUG`; `ConnectionStore.load()` parse failures → `WARN` (data corruption was invisible); password-fetch failures → `WARN`; non-`NOT_FOUND` keystore errors → `ERROR` (**never** the secret). Silent-by-design stays silent **only** with an explicit comment.
 
 ---
@@ -345,12 +294,9 @@ One line per record, fixed leading columns then the free message — greppable a
 - **Timestamp** — ISO-8601 UTC, millisecond precision (sortable, locale-free).
 - **Level** — single char `D/I/W/E/F`.
 - **Tag** — `Orcas.*`, right-padded to 14 characters so messages align.
-- **Message** — the string designed to exclude raw sensitive values; pseudonymous correlation
-  tokens (`#a3f9`) replace selected identifiers. Device audit remains pending.
+- **Message** — the string designed to exclude raw sensitive values; pseudonymous correlation tokens (`#a3f9`) replace selected identifiers. Device audit remains pending.
 
-Correlation is carried **inside the message** (`id=42` for the RPC id, `connId=…` for a
-connection) rather than as a dedicated column. That keeps the format to four columns while
-still allowing a UI line and its Worker/engine lines to be stitched across the two files.
+Correlation is carried **inside the message** (`id=42` for the RPC id, `connId=…` for a connection) rather than as a dedicated column. That keeps the format to four columns while still allowing a UI line and its Worker/engine lines to be stitched across the two files.
 
 ---
 
@@ -383,111 +329,38 @@ Public surface added to the barrel: `Logger`, `LogLevel`, `LogSink`, `LogTag`, `
 - **OWASP A09 (logging failures):** we add real, structured, persisted logs for auth/connect/query outcomes — without logging credentials.
 - **No secret material, ever** (§7 rule 1) — the chief risk in a DB client; enforced at the call sites the engine and worker introduce.
 - **Sandbox-only files:** logs live in the app's private `filesDir`; no world-readable paths, no network egress (telemetry is a non-goal).
-- **Pseudonymous identifiers:** host/user/schema/SQL tokens avoid storing the raw value but remain
-  dictionary-guessable and collision-prone; they are not anonymization.
+- **Pseudonymous identifiers:** host/user/schema/SQL tokens avoid storing the raw value but remain dictionary-guessable and collision-prone; they are not anonymization.
 - **Injection-safe:** messages are plain text written to a private file, not interpolated into SQL or shell.
 
 ### 14.1 Offline release-capture audit
 
-`tools/audit-mysql-v1-logs.mjs` verifies **caller-provided FileSink captures**, without opening a
-device, enabling logging, copying/deleting files, contacting storage, or changing campaign rows:
+`tools/audit-mysql-v1-logs.mjs` verifies **caller-provided FileSink captures**, without opening a device, enabling logging, copying/deleting files, contacting storage, or changing campaign rows:
 
 ```powershell
 node tools\audit-mysql-v1-logs.mjs --input <absolute-private-bundle-directory> --manifest <relative-json> --expected <relative-binding-json>
 ```
 
-Its import-safe API is `auditMysqlV1Logs({ inputRoot, manifestPath, expectedBinding })`. The caller
-must construct `expectedBinding` independently from its approved campaign and fresh attempt, not
-copy it out of an untrusted capture. The CLI reads the separately supplied expected-binding file
-inside the explicit bundle instead. It returns JSON
-`{ passed, violations, binding, observation, summary }`; exit code zero requires `passed: true`.
-Failure diagnostics contain fixed categories and record ordinals, never offending text, paths,
-marker values, or captured identifiers. `binding` is the validated caller binding (or `null`),
-not a mismatched capture identity; `observation` is always `null` for this tool.
+Its import-safe API is `auditMysqlV1Logs({ inputRoot, manifestPath, expectedBinding })`. The caller must construct `expectedBinding` independently from its approved campaign and fresh attempt, not copy it out of an untrusted capture. The CLI reads the separately supplied expected-binding file inside the explicit bundle instead. It returns JSON `{ passed, violations, binding, observation, summary }`; exit code zero requires `passed: true`. Failure diagnostics contain fixed categories and record ordinals, never offending text, paths, marker values, or captured identifiers. `binding` is the validated caller binding (or `null`), not a mismatched capture identity; `observation` is always `null` for this tool.
 
-**A successful file audit cannot close `logging-pii-audit`.** Its summary has
-`scope: "orcasql-filesink-v1"`, `completeWithinScope: true`, and `coverage` equal to the exported
-`MYSQL_V1_LOG_AUDIT_COVERAGE`: required sources are `main-file`, `engine-file`, and `native-hilog`;
-supported sources are only `main-file` and `engine-file`; `unsupportedSources` contains
-`native-hilog`; and `complete` is `false`. Native HiLog's capture/parser contract remains an
-engineering blocker, not merely an unsigned human certification. Campaign/gate integration must
-retain that blocker and must not promote a logging row from a successful file-only audit.
+**A successful file audit cannot close `logging-pii-audit`.** Its summary has `scope: "orcasql-filesink-v1"`, `completeWithinScope: true`, and `coverage` equal to the exported `MYSQL_V1_LOG_AUDIT_COVERAGE`: required sources are `main-file`, `engine-file`, and `native-hilog`; supported sources are only `main-file` and `engine-file`; `unsupportedSources` contains `native-hilog`; and `complete` is `false`. Native HiLog's capture/parser contract remains an engineering blocker, not merely an unsigned human certification. Campaign/gate integration must retain that blocker and must not promote a logging row from a successful file-only audit.
 
-The exact common binding fields are `campaignId`, `runId`, `scenarioId`, `deviceFixture`,
-`sourceCommit`, `sourceFingerprint`, `productionHapSha256`, `testHapSha256` (nullable), `attemptId`,
-`repetition` (one-based), `procedureId`, `procedurePurpose`, `startedAtUtc`, and `finishedAtUtc`.
-The scenario is `logging-pii-audit`, the purpose is `capture-logs`, and timestamps use canonical
-UTC with milliseconds. Nonzero source/artifact digests, a fresh independently chosen attempt ID,
-and an interval of at most 24 hours bind the evidence to the requested attempt.
+The exact common binding fields are `campaignId`, `runId`, `scenarioId`, `deviceFixture`, `sourceCommit`, `sourceFingerprint`, `productionHapSha256`, `testHapSha256` (nullable), `attemptId`, `repetition` (one-based), `procedureId`, `procedurePurpose`, `startedAtUtc`, and `finishedAtUtc`. The scenario is `logging-pii-audit`, the purpose is `capture-logs`, and timestamps use canonical UTC with milliseconds. Nonzero source/artifact digests, a fresh independently chosen attempt ID, and an interval of at most 24 hours bind the evidence to the requested attempt.
 
-The private manifest has exactly `schemaVersion: 1`, `kind: "mysql-v1-log-capture"`, `binding`,
-`capture`, `files`, and `canaries`:
+The private manifest has exactly `schemaVersion: 1`, `kind: "mysql-v1-log-capture"`, `binding`, `capture`, `files`, and `canaries`:
 
-- `capture` contains `format: "orcasql-filesink-v1"`, `level: "DEBUG"`, `initialFiles: []`,
-  `inventoryComplete: true`, `writersQuiesced: true`, `buffersDrained: true`, zero
-  `droppedRecords`, `prunedFiles`, `sourceReadErrors`, and `sinkWriteErrors`, `maxFiles` (1–16),
-  and `rotationCounts: { main, engine }`. Each stream must exercise at least one rotation and
-  retain every generation without pruning.
-- Each `files` entry contains `stream`, `rotation` (zero is active), `recordCount`,
-  `firstRecordAtUtc`, `lastRecordAtUtc`, and `file: { path, sha256, byteLength }`.
-  Paths must identify `logs/main.log`, `logs/engine.log`, or their contiguous numbered siblings.
-  All records, byte lengths, digests, boundary timestamps, chronological ordering, column
-  formatting, and all ten subsystem tags are checked, including the oldest retained rotation.
-- Each `canaries` entry contains `category`, private synthetic `value`, `exercisedAtUtc`, and
-  `anchor: { stream, rotation, line }` (one-based). Exactly one distinct marker is required for
-  each exported `MYSQL_V1_LOG_CANARY_CATEGORIES` entry: password, credential, auth-scramble,
-  handshake-salt, rsa-ciphertext, private-key, host, ip-address, user, schema, table, object, uri,
-  sql, result-value, metric-value, process-detail, and exception-message. The anchor must resolve
-  to a corresponding subsystem record within ten seconds after the recorded exercise.
+- `capture` contains `format: "orcasql-filesink-v1"`, `level: "DEBUG"`, `initialFiles: []`, `inventoryComplete: true`, `writersQuiesced: true`, `buffersDrained: true`, zero `droppedRecords`, `prunedFiles`, `sourceReadErrors`, and `sinkWriteErrors`, `maxFiles` (1–16), and `rotationCounts: { main, engine }`. Each stream must exercise at least one rotation and retain every generation without pruning.
+- Each `files` entry contains `stream`, `rotation` (zero is active), `recordCount`, `firstRecordAtUtc`, `lastRecordAtUtc`, and `file: { path, sha256, byteLength }`. Paths must identify `logs/main.log`, `logs/engine.log`, or their contiguous numbered siblings. All records, byte lengths, digests, boundary timestamps, chronological ordering, column formatting, and all ten subsystem tags are checked, including the oldest retained rotation.
+- Each `canaries` entry contains `category`, private synthetic `value`, `exercisedAtUtc`, and `anchor: { stream, rotation, line }` (one-based). Exactly one distinct marker is required for each exported `MYSQL_V1_LOG_CANARY_CATEGORIES` entry: password, credential, auth-scramble, handshake-salt, rsa-ciphertext, private-key, host, ip-address, user, schema, table, object, uri, sql, result-value, metric-value, process-detail, and exception-message. The anchor must resolve to a corresponding subsystem record within ten seconds after the recorded exercise.
 
-All files in the bundle must be referenced: missing captures, undeclared rotations, extra files
-or directories, path traversal, aliases, symlinks/junctions, hard links, changed files, duplicate
-JSON fields, malformed UTF-8, and binary controls fail closed. Limits are 8 MiB per file, 1 MiB
-per JSON document, 32 MiB per bundle, 256 directory entries, eight path components, 16 KiB per log
-record, and 400,000 records total. File and directory identity comparisons retain exact BigInt
-device/inode values and nanosecond modification/change times; file sizes are bounded before
-conversion to numeric read lengths. FileSink lines must end in LF; an incomplete final record is
-rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic sequences also
-fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter,
-complete interval, never truncated to pass.
+All files in the bundle must be referenced: missing captures, undeclared rotations, extra files or directories, path traversal, aliases, symlinks/junctions, hard links, changed files, duplicate JSON fields, malformed UTF-8, and binary controls fail closed. Limits are 8 MiB per file, 1 MiB per JSON document, 32 MiB per bundle, 256 directory entries, eight path components, 16 KiB per log record, and 400,000 records total. File and directory identity comparisons retain exact BigInt device/inode values and nanosecond modification/change times; file sizes are bounded before conversion to numeric read lengths. FileSink lines must end in LF; an incomplete final record is rejected rather than silently ignored. Invalid UTF-8 percent-encoded diagnostic sequences also fail rather than silently bypassing normalization. Oversized evidence must be recaptured in a shorter, complete interval, never truncated to pass.
 
-Handshake records accept only `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`, where the
-plugin is one of the two allowlisted names or a valid mask token. Version fields, appended
-suffixes, and other metadata fail the handshake format check. Normalized `server`/`serverVersion`
-fields in every subsystem are prohibited regardless of value, including valid mask tokens such
-as `#abcd` and `#empty`; case, underscore, and hyphen variants share the same rule.
+Handshake records accept only `handshake family=<MySQL|MariaDB> plugin=<safe-plugin>`, where the plugin is one of the two allowlisted names or a valid mask token. Version fields, appended suffixes, and other metadata fail the handshake format check. Normalized `server`/`serverVersion` fields in every subsystem are prohibited regardless of value, including valid mask tokens such as `#abcd` and `#empty`; case, underscore, and hyphen variants share the same rule.
 
-Buffered and streamed query failures accept only the production kind spellings `Network`, `Tls`,
-`Auth`, `Protocol`, `Server`, `Timeout`, `Cancelled`, and `Validation`, with optional decimal code
-and uppercase alphanumeric five-character SQLSTATE, a non-negative integer duration, and a
-four-hex error token or the exact `#empty` marker. Other casing, unknown kinds, and appended
-payloads fail the format check. Masked identifier/error fields and authentication plugin tokens
-share the same token rule; credentials, key material, and result/metric/process fields remain
-prohibited even when their value is `#empty`.
-Synthetic FileSink fixtures execute the production formatter, error model, and token functions
-instead of maintaining separate query-failure strings.
+Buffered and streamed query failures accept only the production kind spellings `Network`, `Tls`, `Auth`, `Protocol`, `Server`, `Timeout`, `Cancelled`, and `Validation`, with optional decimal code and uppercase alphanumeric five-character SQLSTATE, a non-negative integer duration, and a four-hex error token or the exact `#empty` marker. Other casing, unknown kinds, and appended payloads fail the format check. Masked identifier/error fields and authentication plugin tokens share the same token rule; credentials, key material, and result/metric/process fields remain prohibited even when their value is `#empty`. Synthetic FileSink fixtures execute the production formatter, error model, and token functions instead of maintaining separate query-failure strings.
 
-The audit recognizes prohibited SQL/credential/authentication/key/identifier/value patterns and
-strictly bounds the existing handshake, authentication, packet, and query diagnostic formats. Four-hex
-`Logger.mask()`/`errorToken()` values remain permitted pseudonyms, not anonymization. Supplied
-markers are checked across records/rotation boundaries, with Unicode compatibility/whitespace
-normalization and common JSON, Unicode/hex escape, percent, hexadecimal, and base64 encodings.
-Diagnostic decoding has two bounded rounds. Brace-form `\u{...}` escapes accept one to six
-hexadecimal digits representing a Unicode scalar; malformed, surrogate, and above-`10FFFF`
-values fail with a static diagnostic rather than being treated as clean text.
-This is **not universal secret detection**: unregistered values, arbitrary encodings or
-transformations, undocumented native HiLog layouts, and observations outside the capture are not
-proved safe. The tool does not parse a native HiLog export or certify it through a reformatted
-copy.
+The audit recognizes prohibited SQL/credential/authentication/key/identifier/value patterns and strictly bounds the existing handshake, authentication, packet, and query diagnostic formats. Four-hex `Logger.mask()`/`errorToken()` values remain permitted pseudonyms, not anonymization. Supplied markers are checked across records/rotation boundaries, with Unicode compatibility/whitespace normalization and common JSON, Unicode/hex escape, percent, hexadecimal, and base64 encodings. Diagnostic decoding has two bounded rounds. Brace-form `\u{...}` escapes accept one to six hexadecimal digits representing a Unicode scalar; malformed, surrogate, and above-`10FFFF` values fail with a static diagnostic rather than being treated as clean text. This is **not universal secret detection**: unregistered values, arbitrary encodings or transformations, undocumented native HiLog layouts, and observations outside the capture are not proved safe. The tool does not parse a native HiLog export or certify it through a reformatted copy.
 
-The producer/operator must independently establish source inventory completeness, actual
-canary exercise, quiescence, drained writes, and zero lost/pruned records. The current FileSink
-has no public flush receipt or authenticated loss counter; filling in a success flag does not
-create that evidence. Missing or unprovable producer observations must remain failed/blocked.
-Digest and binding checks establish consistency of the supplied observations, not their
-authenticity or completeness outside the bundle. Keep raw captures and marker values in approved
-private storage; only reviewed sanitized summaries belong in campaign evidence. No on-device
-audit or release acceptance is claimed by the synthetic Node tests.
+The producer/operator must independently establish source inventory completeness, actual canary exercise, quiescence, drained writes, and zero lost/pruned records. The current FileSink has no public flush receipt or authenticated loss counter; filling in a success flag does not create that evidence. Missing or unprovable producer observations must remain failed/blocked. Digest and binding checks establish consistency of the supplied observations, not their authenticity or completeness outside the bundle. Keep raw captures and marker values in approved private storage; only reviewed sanitized summaries belong in campaign evidence. No on-device audit or release acceptance is claimed by the synthetic Node tests.
 
 ---
 

@@ -1,12 +1,8 @@
 # OrcaSQL Workbench — Documentation
 
-Navigation index. Written references are English; the [root README](../README.md) and
-[development-to-delivery flowchart](release/development-release.html) are Chinese.
+Navigation index. Written references are English; the [root README](../README.md) and [development-to-delivery flowchart](release/development-release.html) are Chinese.
 
-**OrcaSQL Workbench** is a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in the
-MySQL Workbench / DBeaver / Navicat category. It targets **PC / 2in1** first and adapts to tablet.
-The product contract is **MySQL v1; MariaDB compatibility is experimental** and does not block the
-MySQL release. MariaDB `ed25519` authentication and server metrics are unsupported.
+**OrcaSQL Workbench** is a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in the MySQL Workbench / DBeaver / Navicat category. It targets **PC / 2in1** first and adapts to tablet. The product contract is **MySQL v1; MariaDB compatibility is experimental** and does not block the MySQL release. MariaDB `ed25519` authentication and server metrics are unsupported.
 
 ---
 
@@ -28,8 +24,7 @@ MySQL release. MariaDB `ed25519` authentication and server metrics are unsupport
 
 ## Feature-area documentation
 
-Each design document describes **how the shipped module actually works** — it is a maintenance
-reference, not a plan. Remaining work for every module lives in [`roadmap.md`](roadmap.md).
+Each design document describes **how the shipped module actually works** — it is a maintenance reference, not a plan. Remaining work for every module lives in [`roadmap.md`](roadmap.md).
 
 | Module | Design doc | Code |
 |---|---|---|
@@ -41,10 +36,7 @@ reference, not a plan. Remaining work for every module lives in [`roadmap.md`](r
 | **Build & release** — current checks and distribution state | [`release/design.md`](release/design.md) | `.github/` · `tools/` · `release/` |
 | **Server metrics** — read-only server monitoring | [`server-metrics/design.md`](server-metrics/design.md) · [live compatibility evidence](server-metrics/evidence.md) | `orcasql_core/.../core/metrics/` · `orcasql_core/.../mysql/metrics/` · `entry/.../infrastructure/metrics/` · `entry/.../features/server-metrics/` |
 
-> **Preview the UI without building.** Open [`ui/mockup.html`](ui/mockup.html) in any browser. The
-> top switcher shows Connections, the interactive SQL Workspace, Connection Detail, Choose Engine,
-> and New Connection. Its state selector demonstrates running/cancellation, truncation,
-> error/disconnect, memory pressure, transactions, and recovery. Nothing contacts a database.
+> **Preview the UI without building.** Open [`ui/mockup.html`](ui/mockup.html) in any browser. The top switcher shows Connections, the interactive SQL Workspace, Connection Detail, Choose Engine, and New Connection. Its state selector demonstrates running/cancellation, truncation, error/disconnect, memory pressure, transactions, and recovery. Nothing contacts a database.
 
 ---
 
@@ -76,29 +68,15 @@ orcasql_core/README.md        HAR day-to-day reference + production file map
 
 Three conventions keep this set maintainable:
 
-1. **Design docs describe the present.** If one says "will", "planned", or "phase N", it is stale —
-   the item belongs in the roadmap.
-2. **All pending work is in `roadmap.md`,** with a code reference on every entry so a reader can
-   re-verify rather than trust. There are deliberately no feature-specific plan files.
+1. **Design docs describe the present.** If one says "will", "planned", or "phase N", it is stale — the item belongs in the roadmap.
+2. **All pending work is in `roadmap.md`,** with a code reference on every entry so a reader can re-verify rather than trust. There are deliberately no feature-specific plan files.
 3. **No duplication.** A fact is stated once and linked to from everywhere else.
 
-Folders under `docs/` are feature areas, not HarmonyOS module boundaries. This keeps related assets
-such as `ui/mockup.html` beside their design while the two code-module READMEs own the detailed
-production file maps.
+Folders under `docs/` are feature areas, not HarmonyOS module boundaries. This keeps related assets such as `ui/mockup.html` beside their design while the two code-module READMEs own the detailed production file maps.
 
-`docs/` holds design notes, developer documentation, and supporting illustrations, not operational
-release data. The lifecycle guide's `.workflow.json`, HTML, and license stay together because the
-JSON is editable documentation source. Machine contracts, configuration, schemas, and sanitized
-evidence live under `release/`. The campaign is the sole evidence authority; its connector/editor
-JSON and artifact copies are generated projections, while server-metrics and roadmap prose stays
-in `docs/`. See the [campaign guide](release/mysql-v1-evidence.md) for the projection boundary.
-Absent evidence is not represented by empty artifact directories or invented records. Binaries and
-private operator inputs do not belong in tracked evidence; local APP outputs remain under the
-ignored `.release-output/` tree.
+`docs/` holds design notes, developer documentation, and supporting illustrations, not operational release data. The lifecycle guide's `.workflow.json`, HTML, and license stay together because the JSON is editable documentation source. Machine contracts, configuration, schemas, and sanitized evidence live under `release/`. The campaign is the sole evidence authority; its connector/editor JSON and artifact copies are generated projections, while server-metrics and roadmap prose stays in `docs/`. See the [campaign guide](release/mysql-v1-evidence.md) for the projection boundary. Absent evidence is not represented by empty artifact directories or invented records. Binaries and private operator inputs do not belong in tracked evidence; local APP outputs remain under the ignored `.release-output/` tree.
 
-Each code module has a `README.md`
-([`orcasql_core/README.md`](../orcasql_core/README.md),
-[`entry/README.md`](../entry/README.md)) for day-to-day reference and file-level navigation.
+Each code module has a `README.md` ([`orcasql_core/README.md`](../orcasql_core/README.md), [`entry/README.md`](../entry/README.md)) for day-to-day reference and file-level navigation.
 
 ---
 
@@ -118,10 +96,6 @@ Each code module has a `README.md`
 
 ## Where to work
 
-Production source lives in `src/main/ets`, `src/main/resources`, and the module manifests.
-Developer documentation belongs in `docs/`; operational release records belong in `release/`.
+Production source lives in `src/main/ets`, `src/main/resources`, and the module manifests. Developer documentation belongs in `docs/`; operational release records belong in `release/`.
 
-Do not hand-edit `build/`, `oh_modules/`, `.preview/`, `**/BuildProfile.ets`,
-`oh-package-lock.json5`, or the generated CodeMirror bundle under
-`entry/src/main/resources/rawfile/editor/`. Build commands, checks, and the rules the architecture
-guard enforces are in [`contributing.md`](contributing.md).
+Do not hand-edit `build/`, `oh_modules/`, `.preview/`, `**/BuildProfile.ets`, `oh-package-lock.json5`, or the generated CodeMirror bundle under `entry/src/main/resources/rawfile/editor/`. Build commands, checks, and the rules the architecture guard enforces are in [`contributing.md`](contributing.md).
