@@ -6,6 +6,9 @@
     "check:architecture": "node tools/check-architecture.mjs",
     "test:architecture": "node --test tools/check-architecture.test.mjs",
     "test:localization": "node --test tools/check-localization.test.mjs",
+    "sync:privacy-policy": "node tools/sync-privacy-policy.mjs --update",
+    "generate:privacy-policy": "node tools/sync-privacy-policy.mjs --generate",
+    "check:privacy-policy": "node --test tools/sync-privacy-policy.test.mjs && node tools/sync-privacy-policy.mjs --check",
     "test:app-theme": "node --disable-warning=ExperimentalWarning --test tools/check-app-theme.test.mjs",
     "export:appgallery-icon": "node tools/export-appgallery-icon.mjs",
     "check:appgallery-icon": "node --test tools/export-appgallery-icon.test.mjs && node tools/export-appgallery-icon.mjs --check",
@@ -54,7 +57,7 @@
     "build:entry:release": "node tools/run-hvigor.mjs -- --mode module -p module=entry@default -p product=default -p buildMode=release assembleHap --no-daemon",
     "build:app:release": "node tools/run-hvigor.mjs -- --mode project -p product=default -p buildMode=release clean assembleApp --no-daemon",
     "build:ohos-test:release": "node tools/run-hvigor.mjs -- --mode module -p module=entry@ohosTest -p product=default -p buildMode=release assembleHap --no-daemon",
-    "check:sql-editor": "npm run test:signing-secrets && npm run check:signing-secrets && npm run test:branch-workflow && npm run test:architecture && npm run check:architecture && npm run check:appgallery-icon && npm run test:localization && npm run test:app-theme && npm run test:hvigor-runner && npm run test:ohos-runner && npm run test:release-tools && npm run test:mysql-v1-campaign && npm run test:mysql-v1-verifiers && npm run check:mysql-v1-evidence && npm run test:mysql-v1-code-complete && npm run check:release-readiness && npm run check:ohos-tests && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check",
+    "check:sql-editor": "npm run test:signing-secrets && npm run check:signing-secrets && npm run test:branch-workflow && npm run test:architecture && npm run check:architecture && npm run check:appgallery-icon && npm run check:privacy-policy && npm run test:localization && npm run test:app-theme && npm run test:hvigor-runner && npm run test:ohos-runner && npm run test:release-tools && npm run test:mysql-v1-campaign && npm run test:mysql-v1-verifiers && npm run check:mysql-v1-evidence && npm run test:mysql-v1-code-complete && npm run check:release-readiness && npm run check:ohos-tests && npm --prefix tools/sql-editor-web test && npm --prefix tools/sql-editor-web run check",
     "check": "npm run check:sql-editor && npm run check:editor-evidence && npm run build:core && npm run build:entry && npm run build:ohos-test && npm run test:ohos"
   },
   "engines": {

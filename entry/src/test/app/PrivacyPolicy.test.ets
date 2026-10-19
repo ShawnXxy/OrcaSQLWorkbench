@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { privacyPolicyParagraphs, PrivacyPolicyParagraph, validatePrivacyPolicyText } from
   '../../main/ets/app/privacy/PrivacyPolicy';
-import { privacyPolicyFixture, privacyPolicyFixtureFingerprint } from './PrivacyPolicyFixture';
+import { privacyPolicyFixture, privacyPolicyFixtureEditedText, privacyPolicyFixtureFingerprint,
+  PRIVACY_POLICY_FIXTURE_LAST_HEADING } from './PrivacyPolicyFixture';
 
 function rejectsPolicy(text: string): void {
   let rejected = false;
@@ -19,10 +20,10 @@ export default function privacyPolicyTest(): void {
       const text = privacyPolicyFixture();
       const paragraphs = privacyPolicyParagraphs(text, privacyPolicyFixtureFingerprint);
       expect(paragraphs.length).assertEqual(text.trim().split('\n\n').length);
-      expect(paragraphs[0].text).assertEqual('OrcaSQL Workbench 隐私政策');
+      expect(paragraphs[0].text).assertEqual(text.trim().split('\n\n')[0]);
       expect(paragraphs[0].heading).assertTrue();
-      expect(paragraphs[paragraphs.length - 3].text).assertEqual('政策更新与说明范围');
-      expect(paragraphs[paragraphs.length - 3].heading).assertTrue();
+      expect(paragraphs.some((paragraph: PrivacyPolicyParagraph): boolean =>
+        paragraph.text === PRIVACY_POLICY_FIXTURE_LAST_HEADING && paragraph.heading)).assertTrue();
       expect(paragraphs[paragraphs.length - 1].heading).assertFalse();
       expect(paragraphs.map((paragraph: PrivacyPolicyParagraph): string =>
         paragraph.text).join('\n\n')).assertEqual(text.trim());
@@ -38,7 +39,7 @@ export default function privacyPolicyTest(): void {
     it('rejectsAbsentTruncatedOrUndecodablePolicies', 0, () => {
       rejectsPolicy('');
       rejectsPolicy('OrcaSQL Workbench 隐私政策');
-      rejectsPolicy(privacyPolicyFixture().replace('如何联系我们', ''));
+      rejectsPolicy(privacyPolicyFixture().replace(PRIVACY_POLICY_FIXTURE_LAST_HEADING, ''));
       rejectsPolicy(privacyPolicyFixture() + '\uFFFD');
     });
 
@@ -48,15 +49,15 @@ export default function privacyPolicyTest(): void {
 
     it('rejectsTrailingTruncationEvenWhenEveryHeadingIsRetained', 0, () => {
       const original = privacyPolicyFixture();
-      const heading = '政策更新与说明范围';
+      const heading = PRIVACY_POLICY_FIXTURE_LAST_HEADING;
       const truncated = original.substring(0, original.lastIndexOf(heading) + heading.length);
-      expect(original.length - truncated.length).assertEqual(184);
+      expect(original.length > truncated.length).assertTrue();
       rejectsPolicy(truncated);
     });
 
     it('rejectsBodyEditsAndAdditionalTextWithoutChangingThePolicyHeadings', 0, () => {
       const original = privacyPolicyFixture();
-      rejectsPolicy(original.replace('2026年10月11日', '2026年10月12日'));
+      rejectsPolicy(privacyPolicyFixtureEditedText());
       rejectsPolicy(original + 'Additional unapproved policy text.\n');
     });
 

@@ -18,6 +18,7 @@ const EXPECTED_AGC_VARIABLE = RELEASE_ENABLEMENT.appGalleryVariable;
 const EXPECTED_ENABLED_VALUE = RELEASE_ENABLEMENT.enabledValue;
 const BASELINE_WORKFLOWS = new Set([
   'copilot-pr-review.yml',
+  'privacy-policy-sync.yml',
   'signing-secrets.yml',
   'sql-editor-checks.yml'
 ]);
@@ -67,6 +68,8 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/test.mjs'
 ]);
 const REVIEWED_TOOL_PATHS = new Set([
+  'sync-privacy-policy.mjs',
+  'sync-privacy-policy.test.mjs',
   'export-appgallery-icon.mjs',
   'export-appgallery-icon.test.mjs',
   'branch-policy.mjs',

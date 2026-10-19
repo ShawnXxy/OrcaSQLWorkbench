@@ -1,12 +1,11 @@
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
 
-export const PRIVACY_POLICY_URL: string = 'https://orcasql-workbench.github.io/privacy/';
+// privacy-policy:generated:start
+export const PRIVACY_POLICY_URL: string = 'https://orcasql-workbench.github.io/privacy/versions/e4ce0a090c66c9959bca4359ad68a7a67067ab481669d5ac72acf96139a62224/';
 export const PRIVACY_POLICY_FILE: string = 'privacy/policy-zh-Hans.txt';
 export const PRIVACY_POLICY_REVISION: string =
-  'd784e9897ea524360fa70a0dbecb85113e51b0202438a0159fb6d7d27452274f';
-
-export type PrivacyPolicyFingerprint = (text: string) => string;
+  'e4ce0a090c66c9959bca4359ad68a7a67067ab481669d5ac72acf96139a62224';
 
 const POLICY_HEADINGS: string[] = [
   'OrcaSQL Workbench 隐私政策',
@@ -22,6 +21,9 @@ const POLICY_HEADINGS: string[] = [
   '如何联系我们',
   '政策更新与说明范围'
 ];
+// privacy-policy:generated:end
+
+export type PrivacyPolicyFingerprint = (text: string) => string;
 
 export class PrivacyPolicyParagraph {
   text: string;
@@ -48,10 +50,10 @@ export function fingerprintPrivacyPolicyText(text: string): string {
 
 export function validatePrivacyPolicyText(text: string,
   fingerprint: PrivacyPolicyFingerprint = fingerprintPrivacyPolicyText): void {
-  if (text.length === 0 || text.length > 65536 || text.indexOf('\uFFFD') >= 0) {
+  const normalized = text.replace(/\r\n/g, '\n');
+  if (normalized.length === 0 || normalized.length > 65536 || normalized.indexOf('\uFFFD') >= 0) {
     throw new Error('Privacy policy text is unavailable or invalid.');
   }
-  const normalized = text.replace(/\r\n/g, '\n');
   const paragraphs = normalized.trim().split('\n\n');
   for (const heading of POLICY_HEADINGS) {
     if (paragraphs.indexOf(heading) < 0) throw new Error('Privacy policy is incomplete.');
