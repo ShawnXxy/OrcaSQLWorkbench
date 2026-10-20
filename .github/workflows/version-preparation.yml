@@ -47,7 +47,7 @@
         },
         {
           "id": "plan",
-          "run": "node tools/prepare-release-version.mjs --check",
+          "run": "node tools/release/prepare-release-version.mjs --check",
           "env": {
             "GH_TOKEN": "${{ github.token }}",
             "RELEASE_VERSIONING_ENABLED": "${{ vars.RELEASE_VERSIONING_ENABLED }}",
@@ -85,7 +85,7 @@
           }
         },
         {
-          "run": "node tools/prepare-release-version.mjs --create",
+          "run": "node tools/release/prepare-release-version.mjs --create",
           "env": {
             "GH_TOKEN": "${{ github.token }}",
             "PROMOTION_PREFLIGHT_TOKEN": "${{ secrets.PROMOTION_PREFLIGHT_TOKEN }}",

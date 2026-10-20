@@ -116,10 +116,10 @@ The invocation input is a separate non-secret, repository-relative JSON file nam
 
 ```powershell
 # Read-only inventory, after the source integration; no acquisition or build.
-node tools\release-cli.mjs --inspect-code
+node tools\release\release-cli.mjs --inspect-code
 
 # Owner-authorized setup entry point only; NOT a documentation verification command.
-node tools\release-cli.mjs setup-harmonyos --input "$RelativeInput"
+node tools\release\release-cli.mjs setup-harmonyos --input "$RelativeInput"
 ```
 
 Optional `--` arguments forward the approved Hvigor argument array. A build runs in the same guarded operation with the resolved toolchain environment; this does not claim persistent `GITHUB_ENV` wiring or a toolchain cache. Do not supply arguments in both `input.hvigorArgs` and after `--`; the CLI rejects that ambiguity. `--require-hosted-ci-ready` checks configuration admission and `--inspect-code` inventories source bindings; neither checks a future archive or certifies an actual setup. The setup operation validates its own consumed input contract.
@@ -138,7 +138,7 @@ Owner decisions about archive access/layout and runner isolation can proceed in 
 
 ```powershell
 npm run check:release-readiness
-node tools\check-release-readiness.mjs --require-hosted-ci-ready
+node tools\release\check-release-readiness.mjs --require-hosted-ci-ready
 ```
 
 The first command may succeed while safely blocked. The second remains nonzero until the hosted lane is approved. Signing, fallback and AppGallery approvals are independent and must not be required for this hosted-only preflight. Final delivery closure is a later check, not a prerequisite for the first hosted build.

@@ -18,7 +18,7 @@
 
 The repository tooling runs on Node; the SQL editor browser tests also launch Chromium. Everything that compiles ArkTS needs DevEco Studio or an equivalent Command Line Tools installation. The verified local set is DevEco Studio `6.1.1.300`, SDK `6.1.1(24)`, Hvigor `6.24.4`, ohpm `6.1.2.285`, and bundled Node.js `18.20.1`; see [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
 
-`tools/run-hvigor.mjs` resolves the executable from an explicit `--hvigorw` argument, then `HARMONYOS_HVIGORW`, then `DEVECO_HOME`. On Windows, `DEVECO_HOME` defaults to `C:\Program Files\Huawei\DevEco Studio`. Set `DEVECO_SDK_HOME` when the SDK is outside that installation.
+`tools/harmonyos/run-hvigor.mjs` resolves the executable from an explicit `--hvigorw` argument, then `HARMONYOS_HVIGORW`, then `DEVECO_HOME`. On Windows, `DEVECO_HOME` defaults to `C:\Program Files\Huawei\DevEco Studio`. Set `DEVECO_SDK_HOME` when the SDK is outside that installation.
 
 Before running the local gate, restore the locked root tooling, editor dependencies, and browser:
 
@@ -38,13 +38,31 @@ Linux CI also passes `-- --with-deps` to `install:browser` to install Chromium's
 |---|---|
 | `entry/` | The ArkUI application (HAP) — shell, connections, object browser, SQL editor |
 | `orcasql_core/` | Headless driver (HAR), package name `@arkdb/mysql` |
-| `tools/` | Node tooling — architecture guard, test runner, CodeMirror bundle build |
+| `tools/` | Node and PowerShell tooling, grouped by responsibility below |
 | `docs/` | Architecture, roadmap, and feature-area design documents |
 | `release/` | Operational configuration, machine contracts, schemas, and sanitized release evidence |
 
 `orcasql_core` imports no UI code and must stay extractable without change. See [`architecture.md` §4.4](architecture.md#44-reusability--distribution-portability-contract).
 
 Keep design notes and developer documentation in `docs/`, including their supporting illustrations. Use the [release data layout](README.md#documentation-structure) for machine records, not companion JSON copies under `docs/`. The [campaign guide](release/mysql-v1-evidence.md) identifies the single canonical campaign, generated machine projections, and prose projections.
+
+### Tooling responsibilities
+
+| Directory | Owns |
+|---|---|
+| `tools/branches/` | Trusted branch policy, fixed-candidate promotion, and their GitHub workflow adapters |
+| `tools/checks/` | Architecture, localization, theme, signing-material, and native test-registration checks |
+| `tools/evidence/` | MySQL v1 campaign execution, evidence validation/projection, offline verifiers, and the code-completeness gate |
+| `tools/harmonyos/` | Shared Hvigor process wrapper and strict Hypium test runner |
+| `tools/release/` | Version preparation, toolchain acquisition, package builds, signing, publication, and release-readiness policy |
+| `tools/resources/` | Privacy-policy synchronization/generation and store-icon export |
+| `tools/shared/` | Shared filesystem, JSON/archive handling, and production-source fingerprints |
+| `tools/test-fixtures/` | Synthetic records and artifacts for Node regression suites; these are not release approvals or executed device evidence |
+| `tools/sql-editor-web/` | Independent npm package for the CodeMirror bundle and its unit/browser tests |
+
+Keep each `.test.mjs` beside its implementation; standalone check suites stay with the responsibility they check. Share synthetic fixture builders through `test-fixtures/`, not through production entry points.
+
+The root `package.json` commands remain the interface for development and CI. Direct script paths, relative imports, and exact release-tool inventories follow the directories above. Moving a tool does not activate its guarded operation or supply missing release evidence.
 
 ### Generated and vendored — never hand-edit
 
@@ -103,7 +121,7 @@ One-time operator setup: publish the website's generated exports and configure t
 For coordinated unpublished website changes, preview its generated exports locally:
 
 ```powershell
-node tools\sync-privacy-policy.mjs --local-site C:\path\to\website
+node tools\resources\sync-privacy-policy.mjs --local-site C:\path\to\website
 ```
 
 This explicitly records `sourceCommit: null`. Offline development checks accept the content-pinned preview, but `--require-published` rejects it. After the website changes are committed, pushed and successfully deployed by an authorized operator, the normal sync command replaces the preview with an actual source pin. Installed apps remain offline: this workflow updates future packages only. Legal compliance, marketplace configuration and target-device acceptance remain separate checks.
@@ -127,6 +145,8 @@ Keep `build-profile.json5` tracked with an empty `signingConfigs` array. Normal 
 Before removing an IDE-generated signing entry, copy the complete local configuration to `build-profile.private.json5` outside the repository and verify the copy. Keep that backup and the keystore under restricted local access. The ignored filename is a safeguard against accidental copies, not an automatic Hvigor configuration input. Do not restore it over the tracked file for routine builds.
 
 Run `npm run setup:signing-hook` once per clone to install the local pre-commit check. The installer explicitly sets executable permissions rather than relying on the process umask. The installer preserves existing hooks and refuses a configured `core.hooksPath`; in those cases, add `npm run check:signing-secrets -- --staged` to the existing hook instead. The hook examines Git's index, not a newer unstaged replacement. It can be bypassed like other local hooks.
+
+After a tooling-directory migration, update any previously installed direct-path hook to that npm command; the installer does not overwrite an existing hook.
 
 `npm run check:signing-secrets` inspects tracked and non-ignored working files. It rejects signing material files, private build-profile backups, and signing entries or credential fields in build profiles without printing their values. Build-profile inspection rejects duplicate JSON5 keys and checks decoded property names, including escaped names and line continuations. Invalid UTF-8 in Git path output stops the check instead of replacing bytes and skipping a file. The separate `signing-secrets.yml` workflow runs on every push and pull request, including changes outside the editor workflow's path filters. These checks cover signing configuration, not arbitrary secrets or Git history; a CI failure cannot undo a secret that was already pushed.
 
@@ -272,7 +292,7 @@ The [code-completeness gate](release/implementation-reference.md#code-completene
 
 ### Guarded operation commands
 
-`setup:hosted`, `release:set-version`, `release:har`, `release:sign`, `release:sign-fallback`, and `release:appgallery` dispatch through `tools/release-cli.mjs`. With npm, use `npm run release:har -- --input RELATIVE_JSON` (optionally adding `--root PATH`); npm consumes that first `--`. For direct invocation, put the input flags before the CLI separator: `node tools\release-cli.mjs release-har --input RELATIVE_JSON`. Only setup accepts bounded Hvigor arguments after the CLI's own separator, for example `npm run setup:hosted -- --input RELATIVE_JSON -- --mode module`. These are **operations**, not evidence checks. They require the independent approved capability and exact enablement flag where applicable, before input/credential materialization or adapter construction. Do not activate them merely because their fixture suites passed.
+`setup:hosted`, `release:set-version`, `release:har`, `release:sign`, `release:sign-fallback`, and `release:appgallery` dispatch through `tools/release/release-cli.mjs`. With npm, use `npm run release:har -- --input RELATIVE_JSON` (optionally adding `--root PATH`); npm consumes that first `--`. For direct invocation, put the input flags before the CLI separator: `node tools\release\release-cli.mjs release-har --input RELATIVE_JSON`. Only setup accepts bounded Hvigor arguments after the CLI's own separator, for example `npm run setup:hosted -- --input RELATIVE_JSON -- --mode module`. These are **operations**, not evidence checks. They require the independent approved capability and exact enablement flag where applicable, before input/credential materialization or adapter construction. Do not activate them merely because their fixture suites passed.
 
 The implemented SDK signing/fallback provider does not supply credentials or permission to sign. AppGallery has guarded orchestration but still reports an unavailable complete default wire binding. Use the exact non-secret input contracts and sequence in [`release/release-prerequisites.md`](release/release-prerequisites.md); the code gate does not invoke these operations. Verifier input roots are absolute local bundle directories, while their manifest/expected-binding paths are relative to that root.
 
@@ -286,13 +306,13 @@ Physical SQL-editor evidence requires the approved device, OS build, production 
 
 `check:sql-editor` is what CI runs ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). It includes the release, campaign/HDC, verifier, and code-gate fixture suites plus `check:release-readiness`, so changes to release evidence, workflows, the setup action, target-test sources, `AppScope/app.json5`, or `build-profile.json5` preserve the distinction between dormant admission and activation. Explicitly classified offline tests, import-safe guarded source, and hard-disabled workflows may be added before external approval. Activating an operation still requires its approved capability and exact enablement flag where applicable; unknown executable paths remain rejected. See [release design](release/design.md#dormant-implementation-and-operation-activation). **PR CI does not compile ArkTS or run Hypium.** The manual unsigned workflow exists but cannot acquire tools while its hosted prerequisites are unapproved; no hosted-native result is implied. Those remaining inputs and execution evidence are [roadmap R3–R6](roadmap.md#r3). Core-only changes still trigger the fast Node gate. Run `npm run check` locally before pushing.
 
-> `hvigorw test` exits 0 and prints `BUILD SUCCESSFUL` even when assertions fail. That is why `test:ohos` goes through [`tools/run-ohos-tests.mjs`](../tools/run-ohos-tests.mjs) and the shared [`tools/run-hvigor.mjs`](../tools/run-hvigor.mjs) process wrapper. The strict runner fails on a non-zero exit or any `hvigor ERROR:` line. Do not call `hvigorw test` directly and trust the exit code.
+> `hvigorw test` exits 0 and prints `BUILD SUCCESSFUL` even when assertions fail. That is why `test:ohos` goes through [`tools/harmonyos/run-ohos-tests.mjs`](../tools/harmonyos/run-ohos-tests.mjs) and the shared [`tools/harmonyos/run-hvigor.mjs`](../tools/harmonyos/run-hvigor.mjs) process wrapper. The strict runner fails on a non-zero exit or any `hvigor ERROR:` line. Do not call `hvigorw test` directly and trust the exit code.
 
 ---
 
 ## 5. Rules the architecture guard enforces
 
-[`tools/check-architecture.mjs`](../tools/check-architecture.mjs) fails the build on:
+[`tools/checks/check-architecture.mjs`](../tools/checks/check-architecture.mjs) fails the build on:
 
 - **Driver-registry isolation** — `DriverRegistry.ets` is the only file allowed to import a concrete `*DriverFactory`. No `driverId === 'mysql'` branching anywhere.
 - **No MySQL SQL in neutral layers** — `KILL QUERY`, `SHOW …`, `information_schema`, `performance_schema`, and `mysql.` are banned from `workers/` and `features/`. Engine-specific SQL belongs in the driver.
@@ -446,7 +466,7 @@ Private Free currently cannot supply the enforced branch controls required by th
 
 ### Automatic checks and manual promotion
 
-`.github/workflows/branch-policy.yml` configures the uniquely named **Branch policy** check on `pull_request_target` activity, including retargeting edits, without a path filter. Its workflow and executable code come from the trusted default branch, `master`; checkout is pinned to `github.workflow_sha` with full history and no persisted credentials. It invokes `node tools/check-branch-policy.mjs` directly, without npm scripts, dependency installation, candidate tests, caching, or candidate checkout. The runtime requires the configured repository, default branch and workflow ref, matching checkout SHA, and an unchanged worktree.
+`.github/workflows/branch-policy.yml` configures the uniquely named **Branch policy** check on `pull_request_target` activity, including retargeting edits, without a path filter. Its workflow and executable code come from the trusted default branch, `master`; checkout is pinned to `github.workflow_sha` with full history and no persisted credentials. It invokes `node tools/branches/check-branch-policy.mjs` directly, without npm scripts, dependency installation, candidate tests, caching, or candidate checkout. The runtime requires the configured repository, default branch and workflow ref, matching checkout SHA, and an unchanged worktree.
 
 Candidate commits are inspected only as Git objects already fetched by the trusted checkout; their files are never loaded as policy modules or executed. Promotion verification still checks the complete receipt, deterministic head, source/base trees and ancestry, and the exact successful producer attempt using a read-only Actions token. Missing objects or provenance fail explicitly. Feature PRs into frozen lanes, mismatched versions/SHAs, fork promotions, altered receipts and stale target bases report failure. Scoped fix names express intent; the maintainer still decides whether a change is genuinely a fix.
 

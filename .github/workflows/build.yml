@@ -27,7 +27,7 @@
         {
           "name": "Require approved toolchain acquisition before setup",
           "shell": "pwsh",
-          "run": "node tools/check-release-readiness.mjs --require-hosted-ci-ready"
+          "run": "node tools/release/check-release-readiness.mjs --require-hosted-ci-ready"
         },
         {
           "name": "Restore locked tooling without lifecycle scripts",

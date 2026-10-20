@@ -40,8 +40,10 @@ It is a port — adapted, not rewritten from the specification and not run as-is
 
 There are no per-module `plan.md` files. A `design.md` describes only what exists; anything outstanding belongs in `docs/roadmap.md` with a code reference.
 
+For tooling changes, use the [responsibility map](docs/contributing.md#tooling-responsibilities).
+
 ## Checks that already run in CI
 
-[`.github/workflows/sql-editor-checks.yml`](.github/workflows/sql-editor-checks.yml) runs the toolchain-free `npm run check:sql-editor` gate for app, core, and tooling changes. The gate includes [`tools/check-architecture.mjs`](tools/check-architecture.mjs) — a static architecture guard. Do not hand-report what it already fails on.
+[`.github/workflows/sql-editor-checks.yml`](.github/workflows/sql-editor-checks.yml) runs the toolchain-free `npm run check:sql-editor` gate for app, core, and tooling changes. The gate includes [`tools/checks/check-architecture.mjs`](tools/checks/check-architecture.mjs) — a static architecture guard. Do not hand-report what it already fails on.
 
-`npm run check` is the local full gate. It adds HAR/HAP compilation and both Hypium module suites through [`tools/run-hvigor.mjs`](tools/run-hvigor.mjs). Hosted ArkTS jobs remain blocked by the toolchain inputs recorded in [`docs/release/toolchain-evidence.md`](docs/release/toolchain-evidence.md).
+`npm run check` is the local full gate. It adds HAR/HAP compilation and both Hypium module suites through [`tools/harmonyos/run-hvigor.mjs`](tools/harmonyos/run-hvigor.mjs). Hosted ArkTS jobs remain blocked by the toolchain inputs recorded in [`docs/release/toolchain-evidence.md`](docs/release/toolchain-evidence.md).
