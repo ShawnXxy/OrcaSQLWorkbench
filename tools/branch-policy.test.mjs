@@ -517,7 +517,7 @@ test('event readers and CLI accept real workflow input but fail closed on invali
   const fixture = await policyCheckoutFixture(t);
   const environment = { ...process.env, ...trustedEnvironment(fixture.trustedSha), GITHUB_EVENT_PATH: path };
   for (const name of ['GH_TOKEN', 'PROMOTION_PREFLIGHT_TOKEN', 'NODE_OPTIONS']) delete environment[name];
-  const cli = join(fixture.trusted, 'tools', 'check-branch-policy.mjs');
+  const cli = join(root, 'tools', 'check-branch-policy.mjs');
   const good = spawnSync(process.execPath, [cli], { cwd: fixture.trusted, env: environment, encoding: 'utf8' });
   assert.equal(good.status, 0, good.stderr);
   assert.match(good.stdout, /passed: development/);
@@ -589,7 +589,7 @@ async function policyCheckoutFixture(t) {
   const candidate = join(directory, 'candidate');
   await mkdir(join(trusted, 'tools'), { recursive: true });
   await mkdir(join(trusted, '.github', 'workflows'), { recursive: true });
-  for (const name of ['branch-policy.mjs', 'check-branch-policy.mjs', 'release-io.mjs']) {
+  for (const name of ['branch-policy.mjs', 'check-branch-policy.mjs', 'release-io.mjs', 'release-version.mjs']) {
     await writeFile(join(trusted, 'tools', name), await readFile(join(root, 'tools', name)));
   }
   const workflow = await readFile(join(root, '.github', 'workflows', 'branch-policy.yml'), 'utf8');

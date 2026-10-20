@@ -852,7 +852,7 @@ test('build and package implementations require separate executable coverage', a
   assert.equal(commands.some((check) => check.id === 'coverage-invoke-local-app-release'), false);
 });
 
-test('HDC ordinary and coverage deadlines cover the observed runtime without raising other suites',
+test('HDC and version preparation deadlines cover slow fixtures without raising unrelated suites',
   async (t) => {
     const root = await createRunnableFixture(t);
     const commands = [];
@@ -875,16 +875,27 @@ test('HDC ordinary and coverage deadlines cover the observed runtime without rai
     assert.deepEqual(ordinary.sources, []);
     assert.deepEqual(coverage.sources, ['tools/mysql-v1-hdc-install.mjs']);
     assert.ok(commands.indexOf(ordinary) < commands.indexOf(coverage));
+    const version = commands.find((check) => check.id === 'prepare-release-version');
+    const versionCoverage = commands.find((check) => check.id === 'coverage-prepare-release-version');
+    for (const check of [version, versionCoverage]) {
+      assert.equal(check.timeout, 900_000, check.id);
+      assert.ok(check.timeout > 693_851.7892, `${check.id}: ${check.timeout}ms deadline`);
+    }
+    assert.deepEqual(version.sources, []);
+    assert.deepEqual(versionCoverage.sources, ['tools/prepare-release-version.mjs']);
+    assert.ok(commands.indexOf(version) < commands.indexOf(versionCoverage));
+    const slow = new Set([ordinary.id, coverage.id, version.id, versionCoverage.id]);
     for (const check of commands.filter((check) =>
-      check.kind === 'node-test' && !check.id.includes('mysql-v1-hdc-install'))) {
+      check.kind === 'node-test' && !slow.has(check.id))) {
       assert.equal(check.timeout, 300_000, check.id);
     }
   });
 
-test('HDC deadlines still record and halt on real timeouts, nonzero exits, and incomplete TAP',
+test('suite-specific deadlines still record and halt on real timeouts, nonzero exits, and incomplete TAP',
   async (t) => {
     const root = await createRunnableFixture(t);
-    for (const id of ['mysql-v1-hdc-install', 'coverage-mysql-v1-hdc-install']) {
+    for (const id of ['mysql-v1-hdc-install', 'coverage-mysql-v1-hdc-install',
+      'prepare-release-version', 'coverage-prepare-release-version']) {
       for (const failure of ['timeout', 'nonzero', 'incomplete-tap']) {
         await t.test(`${id}: ${failure}`, async () => {
           const executed = [];

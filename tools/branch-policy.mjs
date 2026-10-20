@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { dirname, basename, isAbsolute, resolve } from 'node:path';
 import { parseJsonDocument, readFileWithin, sha256 } from './release-io.mjs';
+import { VERSION_FILES, VERSION_LEDGER_BRANCH, versionPreparationReceipt } from './release-version.mjs';
 
 export const BRANCH_REPOSITORY = 'ShawnXxy/OrcaSQLWorkbench';
 export const BRANCH_CHECK = 'Branch policy';
@@ -73,13 +74,23 @@ export function pullRequestRoute(event) {
     throw new Error('A PR cannot promote a branch into itself.');
   }
   if (base === 'master') {
-    if (/^(?:master|stage|test|release)(?:\/|$)/.test(head) || head.startsWith('promote/')) {
+    if (/^(?:master|stage|test|release|version|release-version-ledger)(?:\/|$)/.test(head) || head.startsWith('promote/')) {
       throw new Error('Development and backport PRs target master from a dedicated development/fix branch.');
     }
     return { kind: 'development', base, head };
   }
   if (pr.head.repo.full_name !== BRANCH_REPOSITORY) {
     throw new Error('Frozen candidate branches accept only same-repository PRs.');
+  }
+  if (/^version\/[1-9]\d*$/.test(head)) {
+    const markers = [...(pr.body ?? '').matchAll(/<!-- orcasql-version:([^\r\n]*?) -->/g)];
+    if (markers.length !== 1) throw new Error('Version preparation PR requires exactly one validated receipt.');
+    const receipt = versionPreparationReceipt(parseJsonDocument(markers[0][1], 'version receipt'));
+    if (base !== receipt.branch || head !== `version/${receipt.versionCode}` ||
+        pr.base.sha !== receipt.sourceSha || pr.head.sha !== receipt.headSha) {
+      throw new Error('Version preparation receipt does not match its base, source, head or lane.');
+    }
+    return { kind: 'version-preparation', base, head, receipt };
   }
   if (base === 'stage' && /^fix\/stage\/.+/.test(head)) {
     return { kind: 'stage-fix', base, head };
@@ -126,12 +137,13 @@ export async function readBranchEvent(environment) {
 
 export function branchGit(root, environment) {
   const childEnvironment = { ...commandEnvironment(environment), GIT_NO_REPLACE_OBJECTS: '1' };
-  return (args, input) => {
+  return (args, input, raw = false) => {
     try {
-      return execFileSync('git', ['--no-pager', ...args], {
+      const result = execFileSync('git', ['--no-pager', ...args], {
         cwd: resolve(root), env: childEnvironment, encoding: 'utf8', input,
         timeout: 30_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true
-      }).trim();
+      });
+      return raw ? result : result.trim();
     } catch {
       throw new Error('Git candidate verification failed; check ancestry, conflicts, and checkout identity.');
     }
@@ -202,8 +214,8 @@ export async function validatePromotionRun(api, plan, value, completed = false) 
   }
 }
 
-export function preparePromotionHead(git, plan, baseSha, runId, runAttempt) {
-  const tree = verifyPromotionTree(git, plan, baseSha);
+export function preparePromotionHead(git, plan, baseSha, runId, runAttempt, metadata) {
+  const tree = verifyPromotionTree(git, plan, baseSha, metadata);
   const times = [baseSha, plan.sourceSha].map((sha) => git(['show', '--no-patch', '--format=%ct', sha]));
   if (times.some((time) => !/^\d{1,12}$/.test(time) || Number(time) > 253402300799)) {
     throw new Error('Promotion parent timestamps must be intact Git commit identities.');
@@ -223,9 +235,9 @@ export function preparePromotionHead(git, plan, baseSha, runId, runAttempt) {
     author: identity, committer: { ...identity } } };
 }
 
-export function verifyPromotionHead(git, plan, value) {
+export function verifyPromotionHead(git, plan, value, metadata) {
   const receipt = promotionReceipt(value);
-  const prepared = preparePromotionHead(git, plan, receipt.baseSha, receipt.runId, receipt.runAttempt);
+  const prepared = preparePromotionHead(git, plan, receipt.baseSha, receipt.runId, receipt.runAttempt, metadata);
   if (prepared.receipt.headSha !== receipt.headSha) {
     throw new Error('The frozen promotion head differs from the validated source/base/plan.');
   }
@@ -237,13 +249,53 @@ export function verifyPromotionHead(git, plan, value) {
   return prepared;
 }
 
-export function verifyPromotionTree(git, plan, baseSha) {
-  git(['merge-base', '--is-ancestor', plan.sourceSha, `refs/remotes/origin/${plan.sourceBranch}`]);
-  const merged = git(['merge-tree', '--write-tree', baseSha, plan.sourceSha]).split(/\r?\n/)[0];
-  if (!SHA.test(merged) || merged !== git(['rev-parse', `${plan.sourceSha}^{tree}`])) {
-    throw new Error('Target changes are absent from the frozen candidate; backport fixes before promotion.');
+export async function preparePromotionCandidate(operations, plan, baseSha, runId, runAttempt, receipt) {
+  const prepare = metadata => receipt ? verifyPromotionHead(operations.git, plan, receipt, metadata)
+    : preparePromotionHead(operations.git, plan, baseSha, runId, runAttempt, metadata);
+  try {
+    return prepare();
+  } catch (error) {
+    if (!['PROMOTION_VERSION_METADATA_REQUIRED', 'PROMOTION_TREE_MERGE_FAILED'].includes(error.code) ||
+        operations.git(['for-each-ref', '--format=%(objectname)', `refs/remotes/origin/${VERSION_LEDGER_BRANCH}`]) === '') {
+      throw error;
+    }
   }
-  if (git(['rev-parse', `${baseSha}^{tree}`]) === merged) {
+  const { promotionVersionMetadata } = await import('./prepare-release-version.mjs');
+  return prepare(await promotionVersionMetadata(operations.api, operations.git, plan, baseSha));
+}
+
+export function verifyPromotionTree(git, plan, baseSha, metadata) {
+  git(['merge-base', '--is-ancestor', plan.sourceSha, `refs/remotes/origin/${plan.sourceBranch}`]);
+  let target = baseSha;
+  if (metadata !== undefined) {
+    if (metadata.baseSha !== baseSha || typeof metadata.hasNonVersionChanges !== 'boolean' ||
+        typeof metadata.normalizedSha !== 'string' ||
+        !SHA.test(metadata.normalizedSha) ||
+        git(['show', '--no-patch', '--format=%P', metadata.normalizedSha]) !== baseSha ||
+        git(['diff', '--name-only', '-z', baseSha, metadata.normalizedSha], undefined, true)
+          .split('\0').filter(Boolean).some(path => !VERSION_FILES.includes(path)) ||
+        VERSION_FILES.some(path => git(['rev-parse', `${metadata.normalizedSha}:${path}`]) !==
+          git(['rev-parse', `${plan.sourceSha}:${path}`]))) {
+      throw new Error('Promotion metadata normalization differs from its proven target/source.');
+    }
+    target = metadata.normalizedSha;
+  }
+  let merged;
+  try {
+    merged = git(['merge-tree', '--write-tree', target, plan.sourceSha]).split(/\r?\n/)[0];
+  } catch (cause) {
+    throw Object.assign(new Error(cause.message, { cause }), { code: 'PROMOTION_TREE_MERGE_FAILED' });
+  }
+  const sourceTree = git(['rev-parse', `${plan.sourceSha}^{tree}`]);
+  if (!SHA.test(merged) || merged !== sourceTree) {
+    const error = new Error('Target changes are absent from the frozen candidate; backport fixes before promotion.');
+    if (SHA.test(merged) && git(['diff', '--name-only', '-z', sourceTree, merged], undefined, true)
+      .split('\0').filter(Boolean).every(path => VERSION_FILES.includes(path))) {
+      error.code = 'PROMOTION_VERSION_METADATA_REQUIRED';
+    }
+    throw error;
+  }
+  if (git(['rev-parse', `${target}^{tree}`]) === merged && metadata?.hasNonVersionChanges !== true) {
     throw new Error('Candidate has no content changes against the target; do not manufacture an empty promotion PR.');
   }
   return merged;
@@ -313,7 +365,7 @@ export function branchWorkflowViolation(name, content) {
           } }]
       }
     }
-  } : null;
+  } : name === 'version-preparation.yml' ? versionPreparationWorkflow() : null;
   let document;
   if (typeof content !== 'string') return 'must use the exact reviewed canonical JSON workflow';
   const source = content.replaceAll('\r\n', '\n').trim();
@@ -323,6 +375,48 @@ export function branchWorkflowViolation(name, content) {
   return expected !== null && JSON.stringify(document, null, 2) === source &&
     JSON.stringify(document) === JSON.stringify(expected)
     ? null : 'must use the exact reviewed branch workflow without skipped validation or extra authority';
+}
+
+function versionPreparationWorkflow() {
+  const checkout = {
+    uses: 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262',
+    with: { ref: '${{ github.workflow_sha }}', 'fetch-depth': 0, 'persist-credentials': false }
+  };
+  const node = { uses: 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020',
+    with: { 'node-version': 22 } };
+  const enablement = {
+    RELEASE_VERSIONING_ENABLED: '${{ vars.RELEASE_VERSIONING_ENABLED }}',
+    BRANCH_PROMOTION_ENABLED: '${{ vars.BRANCH_PROMOTION_ENABLED }}'
+  };
+  return {
+    name: 'Release version preparation',
+    on: { workflow_run: { workflows: ['SQL editor checks'], types: ['completed'] } },
+    permissions: { contents: 'read', actions: 'read' },
+    concurrency: { group: 'release-version-preparation', 'cancel-in-progress': false, queue: 'max' },
+    jobs: {
+      prepare: {
+        name: 'Prepare release version plan',
+        if: "github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && " +
+          "(github.event.workflow_run.head_branch == 'master' || github.event.workflow_run.head_branch == 'stage' || " +
+          "startsWith(github.event.workflow_run.head_branch, 'release/')) && vars.RELEASE_VERSIONING_ENABLED == 'true'",
+        'runs-on': 'ubuntu-latest', 'timeout-minutes': 10,
+        outputs: { plan: '${{ steps.plan.outputs.plan }}', plan_digest: '${{ steps.plan.outputs.plan_digest }}',
+          needed: '${{ steps.plan.outputs.needed }}' },
+        steps: [checkout, node, { id: 'plan', run: 'node tools/prepare-release-version.mjs --check',
+          env: { GH_TOKEN: '${{ github.token }}', ...enablement } }]
+      },
+      create: {
+        name: 'Create release version PR (${{ needs.prepare.outputs.plan_digest }})',
+        needs: ['prepare'], if: "needs.prepare.outputs.needed == 'true'",
+        'runs-on': 'ubuntu-latest', 'timeout-minutes': 10,
+        permissions: { contents: 'write', 'pull-requests': 'write', actions: 'read' },
+        steps: [checkout, node, { run: 'node tools/prepare-release-version.mjs --create', env: {
+          GH_TOKEN: '${{ github.token }}', PROMOTION_PREFLIGHT_TOKEN: '${{ secrets.PROMOTION_PREFLIGHT_TOKEN }}',
+          ...enablement, VERSION_PLAN: '${{ needs.prepare.outputs.plan }}'
+        } }]
+      }
+    }
+  };
 }
 
 function safeBranch(value) {

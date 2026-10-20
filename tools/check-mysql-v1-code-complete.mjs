@@ -14,9 +14,13 @@ const COMMENT_ONLY = /^(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*(?:[^*]|\*(?!\/))*\*\/
 const IMPLEMENTATIONS = [
   '.github/workflows/branch-policy.yml',
   '.github/workflows/branch-promotion.yml',
+  '.github/workflows/version-preparation.yml',
   'tools/branch-policy.mjs',
+  'tools/branch-workflow.mjs',
   'tools/check-branch-policy.mjs',
   'tools/promote-branch.mjs',
+  'tools/release-version.mjs',
+  'tools/prepare-release-version.mjs',
   '.github/actions/setup-harmonyos/action.yml',
   '.github/workflows/build.yml',
   '.github/workflows/release.yml',
@@ -47,7 +51,9 @@ const IMPLEMENTATIONS = [
 ];
 const NODE_SUITES = [
   { path: 'tools/branch-policy.test.mjs', sources: ['tools/branch-policy.mjs', 'tools/check-branch-policy.mjs'] },
-  { path: 'tools/promote-branch.test.mjs', sources: ['tools/promote-branch.mjs'] },
+  { path: 'tools/promote-branch.test.mjs', sources: ['tools/promote-branch.mjs', 'tools/branch-workflow.mjs'] },
+  { path: 'tools/release-version.test.mjs', sources: ['tools/release-version.mjs'] },
+  { path: 'tools/prepare-release-version.test.mjs', sources: ['tools/prepare-release-version.mjs'], timeout: 900_000 },
   { path: 'tools/check-mysql-v1-code-complete.test.mjs', sources: [] },
   { path: 'tools/check-architecture.test.mjs', sources: [] },
   { path: 'tools/check-signing-secrets.test.mjs', sources: [] },
@@ -89,6 +95,8 @@ const NODE_SUITES = [
 ];
 const PACKAGE_SCRIPTS = {
   'test:branch-workflow': 'node --test --test-concurrency=1 tools/branch-policy.test.mjs tools/promote-branch.test.mjs',
+  'test:release-versioning':
+    'node --test --test-concurrency=1 tools/release-version.test.mjs tools/prepare-release-version.test.mjs',
   'test:mysql-v1-code-complete': 'node --test tools/check-mysql-v1-code-complete.test.mjs',
   'check:mysql-v1-code-complete': 'node tools/check-mysql-v1-code-complete.mjs',
   'test:mysql-v1-campaign':

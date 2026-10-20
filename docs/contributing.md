@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-13 |
+| **Last updated** | 2026-10-19 |
 
 ---
 
@@ -200,6 +200,7 @@ Upload only the verified signed `.app` manually in AGC and complete the chosen t
 | `npm run check:privacy-policy` | Offline generated policy/manifest/fixture consistency and synchronization regressions; included in the fast gate; add `-- --require-published` to reject unpublished previews | No |
 | `npm run sync:privacy-policy` | Downloads an immutable website revision, verifies the deployed archive and updates the local snapshot; no Git or publication writes | No |
 | `npm run test:branch-workflow` | Offline routing, fixed-candidate, workflow-shape, and guarded promotion regressions; no remote writes | No |
+| `npm run test:release-versioning` | Conventional Commit planning, shared version rendering, durable cross-lane codes, trusted version-only PRs and retry/recursion fixtures; included in the fast gate | No |
 | `npm run check:branch-policy` | Workflow-only read-only policy check from the pinned `master` workflow commit; accepts only trusted `pull_request_target` context and a clean checkout; promotion PRs also require Git objects and workflow-run proof | No |
 | `npm run promote:branch -- --check` / `--create` | Guarded manual-workflow entry point; checks inputs or creates only a frozen branch and PR after activation and candidate validation; see §9 | No |
 | `npm run check:mysql-v1-evidence` | Runs the canonical evidence/projection/fingerprint suites, validates the current campaign, and checks generated projections; included in the fast CI gate | No |
@@ -254,7 +255,7 @@ Ordinary feature pushes no longer run the full Node gate as well as their PR. Op
 
 Each read-only workflow groups runs by workflow name, event, and PR number (falling back to the Git ref for pushes), with `cancel-in-progress: true`. A newly queued run replaces pending work and requests cancellation of running work in the same group. Different PRs, push refs, event types and workflows have distinct keys; GitHub treats group names as case-insensitive, so case-only branch-name differences do not isolate runs. Using the PR number is particularly important for `pull_request_target`, whose execution ref is the shared default branch.
 
-Cancellation or timeout is not success and does not certify the newer candidate. Inspect results for the current PR/source identity before merging; manually rerunning an older commit can also supersede a run in the same group. GitHub does not guarantee commit-order scheduling. The [concurrency contract](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) describes these semantics. No cancellation is added to review requests, builds, signing or publication, and branch promotion keeps `cancel-in-progress: false`.
+Cancellation or timeout is not success and does not certify the newer candidate. Inspect results for the current PR/source identity before merging; manually rerunning an older commit can also supersede a run in the same group. GitHub does not guarantee commit-order scheduling. The [concurrency contract](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) describes these semantics. No cancellation is added to review requests, builds, signing or publication, and branch promotion keeps `cancel-in-progress: false`. Version preparation also keeps `cancel-in-progress: false`, with one global allocation group shared by preview and stable candidates and `queue: max` to retain multiple pending runs. The documented queue capacity is 100 pending runs; see [overflow recovery](release/release-prerequisites.md#queued-preparation-recovery) for canceled work.
 
 ### Test source sets
 
@@ -267,7 +268,7 @@ Cancellation or timeout is not success and does not certify the newer candidate.
 
 Unit suites use static `List.test.ets` registries. `npm run check:ohos-tests` fails when a suite is outside its owning area or cannot be reached from the module root registry. Test source is compiled only by test targets and is not part of the production HAP or HAR.
 
-The [code-completeness gate](release/design.md#code-completeness-and-local-reproducibility) additionally follows unconditional registry calls, binds evidence to the unchanged source, and rejects missing or skipped required execution. Use `npm run check:mysql-v1-code-complete -- --offline-only` for an explicitly incomplete, toolchain-free assessment; it always exits nonzero, even when its offline checks pass. `--output DIRECTORY` selects the report parent and `--expected-commit SHA` pins the checkout. The full gate uses unsigned profiles and neither restores dependencies nor supplies approvals. When sharing a toolchain, serialize this command with all other Hvigor/Hypium work. Its [Node suite deadlines](release/design.md#code-completeness-and-local-reproducibility) allow the HDC fixture suite 600,000 ms in each ordinary and coverage pass; other registered Node suites retain 300,000 ms. These are process limits, not expected completion times.
+The [code-completeness gate](release/implementation-reference.md#code-completeness-and-local-reproducibility) additionally follows unconditional registry calls, binds evidence to the unchanged source, and rejects missing or skipped required execution. Use `npm run check:mysql-v1-code-complete -- --offline-only` for an explicitly incomplete, toolchain-free assessment; it always exits nonzero, even when its offline checks pass. `--output DIRECTORY` selects the report parent and `--expected-commit SHA` pins the checkout. The full gate uses unsigned profiles and neither restores dependencies nor supplies approvals. When sharing a toolchain, serialize this command with all other Hvigor/Hypium work. Its [Node suite deadlines](release/implementation-reference.md#code-completeness-and-local-reproducibility) allow 600,000 ms for HDC and 900,000 ms for version-preparation fixtures in each ordinary and coverage pass; other registered Node suites retain 300,000 ms. These are process limits, not expected completion times.
 
 ### Guarded operation commands
 
@@ -386,6 +387,7 @@ Open the [interactive lifecycle guide](release/development-release.html) in a lo
 | Preview fixes | Start from `stage` on `fix/stage/<description>`; PR to `stage`, then backport the fix to `master` on a dedicated development/fix branch. |
 | Release freeze | A fixed, validated `stage` commit is promoted by PR to an existing `release/<major.minor.patch>` branch. No new features enter this branch. |
 | Release fixes/version preparation | Use `fix/release/<version>/<description>` and PR to that release branch; backport applicable fixes to `master`. |
+| Automated version metadata | After activation, successful candidate push checks prepare `version/<code>` PRs into `stage` or `release/<version>`; these PRs contain only generated APP version/mapping changes. |
 | Production hotfix | Start from the actual deployed annotated tag, prepare a patch release, and backport applicable fixes. Do not merge all of next-version master into a hotfix. |
 
 Use the existing feature branch in an app-managed workspace; do not switch or edit the main checkout to create another one. The policy checker reports an error for direct `stage`/`release/*` PRs back into `master`: backport the specific fix, not the whole frozen lane. Without enforced repository protection, a failing check does not prevent the owner from merging.
@@ -405,13 +407,39 @@ Tests decide whether a change is acceptable; a branch isolates a selected code b
 
 The exact workflow events and permissions are in [release design §1](release/design.md#1-pull-request-automation). The hosted unsigned build is still a master-only manual HAR/HAP route; `release.yml` remains a disabled HAR template, not a tag-triggered APP publishing pipeline.
 
+### Automated version preparation
+
+The inactive-by-default `version-preparation.yml` removes manual version-file editing from
+the guarded lane after its separate activation. A successful `master` push check proposes
+the next stable version without changing the branch. A successful frozen-candidate push
+check prepares a version-only PR: `stage` receives numbered RC metadata, and a release lane
+receives its matching stable version. Review and merge this PR as the version-finalization
+decision; final native/device acceptance and distribution remain separate.
+
+`fix`/`perf`/`revert`, `feat`, and breaking Conventional Commit messages determine patch,
+minor, and major respectively. Before 1.0, breaking changes still advance major.
+Header type casing does not change the bump; breaking-footer tokens remain uppercase.
+Unclassified commits are visible patch inputs; maintenance-only conventional history does
+not allocate a package version. Codes come from one protected allocation ledger, not a
+per-branch counter or Actions run number. A different candidate skips already sealed stable
+versions and receives the next available patch identity, even if the earlier preparation was
+never tagged. Use that proposed version for the new patch lane; do not delete the old
+reservation. Retrying the original candidate preserves its original tag and code.
+
+No local workflow invocation or repository-variable change is part of ordinary development.
+The [owner input contract](release/release-prerequisites.md#automated-version-preparation-contract)
+defines one-time policy/ledger/control setup; the
+[implementation map](release/design.md#guarded-version-preparation) describes source binding,
+retry behavior, and the trusted policy checks. Actual activation is [R17](roadmap.md#r17),
+not implied by a successful fixture suite.
+
 ### Private-Free manual mode
 
 The current operating choice is a private repository, one trusted maintainer, and no plan upgrade. Use PRs and CI as evidence for that maintainer's decision, not as server-enforced admission. Do not add a mandatory second-person or CODEOWNERS approval as a prerequisite for local delivery. A CODEOWNERS file alone would not enforce review.
 
 1. Establish the trusted policy workflow and its tools in `master` through manual review. Inspect changes to workflow definitions, `package.json`, policy tools and their imports/tests before merging them, including this initial bootstrap. A new `pull_request_target` workflow is not established by its own candidate checkout: exercise it on a subsequent PR after it exists in the default branch. It assumes writes to `master` are made or reviewed by the trusted maintainer; it does not protect against compromised owner credentials or arbitrary collaborators with write access.
 2. Continue ordinary development PRs into `master`. Run the full local gate and inspect the applicable candidate-test results. The trusted policy log records `Head`, `Base` and `Policy` SHAs; confirm the logged candidate still matches the PR before merging. The SQL editor tests intentionally execute PR-controlled scripts and dependencies, so their success is not independent approval of changes to the tests or CI themselves.
-3. Leave `BRANCH_PROMOTION_ENABLED` unset or `false`, and do not provision `PROMOTION_PREFLIGHT_TOKEN` for this mode. The guarded `stage`/`release/*` promotion rows above remain conditional on [R15](roadmap.md#r15), not an available Free-mode shortcut. Do not remove protection preflight or rename a feature as a scoped fix to imitate an approved promotion.
+3. Leave `BRANCH_PROMOTION_ENABLED` and `RELEASE_VERSIONING_ENABLED` unset or `false`, and do not provision `PROMOTION_PREFLIGHT_TOKEN` for this mode. The guarded `stage`/`release/*` promotion rows above remain conditional on [R15](roadmap.md#r15), not an available Free-mode shortcut. Do not remove protection preflight or rename a feature as a scoped fix to imitate an approved promotion.
 4. Select and review the final committed source manually, approve its version mapping and native/device acceptance, then use the existing annotated-tag, [local APP build/signing and manual AGC handoff](#local-app-release-with-manual-agc-upload). This path does not require branch-promotion activation, GitHub Pro or CODEOWNERS approval. Its existing source/version/artifact/signing guards remain mandatory; neither a green check nor this operating mode establishes device acceptance or successful publication.
 
 Private Free currently cannot supply the enforced branch controls required by the promotion preflight; the observed API denial is recorded in [R15](roadmap.md#r15). This mode cannot prevent direct pushes, force pushes, deletion or merges over failing checks. The current read-only policy job also runs at the default-branch workflow SHA, not the candidate's execution SHA. Treat its logged candidate decision as advisory evidence; do not assume its green job is a head-bound required status check. Any future enforced promotion must first establish and exercise that binding.
