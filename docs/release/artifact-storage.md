@@ -42,7 +42,7 @@ The canonical logical locator is `release-tag/artifact-role/manifest.json`, with
 
 A stored promotion manifest has the exact keys `schemaVersion`, `releaseTag`, `sourceCommit`, `role`, `binary`, `attestation`, `signatureVerification`, `createdAtUtc`. `binary` contains `fileName`, `byteLength`, `sha256`, `storageRecordId`; `attestation` contains `fileName`, `sha256`, `storageRecordId`. Callers independently supply `expectedReleaseTag`, `expectedRole`, `expectedSourceCommit`; accepting a manifest's own self-declared values as the expected values does not verify identity.
 
-**The current promotion-manifest validator treats every `role: "hap"` manifest as signed.** This is enforced by `storedArtifactManifestViolations()` in [`tools/check-mysql-v1-evidence.mjs`](../../tools/check-mysql-v1-evidence.mjs); unsigned campaign metadata is checked separately by `validateCampaignArtifacts()` / `validateBinaryArtifact()`. It requires one passing signature-verification record with a separate `evidenceStorageRecordId`; HAR and test-HAP manifests require `signatureVerification: null`. An unsigned functional-campaign HAP instead uses `campaign.artifacts.hap` and its binary attestation. Do not invent a signature to pass a signed-HAP promotion manifest, conflate a test HAP with a signed production HAP, or require a publication receipt just to freeze unsigned candidate metadata.
+**The current promotion-manifest validator treats every `role: "hap"` manifest as signed.** This is enforced by `storedArtifactManifestViolations()` in [`tools/evidence/check-mysql-v1-evidence.mjs`](../../tools/evidence/check-mysql-v1-evidence.mjs); unsigned campaign metadata is checked separately by `validateCampaignArtifacts()` / `validateBinaryArtifact()`. It requires one passing signature-verification record with a separate `evidenceStorageRecordId`; HAR and test-HAP manifests require `signatureVerification: null`. An unsigned functional-campaign HAP instead uses `campaign.artifacts.hap` and its binary attestation. Do not invent a signature to pass a signed-HAP promotion manifest, conflate a test HAP with a signed production HAP, or require a publication receipt just to freeze unsigned candidate metadata.
 
 ## Evidence capture and promotion order
 
@@ -55,13 +55,13 @@ A stored promotion manifest has the exact keys `schemaVersion`, `releaseTag`, `s
 
 ## Verification surface and limits
 
-The existing `tools\check-mysql-v1-evidence.mjs` exports the storage validators `artifactUploadKindViolations`, `artifactUploadResultViolations`, `artifactDownloadRequestViolations`, `manifestResolutionResultViolations`, and `storedArtifactManifestViolations`. They validate contracts and supplied results; they are not upload/download clients and do not certify any remote provider.
+The existing `tools\evidence\check-mysql-v1-evidence.mjs` exports the storage validators `artifactUploadKindViolations`, `artifactUploadResultViolations`, `artifactDownloadRequestViolations`, `manifestResolutionResultViolations`, and `storedArtifactManifestViolations`. They validate contracts and supplied results; they are not upload/download clients and do not certify any remote provider.
 
 ```powershell
 # Non-mutating repository/fixture checks; no remote storage operations.
 npm run test:mysql-v1-evidence
 npm run check:mysql-v1-evidence
-node tools\project-mysql-v1-evidence.mjs --check
+node tools\evidence\project-mysql-v1-evidence.mjs --check
 
 # Exact pre-freeze admission, expected to fail until genuine owner inputs exist.
 npm run check:mysql-v1-lab-ready

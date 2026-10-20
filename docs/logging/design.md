@@ -334,10 +334,10 @@ Public surface added to the barrel: `Logger`, `LogLevel`, `LogSink`, `LogTag`, `
 
 ### 14.1 Offline release-capture audit
 
-`tools/audit-mysql-v1-logs.mjs` verifies **caller-provided FileSink captures**, without opening a device, enabling logging, copying/deleting files, contacting storage, or changing campaign rows:
+`tools/evidence/audit-mysql-v1-logs.mjs` verifies **caller-provided FileSink captures**, without opening a device, enabling logging, copying/deleting files, contacting storage, or changing campaign rows:
 
 ```powershell
-node tools\audit-mysql-v1-logs.mjs --input <absolute-private-bundle-directory> --manifest <relative-json> --expected <relative-binding-json>
+node tools\evidence\audit-mysql-v1-logs.mjs --input <absolute-private-bundle-directory> --manifest <relative-json> --expected <relative-binding-json>
 ```
 
 Its import-safe API is `auditMysqlV1Logs({ inputRoot, manifestPath, expectedBinding })`. The caller must construct `expectedBinding` independently from its approved campaign and fresh attempt, not copy it out of an untrusted capture. The CLI reads the separately supplied expected-binding file inside the explicit bundle instead. It returns JSON `{ passed, violations, binding, observation, summary }`; exit code zero requires `passed: true`. Failure diagnostics contain fixed categories and record ordinals, never offending text, paths, marker values, or captured identifiers. `binding` is the validated caller binding (or `null`), not a mismatched capture identity; `observation` is always `null` for this tool.

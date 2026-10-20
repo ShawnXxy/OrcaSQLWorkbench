@@ -40,7 +40,7 @@
           }
         },
         {
-          "run": "node tools/check-branch-policy.mjs",
+          "run": "node tools/branches/check-branch-policy.mjs",
           "env": {
             "GH_TOKEN": "${{ github.token }}"
           }

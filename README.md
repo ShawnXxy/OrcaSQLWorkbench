@@ -76,7 +76,7 @@ flowchart LR
 2. **`orcasql_core` 不引用任何 UI 代码**，它使用稳定包名 `@arkdb/mysql` 并保持可独立发布， 必须能原样抽离。`orcasql_core/Index.ets` 是它**唯一**的公开边界，深层导入会破坏这一契约。
 3. **数据库中立**：UI 与 Worker 只依赖 `DbConnection` / `DbDriverFactory` / `MetadataProvider` 与能力标志；`DriverRegistry.ets` 是全仓库唯一允许 import 具体驱动工厂的文件，代码中不允许出现 `driverId === 'mysql'` 这类分支。
 
-这些约束由 [`tools/check-architecture.mjs`](tools/check-architecture.mjs) 静态校验，每个 PR 都会跑。
+这些约束由 [`tools/checks/check-architecture.mjs`](tools/checks/check-architecture.mjs) 静态校验，每个 PR 都会跑。
 
 完整的架构论证、ArkTS 语言限制、线程模型、可移植性契约与安全设计： **[`docs/architecture.md`](docs/architecture.md)**
 

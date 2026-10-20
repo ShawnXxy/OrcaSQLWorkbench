@@ -13,7 +13,7 @@ Repository context: [`AGENTS.md`](../AGENTS.md). Read it first.
 
 ## Do not flag
 
-- Anything `npm run check:architecture` already enforces ([`tools/check-architecture.mjs`](../tools/check-architecture.mjs)): MySQL SQL leaking into UI layers, retired source directories, `backup_config.json` excludes, and driver-registry composition. It runs on every pull request.
+- Anything `npm run check:architecture` already enforces ([`tools/checks/check-architecture.mjs`](../tools/checks/check-architecture.mjs)): MySQL SQL leaking into UI layers, retired source directories, `backup_config.json` excludes, and driver-registry composition. It runs on every pull request.
 - The generated CodeMirror bundle under `entry/src/main/resources/rawfile/editor/`.
 - Protocol code that mirrors `mysql2` / `mysqljs`. It is a deliberate port — see [`AGENTS.md`](../AGENTS.md).
 - Dependency manifests and lockfiles.
