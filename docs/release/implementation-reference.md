@@ -262,6 +262,8 @@ workflow concurrency group with `queue: max`. GitHub documents a bound of 100 pe
 candidate/attempt checks. Counter or target races stop rather than overwrite another
 allocation. The global code does not reset when preview becomes stable.
 
+Before any remote creation write, the pending ledger is serialized and checked against its reader. Its UTF-8 text must fit within 1 MiB and pass `parseJsonDocument`'s structure limits. With the current eight-field records, 2,221 reservations fit the node bound; 2,222 do not. Capacity failure preserves the last readable ledger. Matching existing allocations remain recoverable without an append.
+
 Generated `version/<code>` PRs modify only `AppScope/app.json5` and the explicit code table in
 `release/config/release-prerequisites.json`. The core package stays independently versioned;
 privacy policy content and publication/signing approvals stay untouched. The existing
@@ -271,6 +273,8 @@ and requires the matching successful producer attempt. Branch names or PR text a
 no authority.
 
 Verification uses the current append-only ledger while preserving the receipt's original baseline and allocation. The ledger must still cover every published code. A new validated attempt can replace the receipt marker on a matching retained PR. This preserves owner text, source, head, tag, and code. Recovery rechecks the PR identity and body before updating and verifies the returned identity and receipt. Failed or earlier producer attempts remain invalid for policy approval.
+
+For a version PR, `checkBranchPolicy()` first waits for the exact producer run/attempt. The wait uses a 120,000 ms monotonic deadline, 2,000 ms polling delays, and at most 60 delays. Individual GitHub requests retain their 30,000 ms timeout. A timeout, failed producer, changed identity, or invalid clock fails explicitly. The checker then reconstructs the source/ledger proof and requires successful digest-bound jobs. In-progress status is never final proof. Hosted event ordering remains an activation check.
 
 Retries reuse a reservation and immutable head; failed writes retain evidence for reconciliation.
 A retry restores the baseline from its reservation before reading source history. Later publication cannot replace it, including after a failure before PR creation. Missing or changed reservation baselines are rejected.

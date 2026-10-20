@@ -14,6 +14,9 @@ import {
 const PREFIX = `repos/${BRANCH_REPOSITORY}`;
 const SHA = /^[0-9a-f]{40}$/;
 const CONFIG = 'release/config/version-automation.json';
+const MAX_VERSION_TEXT_BYTES = 1024 * 1024;
+const PRODUCER_WAIT_MS = 120000;
+const PRODUCER_POLL_MS = 2000;
 
 function policyDocument(git, sha) {
   const policy = parseJsonDocument(gitText(git, sha, CONFIG), 'version automation policy');
@@ -32,7 +35,7 @@ function gitText(git, commit, path) {
   const match = /^100644 blob ([0-9a-f]{40})\t([^\0]+)\0$/.exec(entry);
   if (!match || match[2] !== path) throw new Error(`version source ${path} must be a regular Git file`);
   const text = git(['cat-file', 'blob', match[1]], undefined, true);
-  if (Buffer.byteLength(text) > 1024 * 1024 || text.includes('\ufffd') || text.includes('\u0000')) {
+  if (Buffer.byteLength(text) > MAX_VERSION_TEXT_BYTES || text.includes('\ufffd') || text.includes('\u0000')) {
     throw new Error(`version source ${path} must be bounded UTF-8`);
   }
   return text;
@@ -314,13 +317,60 @@ function cleanPolicyCheckout(git, sha) {
   }
 }
 
+function matchesVersionProducerRun(run, receipt) {
+  return run?.id === receipt.runId && run.run_attempt === receipt.runAttempt &&
+    run.path === VERSION_WORKFLOW && run.event === 'workflow_run' && run.head_branch === 'master' &&
+    run.head_sha === receipt.policySha && run.repository?.full_name === BRANCH_REPOSITORY &&
+    run.head_repository?.full_name === BRANCH_REPOSITORY;
+}
+
+export async function waitForVersionProducer(api, value, timing = {}) {
+  const receipt = versionPreparationReceipt(value);
+  const monotonicNow = timing.monotonicNow ?? (() => performance.now());
+  const sleep = timing.sleep ?? (milliseconds => new Promise(done => setTimeout(done, milliseconds)));
+  if (typeof monotonicNow !== 'function' || typeof sleep !== 'function') {
+    throw new Error('version producer polling requires a monotonic clock and delay function');
+  }
+  let lastTime = 0;
+  const now = () => {
+    const time = monotonicNow();
+    if (!Number.isFinite(time) || time < lastTime) {
+      throw new Error('version producer polling clock must be finite, nonnegative, and nondecreasing');
+    }
+    lastTime = time;
+    return time;
+  };
+  const started = now();
+  const deadline = started + PRODUCER_WAIT_MS;
+  if (!Number.isFinite(deadline) || deadline <= started) {
+    throw new Error('version producer polling clock cannot represent the wait bound');
+  }
+  const path = `${PREFIX}/actions/runs/${receipt.runId}`;
+  for (let poll = 0; ; poll++) {
+    const run = await api('GET', path);
+    if (!matchesVersionProducerRun(run, receipt)) {
+      throw new Error('version producer does not certify this trusted plan/attempt');
+    }
+    const remaining = deadline - now();
+    if (run.status === 'completed') {
+      if (run.conclusion !== 'success') throw new Error('version producer did not complete successfully');
+      if (remaining < 0) throw new Error('version producer exceeded the bounded wait');
+      return receipt;
+    }
+    if (run.status !== 'in_progress' || run.conclusion !== null) {
+      throw new Error('version producer is not a pending trusted attempt');
+    }
+    if (remaining <= 0 || poll >= Math.ceil(PRODUCER_WAIT_MS / PRODUCER_POLL_MS)) {
+      throw new Error('version producer did not complete within the bounded wait');
+    }
+    await sleep(Math.min(PRODUCER_POLL_MS, remaining));
+  }
+}
+
 export async function validateVersionProducer(api, value, completed = true) {
   const receipt = versionPreparationReceipt(value);
   const path = `${PREFIX}/actions/runs/${receipt.runId}`;
-  const matches = run => run.id === receipt.runId && run.run_attempt === receipt.runAttempt &&
-    run.path === VERSION_WORKFLOW && run.event === 'workflow_run' && run.head_branch === 'master' &&
-    run.head_sha === receipt.policySha && run.repository?.full_name === BRANCH_REPOSITORY &&
-    run.head_repository?.full_name === BRANCH_REPOSITORY &&
+  const matches = run => matchesVersionProducerRun(run, receipt) &&
     (run.status === 'completed' && run.conclusion === 'success' || !completed && run.status === 'in_progress' && run.conclusion === null);
   if (!matches(await api('GET', path))) throw new Error('version producer does not certify this trusted plan/attempt');
   const inventory = await api('GET', `${path}/attempts/${receipt.runAttempt}/jobs?per_page=100`);
@@ -442,6 +492,15 @@ export async function prepareReleaseVersion(event, environment, mode, adapters) 
   }
   if (mode === '--check') return { status: 'prepared', plan, receipt };
   if (!bound) throw new Error('creation requires the prepared version plan from this workflow attempt');
+  const allocationText = existing ? null : `${JSON.stringify(validateVersionLedger({
+    ...ledger, reservations: [...ledger.reservations, reservation]
+  }), null, 2)}\n`;
+  if (allocationText !== null) {
+    if (Buffer.byteLength(allocationText) > MAX_VERSION_TEXT_BYTES) {
+      throw new Error('version ledger exceeds its serialized byte limit');
+    }
+    parseJsonDocument(allocationText, 'version ledger');
+  }
   const writer = operations.writer;
   const verifyWrite = async () => {
     cleanPolicyCheckout(git, policySha);
@@ -511,9 +570,8 @@ export async function prepareReleaseVersion(event, environment, mode, adapters) 
   }
   if (!head) await createObjects(writer, prepared.objects, verifyWrite);
   if (!existing) {
-    const next = validateVersionLedger({ ...ledger, reservations: [...ledger.reservations, reservation] });
     const allocation = gitObjects(git, currentLedgerSha,
-      [{ path: 'ledger.json', text: `${JSON.stringify(next, null, 2)}\n` }],
+      [{ path: 'ledger.json', text: allocationText }],
       `Reserve ${plan.tag} (${plan.versionCode})\n\nSource: ${plan.sourceSha}\n`);
     await createObjects(writer, allocation.objects, verifyWrite);
     await verifyWrite();

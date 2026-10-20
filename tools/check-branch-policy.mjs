@@ -31,7 +31,8 @@ export async function checkBranchPolicy(event, environment, adapters) {
       route.receipt.runId, route.receipt.runAttempt, route.receipt);
   }
   if (route.kind === 'version-preparation') {
-    const { verifyVersionPreparation } = await import('./prepare-release-version.mjs');
+    const { waitForVersionProducer, verifyVersionPreparation } = await import('./prepare-release-version.mjs');
+    await waitForVersionProducer(operations.api, route.receipt, operations);
     await verifyVersionPreparation(route.receipt, operations);
   }
   return route;

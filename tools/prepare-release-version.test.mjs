@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BRANCH_CHECK, BRANCH_REPOSITORY, branchGit, pullRequestRoute } from './branch-policy.mjs';
 import { checkBranchPolicy } from './check-branch-policy.mjs';
+import { parseJsonDocument } from './release-io.mjs';
 import {
   VERSION_CREATE_JOB, VERSION_LEDGER_BRANCH, VERSION_PREPARE_JOB, VERSION_WORKFLOW,
   versionPreparationDigest, versionPreparationJob
@@ -104,6 +105,157 @@ test('promoting a prepared preview finalizes a stable version with the next glob
   assert.deepEqual(prerequisites.githubRelease, { approved: false });
   assert.deepEqual(prerequisites.appGallery, { approved: false });
   assert.equal(f.state.pulls.length, 2);
+});
+
+test('ledger capacity exhaustion preserves the last readable allocation before any remote writes', async (t) => {
+  const f = await fixture(t);
+  const historical = Array.from({ length: 2220 }, (_, index) => ({
+    branch: 'stage', sourceSha: (index + 1).toString(16).padStart(40, '0'),
+    baselineTag: 'v0.1.0', baselineSha: f.policySha, tag: `v0.1.1-rc.${index + 1}`,
+    versionName: '0.1.1', versionCode: 1000002 + index, headSha: 'f'.repeat(40)
+  }));
+  f.state.ledgerSha = f.commitLedger({
+    schemaVersion: 1, floor: 1000001, reservations: historical
+  }, f.state.ledgerSha);
+  const first = await f.run('--check');
+  assert.equal(first.plan.tag, 'v0.1.1-rc.2221');
+  assert.equal(first.plan.versionCode, 1002222);
+  f.bind(first);
+  await f.run('--create');
+  const readable = f.state.ledgerSha;
+  assert.equal(parseJsonDocument(f.git(['show', `${readable}:ledger.json`])).reservations.length, 2221);
+  f.git(['checkout', '--quiet', '--detach', f.sourceSha]);
+  await writeFile(join(f.directory, 'candidate.mjs'), '// next candidate at the ledger boundary\n');
+  f.git(['commit', '--quiet', '-am', 'fix(ui): next candidate at ledger capacity']);
+  const nextSource = f.git(['rev-parse', 'HEAD']);
+  f.git(['checkout', '--quiet', '--detach', f.policySha]);
+  f.select('stage', nextSource, 92);
+  const next = await f.run('--check');
+  assert.equal(next.plan.tag, 'v0.1.1-rc.2222');
+  f.bind(next);
+  const writes = f.writes.length;
+  await assert.rejects(f.run('--create'), /version ledger.*(?:limit|capacity|size)/);
+  assert.equal(f.state.ledgerSha, readable);
+  assert.equal(f.writes.length, writes);
+  assert.equal(parseJsonDocument(f.git(['show', `${readable}:ledger.json`])).reservations.length, 2221);
+  f.select('stage', f.sourceSha, 93);
+  const retry = await f.run('--check');
+  assert.equal(retry.plan.versionCode, 1002222);
+  f.bind(retry);
+  assert.equal((await f.run('--create')).status, 'existing-pr');
+  assert.equal(f.state.ledgerSha, readable);
+});
+
+test('trusted version policy waits for producer completion after PR creation and receipt updates', async (t) => {
+  const f = await fixture(t);
+  const first = await f.run('--check');
+  f.bind(first);
+  await f.run('--create');
+  const policy = () => checkBranchPolicy({
+    repository: { full_name: BRANCH_REPOSITORY, default_branch: 'master' }, pull_request: f.state.pulls[0]
+  }, {
+    GITHUB_REPOSITORY: BRANCH_REPOSITORY, GITHUB_EVENT_NAME: 'pull_request_target',
+    GITHUB_REF: 'refs/heads/master', GITHUB_WORKFLOW_SHA: f.policySha,
+    GITHUB_WORKFLOW_REF: `${BRANCH_REPOSITORY}/.github/workflows/branch-policy.yml@refs/heads/master`
+  }, f.adapters);
+  let elapsed = 0;
+  let sleeps = 0;
+  f.adapters.monotonicNow = () => elapsed;
+  f.adapters.sleep = async milliseconds => {
+    elapsed += milliseconds;
+    if (++sleeps === 2) {
+      f.state.producer.status = 'completed';
+      f.state.producer.conclusion = 'success';
+      f.state.createStatus = 'completed';
+    }
+  };
+  const writes = f.writes.length;
+  assert.equal((await policy()).kind, 'version-preparation');
+  assert.equal(sleeps, 2);
+  assert.equal(f.writes.length, writes);
+  f.environment.GITHUB_RUN_ATTEMPT = '2';
+  f.state.producer.run_attempt = 2;
+  f.state.producer.status = 'in_progress';
+  f.state.producer.conclusion = null;
+  f.state.createStatus = 'in_progress';
+  delete f.environment.VERSION_PLAN;
+  const rerun = await f.run('--check');
+  f.bind(rerun);
+  assert.equal((await f.run('--create')).status, 'existing-pr');
+  elapsed = 0;
+  sleeps = 0;
+  const updatedWrites = f.writes.length;
+  assert.equal((await policy()).receipt.runAttempt, 2);
+  assert.equal(sleeps, 2);
+  assert.equal(f.writes.length, updatedWrites);
+  const producer = structuredClone(f.state.producer);
+  for (const scenario of [
+    { name: 'pending producer times out', message: /bounded wait/,
+      advance() {} },
+    { name: 'failed producer is never certified', message: /producer.*success/,
+      advance() { f.state.producer.status = 'completed'; f.state.producer.conclusion = 'failure'; } },
+    { name: 'a changed attempt is never certified', message: /producer.*attempt/,
+      advance() { f.state.producer.run_attempt = 3; } },
+    { name: 'successful run still requires successful create jobs', message: /producer.*jobs/,
+      advance() {
+        f.state.producer.status = 'completed';
+        f.state.producer.conclusion = 'success';
+        f.state.createStatus = 'skipped';
+      } },
+    { name: 'delay failures are not hidden', message: /fixture producer polling failure/,
+      advance() { throw new Error('fixture producer polling failure'); } }
+  ]) {
+    await t.test(scenario.name, async () => {
+      Object.assign(f.state.producer, producer, { status: 'in_progress', conclusion: null });
+      f.state.createStatus = 'in_progress';
+      elapsed = 0;
+      sleeps = 0;
+      f.adapters.sleep = async milliseconds => {
+        elapsed += milliseconds;
+        sleeps++;
+        scenario.advance();
+      };
+      await assert.rejects(policy(), scenario.message);
+      assert(sleeps > 0 && sleeps <= 60);
+      assert(elapsed <= 120000);
+      assert.equal(f.writes.length, updatedWrites);
+    });
+  }
+  await t.test('a non-advancing clock cannot cause unbounded polling', async () => {
+    Object.assign(f.state.producer, producer, { status: 'in_progress', conclusion: null });
+    f.adapters.monotonicNow = () => 0;
+    sleeps = 0;
+    f.adapters.sleep = async () => { sleeps++; };
+    await assert.rejects(policy(), /bounded wait/);
+    assert(sleeps > 0 && sleeps <= 60);
+    assert.equal(f.writes.length, updatedWrites);
+  });
+  for (const now of [() => NaN, () => -1]) {
+    await t.test('invalid polling clocks fail explicitly', async () => {
+      f.adapters.monotonicNow = now;
+      await assert.rejects(policy(), /clock/);
+      assert.equal(f.writes.length, updatedWrites);
+    });
+  }
+  await t.test('the default clock and timer wait before certifying completion', async () => {
+    Object.assign(f.state.producer, producer, { status: 'in_progress', conclusion: null });
+    f.state.createStatus = 'in_progress';
+    delete f.adapters.monotonicNow;
+    delete f.adapters.sleep;
+    const read = f.adapters.api;
+    let reads = 0;
+    f.adapters.api = async (method, path) => {
+      if (path === `${prefix}/actions/runs/91` && ++reads === 2) {
+        f.state.producer.status = 'completed';
+        f.state.producer.conclusion = 'success';
+        f.state.createStatus = 'completed';
+      }
+      return read(method, path);
+    };
+    assert.equal((await policy()).kind, 'version-preparation');
+    assert(reads >= 2);
+    assert.equal(f.writes.length, updatedWrites);
+  });
 });
 
 test('version PR verification survives higher-code publication from another release lane', async (t) => {

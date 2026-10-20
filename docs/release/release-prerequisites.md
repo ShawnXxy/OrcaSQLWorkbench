@@ -189,6 +189,10 @@ Every reservation requires `branch`, `sourceSha`, `baselineTag`, `baselineSha`, 
 
 `prepare-release-version.mjs --check` and `--create` are workflow-only interfaces. The first exports a bounded plan/digest/needed result; the second consumes the same attempt's `VERSION_PLAN`, rechecks controls and source identity, reserves the global code, and opens a frozen `version/<code>` PR. Manual version preparation remains available without this activation. Failed or ambiguous writes retain the allocation/head/PR for inspection; never delete ledger entries to recover a code.
 
+Creation checks the exact serialized ledger against the 1 MiB byte bound and strict JSON structure limits before remote writes. If capacity is exhausted, preserve the ledger and request a reviewed capacity or migration change. Do not delete reservations to make room.
+
+During activation, exercise a policy check that starts before producer completion. Confirm it waits for the same attempt and passes only after success. Also exercise failed and persistently pending producers; neither may produce a passing policy check. This hosted ordering remains unverified.
+
 GitHub documents that PRs created with `GITHUB_TOKEN` can require workflow approval; see [workflow triggering](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Confirm the actual generated PR's checks rather than assuming creation executed them. The implemented path stops at the reviewed version merge. Annotated tagging, accepted native/device evidence, signed artifacts, GitHub publication and AGC submission are not performed by this workflow; their independent authorization remains unchanged.
 
 ### Queued preparation recovery

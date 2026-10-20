@@ -135,6 +135,8 @@ Existing stable mappings reserve their version names, even before tag publicatio
 
 Keep existing ledger entries. Do not delete them to recover a code.
 
+Creation stops if the next ledger exceeds its reader's limits. Existing assignments remain available for recovery.
+
 A retry keeps the same source, tag, and code. A new candidate cannot reuse an assigned stable version.
 
 The ledger records the original baseline. Reruns keep that baseline after another lane publishes.
@@ -167,6 +169,8 @@ Use the [owner input contract](release-prerequisites.md#automated-version-prepar
 | `npm run check:mysql-v1-delivery-ready` | Require approved configuration, tagged delivery sources, and executed device/signing/publication evidence. |
 
 Configuration approval is permission to run a step. It is not proof that the step ran.
+
+Version-PR policy checks can wait for the producer to finish. An unfinished run is never successful proof.
 
 A signature does not prove device behavior. A review submission does not prove publication.
 
