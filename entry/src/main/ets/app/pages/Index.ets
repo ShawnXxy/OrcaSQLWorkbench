@@ -325,11 +325,11 @@ struct Index {
   @State private visibleRows: TreeRow[] = [];
   @State private metadataRefreshToken: string = '';
   @State private navigatorActionStatus: string = '';
-  @State private objectActionRevision: number = 0;
   @State private objectActionKind: string = '';
   @State private objectActionProfileId: string = '';
   @State private objectActionSchema: string = '';
   @State private objectActionText: string = '';
+  @State private objectActionRevision: number = 0;
   @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
   @State private sqlEditorContext: SqlEditorContext = new SqlEditorContext();
@@ -589,9 +589,9 @@ struct Index {
     this.selectedId = profile.id;
     this.selectedKey = profile.id;
     this.transitionToShellPage(ShellPage.Workspace, profile.id);
-    this.objectActionRevision++;
     this.navigatorActionStatus = profile.schema.length > 0 ?
       'Preparing new query in ' + profile.schema : 'Preparing new query';
+    this.objectActionRevision++;
   }
 
   private openServerMetrics(): void {
@@ -1479,11 +1479,11 @@ struct Index {
       this.objectActionText = text;
       this.activeConnId = row.connId;
       this.transitionToShellPage(ShellPage.Workspace, row.connId);
-      this.objectActionRevision++;
       if (action !== ObjectBrowserAction.InsertQualifiedName) {
         this.selectedId = row.connId;
       }
       this.navigatorActionStatus = 'Preparing ' + row.label;
+      this.objectActionRevision++;
     } catch (error) {
       this.navigatorActionStatus = (error as Error).message;
     }
@@ -2100,7 +2100,6 @@ struct Index {
         executionRegistry: this.executionRegistry,
         workspaceRuntimeRevision: this.workspaceRuntimeRevision,
         profileOperationActive: this.profileLifecycleOperationActive(this.activeConnId),
-        objectActionRevision: this.objectActionRevision,
         objectActionKind: this.objectActionKind,
         objectActionProfileId: this.objectActionProfileId,
         objectActionSchema: this.objectActionSchema,
@@ -2197,7 +2196,8 @@ struct Index {
         },
         onObjectActionHandled: (revision: number, status: string): void => {
           this.objectActionHandled(revision, status);
-        }
+        },
+        objectActionRevision: this.objectActionRevision
       })
         .layoutWeight(1)
         .width('100%')

@@ -331,6 +331,10 @@ On **connect success**: set `connected`, run `listDatabases`, split user vs syst
 
 ---
 
+### Navigator command delivery
+
+`Index` publishes the action kind, originating profile, schema and SQL payload, selection context, and initial status before advancing `objectActionRevision`. The `SqlWorkspace` prop declarations and parent binding also place the payload before that watched revision. This keeps commands complete when the workspace is already mounted, rather than relying on its initial-activation handler to pick them up. Acknowledgement clears the pending payload and supplies the final navigator status; the parent does not overwrite it with a later “Preparing” update.
+
 ## 11. References
 
 - MySQL `SHOW DATABASES`, `SHOW FULL TABLES`, `SHOW TRIGGERS`, `SHOW EVENTS`; `information_schema.ROUTINES` / `.SCHEMATA`.

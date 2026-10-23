@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { accessibilityAnnouncementViolations, backupConfigurationViolations,
   fileArchitectureViolations, findArchitectureViolations,
@@ -202,6 +203,143 @@ test('updates editor activation seed before its watched trigger', () => {
   assert.deepEqual(fileArchitectureViolations(path,
     '@Prop initialScrollTop: number;\n' +
       "@Prop @Watch('onActivationChanged') activationRevision: number;"), []);
+});
+
+const navigatorActions = {
+  NewQuery: 'newQuery',
+  SelectFirstRows: 'selectFirstRows',
+  InsertQualifiedName: 'insertQualifiedName'
+};
+const navigatorPayloadFields = [
+  'objectActionKind', 'objectActionProfileId', 'objectActionSchema', 'objectActionText'
+];
+const workspaceSourceUrl = new URL(
+  '../../entry/src/main/ets/features/sql-editor/components/SqlWorkspace.ets', import.meta.url);
+const indexSourceUrl = new URL('../../entry/src/main/ets/app/pages/Index.ets', import.meta.url);
+
+function replayNavigatorUpdates(source, order, requests) {
+  assert.deepEqual([...order].sort(),
+    [...navigatorPayloadFields, 'objectActionRevision'].sort());
+  const method = /private onObjectBrowserActionRequest\(\): void \{([\s\S]*?)\r?\n  \}/.exec(source);
+  assert.ok(method, 'native navigator request handler must exist');
+  const calls = [];
+  const target = {
+    workspaceVisible: true,
+    objectActionKind: '',
+    objectActionProfileId: '',
+    objectActionSchema: '',
+    objectActionText: '',
+    objectActionRevision: 0,
+    createObjectBrowserQuery(revision, execute) {
+      calls.push({
+        revision, execute, profileId: this.objectActionProfileId,
+        schema: this.objectActionSchema, text: this.objectActionText
+      });
+    },
+    onObjectActionHandled(revision, status) {
+      assert.fail('unexpected navigator acknowledgement: ' + status);
+    }
+  };
+  target.onObjectBrowserActionRequest = new Function('ObjectBrowserAction',
+    'return function () {' + method[1] + '\n};')(navigatorActions);
+  for (const request of requests) {
+    for (const field of order) {
+      target[field] = request[field];
+      if (field === 'objectActionRevision') target.onObjectBrowserActionRequest();
+    }
+  }
+  return calls;
+}
+
+function navigatorRequest(revision, profileId, schema, text) {
+  return {
+    objectActionRevision: revision,
+    objectActionKind: navigatorActions.SelectFirstRows,
+    objectActionProfileId: profileId,
+    objectActionSchema: schema,
+    objectActionText: text
+  };
+}
+
+function navigatorDeclarationOrder(source) {
+  return [...source.matchAll(
+    /@Prop(?: @Watch\('[^']+'\))? (objectAction(?:Revision|Kind|ProfileId|Schema|Text)):/g)]
+    .map((match) => match[1]);
+}
+
+test('delivers navigator commands to an already-mounted workspace after its payload props', async () => {
+  const source = await readFile(workspaceSourceUrl, 'utf8');
+  const request = navigatorRequest(1, 'fixture', 'smoke', 'SELECT 1;');
+  assert.deepEqual(replayNavigatorUpdates(source, navigatorDeclarationOrder(source), [request]), [{
+    revision: 1, execute: true, profileId: 'fixture', schema: 'smoke', text: 'SELECT 1;'
+  }]);
+});
+
+test('publishes navigator payload before the watched revision at the parent binding', async () => {
+  const [workspace, index] = await Promise.all([
+    readFile(workspaceSourceUrl, 'utf8'), readFile(indexSourceUrl, 'utf8')
+  ]);
+  const order = [...index.matchAll(
+    /\b(objectAction(?:Revision|Kind|ProfileId|Schema|Text)):\s*this\.\1\b/g)]
+    .map((match) => match[1]);
+  const request = navigatorRequest(1, 'fixture', 'smoke', 'SELECT 1;');
+  assert.deepEqual(replayNavigatorUpdates(workspace, order, [request]), [{
+    revision: 1, execute: true, profileId: 'fixture', schema: 'smoke', text: 'SELECT 1;'
+  }]);
+});
+
+test('successive navigator revisions receive their own profile schema and SQL', async () => {
+  const source = await readFile(workspaceSourceUrl, 'utf8');
+  const requests = [
+    navigatorRequest(1, 'first', 'schema_one', 'SELECT 1;'),
+    navigatorRequest(2, 'second', 'schema_two', 'SELECT 2;')
+  ];
+  assert.deepEqual(replayNavigatorUpdates(source, navigatorDeclarationOrder(source), requests), [
+    { revision: 1, execute: true, profileId: 'first', schema: 'schema_one', text: 'SELECT 1;' },
+    { revision: 2, execute: true, profileId: 'second', schema: 'schema_two', text: 'SELECT 2;' }
+  ]);
+});
+
+test('native navigator handler accepts a complete payload on initial activation', async () => {
+  const source = await readFile(workspaceSourceUrl, 'utf8');
+  const request = navigatorRequest(1, 'fixture', 'smoke', 'SELECT 1;');
+  assert.deepEqual(replayNavigatorUpdates(source,
+    [...navigatorPayloadFields, 'objectActionRevision'], [request]), [{
+    revision: 1, execute: true, profileId: 'fixture', schema: 'smoke', text: 'SELECT 1;'
+  }]);
+});
+
+test('navigator acknowledgement is not overwritten by later Preparing feedback', async () => {
+  const source = await readFile(indexSourceUrl, 'utf8');
+  const open = /private openQueryEditor\(\): void \{([\s\S]*?)\r?\n  \}/.exec(source);
+  const acknowledge =
+    /private objectActionHandled\(revision: number, status: string\): void \{([\s\S]*?)\r?\n  \}/.exec(source);
+  assert.ok(open);
+  assert.ok(acknowledge);
+  const target = {
+    navigatorActionStatus: '',
+    activeProfile: () => ({ id: 'fixture', schema: 'smoke' }),
+    canOpenQueryEditor: () => true,
+    transitionToShellPage() {}
+  };
+  target.objectActionHandled = new Function(
+    'return function (revision, status) {' + acknowledge[1] + '\n};')();
+  target.openQueryEditor = new Function('ObjectBrowserAction', 'ShellPage',
+    'return function () {' + open[1] + '\n};')(navigatorActions, { Workspace: 'workspace' });
+  let revision = 0;
+  let publishedStatus = '';
+  Object.defineProperty(target, 'objectActionRevision', {
+    get() { return revision; },
+    set(value) {
+      revision = value;
+      publishedStatus = this.navigatorActionStatus;
+      this.objectActionHandled(value, 'Handled navigator request');
+    }
+  });
+  target.openQueryEditor();
+  assert.equal(publishedStatus, 'Preparing new query in smoke');
+  assert.equal(target.navigatorActionStatus, 'Handled navigator request');
+  assert.equal(target.objectActionKind, '');
 });
 
 test('preserves retention and accessibility guards for localized controls', () => {
