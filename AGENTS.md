@@ -6,24 +6,25 @@ Repository context for AI agents — Copilot code review, Copilot coding agent, 
 
 **OrcaSQL Workbench** — a native **HarmonyOS NEXT** database client (ArkTS, Stage model) in the MySQL Workbench / DBeaver / Navicat category. Targets **PC / 2in1** first, tablet adaptively. The supported v1 engine is **MySQL**; MariaDB compatibility is experimental.
 
-## Why the MySQL driver is hand-written
+## Driver ownership
 
-HarmonyOS is not Node.js, and no network MySQL driver exists for it. It does expose raw TCP/TLS sockets (`@ohos.net.socket`) and a crypto framework (`@kit.CryptoArchitectureKit`), so the **MySQL wire protocol is implemented in pure ArkTS** by **porting** the protocol layer of the MIT-licensed `mysql2` / `mysqljs` drivers onto HarmonyOS Kits, running it on a Worker thread.
+Workbench consumes the independently maintained [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB) **`@arkdb/mysql` bytecode HAR**. The archive is under `libs/`; its version, source commit and checksum are pinned in `release/config/arkdb-driver.json`. `npm run check:arkdb-driver` verifies the package and application dependency.
 
-It is a port — adapted, not rewritten from the specification and not run as-is. In protocol code, "this is not how you would write it from scratch" is usually the port staying faithful, which is intended.
+ArkDB serves HarmonyOS consumers beyond Workbench. Driver-interface changes, protocol fixes and driver tests belong upstream. Workbench owns profiles, credentials, form validation, application tags and Worker orchestration. Consume a verified new HAR for an upstream change rather than copying driver code or adding a local fallback.
 
 ## Module map
 
 | Module | Type | Owns |
 |---|---|---|
 | `entry` | HAP | ArkUI app: shell, connections, object browser, SQL editor, result grid |
-| `orcasql_core` | HAR, package name `@arkdb/mysql` | Database-neutral contracts under `core/`, MySQL implementation under `mysql/` |
+| `libs/arkdb-mysql-1.0.1.har` | External HAR, package name `@arkdb/mysql` | Headless connection/query, metadata, metrics and diagnostics interface |
 
-`orcasql_core` **imports no UI code**. That is what keeps a future CLI/REPL or ohpm release essentially free. `orcasql_core/Index.ets` is its only public boundary — consumers must not deep-import HAR internals.
+Only `entry` is a local build module. Import the driver through `@arkdb/mysql`, never HAR internals. Saved-profile metadata and driver selection remain outside the driver's `ConnectionConfig`.
 
 ## Generated and vendored — do not review or hand-edit
 
 - `entry/src/main/resources/rawfile/editor/` — generated CodeMirror 6 bundle (vendored, MIT)
+- `libs/*.har` — immutable upstream distribution artifacts; replace only with a verified version and matching pin
 - `build/`, `oh_modules/`, `.preview/`, `**/BuildProfile.ets`, `oh-package-lock.json5`
 
 ## Documentation
@@ -36,7 +37,7 @@ It is a port — adapted, not rewritten from the specification and not run as-is
 | [`docs/roadmap.md`](docs/roadmap.md) | **All** remaining work: future plan, pending backlog, current limitations |
 | [`docs/contributing.md`](docs/contributing.md) | Environment, build commands, checks, ArkTS + doc conventions |
 | `docs/<area>/design.md` | How the shipped feature area works: `connector`, `object-browser`, `sql-editor`, `logging`, `ui`, `release` |
-| [`entry/README.md`](entry/README.md) · [`orcasql_core/README.md`](orcasql_core/README.md) | Day-to-day module references |
+| [`entry/README.md`](entry/README.md) | Day-to-day application reference |
 
 There are no per-module `plan.md` files. A `design.md` describes only what exists; anything outstanding belongs in `docs/roadmap.md` with a code reference.
 
@@ -46,4 +47,4 @@ For tooling changes, use the [responsibility map](docs/contributing.md#tooling-r
 
 [`.github/workflows/sql-editor-checks.yml`](.github/workflows/sql-editor-checks.yml) runs the toolchain-free `npm run check:sql-editor` gate for app, core, and tooling changes. The gate includes [`tools/checks/check-architecture.mjs`](tools/checks/check-architecture.mjs) — a static architecture guard. Do not hand-report what it already fails on.
 
-`npm run check` is the local full gate. It adds HAR/HAP compilation and both Hypium module suites through [`tools/harmonyos/run-hvigor.mjs`](tools/harmonyos/run-hvigor.mjs). Hosted ArkTS jobs remain blocked by the toolchain inputs recorded in [`docs/release/toolchain-evidence.md`](docs/release/toolchain-evidence.md).
+`npm run check` is the local full gate. It adds application/test-HAP compilation and the application Hypium suite through [`tools/harmonyos/run-hvigor.mjs`](tools/harmonyos/run-hvigor.mjs). Driver implementation tests run in ArkDB; Workbench tests consume the pinned HAR interface. Hosted ArkTS jobs remain blocked by the toolchain inputs recorded in [`docs/release/toolchain-evidence.md`](docs/release/toolchain-evidence.md).

@@ -7,7 +7,7 @@
  * the raw hvigorw command therefore looks green even when tests fail. This wrapper fails on a
  * non-zero exit code OR on any `hvigor ERROR:` line, so a red test run cannot read as green.
  *
- * Usage: node tools/harmonyos/run-ohos-tests.mjs [module ...]   (default: orcasql_core entry)
+ * Usage: node tools/harmonyos/run-ohos-tests.mjs [module ...]   (default: entry)
  * Requires Hvigor; configure it with HARMONYOS_HVIGORW or DEVECO_HOME.
  */
 import { runHvigor } from './run-hvigor.mjs';
@@ -15,7 +15,7 @@ import { runHvigor } from './run-hvigor.mjs';
 const ERROR_LINE = /hvigor ERROR/;
 
 const modules = process.argv.slice(2);
-if (modules.length === 0) modules.push('orcasql_core', 'entry');
+if (modules.length === 0) modules.push('entry');
 
 let failed = false;
 for (const module of modules) {

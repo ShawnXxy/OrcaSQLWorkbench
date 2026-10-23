@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Module** | `object-browser` — the schema/object navigator that populates after a successful login |
-| **Code** | `entry/` (HAP) — UI + view-model + Worker ops, plus the neutral metadata layer added to `orcasql_core` (`core/metadata/Metadata.ets`, `core/metadata/MetadataProvider.ets`, `mysql/metadata/MySqlMetadataProvider.ets`) |
+| **Code** | `entry/` (HAP) — UI, view-model and Worker operations; metadata models and providers are consumed through the external `@arkdb/mysql` interface |
 | **Companion docs** | [../roadmap.md](../roadmap.md#42-object-browser) (remaining work) · [../connector/design.md](../connector/design.md) (engine it drives) · [../ui/design.md](../ui/design.md) (shell host) · [../ui/mockup.html](../ui/mockup.html) (visual reference) · [../architecture.md](../architecture.md) (system context) |
 | **Status** | Built and in use — connection → databases → object groups → objects → lazy table columns, indexes, and foreign keys, with a caching metadata catalog |
 | **Last updated** | 2026-08-30 |
@@ -320,7 +320,7 @@ On **connect success**: set `connected`, run `listDatabases`, split user vs syst
 
 | Case | Behavior |
 |---|---|
-| Auth/network failure on connect | Connection node → `error` with the typed `OrcaSqlError` message; Retry re-runs Connect. |
+| Auth/network failure on connect | Connection node → `error` with the typed `ArkDbError` message; Retry re-runs Connect. |
 | Session missing in Worker (recreated) | List op returns `ok:false`; UI marks the connection disconnected and prompts reconnect. |
 | Mid-session drop (server closed) | The expanding node shows an inline error; the connection flips to `error`/`disconnected`. |
 | Empty group (no tables/views/…) | Group expands to a single muted "(empty)" row; `loaded` stays true. |

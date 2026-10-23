@@ -12,8 +12,8 @@ This guide explains the main paths. The [implementation reference](implementatio
 | Local APP release | Build, package inspection, shared signing, and signature verification | The owner supplies approved inputs and completes the manual AGC handoff. |
 | Branch promotion | Fixed-source promotion PRs | Disabled in the documented private-Free/manual mode. |
 | Version preparation | Version planning, shared code allocation, and version-only PRs | The policy is unapproved; activation is separate. |
-| Hosted builds | A guarded manual unsigned HAR/HAP workflow | Approved acquisition and hosted execution remain unestablished. |
-| Publication | A disabled HAR template and guarded AppGallery orchestration | There is no active APP publishing workflow or complete default AppGallery provider. |
+| Hosted builds | A guarded manual unsigned HAP build that verifies and copies the pinned ArkDB HAR | Approved acquisition and hosted execution remain unestablished. |
+| Publication | Retired Workbench HAR publication and guarded AppGallery orchestration | Driver publication belongs to ArkDB; there is no active APP publishing workflow or complete default AppGallery provider. |
 
 Open work and activation requirements belong in [roadmap §4.6](../roadmap.md#46-build--release).
 
@@ -39,7 +39,7 @@ The package types have different uses:
 | HAP | Application module used by development and target-device checks. |
 | HAR | Reusable library package, including `@arkdb/mysql`. |
 
-AGC means AppGallery Connect. The core library keeps its own version.
+AGC means AppGallery Connect. ArkDB keeps its own upstream version; application version preparation does not change the imported HAR.
 
 <a id="local-app-packaging-and-shared-signing"></a>
 <a id="candidate-to-artifact-handoff"></a>
@@ -163,7 +163,7 @@ Use the [owner input contract](release-prerequisites.md#automated-version-prepar
 | Command | Meaning |
 |---|---|
 | `npm run check:sql-editor` | Run toolchain-free regressions. No ArkTS compilation or physical-device proof. |
-| `npm run check` | Add local HAR/HAP/test-HAP builds and both Hypium suites. |
+| `npm run check` | Add local application/test-HAP builds and the app Hypium suite against the pinned HAR. |
 | `npm run check:release-readiness` | Check configuration consistency. It can pass while release operations remain blocked. |
 | `npm run check:mysql-v1-code-complete` | Check implemented behavior, required coverage, native builds, and strict reports from clean committed source. |
 | `npm run check:mysql-v1-delivery-ready` | Require approved configuration, tagged delivery sources, and executed device/signing/publication evidence. |

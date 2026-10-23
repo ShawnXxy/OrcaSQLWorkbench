@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { ConnectionConfig, DatabaseSessionStatus, OrcaSqlError, OrcaSqlErrorKind, QueryOptions,
+import { ConnectionConfig, DatabaseSessionStatus, ArkDbError, ArkDbErrorKind, QueryOptions,
   SslMode } from '@arkdb/mysql';
 import { RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
   '../../../main/ets/infrastructure/rpc/RpcMessages';
@@ -69,14 +69,14 @@ export default function engineRpcLifecycleTest(): void {
       config.ssl.mode = SslMode.DISABLED;
       let timeouts = 0;
       const test = client.testConnection(config, '').catch((error: Object): void => {
-        if ((error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout) timeouts++;
+        if ((error as ArkDbError).kind === ArkDbErrorKind.Timeout) timeouts++;
       });
       const browser = client.openSession('browser-profile', config, '').catch((error: Object): void => {
-        if ((error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout) timeouts++;
+        if ((error as ArkDbError).kind === ArkDbErrorKind.Timeout) timeouts++;
       });
       const editor = client.openEditorSession('editor-profile', 'editor-session', 'tab', config, '')
         .catch((error: Object): void => {
-          if ((error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout) timeouts++;
+          if ((error as ArkDbError).kind === ArkDbErrorKind.Timeout) timeouts++;
         });
       for (let turn = 0; turn < 12; turn++) await Promise.resolve();
       const scheduled = timers.fireAll();
@@ -121,7 +121,7 @@ export default function engineRpcLifecycleTest(): void {
       config.connectTimeoutMs = 25;
       const outcome = client.openSession('profile', config, '').then(
         (): boolean => false,
-        (error: Object): boolean => (error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout);
+        (error: Object): boolean => (error as ArkDbError).kind === ArkDbErrorKind.Timeout);
       timers.fireAll();
       expect(await outcome).assertTrue();
       expect(worker.postedCount()).assertEqual(1);
@@ -170,7 +170,7 @@ export default function engineRpcLifecycleTest(): void {
       config.connectTimeoutMs = 25;
       const timedOut = await client.testConnection(config, '').then(
         (): boolean => false,
-        (error: Object): boolean => (error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout);
+        (error: Object): boolean => (error as ArkDbError).kind === ArkDbErrorKind.Timeout);
       expect(timedOut).assertTrue();
       expect(worker.postedCount()).assertEqual(1);
       expect(timers.activeCount()).assertEqual(0);
@@ -184,7 +184,7 @@ export default function engineRpcLifecycleTest(): void {
       config.connectTimeoutMs = 25;
       const opening = client.openSession('profile', config, '').then(
         (): boolean => false,
-        (error: Object): boolean => (error as OrcaSqlError).kind === OrcaSqlErrorKind.Timeout);
+        (error: Object): boolean => (error as ArkDbError).kind === ArkDbErrorKind.Timeout);
       for (let turn = 0; turn < 16; turn++) await Promise.resolve();
       const request = worker.postedRequest(1);
       const response = responseFor(request);

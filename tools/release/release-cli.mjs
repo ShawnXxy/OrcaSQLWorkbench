@@ -8,7 +8,6 @@ const OPERATIONS = new Map([
   ['build-unsigned', { capability: 'hostedCiReady', providers: ['guarded-windows-unsigned-v1'] }],
   ['build-app', { capability: 'appBuildReady', providers: ['installed-deveco-app-v1'] }],
   ['set-app-version', { capability: 'tagVersionReady', providers: ['approved-explicit-version-mapping-v1'] }],
-  ['release-har', { capability: 'harReleaseReady', providers: ['github-rest-draft-har-v1'] }],
   ['materialize-signing', { capability: 'signingReady' }],
   ['run-fallback-signing', { capability: 'fallbackReady' }],
   ['agc-publish', { capability: 'appGalleryReady' }]
@@ -20,6 +19,9 @@ export async function runReleaseCli({ root = ROOT, environment = {}, argv = [] }
   }
   if (argv.length === 1 && argv[0] === '--inspect-code') return inspectReleaseImplementation();
   const [operation, ...args] = argv;
+  if (operation === 'release-har') {
+    throw new Error('HAR builds and publication belong to OrcaSQL-Workbench/ArkDB. Workbench consumes a pinned HAR.');
+  }
   if (!OPERATIONS.has(operation)) throw new Error('unknown release operation');
   const parsed = parseArguments(args, root, operation);
   const module = await import(`./${operation}.mjs`);

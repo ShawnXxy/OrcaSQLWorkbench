@@ -1,5 +1,6 @@
+import { AppLogTag } from '../../infrastructure/logging/AppLogTag';
 import { common } from '@kit.AbilityKit';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 import { PrivacyConsent, PrivacyConsentFailure, PrivacyConsentState } from './PrivacyConsent';
 import { PrivacyConsentStore } from './PrivacyConsentStore';
@@ -30,7 +31,7 @@ export struct PrivacyGate {
       action();
     } catch (error) {
       this.actionFailed = true;
-      Logger.e(LogTag.App, 'privacy decision failed error=' + Logger.errorToken(error as Object));
+      Logger.e(AppLogTag.App, 'privacy decision failed error=' + Logger.errorToken(error as Object));
     }
     const consent = this.consent;
     if (consent === null) return;
@@ -80,7 +81,7 @@ export struct PrivacyGate {
   }
 
   private reportExitFailure(error: Object): void {
-    Logger.e(LogTag.App, 'privacy gate exit failed error=' + Logger.errorToken(error));
+    Logger.e(AppLogTag.App, 'privacy gate exit failed error=' + Logger.errorToken(error));
     if (!this.active) return;
     this.exiting = false;
     this.exitFailed = true;

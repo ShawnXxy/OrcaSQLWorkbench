@@ -68,6 +68,8 @@ const BASELINE_TOOL_PATHS = new Set([
   'sql-editor-web/scripts/test.mjs'
 ]);
 const REVIEWED_TOOL_PATHS = new Set([
+  'checks/check-arkdb-driver.mjs',
+  'checks/check-arkdb-driver.test.mjs',
   'resources/sync-privacy-policy.mjs',
   'resources/sync-privacy-policy.test.mjs',
   'resources/export-appgallery-icon.mjs',

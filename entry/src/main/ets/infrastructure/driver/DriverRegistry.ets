@@ -1,4 +1,4 @@
-import { MySqlDriverFactory, OrcaSqlError } from '@arkdb/mysql';
+import { MySqlDriverFactory, ArkDbError } from '@arkdb/mysql';
 import type { DbDriverFactory } from '@arkdb/mysql';
 
 const DRIVER_FACTORIES: DbDriverFactory[] = [
@@ -11,5 +11,5 @@ export function driverFactoryById(driverId: string): DbDriverFactory {
       return factory;
     }
   }
-  throw OrcaSqlError.validation('Unsupported database driver: ' + driverId);
+  throw ArkDbError.validation('Unsupported database driver: ' + driverId);
 }

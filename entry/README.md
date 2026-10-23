@@ -2,6 +2,8 @@
 
 `entry` is the executable HarmonyOS module. It owns ArkUI, application state, secure persistence, the UI-to-Worker RPC bridge, and the stateful database Worker. Database wire implementations remain in driver HAR packages.
 
+The dependency is the verified `libs/arkdb-mysql-1.0.1.har`, pinned by `release/config/arkdb-driver.json` and imported only through `@arkdb/mysql`. There is no local driver build or fallback. See [connector integration](../docs/connector/design.md) for the ownership and upgrade contract.
+
 | | |
 |---|---|
 | **Kind** | HAP (executable), form factors `2in1` + `tablet` |
@@ -40,6 +42,7 @@ src/main/
 │  │     └─ services/           Page lifecycle controller and refresh state
 │  ├─ infrastructure/
 │  │  ├─ driver/                DriverRegistry composition root
+│  │  ├─ logging/               App-owned diagnostic tags
 │  │  ├─ metadata/              MetadataCatalog (cached neutral metadata)
 │  │  ├─ metrics/               Bounded metrics RPC models and codec
 │  │  ├─ clipboard/             Pasteboard adapter
@@ -61,7 +64,7 @@ Paths below are relative to `entry/`. Tests, resources, and generated editor ass
 
 | File | Purpose |
 |---|---|
-| `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that restores application language and window color mode before loading the privacy-gated root page; file logging waits for privacy admission. |
+| `src/main/ets/app/ability/EntryAbility.ets` | Selects logging verbosity from the app build, restores language and window color mode, then loads the privacy-gated root page; file logging waits for privacy admission. |
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
 | `src/main/ets/app/privacy/PrivacyConsent.ets` | First-launch decision state with explicit policy review, revision-bound consent, fail-closed persistence recovery, and independent snapshots. |
@@ -89,7 +92,8 @@ Paths below are relative to `entry/`. Tests, resources, and generated editor ass
 | `src/main/ets/features/connections/data/SecretStore.ets` | Asset Store Kit adapter that stores passwords by connection id. |
 | `src/main/ets/features/connections/dialog/ConnectionDialog.ets` | Create/edit/test dialog for engine, endpoint, TLS, and advanced settings. |
 | `src/main/ets/features/connections/model/ConnectionProfile.ets` | Persisted profile model, codec, endpoint-change detection, and SSL display ordering. |
-| `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Converts a saved profile into the connector's `ConnectionConfig` and `SslConfig`. |
+| `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Maps profiles to driver options and maps dialog options back to app-owned profiles without adding metadata to the HAR model. |
+| `src/main/ets/features/connections/services/ConnectionFormValidation.ets` | Combines app-owned profile-name validation with the driver's typed endpoint/TLS issues. |
 | `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
 | `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
 | `src/main/ets/features/connections/services/ConnectionSearch.ets` | Pure allow-listed matching for the Home connection-card search. |
@@ -176,6 +180,7 @@ Paths below are relative to `entry/`. Tests, resources, and generated editor ass
 |---|---|
 | `src/main/ets/infrastructure/clipboard/ClipboardService.ets` | Pasteboard adapter for copying SQL and qualified object names. |
 | `src/main/ets/infrastructure/driver/DriverRegistry.ets` | Sole application composition root that selects concrete driver factories. |
+| `src/main/ets/infrastructure/logging/AppLogTag.ets` | App-owned ability, UI, store, RPC and Worker tags, separate from ArkDB's driver tags. |
 | `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Caches schema, object, column, index, and foreign-key metadata with per-key de-duplication and generation-guarded invalidation. |
 | `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Primitive application DTOs for object and table metadata plus the catalog-source contract. |
 | `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Encodes and strictly decodes bounded Worker metadata JSON. |
@@ -250,5 +255,5 @@ Avoid returning feature coordination to `Index.ets`; new features should own the
 - [`build-profile.json5`](build-profile.json5) registers `workers/engine.worker.ets`.
 - [`src/main/module.json5`](src/main/module.json5) registers abilities and `ohos.permission.INTERNET`.
 - [`src/main/resources/base/profile/main_pages.json`](src/main/resources/base/profile/main_pages.json) registers `app/pages/Index`.
-- [`oh-package.json5`](oh-package.json5) maps `@arkdb/mysql` to the local `orcasql_core` HAR.
+- [`oh-package.json5`](oh-package.json5) maps `@arkdb/mysql` to the checksum-pinned external HAR under `libs/`.
 - [`../tools/sql-editor-web/`](../tools/sql-editor-web/README.md) owns the pinned Web source and deterministic generator. Files under `src/main/resources/rawfile/editor/` are generated.

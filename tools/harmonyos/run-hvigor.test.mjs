@@ -43,7 +43,7 @@ test('derives hvigorw.bat from DEVECO_HOME on Windows', () => {
 
 test('forwards arguments without shell interpolation', async (t) => {
   const executable = await createExecutableFixture(t, 'forwarding');
-  const expectedArgs = ['--mode', 'module', '-p', 'module=orcasql_core@default'];
+  const expectedArgs = ['--mode', 'module', '-p', 'module=entry@default'];
   let invocation;
 
   runHvigor(expectedArgs, {

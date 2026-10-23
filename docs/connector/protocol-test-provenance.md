@@ -2,6 +2,8 @@
 
 The protocol regression fixtures are derived from immutable revisions of the two MIT-licensed drivers ported by OrcaSQL. The tests exercise internal connector interfaces only and do not establish live-server interoperability.
 
+This is extraction-origin provenance. Current driver sources and regression suites are maintained in [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB); Workbench consumes a pinned HAR and does not run a local protocol suite. The destination paths below describe that extracted implementation.
+
 ## Upstream sources
 
 | Repository | Commit | Source | Represented behavior | OrcaSQL destination |

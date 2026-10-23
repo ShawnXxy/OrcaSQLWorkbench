@@ -25,6 +25,7 @@ const IMPLEMENTATIONS = [
   '.github/workflows/build.yml',
   '.github/workflows/release.yml',
   'tools/evidence/check-mysql-v1-code-complete.mjs',
+  'tools/checks/check-arkdb-driver.mjs',
   'tools/evidence/mysql-v1-campaign.mjs',
   'tools/test-fixtures/mysql-v1-campaign-fixtures.mjs',
   'tools/evidence/audit-mysql-v1-logs.mjs',
@@ -56,6 +57,7 @@ const NODE_SUITES = [
   { path: 'tools/release/prepare-release-version.test.mjs', sources: ['tools/release/prepare-release-version.mjs'], timeout: 900_000 },
   { path: 'tools/evidence/check-mysql-v1-code-complete.test.mjs', sources: [] },
   { path: 'tools/checks/check-architecture.test.mjs', sources: [] },
+  { path: 'tools/checks/check-arkdb-driver.test.mjs', sources: ['tools/checks/check-arkdb-driver.mjs'] },
   { path: 'tools/checks/check-signing-secrets.test.mjs', sources: [] },
   { path: 'tools/checks/check-localization.test.mjs', sources: [] },
   { path: 'tools/harmonyos/run-hvigor.test.mjs', sources: [] },
@@ -83,7 +85,7 @@ const NODE_SUITES = [
   { path: 'tools/release/build-app.test.mjs', sources: ['tools/release/build-app.mjs'] },
   { path: 'tools/release/app-release-artifact.test.mjs', sources: ['tools/release/app-release-artifact.mjs'] },
   { path: 'tools/release/invoke-local-app-release.test.mjs', sources: [] },
-  { path: 'tools/release/release-har.test.mjs', sources: ['tools/release/release-har.mjs'] },
+  { path: 'tools/release/release-har.test.mjs', sources: [] },
   { path: 'tools/shared/release-io.test.mjs', sources: ['tools/shared/release-io.mjs'] },
   { path: 'tools/release/release-cli.test.mjs', sources: ['tools/release/release-cli.mjs'] },
   { path: 'tools/release/release-credentials.test.mjs', sources: ['tools/release/release-credentials.mjs'] },
@@ -94,6 +96,8 @@ const NODE_SUITES = [
   { path: 'tools/release/agc-publish.test.mjs', sources: ['tools/release/agc-publish.mjs'] }
 ];
 const PACKAGE_SCRIPTS = {
+  'test:arkdb-driver': 'node --test tools/checks/check-arkdb-driver.test.mjs',
+  'check:arkdb-driver': 'node tools/checks/check-arkdb-driver.mjs',
   'test:branch-workflow': 'node --test --test-concurrency=1 tools/branches/branch-policy.test.mjs tools/branches/promote-branch.test.mjs',
   'test:release-versioning':
     'node --test --test-concurrency=1 tools/release/release-version.test.mjs tools/release/prepare-release-version.test.mjs',
@@ -115,31 +119,30 @@ const PACKAGE_SCRIPTS = {
 };
 const NATIVE_SUITES = [
   {
-    root: 'orcasql_core/src/test', path: 'core/transport/TcpTransport.test.ets',
+    root: 'entry/src/test', path: 'connections/ConnectionProfileMapper.test.ets',
     cases: [
-      'closesWhenSocketDeliveriesExceedTheBudgetWithoutAReader',
-      'acceptsExactly32MiBOfDistinctDeliveriesAndReusesTheBudgetAfterReading',
-      'appliesTheSameBudgetToTlsAndIgnoresTransferredTcpCallbacks',
-      'boundsSocketCleanupEvenWhenThePlatformCloseNeverSettles'
+      'keepsProfileMetadataOutsideDriverOptionsAcrossEdits',
+      'keepsTlsOptionsAcrossSavedProfileReconnects'
     ]
   },
   {
-    root: 'orcasql_core/src/test', path: 'mysql/protocol/PacketChannel.test.ets',
-    cases: [
-      'readsAnExact64MiBLogicalPacketThroughTheBoundedTransport',
-      'rejectsLogicalOverflowBeforeConsumingItsSocketBufferedPayload'
-    ]
+    root: 'entry/src/test', path: 'connections/ConnectionDialog.test.ets',
+    cases: ['requiresAProfileNameWithoutAddingItToDriverOptions']
   },
   {
-    root: 'orcasql_core/src/test', path: 'mysql/command/QueryStream.test.ets',
-    cases: [
-      'failsOnReceiveOverflowBeforeAckAndNeverEmitsALateResultEnd',
-      'finishesNormalMultiChunkSocketResultsOnlyAfterEachAck',
-      'rejectsSocketFailureDuringTheFinalAckWithoutALateSuccess'
-    ]
+    root: 'entry/src/test', path: 'infrastructure/metrics/ServerMetricsRpcCodec.test.ets',
+    cases: ['acceptsTheCurrentRpcShapeWithoutIgnoredDriverOptions']
   },
   { root: 'entry/src/test', path: 'infrastructure/rpc/EngineRpcLifecycle.test.ets', cases: [] },
   { root: 'entry/src/test', path: 'workers/StreamAckRegistry.test.ets', cases: [] },
+  {
+    root: 'entry/src/test', path: 'infrastructure/driver/DriverRegistry.test.ets',
+    cases: [
+      'createsRealHarConnectionsAndProvidersBeforeConnecting',
+      'usesTheHarErrorIdentityForExecutionControlWithoutCompatibilityAliases',
+      'rejectsAnUnregisteredDriverWithoutFallingBackToMysql'
+    ]
+  },
   {
     root: 'entry/src/ohosTest/ets/test',
     path: 'sql-editor/CampaignRecoveryDevice.test.ets',
@@ -197,11 +200,6 @@ const SCENARIO_NATIVE_SUPPORT = new Map([
   ['editor-worker-web-recovery', ['CampaignRecoveryDevice.test.ets', 'repeatsSnapshotReactivationWithoutAutomaticExecution']]
 ]);
 const NATIVE_ARTIFACTS = [
-  { path: 'build-core.har', format: 'tar.gz',
-    requiredMembers: [
-      'package/Index.d.ets', 'package/oh-package.json5', 'package/ets/modules.abc',
-      'package/src/main/module.json'
-    ] },
   { path: 'build-entry.hap', format: 'zip',
     requiredMembers: ['module.json', 'ets/modules.abc', 'resources.index', 'pack.info'] },
   { path: 'build-target-tests.hap', format: 'zip',
@@ -429,10 +427,6 @@ export async function checkMysqlV1CodeComplete({
   });
   for (const build of [
     {
-      id: 'build-core', module: 'orcasql_core', target: 'default', task: 'assembleHar', extension: 'har',
-      outputPath: 'orcasql_core/build/default/outputs/default/orcasql_core.har'
-    },
-    {
       id: 'build-entry', module: 'entry', target: 'default', task: 'assembleHap', extension: 'hap',
       outputPath: 'entry/build/default/outputs/default/entry-default-unsigned.hap'
     },
@@ -456,7 +450,7 @@ export async function checkMysqlV1CodeComplete({
       timeout: 1_200_000
     });
   }
-  for (const module of ['orcasql_core', 'entry']) {
+  for (const module of ['entry']) {
     plan.push({
       id: `hypium-${module}`,
       kind: 'native-unit',
@@ -818,7 +812,7 @@ function inspectReleaseBindings(assessment, violations) {
     throw new Error('release binding assessment schema is invalid');
   }
   for (const operation of [
-    'setup-harmonyos', 'build-unsigned', 'build-app', 'release-har', 'set-app-version',
+    'setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version',
     'materialize-signing', 'run-fallback-signing', 'agc-publish'
   ]) {
     const records = assessment.operations.filter((record) => record.operation === operation);

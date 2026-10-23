@@ -37,10 +37,6 @@
           ]
         }
       ]
-    },
-    {
-      "name": "orcasql_core",
-      "srcPath": "./orcasql_core"
     }
   ]
 }

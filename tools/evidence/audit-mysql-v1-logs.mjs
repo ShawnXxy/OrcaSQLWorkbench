@@ -21,29 +21,33 @@ export const MYSQL_V1_LOG_AUDIT_COVERAGE = Object.freeze({
   complete: false
 });
 
+const DRIVER_SUBSYSTEMS = Object.freeze(['Conn', 'Auth', 'Proto', 'Net', 'Query']);
+function driverTags(...subsystems) {
+  return ['Orcas', 'ArkDB'].flatMap((prefix) => subsystems.map((subsystem) => `${prefix}.${subsystem}`));
+}
 const TAGS = Object.freeze({
   main: ['Orcas.Ability', 'Orcas.App', 'Orcas.Store', 'Orcas.Rpc'],
-  engine: ['Orcas.Worker', 'Orcas.Conn', 'Orcas.Auth', 'Orcas.Proto', 'Orcas.Net', 'Orcas.Query']
+  engine: ['Orcas.Worker', ...driverTags(...DRIVER_SUBSYSTEMS)]
 });
 const CANARY_TAGS = Object.freeze({
-  password: ['Orcas.Store', 'Orcas.Auth'],
-  credential: ['Orcas.Store', 'Orcas.Auth'],
-  'auth-scramble': ['Orcas.Auth'],
-  'handshake-salt': ['Orcas.Auth', 'Orcas.Conn'],
-  'rsa-ciphertext': ['Orcas.Auth'],
-  'private-key': ['Orcas.Auth', 'Orcas.Net'],
-  host: ['Orcas.Net', 'Orcas.Conn'],
-  'ip-address': ['Orcas.Net', 'Orcas.Conn'],
-  user: ['Orcas.Conn'],
-  schema: ['Orcas.Conn', 'Orcas.Query'],
-  table: ['Orcas.App', 'Orcas.Query'],
-  object: ['Orcas.App', 'Orcas.Query'],
+  password: ['Orcas.Store', ...driverTags('Auth')],
+  credential: ['Orcas.Store', ...driverTags('Auth')],
+  'auth-scramble': driverTags('Auth'),
+  'handshake-salt': driverTags('Auth', 'Conn'),
+  'rsa-ciphertext': driverTags('Auth'),
+  'private-key': driverTags('Auth', 'Net'),
+  host: driverTags('Net', 'Conn'),
+  'ip-address': driverTags('Net', 'Conn'),
+  user: driverTags('Conn'),
+  schema: driverTags('Conn', 'Query'),
+  table: ['Orcas.App', ...driverTags('Query')],
+  object: ['Orcas.App', ...driverTags('Query')],
   uri: ['Orcas.App', 'Orcas.Ability', 'Orcas.Store'],
-  sql: ['Orcas.Query'],
-  'result-value': ['Orcas.Query'],
+  sql: driverTags('Query'),
+  'result-value': driverTags('Query'),
   'metric-value': ['Orcas.Worker', 'Orcas.Rpc'],
   'process-detail': ['Orcas.Worker', 'Orcas.Rpc'],
-  'exception-message': ['Orcas.Net', 'Orcas.App', 'Orcas.Rpc', 'Orcas.Worker', 'Orcas.Query']
+  'exception-message': ['Orcas.App', 'Orcas.Rpc', 'Orcas.Worker', ...driverTags('Net', 'Query')]
 });
 const TOKEN_PATTERN = '#(?:[a-f0-9]{4}|empty)';
 const TOKEN = new RegExp(`^${TOKEN_PATTERN}$`);
@@ -164,7 +168,11 @@ function auditCapture(input, manifest, binding) {
         `capture.${stream}: records are out of order across rotation boundaries`);
     }
     const tags = new Set(records.map((record) => record.tag));
-    evidenceCheck(TAGS[stream].every((tag) => tags.has(tag)),
+    const covered = stream === 'main'
+      ? TAGS.main.every((tag) => tags.has(tag))
+      : tags.has('Orcas.Worker') &&
+        DRIVER_SUBSYSTEMS.every((subsystem) => driverTags(subsystem).some((tag) => tags.has(tag)));
+    evidenceCheck(covered,
       `capture.${stream}: required subsystem coverage is missing`);
     streams.set(stream, records);
   }
@@ -175,13 +183,14 @@ function auditCapture(input, manifest, binding) {
       for (const category of sensitivePatterns(record.message)) {
         addViolation(violations, `logs.${stream}[${index + 1}]: prohibited ${category}`);
       }
-      const formats = record.tag === 'Orcas.Auth' ? AUTH_MESSAGES :
-        record.tag === 'Orcas.Proto' ? PROTO_MESSAGES :
-          record.tag === 'Orcas.Query' ? QUERY_MESSAGES : null;
+      const subsystem = record.tag.slice(record.tag.indexOf('.') + 1);
+      const formats = subsystem === 'Auth' ? AUTH_MESSAGES :
+        subsystem === 'Proto' ? PROTO_MESSAGES :
+          subsystem === 'Query' ? QUERY_MESSAGES : null;
       if (formats !== null && !formats.some((pattern) => pattern.test(record.message))) {
         addViolation(violations, `logs.${stream}[${index + 1}]: unsafe authentication/protocol/query format`);
       }
-      if (record.tag === 'Orcas.Conn' && /^handshake\b/.test(record.message) &&
+      if (subsystem === 'Conn' && /^handshake\b/.test(record.message) &&
         !HANDSHAKE_MESSAGE.test(record.message)) {
         addViolation(violations, `logs.${stream}[${index + 1}]: unsafe handshake format`);
       }
@@ -206,6 +215,10 @@ function auditCapture(input, manifest, binding) {
       }
     }
   }
+  const coveredTags = new Set();
+  for (const records of streams.values()) {
+    for (const record of records) coveredTags.add(record.tag);
+  }
   return {
     violations, observation: null,
     summary: {
@@ -214,7 +227,7 @@ function auditCapture(input, manifest, binding) {
       recordCount, byteLength, activeFiles: 2,
       rotatedFiles: manifest.files.length - 2,
       canaryCategories: MYSQL_V1_LOG_CANARY_CATEGORIES.length,
-      coveredTags: TAGS.main.length + TAGS.engine.length
+      coveredTags: coveredTags.size
     }
   };
 }
@@ -226,7 +239,7 @@ function parseFileRecords(text, stream, binding) {
   evidenceCount(lines.length, 1, 200000, 'capture.recordCount');
   return lines.map((line) => {
     evidenceCheck(Buffer.byteLength(line, 'utf8') <= 16384, 'capture: record exceeds UTF-8 limit');
-    const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) {2}([DIWEF]) {2}(Orcas\.[A-Za-z]+)( +)(\S.*)$/.exec(line);
+    const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) {2}([DIWEF]) {2}((?:Orcas|ArkDB)\.[A-Za-z]+)( +)(\S.*)$/.exec(line);
     evidenceCheck(match !== null, 'capture: malformed structured record');
     const [, timestamp, , tag, padding, message] = match;
     evidenceCheck(TAGS[stream].includes(tag) && padding.length === Math.max(0, 14 - tag.length) + 2,

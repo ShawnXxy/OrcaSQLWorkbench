@@ -172,8 +172,8 @@ test('the CLI emits a fresh incomplete report and rejects flags that bypass requ
 test('importing a native suite without calling its registry does not register its tests',
   async (t) => {
     const root = await createRunnableFixture(t);
-    await writeFixture(root, 'orcasql_core/src/test/List.test.ets',
-      "import core from './core/List.test';\nexport default function testsuite(): void {}\n");
+    await writeFixture(root, 'entry/src/test/List.test.ets',
+      "import connections from './connections/List.test';\nexport default function testsuite(): void {}\n");
     commitFixture(root);
     const result = await checkMysqlV1CodeComplete({
       root,
@@ -296,13 +296,13 @@ test('a fresh native success report cannot mask exit-zero Hvigor assertion error
     root,
     async runCommand(check) {
       const value = await successfulCommand(check);
-      if (check.id === 'hypium-orcasql_core') value.stdout += '\nhvigor ERROR: fixture assertion\n';
+      if (check.id === 'hypium-entry') value.stdout += '\nhvigor ERROR: fixture assertion\n';
       return value;
     }
   });
   assert.equal(result.codeComplete, false);
-  assert.equal(result.checks.find((check) => check.id === 'hypium-orcasql_core')?.status, 'failed');
-  assert.match(result.blockers.join('\n'), /hypium-orcasql_core:.*hvigor ERROR/);
+  assert.equal(result.checks.find((check) => check.id === 'hypium-entry')?.status, 'failed');
+  assert.match(result.blockers.join('\n'), /hypium-entry:.*hvigor ERROR/);
 });
 
 test('native report custody rejects a fresh hardlink to a foreign report without deleting either name',
@@ -315,7 +315,7 @@ test('native report custody rejects a fresh hardlink to a foreign report without
       root,
       async runCommand(check) {
         const value = await successfulCommand(check);
-        if (check.id === 'hypium-orcasql_core') {
+        if (check.id === 'hypium-entry') {
           resultPath = check.resultPath;
           foreignBytes = await readFile(resultPath);
           await mkdir(dirname(foreignPath), { recursive: true });
@@ -325,7 +325,7 @@ test('native report custody rejects a fresh hardlink to a foreign report without
         return value;
       }
     });
-    const core = result.checks.find((check) => check.id === 'hypium-orcasql_core');
+    const core = result.checks.find((check) => check.id === 'hypium-entry');
     assert.equal(core.status, 'failed');
     assert.equal(result.codeComplete, false);
     assert.equal(core.nativeEvidence, undefined);
@@ -333,14 +333,14 @@ test('native report custody rejects a fresh hardlink to a foreign report without
     assert.deepEqual(await readFile(foreignPath), foreignBytes);
     assert.deepEqual(await readFile(resultPath), foreignBytes);
     assert.equal((await lstat(foreignPath, { bigint: true })).nlink, 2n);
-    await assert.rejects(readFile(join(dirname(result.reportPath), 'hypium-orcasql_core.test-result.txt')),
+    await assert.rejects(readFile(join(dirname(result.reportPath), 'hypium-entry.test-result.txt')),
       { code: 'ENOENT' });
   });
 
 test('native report custody refuses to invalidate a pre-existing foreign hardlink', async (t) => {
   const root = await createRunnableFixture(t);
   const foreignPath = join(root, '.test', 'foreign-report.txt');
-  const target = join(root, 'orcasql_core', '.test', 'default', 'intermediates',
+  const target = join(root, 'entry', '.test', 'default', 'intermediates',
     'test', 'coverage_data', 'test_result.txt');
   const bytes = Buffer.from('foreign report must not be removed or overwritten');
   await mkdir(dirname(foreignPath), { recursive: true });
@@ -351,11 +351,11 @@ test('native report custody refuses to invalidate a pre-existing foreign hardlin
   const result = await checkMysqlV1CodeComplete({
     root,
     runCommand(check) {
-      if (check.id === 'hypium-orcasql_core') invoked = true;
+      if (check.id === 'hypium-entry') invoked = true;
       return successfulCommand(check);
     }
   });
-  const core = result.checks.find((check) => check.id === 'hypium-orcasql_core');
+  const core = result.checks.find((check) => check.id === 'hypium-entry');
   assert.equal(invoked, false);
   assert.equal(core.status, 'failed');
   assert.equal(core.nativeEvidence, undefined);
@@ -391,7 +391,7 @@ test('native report custody refuses a pathname replacement after its size and id
         root,
         async runCommand(check) {
           const value = await successfulCommand(check);
-          if (check.id === 'hypium-orcasql_core') {
+          if (check.id === 'hypium-entry') {
             bytes = await readFile(check.resultPath);
             await mkdir(dirname(foreignPath), { recursive: true });
             await writeFile(foreignPath, bytes);
@@ -404,7 +404,7 @@ test('native report custody refuses a pathname replacement after its size and id
       pathMock.mock.restore();
       syncBuiltinESMExports();
     }
-    const core = result.checks.find((check) => check.id === 'hypium-orcasql_core');
+    const core = result.checks.find((check) => check.id === 'hypium-entry');
     assert.equal(replaced, true);
     assert.equal(core.status, 'failed');
     assert.equal(core.nativeEvidence, undefined);
@@ -413,7 +413,7 @@ test('native report custody refuses a pathname replacement after its size and id
     assert.deepEqual(await readFile(target), bytes);
     assert.notEqual((await lstat(heldPath, { bigint: true })).ino,
       (await lstat(target, { bigint: true })).ino);
-    await assert.rejects(readFile(join(dirname(result.reportPath), 'hypium-orcasql_core.test-result.txt')),
+    await assert.rejects(readFile(join(dirname(result.reportPath), 'hypium-entry.test-result.txt')),
       { code: 'ENOENT' });
   });
 
@@ -426,7 +426,7 @@ test('native report custody refuses a linked ancestor without reading or cleanin
     root,
     async runCommand(check) {
       const value = await successfulCommand(check);
-      if (check.id === 'hypium-orcasql_core') {
+      if (check.id === 'hypium-entry') {
         target = check.resultPath;
         bytes = await readFile(target);
         await mkdir(dirname(foreignDirectory), { recursive: true });
@@ -436,7 +436,7 @@ test('native report custody refuses a linked ancestor without reading or cleanin
       return value;
     }
   });
-  const core = result.checks.find((check) => check.id === 'hypium-orcasql_core');
+  const core = result.checks.find((check) => check.id === 'hypium-entry');
   assert.equal(core.status, 'failed');
   assert.equal(core.nativeEvidence, undefined);
   assert.match(core.violations.join('\n'), /linked path/);
@@ -447,7 +447,7 @@ test('native report custody refuses a linked ancestor without reading or cleanin
 test('native report custody validates exact descriptor snapshots and propagates read and close failures',
   async (t) => {
     const root = await createRunnableFixture(t);
-    const target = join(root, 'orcasql_core', '.test', 'default', 'intermediates',
+    const target = join(root, 'entry', '.test', 'default', 'intermediates',
       'test', 'coverage_data', 'test_result.txt');
     const largeIdentity = 2n ** 54n;
     assert.equal(Number(largeIdentity), Number(largeIdentity + 1n));
@@ -530,7 +530,7 @@ test('native report custody validates exact descriptor snapshots and propagates 
             root,
             async runCommand(check) {
               const value = await successfulCommand(check);
-              if (check.id === 'hypium-orcasql_core') {
+              if (check.id === 'hypium-entry') {
                 expectedBytes = await readFile(target);
                 registrations = check.nativeRegistrations;
                 armed = true;
@@ -543,7 +543,7 @@ test('native report custody validates exact descriptor snapshots and propagates 
           openMock.mock.restore();
           syncBuiltinESMExports();
         }
-        const core = result.checks.find((check) => check.id === 'hypium-orcasql_core');
+        const core = result.checks.find((check) => check.id === 'hypium-entry');
         if (scenario === 'stable') {
           assert.equal(core.status, 'passed', core.violations.join('\n'));
           assert.deepEqual(await readFile(core.nativeEvidence.path), expectedBytes);
@@ -557,7 +557,7 @@ test('native report custody validates exact descriptor snapshots and propagates 
           assert.equal(result.codeComplete, false);
           assert.equal(core.nativeEvidence, undefined);
           assert.match(core.violations.join('\n'), /fresh native test result is missing or invalid/);
-          await assert.rejects(readFile(join(dirname(result.reportPath), 'hypium-orcasql_core.test-result.txt')),
+          await assert.rejects(readFile(join(dirname(result.reportPath), 'hypium-entry.test-result.txt')),
             { code: 'ENOENT' });
         }
         assert.equal(opens, scenario.startsWith('before-') ? 0 : 1);
@@ -569,7 +569,7 @@ test('native report custody validates exact descriptor snapshots and propagates 
 
 test('stale and partial native reports cannot replace a fresh complete execution', async (t) => {
   const root = await createRunnableFixture(t);
-  const resultPath = join(root, 'orcasql_core', '.test', 'default', 'intermediates',
+  const resultPath = join(root, 'entry', '.test', 'default', 'intermediates',
     'test', 'coverage_data', 'test_result.txt');
   await mkdir(dirname(resultPath), { recursive: true });
   await writeFile(resultPath, 'class=Fixture0\ntest=exercisesFixtureBehavior\nresult=Success\n' +
@@ -577,8 +577,8 @@ test('stale and partial native reports cannot replace a fresh complete execution
   const stale = await checkMysqlV1CodeComplete({
     root,
     runCommand(check) {
-      if (check.id === 'hypium-orcasql_core') {
-        return { status: 0, stdout: 'PASSED orcasql_core\nAll ArkTS unit tests passed.\n', stderr: '' };
+      if (check.id === 'hypium-entry') {
+        return { status: 0, stdout: 'PASSED entry\nAll ArkTS unit tests passed.\n', stderr: '' };
       }
       return successfulCommand(check);
     }
@@ -590,7 +590,7 @@ test('stale and partial native reports cannot replace a fresh complete execution
     root,
     async runCommand(check) {
       const value = await successfulCommand(check);
-      if (check.id === 'hypium-orcasql_core') {
+      if (check.id === 'hypium-entry') {
         await writeFile(check.resultPath, 'Tests run: 1, Failure: 0, Error: 0, Pass: 1, Ignore: 0\n');
       }
       return value;
@@ -603,14 +603,14 @@ test('stale and partial native reports cannot replace a fresh complete execution
 
 test('failed native result invalidation prevents invocation and cannot reuse the old path', async (t) => {
   const root = await createRunnableFixture(t);
-  const resultPath = join(root, 'orcasql_core', '.test', 'default', 'intermediates',
+  const resultPath = join(root, 'entry', '.test', 'default', 'intermediates',
     'test', 'coverage_data', 'test_result.txt');
   await mkdir(resultPath, { recursive: true });
   let invoked = false;
   const result = await checkMysqlV1CodeComplete({
     root,
     runCommand(check) {
-      if (check.id === 'hypium-orcasql_core') invoked = true;
+      if (check.id === 'hypium-entry') invoked = true;
       return successfulCommand(check);
     }
   });
@@ -630,11 +630,11 @@ test('grouped native results reject missing, overlapping, and post-summary case 
       root,
       async runCommand(check) {
         const value = await successfulCommand(check);
-        if (check.id === 'hypium-orcasql_core') await writeFile(check.resultPath, content);
+        if (check.id === 'hypium-entry') await writeFile(check.resultPath, content);
         return value;
       }
     });
-    assert.equal(result.checks.find((check) => check.id === 'hypium-orcasql_core').status, 'failed');
+    assert.equal(result.checks.find((check) => check.id === 'hypium-entry').status, 'failed');
     assert.match(result.blockers.join('\n'), /out-of-order|summary must be the final record/);
   }
 });
@@ -770,7 +770,7 @@ test('matching artifact hashes without the required package members are not nati
       }
     });
     assert.equal(result.codeComplete, false);
-    assert.match(result.blockers.join('\n'), /build-core\.har:.*required package members/);
+    assert.match(result.blockers.join('\n'), /build-entry\.hap:.*required package members/);
   });
 
 test('ignored untracked implementation files cannot repair a missing committed source', async (t) => {
@@ -1064,15 +1064,12 @@ async function successfulCommand(check) {
   if (check.kind === 'native-artifacts') {
     const artifactRoot = check.args.at(-1);
     const artifacts = [];
-    for (const path of ['build-core.har', 'build-entry.hap', 'build-target-tests.hap']) {
+    for (const path of ['build-entry.hap', 'build-target-tests.hap']) {
       const content = await readFile(join(artifactRoot, path));
       artifacts.push({
-        path, format: path.endsWith('.har') ? 'tar.gz' : 'zip', byteLength: content.byteLength,
+        path, format: 'zip', byteLength: content.byteLength,
         sha256: createHash('sha256').update(content).digest('hex'),
-        members: (path.endsWith('.har')
-          ? ['package/Index.d.ets', 'package/oh-package.json5', 'package/ets/modules.abc',
-            'package/src/main/module.json']
-          : ['module.json', 'ets/modules.abc', 'resources.index', 'pack.info'])
+        members: ['module.json', 'ets/modules.abc', 'resources.index', 'pack.info']
           .map((path) => ({ path, type: 'file', byteLength: 1 }))
       });
     }
@@ -1111,7 +1108,7 @@ async function successfulNodeCommand(check) {
     return {
       status: 0, stderr: '', stdout: JSON.stringify({
         schemaVersion: 1,
-        operations: ['setup-harmonyos', 'build-unsigned', 'build-app', 'release-har', 'set-app-version',
+        operations: ['setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version',
           'materialize-signing', 'run-fallback-signing', 'agc-publish'].map((operation) =>
           ({ operation, providerIds: ['fixture-provider'], implementationBlockers: [] }))
       })

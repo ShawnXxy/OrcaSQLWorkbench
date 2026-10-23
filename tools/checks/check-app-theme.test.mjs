@@ -123,17 +123,20 @@ function themeHarness(storage = new Map()) {
   return { ...theme, storage };
 }
 
-function abilityHarness(mode) {
+function abilityHarness(mode, debug = true) {
   const { storage, updateSystemColorMode } = themeHarness();
   const selectedModes = [];
+  const logLevels = [];
   const { EntryAbility } = loadEts(path.join('app', 'ability', 'EntryAbility.ets'),
     ['EntryAbility'], {
       UIAbility: class {},
+      BuildProfile: { DEBUG: debug },
+      LogLevel: { DEBUG: 0, INFO: 1 },
       ConfigurationConstant: { ColorMode: colorMode },
       updateSystemColorMode,
       AppLanguageService: { initialize() {} },
-      Logger: { enableFileSink() {}, i() {}, w() {}, e() {} },
-      LogTag: { Ability: 'ability' }
+      Logger: { setLevel(level) { logLevels.push(level); }, enableFileSink() {}, i() {}, w() {}, e() {} },
+      AppLogTag: { Ability: 'ability' }
     });
   const ability = new EntryAbility();
   ability.context = {
@@ -142,8 +145,16 @@ function abilityHarness(mode) {
       setColorMode: value => selectedModes.push(value)
     })
   };
-  return { ability, storage, selectedModes };
+  return { ability, storage, selectedModes, logLevels };
 }
+
+test('app startup selects logging from the app build rather than the release HAR default', () => {
+  for (const debug of [true, false]) {
+    const { ability, logLevels } = abilityHarness(colorMode.COLOR_MODE_LIGHT, debug);
+    ability.onCreate({}, {});
+    assert.deepEqual(logLevels, [debug ? 0 : 1]);
+  }
+});
 
 test('cold start follows the system and publishes its dark or light mode before loading UI', () => {
   for (const mode of [colorMode.COLOR_MODE_DARK, colorMode.COLOR_MODE_LIGHT]) {

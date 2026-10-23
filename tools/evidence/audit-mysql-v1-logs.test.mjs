@@ -8,7 +8,7 @@ import {
   auditMysqlV1Logs, MYSQL_V1_LOG_AUDIT_COVERAGE, MYSQL_V1_LOG_CANARY_CATEGORIES
 } from './audit-mysql-v1-logs.mjs';
 import {
-  productionQueryDiagnostics, replaceSyntheticLog, syntheticLogBundle, syntheticLogLine,
+  replaceSyntheticLog, syntheticLogBundle, syntheticLogLine,
   writeSyntheticEvidence, writeSyntheticJson
 } from '../test-fixtures/mysql-v1-verifier-test-fixtures.mjs';
 
@@ -18,6 +18,9 @@ const invalidLogTokens = [
   '#abc', '#abcde', '#ABCD', '#zzzz', 'abcd', '#1234-private', 'raw-server-message',
   '#empt', '#empty0', '#empty-private', '#EMPTY', '#Empty', 'empty', '#empty#abcd'
 ];
+
+const queryErrorKinds = ['Network', 'Tls', 'Auth', 'Protocol', 'Server', 'Timeout', 'Cancelled', 'Validation'];
+const queryDiagnostic = 'kind=Server code=1064 sqlState=42000 dur=25ms error=#1234';
 
 function appendMessage(bundle, message, stream = 'main', rotation = 0, tag = 'Orcas.App') {
   const file = bundle.manifest.files.find((item) => item.stream === stream && item.rotation === rotation);
@@ -48,6 +51,38 @@ test('complete benign active and rotated logs pass with bounded non-sensitive su
   });
   assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
   assert.deepEqual(readFileSync(join(bundle.root, 'manifest.json')), before);
+});
+
+
+test('ArkDB tags retain coverage alongside app tags and legacy rotations', (t) => {
+  for (const rotations of [[0], [0, 1]]) {
+    const bundle = makeBundle(t);
+    for (const file of [...bundle.manifest.files]) {
+      if (file.stream !== 'engine' || !rotations.includes(file.rotation)) continue;
+      const text = readFileSync(join(bundle.root, ...file.file.path.split(/[\\/]/)), 'utf8');
+      replaceSyntheticLog(bundle, file.stream, file.rotation,
+        text.replace(/Orcas\.(Conn|Auth|Proto|Net|Query)\b/g, 'ArkDB.$1'));
+    }
+    bundle.save();
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, true, JSON.stringify(result));
+    assert.equal(result.summary.completeWithinScope, true);
+  }
+});
+
+test('ArkDB authentication, protocol and query records retain strict redaction', (t) => {
+  for (const [tag, message] of [
+    ['ArkDB.Auth', 'auth-switch -> private-plugin-canary'],
+    ['ArkDB.Proto', 'packet sequence gap expected=1 actual=2 private-payload-canary'],
+    ['ArkDB.Query', 'query ok rows=1 cols=2 dur=3ms private-result-canary']
+  ]) {
+    const bundle = makeBundle(t);
+    appendMessage(bundle, message, 'engine', 0, tag);
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, false);
+    assert.match(result.violations.join(' '), /unsafe authentication\/protocol\/query format/);
+    assert.equal(JSON.stringify(result).includes(message), false);
+  }
 });
 
 test('handshake logs accept only safe family and allowlisted or masked plugin metadata', (t) => {
@@ -126,74 +161,44 @@ test('connection records reject server version fields even when masked', (t) => 
   }
 });
 
-test('production query failure diagnostics pass the complete FileSink audit', async (t) => {
-  const { OrcaSqlError, queryFailureDiagnostic } = productionQueryDiagnostics();
-  for (const [operation, error] of [
-    ['query', OrcaSqlError.server('server-message-canary sql=SELECT private_query_canary', 1064, '42000')],
-    ['query stream', OrcaSqlError.network('network-message-canary')]
-  ]) {
-    await t.test(operation, (t) => {
-      const bundle = makeBundle(t);
-      const message = `${operation} failed ${queryFailureDiagnostic(error, 25)}`;
-      replaceSyntheticLog(bundle, 'engine', 0,
-        syntheticLogLine('Orcas.Worker', 'op=serverMetrics sessions=1', 20) +
-        syntheticLogLine('Orcas.Query', message, 20));
-      bundle.save();
-      const result = auditMysqlV1Logs(bundle.options);
-      assert.equal(result.passed, true, `${message}: ${JSON.stringify(result)}`);
-      assert.deepEqual(result.violations, []);
-      assert.equal(result.summary.completeWithinScope, true);
-      assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
-      assert.equal(result.observation, null);
-    });
-  }
-});
 
-test('production empty-message query failures pass the complete FileSink audit', async (t) => {
-  const { OrcaSqlError, queryFailureDiagnostic } = productionQueryDiagnostics();
+test('documented safe query failure records pass the FileSink audit', (t) => {
   for (const operation of ['query', 'query stream']) {
-    await t.test(operation, (t) => {
-      const bundle = makeBundle(t);
-      const diagnostic = queryFailureDiagnostic(OrcaSqlError.server('', 1064, '42000'), 25);
-      assert.equal(diagnostic, 'kind=Server code=1064 sqlState=42000 dur=25ms error=#empty');
-      appendMessage(bundle, `${operation} failed ${diagnostic}`, 'engine', 0, 'Orcas.Query');
-      const networkDiagnostic = queryFailureDiagnostic(OrcaSqlError.network(''), 0);
-      assert.equal(networkDiagnostic, 'kind=Network dur=0ms error=#empty');
-      appendMessage(bundle, `${operation} failed ${networkDiagnostic}`, 'engine', 0, 'Orcas.Query');
-      const result = auditMysqlV1Logs(bundle.options);
-      assert.equal(result.passed, true, JSON.stringify(result));
-      assert.deepEqual(result.violations, []);
-      assert.equal(result.summary.completeWithinScope, true);
-      assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
-      assert.equal(result.observation, null);
-    });
+    const bundle = makeBundle(t);
+    for (const diagnostic of [
+      queryDiagnostic, 'kind=Network dur=25ms error=#1234',
+      'kind=Server code=1064 sqlState=42000 dur=25ms error=#empty',
+      'kind=Network dur=0ms error=#empty'
+    ]) {
+      appendMessage(bundle, operation + ' failed ' + diagnostic, 'engine', 0, 'ArkDB.Query');
+    }
+    const result = auditMysqlV1Logs(bundle.options);
+    assert.equal(result.passed, true, JSON.stringify(result));
+    assert.deepEqual(result.violations, []);
+    assert.equal(result.summary.completeWithinScope, true);
+    assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
+    assert.equal(result.observation, null);
   }
 });
 
-test('production empty-value tokens are accepted for masked fields and authentication plugins', (t) => {
-  const { authPluginLogValue } = productionQueryDiagnostics();
-  const token = authPluginLogValue('');
-  assert.equal(token, '#empty');
+test('empty-value tokens are accepted for masked fields and authentication plugins', (t) => {
   const bundle = makeBundle(t);
   appendMessage(bundle,
-    ['host', 'user', 'schema', 'table', 'object', 'sql', 'error'].map((field) => `${field}=${token}`).join(' '));
-  appendMessage(bundle, `unsupported auth plugin=${token}`, 'engine', 0, 'Orcas.Auth');
-  appendMessage(bundle, `auth-switch -> ${token}`, 'engine', 0, 'Orcas.Auth');
-  const result = auditMysqlV1Logs(bundle.options);
-  assert.equal(result.passed, true, JSON.stringify(result));
-  assert.deepEqual(result.violations, []);
-  assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
+    ['host', 'user', 'schema', 'table', 'object', 'sql', 'error'].map((field) => field + '=#empty').join(' '));
+  appendMessage(bundle, 'unsupported auth plugin=#empty', 'engine', 0, 'ArkDB.Auth');
+  appendMessage(bundle, 'auth-switch -> #empty', 'engine', 0, 'ArkDB.Auth');
+  assert.equal(auditMysqlV1Logs(bundle.options).passed, true);
 });
 
 test('masked fields and authentication plugins reject malformed or extended tokens', (t) => {
   for (const token of invalidLogTokens) {
     const bundle = makeBundle(t);
-    appendMessage(bundle, `host=${token} sql=${token} error=${token}`);
-    appendMessage(bundle, `unsupported auth plugin=${token}`, 'engine', 0, 'Orcas.Auth');
+    appendMessage(bundle, 'host=' + token + ' sql=' + token + ' error=' + token);
+    appendMessage(bundle, 'unsupported auth plugin=' + token, 'engine', 0, 'ArkDB.Auth');
     const result = auditMysqlV1Logs(bundle.options);
     assert.equal(result.passed, false, token);
     for (const category of ['raw-identifier', 'sql-text', 'raw-error-text', 'unmasked-auth-plugin']) {
-      assert.ok(result.violations.some((violation) => violation.includes(`prohibited ${category}`)), token);
+      assert.ok(result.violations.some((violation) => violation.includes('prohibited ' + category)), token);
     }
     assert.match(result.violations.join(' '), /unsafe authentication\/protocol\/query format/);
     assert.equal(result.summary, null);
@@ -202,95 +207,54 @@ test('masked fields and authentication plugins reject malformed or extended toke
   }
 });
 
-test('production query failures cover every kind and optional metadata shape', async (t) => {
-  const { OrcaSqlError, OrcaSqlErrorKind, queryFailureDiagnostic } = productionQueryDiagnostics();
-  for (const operation of ['query', 'query stream']) {
-    for (const [name, kind] of Object.entries(OrcaSqlErrorKind)) {
-      await t.test(`${operation} ${name}`, (t) => {
-        const bundle = makeBundle(t);
-        for (const [code, sqlState] of [
-          [undefined, undefined], [0, undefined], [undefined, 'HY000'],
-          [65535, '42S02'], [Number.MAX_SAFE_INTEGER, '00000']
-        ]) {
-          const error = new OrcaSqlError(kind,
-            'server-message-canary sql=SELECT private_query_canary password=private_password', code, sqlState);
-          const diagnostic = queryFailureDiagnostic(error, 25);
-          assert.equal(diagnostic.includes(' code='), code !== undefined);
-          assert.equal(diagnostic.includes(' sqlState='), sqlState !== undefined);
-          if (code !== undefined) assert.ok(diagnostic.includes(` code=${code} `));
-          if (sqlState !== undefined) assert.ok(diagnostic.includes(` sqlState=${sqlState} `));
-          appendMessage(bundle, `${operation} failed ${diagnostic}`, 'engine', 0, 'Orcas.Query');
-        }
-        const result = auditMysqlV1Logs(bundle.options);
-        assert.equal(result.passed, true, JSON.stringify(result));
-        assert.deepEqual(result.violations, []);
-        assert.equal(result.summary.completeWithinScope, true);
-        assert.deepEqual(result.summary.coverage, MYSQL_V1_LOG_AUDIT_COVERAGE);
-      });
-    }
-  }
-});
-
-test('production query failures omit unsafe metadata and normalize duration before auditing', (t) => {
-  const { OrcaSqlError, OrcaSqlErrorKind, queryFailureDiagnostic } = productionQueryDiagnostics();
+test('query failure records accept every documented kind and optional metadata shape', (t) => {
   for (const operation of ['query', 'query stream']) {
     const bundle = makeBundle(t);
-    for (const [duration, expectedDuration] of [
-      [0, 0], [-17.5, 0], [0.9, 0], [25.9, 25],
-      [NaN, 0], [Infinity, 0], [-Infinity, 0],
-      [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
-      [Number.MAX_SAFE_INTEGER + 1024, Number.MAX_SAFE_INTEGER]
-    ]) {
-      const diagnostic = queryFailureDiagnostic(OrcaSqlError.network('network-message-canary'), duration);
-      assert.ok(diagnostic.includes(` dur=${expectedDuration}ms error=`));
-      appendMessage(bundle, `${operation} failed ${diagnostic}`, 'engine', 0, 'Orcas.Query');
-    }
-    for (const [code, sqlState] of [
-      [NaN, '42a00'], [Infinity, '42\n00'], [-Infinity, '4200'], [1.5, '420000'], [NaN, '42_00']
-    ]) {
-      const error = new OrcaSqlError(OrcaSqlErrorKind.Server, 'server-message-canary', code, sqlState);
-      const diagnostic = queryFailureDiagnostic(error, 25);
-      assert.equal(diagnostic.includes(' code='), false);
-      assert.equal(diagnostic.includes(' sqlState='), false);
-      appendMessage(bundle, `${operation} failed ${diagnostic}`, 'engine', 0, 'Orcas.Query');
+    for (const kind of queryErrorKinds) {
+      for (const [code, sqlState] of [
+        [undefined, undefined], [0, undefined], [undefined, 'HY000'],
+        [65535, '42S02'], [Number.MAX_SAFE_INTEGER, '00000']
+      ]) {
+        const diagnostic = 'kind=' + kind + (code === undefined ? '' : ' code=' + code) +
+          (sqlState === undefined ? '' : ' sqlState=' + sqlState) + ' dur=25ms error=#1234';
+        appendMessage(bundle, operation + ' failed ' + diagnostic, 'engine', 0, 'ArkDB.Query');
+      }
     }
     const result = auditMysqlV1Logs(bundle.options);
     assert.equal(result.passed, true, JSON.stringify(result));
-    assert.deepEqual(result.violations, []);
+    assert.equal(result.summary.completeWithinScope, true);
   }
 });
 
 test('query failure formats reject case-mutated or unknown kinds and unsafe payloads', (t) => {
-  const { OrcaSqlError, OrcaSqlErrorKind, queryFailureDiagnostic } = productionQueryDiagnostics();
-  const diagnostic = queryFailureDiagnostic(OrcaSqlError.server('synthetic-query-failure', 1064, '42000'), 25);
+  const diagnostic = queryDiagnostic;
   const invalid = [
-    ...Object.keys(OrcaSqlErrorKind).flatMap((name) => [
-      diagnostic.replace(/kind=\S+/, `kind=${name.toLowerCase()}`),
-      diagnostic.replace(/kind=\S+/, `kind=${name.toUpperCase()}`),
-      diagnostic.replace(/kind=\S+/, `kind=${name[0].toLowerCase()}${name[1].toUpperCase()}${name.slice(2)}`)
+    ...queryErrorKinds.flatMap((name) => [
+      diagnostic.replace(/kind=\S+/, 'kind=' + name.toLowerCase()),
+      diagnostic.replace(/kind=\S+/, 'kind=' + name.toUpperCase()),
+      diagnostic.replace(/kind=\S+/, 'kind=' + name[0].toLowerCase() + name[1].toUpperCase() + name.slice(2))
     ]),
     ...['Unknown', 'ServerError', 'NetworkServer', 'SeRvEr', ''].map((kind) =>
-      diagnostic.replace(/kind=\S+/, `kind=${kind}`)),
+      diagnostic.replace(/kind=\S+/, 'kind=' + kind)),
     ...['-1', '+1064', '1.5', '1e3', 'NaN', 'Infinity', '12345678901234567', ''].map((code) =>
-      diagnostic.replace(/code=\S+/, `code=${code}`)),
+      diagnostic.replace(/code=\S+/, 'code=' + code)),
     ...['42s02', '4200', '420000', '42_00', '42-00', ''].map((sqlState) =>
-      diagnostic.replace(/sqlState=\S+/, `sqlState=${sqlState}`)),
+      diagnostic.replace(/sqlState=\S+/, 'sqlState=' + sqlState)),
     ...['-1', '+25', '0.5', '1e3', 'NaN', 'Infinity', '12345678901234567', ''].map((duration) =>
-      diagnostic.replace(/dur=\S+/, `dur=${duration}ms`)),
-    ...invalidLogTokens.map((token) =>
-      diagnostic.replace(/error=\S+/, `error=${token}`)),
+      diagnostic.replace(/dur=\S+/, 'dur=' + duration + 'ms')),
+    ...invalidLogTokens.map((token) => diagnostic.replace(/error=\S+/, 'error=' + token)),
     diagnostic.replace('code=1064 sqlState=42000', 'sqlState=42000 code=1064'),
     diagnostic.replace('code=1064', 'code=1064 code=1064'),
     diagnostic.replace('sqlState=42000', 'sqlState=42000 sqlState=42000'),
-    ...[' private-payload', ' sql=SELECT private_query_canary', ' password=private_password',
-      ' error=raw-server-message', ' server-message-canary', ' error=#1234'].map((suffix) => diagnostic + suffix)
+    ...[' private-payload', ' sql=SELECT private_query_canary', ' error=raw-server-message',
+      ' server-message-canary', ' error=#1234'].map((suffix) => diagnostic + suffix)
   ];
   for (const operation of ['query', 'query stream']) {
     for (const message of new Set(invalid)) {
       const bundle = makeBundle(t);
-      appendMessage(bundle, `${operation} failed ${message}`, 'engine', 0, 'Orcas.Query');
+      appendMessage(bundle, operation + ' failed ' + message, 'engine', 0, 'ArkDB.Query');
       const result = auditMysqlV1Logs(bundle.options);
-      assert.equal(result.passed, false, `${operation}: ${message}`);
+      assert.equal(result.passed, false, operation + ': ' + message);
       assert.match(result.violations.join(' '), /unsafe authentication\/protocol\/query format/);
       assert.equal(result.summary, null);
       assert.equal(result.observation, null);
@@ -463,7 +427,6 @@ test('the oldest retained rotation is covered and fragmented SQL is rejected', (
 
 test('safe auth metadata, masks and numeric query diagnostics are not secret disclosures', (t) => {
   const bundle = makeBundle(t);
-  const { OrcaSqlError, queryFailureDiagnostic } = productionQueryDiagnostics();
   for (const message of [
     'scramble plugin=caching_sha2_password (fast)', 'unsupported auth plugin=#1234',
     'auth-switch -> #1234', 'caching_sha2 fast-auth ok', 'caching_sha2 full-auth required',
@@ -472,7 +435,7 @@ test('safe auth metadata, masks and numeric query diagnostics are not secret dis
   for (const message of [
     'LOCAL INFILE requested by server \u2014 rejected (security)', 'ok affectedRows=0 warnings=1',
     'result-set index=0 cols=3', 'query stream ok results=2 rows=50000/50001 dur=3.5ms',
-    'query failed ' + queryFailureDiagnostic(OrcaSqlError.network('synthetic-query-failure'), 0)
+    'query failed kind=Network dur=0ms error=#1234'
   ]) appendMessage(bundle, message, 'engine', 0, 'Orcas.Query');
   appendMessage(bundle, 'host=#1234 user=#1234 schema=#1234 table=#1234 object=#1234 sql=#1234 error=#1234');
   assert.equal(auditMysqlV1Logs(bundle.options).passed, true);

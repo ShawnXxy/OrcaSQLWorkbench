@@ -2,13 +2,27 @@ import { describe, it, expect } from '@ohos/hypium';
 import { SslMode } from '@arkdb/mysql';
 import { ConnectionProfile, DbKind, decodeConnectionProfiles, endpointIdentityChanged } from
   '../../main/ets/features/connections/model/ConnectionProfile';
-import { configFromProfile } from
+import { configFromProfile, profileFromConfig } from
   '../../main/ets/features/connections/model/ConnectionProfileMapper';
 import { QueryHistoryEntry } from '../../main/ets/features/sql-editor/model/QueryHistory';
 import { WorkspaceViewModel } from '../../main/ets/features/sql-editor/services/WorkspaceViewModel';
 
 export default function connectionProfileMapperTest() {
   describe('ConnectionProfileMapper', () => {
+    it('keepsProfileMetadataOutsideDriverOptionsAcrossEdits', 0, () => {
+      const profile = profileWithSchema('saved_schema');
+      const config = configFromProfile(profile);
+      const edited = profileFromConfig(config, profile.id, 'Renamed', profile.driverId);
+      expect(edited.id).assertEqual(profile.id);
+      expect(edited.name).assertEqual('Renamed');
+      expect(edited.driverId).assertEqual(profile.driverId);
+      expect(edited.schema).assertEqual('saved_schema');
+      expect(JSON.stringify(config).includes('"id":')).assertFalse();
+      expect(JSON.stringify(config).includes('"name":')).assertFalse();
+      expect(JSON.stringify(config).includes('"driverId":')).assertFalse();
+      expect(JSON.stringify(config).includes('"password":')).assertFalse();
+    });
+
     it('mapsAHistoryTabsSchemaIntoItsEditorSessionConfig', 0, () => {
       const profile = profileWithSchema('saved_schema');
       const history = new QueryHistoryEntry();

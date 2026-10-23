@@ -6,7 +6,6 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "@arkdb/mysql": "file:../orcasql_core"
+    "@arkdb/mysql": "file:../libs/arkdb-mysql-1.0.1.har"
   }
 }
-

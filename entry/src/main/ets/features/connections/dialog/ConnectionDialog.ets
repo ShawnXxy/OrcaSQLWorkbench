@@ -2,19 +2,22 @@ import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { DbDriver, DbCategory } from '../model/DbDriver';
 import { visibleCategories, availableDriversByCategory, driverById } from '../data/DbDrivers';
 import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
+import { profileFromConfig } from '../model/ConnectionProfileMapper';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { CredentialSaveError, editedPassword } from '../data/CredentialPersistence';
 import {
   ConnectionConfig,
   ConnectionConfigField,
-  ConnectionValidationIssue,
-  OrcaSqlErrorKind,
+  ArkDbErrorKind,
   SslConfig
 } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { fileShare, picker } from '@kit.CoreFileKit';
 import {
   ConnectionFormFeedbackState,
+  ConnectionFormIssue,
+  ConnectionProfileField,
+  connectionFormIssues,
   clearEditedConnectionFieldFeedback,
   dispatchConnectionActionIfValid,
   firstInvalidConnectionTab,
@@ -52,8 +55,8 @@ export function connectionSaveErrorMessage(error: Object,
 }
 
 export function connectionValidationMessageForField(
-  issues: ConnectionValidationIssue[],
-  field: ConnectionConfigField,
+  issues: ConnectionFormIssue[],
+  field: ConnectionConfigField | ConnectionProfileField,
   resolve: ((message: ResourceStr) => string) | null = null
 ): string {
   for (const issue of issues) {
@@ -64,10 +67,10 @@ export function connectionValidationMessageForField(
   return '';
 }
 
-export function connectionValidationResource(issue: ConnectionValidationIssue): ResourceStr {
-  if (issue.error.kind !== OrcaSqlErrorKind.Validation) return issue.error.message;
+export function connectionValidationResource(issue: ConnectionFormIssue): ResourceStr {
+  if (issue.error.kind !== ArkDbErrorKind.Validation) return issue.error.message;
   switch (issue.field) {
-    case ConnectionConfigField.Name: return $r('app.string.validation_name_required');
+    case ConnectionProfileField.Name: return $r('app.string.validation_name_required');
     case ConnectionConfigField.Host: return $r('app.string.validation_host_required');
     case ConnectionConfigField.Port: return $r('app.string.validation_port_range');
     case ConnectionConfigField.User: return $r('app.string.validation_username_required');
@@ -103,10 +106,11 @@ export struct ConnectionDialog {
   @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: (cfg: ConnectionConfig, password: string | undefined, connect: boolean) => Promise<void> =
-    (cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> => Promise.resolve();
-  onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
-    (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
+  onSaved: (profile: ConnectionProfile, password: string | undefined, connect: boolean) => Promise<void> =
+    (profile: ConnectionProfile, password: string | undefined, connect: boolean): Promise<void> => Promise.resolve();
+  onTest: (cfg: ConnectionConfig, password: string, driverId: string) => Promise<TestResult> =
+    (cfg: ConnectionConfig, password: string, driverId: string): Promise<TestResult> =>
+      Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
   startAtForm: boolean = false;
   editTarget: ConnectionProfile | null = null;
@@ -225,9 +229,6 @@ export struct ConnectionDialog {
 
   buildConfig(): ConnectionConfig {
     const cfg = new ConnectionConfig();
-    cfg.id = this.editingId;
-    cfg.driverId = this.currentDriver().id;
-    cfg.name = this.connName;
     cfg.host = this.host.trim();
     const parsedPort = parseConnectionInteger(this.port, 1, 65535);
     cfg.port = parsedPort === null ? Number.NaN : parsedPort;
@@ -260,7 +261,7 @@ export struct ConnectionDialog {
 
   private startConnectionTest(config: ConnectionConfig): void {
     this.testState = 1;
-    this.onTest(config, this.password)
+    this.onTest(config, this.password, this.driverId)
       .then((r: TestResult): void => {
         if (r.ok) {
           this.testState = 2;
@@ -294,7 +295,8 @@ export struct ConnectionDialog {
   private startConnectionSave(config: ConnectionConfig, connect: boolean): void {
     this.savePending = true;
     invokeConnectionSave(
-      (): Promise<void> => this.onSaved(config,
+      (): Promise<void> => this.onSaved(
+        profileFromConfig(config, this.editingId, this.connName, this.driverId),
         editedPassword(this.editTarget !== null, this.initialPassword, this.password), connect)
     ).then(
       (): void => {
@@ -310,10 +312,10 @@ export struct ConnectionDialog {
     );
   }
 
-  private validateConfig(config: ConnectionConfig): ConnectionValidationIssue[] {
-    const issues: ConnectionValidationIssue[] = config.validateIssues();
+  private validateConfig(config: ConnectionConfig): ConnectionFormIssue[] {
+    const issues = connectionFormIssues(this.connName, config);
     const resolve = (message: ResourceStr): string => localizedText(this.appLanguage, message);
-    this.nameError = connectionValidationMessageForField(issues, ConnectionConfigField.Name, resolve);
+    this.nameError = connectionValidationMessageForField(issues, ConnectionProfileField.Name, resolve);
     this.hostError = connectionValidationMessageForField(issues, ConnectionConfigField.Host, resolve);
     this.portError = connectionValidationMessageForField(issues, ConnectionConfigField.Port, resolve);
     this.userError = connectionValidationMessageForField(issues, ConnectionConfigField.User, resolve);
@@ -368,7 +370,7 @@ export struct ConnectionDialog {
     this.testMessage = state.testMessage;
   }
 
-  private clearEditedField(field: ConnectionConfigField): void {
+  private clearEditedField(field: ConnectionConfigField | ConnectionProfileField): void {
     this.applyFeedbackState(clearEditedConnectionFieldFeedback(this.currentFeedbackState(), field));
   }
 
@@ -440,7 +442,7 @@ export struct ConnectionDialog {
         .border({ width: 1, color: this.nameError.length > 0 ? AppColors.warn : AppColors.border })
         .onChange((value: string): void => {
           this.connName = value;
-          this.clearEditedField(ConnectionConfigField.Name);
+          this.clearEditedField(ConnectionProfileField.Name);
         })
         .margin({ bottom: this.nameError.length > 0 ? 0 : 14 })
       if (this.nameError.length > 0) {

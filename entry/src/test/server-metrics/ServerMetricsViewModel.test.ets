@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { InnoDbSnapshot, OrcaSqlError, OrcaSqlErrorKind, QueryActivitySnapshot, ReplicationChannelInfo,
+import { InnoDbSnapshot, ArkDbError, ArkDbErrorKind, QueryActivitySnapshot, ReplicationChannelInfo,
   ReplicationIoRunning, ReplicationSnapshot, ReplicationSqlRunning, ServerMetricsAvailability,
   ServerMetricsCategory, ServerMetricsErrorKind, ServerOverviewSnapshot, ServerProcessInfo,
   ServerProcessSnapshot } from '@arkdb/mysql';
@@ -145,7 +145,7 @@ class FakeMetricsSource implements ServerMetricsSource {
   private next<T>(operation: string, values: Promise<T>[]): Promise<T> {
     this.operations.push(operation);
     if (values.length === 0) {
-      return Promise.reject(OrcaSqlError.protocol('No planned metrics response.'));
+      return Promise.reject(ArkDbError.protocol('No planned metrics response.'));
     }
     return values.shift()!;
   }
@@ -221,7 +221,7 @@ export default function serverMetricsViewModelTest(): void {
       try {
         await model.startPolling(METRICS_POLL_INTERVAL_MS - 1);
       } catch (error) {
-        rejected = error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Validation;
+        rejected = error instanceof ArkDbError && error.kind === ArkDbErrorKind.Validation;
       }
 
       expect(rejected).assertTrue();
@@ -238,7 +238,7 @@ export default function serverMetricsViewModelTest(): void {
       try {
         new ServerMetricsViewModel('profile', 'metrics:other-profile', source, clock, timers);
       } catch (error) {
-        rejected = error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Validation;
+        rejected = error instanceof ArkDbError && error.kind === ArkDbErrorKind.Validation;
       }
 
       expect(rejected).assertTrue();
@@ -421,8 +421,8 @@ export default function serverMetricsViewModelTest(): void {
       const timers = new FakeMetricsTimerPort();
       source.overviewResults.push(Promise.resolve(availableOverview(1000, 10n)));
       source.processResults.push(Promise.resolve(emptyProcesses(1000)));
-      source.innoDbResults.push(Promise.reject(OrcaSqlError.validation('invalid request detail')));
-      source.queryActivityResults.push(Promise.reject(OrcaSqlError.server('raw server detail', 1234, '42000')));
+      source.innoDbResults.push(Promise.reject(ArkDbError.validation('invalid request detail')));
+      source.queryActivityResults.push(Promise.reject(ArkDbError.server('raw server detail', 1234, '42000')));
       source.replicationResults.push(Promise.resolve(emptyReplication(1000)));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
 
@@ -432,10 +432,10 @@ export default function serverMetricsViewModelTest(): void {
       expect(model.state.overview.availability).assertEqual(ServerMetricsCategoryAvailability.Available);
       expect(model.state.innoDb.availability)
         .assertEqual(ServerMetricsCategoryAvailability.UnexpectedFailure);
-      expect(model.state.innoDb.errorKind).assertEqual(OrcaSqlErrorKind.Validation);
+      expect(model.state.innoDb.errorKind).assertEqual(ArkDbErrorKind.Validation);
       expect(model.state.queryActivity.availability)
         .assertEqual(ServerMetricsCategoryAvailability.UnexpectedFailure);
-      expect(model.state.queryActivity.errorKind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(model.state.queryActivity.errorKind).assertEqual(ArkDbErrorKind.Server);
       expect(model.state.queryActivity.errorCode!).assertEqual(1234);
       expect(model.state.queryActivity.errorSqlState!).assertEqual('42000');
       expect(model.state.queryActivity.data).assertNull();
@@ -569,7 +569,7 @@ export default function serverMetricsViewModelTest(): void {
       const source = new FakeMetricsSource();
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
-      source.overviewResults.push(Promise.reject(OrcaSqlError.network('socket detail')));
+      source.overviewResults.push(Promise.reject(ArkDbError.network('socket detail')));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
 
       await model.startPolling(METRICS_POLL_INTERVAL_MS);
@@ -577,13 +577,13 @@ export default function serverMetricsViewModelTest(): void {
       expect(model.state.status).assertEqual(ServerMetricsLoadState.Disconnected);
       expect(model.state.isPolling).assertFalse();
       expect(model.state.completedAtMs).assertNull();
-      expect(model.state.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(model.state.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Network);
       expect(model.state.lifecycleErrorCode).assertNull();
       expect(model.state.lifecycleErrorSqlState).assertNull();
       expect(source.operations.join(',')).assertEqual('overview,close');
       expect(model.state.overview.availability)
         .assertEqual(ServerMetricsCategoryAvailability.UnexpectedFailure);
-      expect(model.state.overview.errorKind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(model.state.overview.errorKind).assertEqual(ArkDbErrorKind.Network);
     });
 
     it('leavesTimeoutCleanupToTheRpcClientAndKeepsTimeoutMetadataAuthoritative', 0, async () => {
@@ -605,7 +605,7 @@ export default function serverMetricsViewModelTest(): void {
 
       expect(worker.postedCount()).assertEqual(3);
       expect(model.state.status).assertEqual(ServerMetricsLoadState.Disconnected);
-      expect(model.state.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(model.state.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Timeout);
       expect(model.state.lifecycleErrorCode).assertNull();
       expect(model.state.lifecycleErrorSqlState).assertNull();
       worker.emitMessage(metricsFailureResponse(cleanupClose));
@@ -613,7 +613,7 @@ export default function serverMetricsViewModelTest(): void {
 
       expect(client.pendingRequestCount).assertEqual(0);
       expect(model.state.status).assertEqual(ServerMetricsLoadState.Disconnected);
-      expect(model.state.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(model.state.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Timeout);
       expect(model.state.lifecycleErrorCode).assertNull();
       expect(model.state.lifecycleErrorSqlState).assertNull();
 
@@ -626,7 +626,7 @@ export default function serverMetricsViewModelTest(): void {
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
       enqueueAvailableRefresh(source, 1000, 10n);
-      source.overviewResults.push(Promise.reject(OrcaSqlError.network('socket detail')));
+      source.overviewResults.push(Promise.reject(ArkDbError.network('socket detail')));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
 
       await model.startPolling(METRICS_POLL_INTERVAL_MS);
@@ -655,8 +655,8 @@ export default function serverMetricsViewModelTest(): void {
       const source = new FakeMetricsSource();
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
-      const closeError = OrcaSqlError.server('close detail', 1234, 'HY000');
-      source.overviewResults.push(Promise.reject(OrcaSqlError.network('socket detail')));
+      const closeError = ArkDbError.server('close detail', 1234, 'HY000');
+      source.overviewResults.push(Promise.reject(ArkDbError.network('socket detail')));
       source.closeResults.push(Promise.reject(closeError));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
       let rejected = false;
@@ -670,7 +670,7 @@ export default function serverMetricsViewModelTest(): void {
       expect(rejected).assertTrue();
       expect(source.operations.join(',')).assertEqual('overview,close');
       expect(model.state.status).assertEqual(ServerMetricsLoadState.Disconnected);
-      expect(model.state.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(model.state.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Server);
       expect(model.state.lifecycleErrorCode!).assertEqual(1234);
       expect(model.state.lifecycleErrorSqlState!).assertEqual('HY000');
       expect(JSON.stringify(model.state).indexOf('close detail')).assertEqual(-1);
@@ -680,9 +680,9 @@ export default function serverMetricsViewModelTest(): void {
       const source = new FakeMetricsSource();
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
-      const closeError = OrcaSqlError.server('timer close detail', 1237, 'HY003');
+      const closeError = ArkDbError.server('timer close detail', 1237, 'HY003');
       enqueueAvailableRefresh(source, 1000, 10n);
-      source.overviewResults.push(Promise.reject(OrcaSqlError.network('timer socket detail')));
+      source.overviewResults.push(Promise.reject(ArkDbError.network('timer socket detail')));
       source.closeResults.push(Promise.reject(closeError));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
 
@@ -691,7 +691,7 @@ export default function serverMetricsViewModelTest(): void {
       await flush();
 
       expect(model.state.status).assertEqual(ServerMetricsLoadState.Disconnected);
-      expect(model.state.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(model.state.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Server);
       expect(model.state.lifecycleErrorCode!).assertEqual(1237);
       expect(model.state.lifecycleErrorSqlState!).assertEqual('HY003');
     });
@@ -700,9 +700,9 @@ export default function serverMetricsViewModelTest(): void {
       const source = new FakeMetricsSource();
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
-      const closeError = OrcaSqlError.server('close detail', 1234, 'HY000');
+      const closeError = ArkDbError.server('close detail', 1234, 'HY000');
       const publications: string[] = [];
-      source.overviewResults.push(Promise.reject(OrcaSqlError.network('socket detail')));
+      source.overviewResults.push(Promise.reject(ArkDbError.network('socket detail')));
       source.closeResults.push(Promise.reject(closeError));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
       model.setChangeListener((): void => {
@@ -722,7 +722,7 @@ export default function serverMetricsViewModelTest(): void {
       const source = new FakeMetricsSource();
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
-      const closeError = OrcaSqlError.server('dispose detail', 1235, 'HY001');
+      const closeError = ArkDbError.server('dispose detail', 1235, 'HY001');
       source.closeResults.push(Promise.reject(closeError));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
 
@@ -745,7 +745,7 @@ export default function serverMetricsViewModelTest(): void {
       expect(rejected).assertTrue();
       expect(repeatedRejected).assertTrue();
       expect(source.operations.join(',')).assertEqual('close');
-      expect(model.state.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(model.state.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Server);
       expect(model.state.lifecycleErrorCode!).assertEqual(1235);
       expect(model.state.lifecycleErrorSqlState!).assertEqual('HY001');
       expect(JSON.stringify(model.state).indexOf('dispose detail')).assertEqual(-1);
@@ -1013,9 +1013,9 @@ export default function serverMetricsViewModelTest(): void {
       const clock = new FakeMetricsClock();
       const timers = new FakeMetricsTimerPort();
       const firstOverview = new Deferred<ServerMetricsCategory<ServerOverviewSnapshot>>();
-      const closeError = OrcaSqlError.server('replacement close detail', 1236, 'HY002');
+      const closeError = ArkDbError.server('replacement close detail', 1236, 'HY002');
       source.overviewResults.push(firstOverview.promise);
-      source.overviewResults.push(Promise.reject(OrcaSqlError.network('socket detail')));
+      source.overviewResults.push(Promise.reject(ArkDbError.network('socket detail')));
       source.closeResults.push(Promise.reject(closeError));
       const model = new ServerMetricsViewModel('profile', 'metrics:profile', source, clock, timers);
       const first = model.refresh();
@@ -1052,11 +1052,11 @@ function enqueueAvailableRefresh(source: FakeMetricsSource, sampledAtUptimeMs: n
 }
 
 function enqueueNonFatalFailures(source: FakeMetricsSource): void {
-  source.overviewResults.push(Promise.reject(OrcaSqlError.server('overview failure', 1000, '42000')));
-  source.processResults.push(Promise.reject(OrcaSqlError.server('process failure', 1001, '42000')));
-  source.innoDbResults.push(Promise.reject(OrcaSqlError.server('innodb failure', 1002, '42000')));
-  source.queryActivityResults.push(Promise.reject(OrcaSqlError.server('query failure', 1003, '42000')));
-  source.replicationResults.push(Promise.reject(OrcaSqlError.server('replication failure', 1004, '42000')));
+  source.overviewResults.push(Promise.reject(ArkDbError.server('overview failure', 1000, '42000')));
+  source.processResults.push(Promise.reject(ArkDbError.server('process failure', 1001, '42000')));
+  source.innoDbResults.push(Promise.reject(ArkDbError.server('innodb failure', 1002, '42000')));
+  source.queryActivityResults.push(Promise.reject(ArkDbError.server('query failure', 1003, '42000')));
+  source.replicationResults.push(Promise.reject(ArkDbError.server('replication failure', 1004, '42000')));
 }
 
 function availableOverview(sampledAtUptimeMs: number, counterValue: bigint):

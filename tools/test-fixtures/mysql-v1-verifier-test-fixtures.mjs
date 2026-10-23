@@ -1,40 +1,7 @@
-import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-
-let queryDiagnostics;
-
-export function productionQueryDiagnostics() {
-  if (queryDiagnostics !== undefined) return queryDiagnostics;
-  const { transformSync } = createRequire(new URL('../sql-editor-web/package.json', import.meta.url))('esbuild');
-  const core = new URL('../../orcasql_core/src/main/ets/', import.meta.url);
-  const connection = readFileSync(new URL('mysql/MySqlConnection.ets', core), 'utf8');
-  const logger = readFileSync(new URL('core/diagnostics/Logger.ets', core), 'utf8');
-  const functions = [
-    'queryFailureDiagnostic', 'diagnosticDurationMs', 'isSafeSqlState', 'errorKindLogValue',
-    'authPluginLogValue'
-  ].map((name) => {
-    const match = connection.match(new RegExp(`^(?:export )?function ${name}\\([\\s\\S]*?^\\}`, 'm'));
-    assert.ok(match, `missing production diagnostic function: ${name}`);
-    return match[0];
-  });
-  const methods = ['mask', 'errorToken'].map((name) => {
-    const match = logger.match(new RegExp(`^  static ${name}\\([\\s\\S]*?^  \\}`, 'm'));
-    assert.ok(match, `missing production logger method: ${name}`);
-    return match[0];
-  });
-  // Execute the pure producer code, without loading sockets or native log sinks.
-  const source = readFileSync(new URL('core/model/OrcaSqlError.ets', core), 'utf8') +
-    `\nclass Logger {\n${methods.join('\n')}\n}\n` + functions.join('\n');
-  const { code } = transformSync(source, { loader: 'ts', format: 'cjs', target: 'node22' });
-  const module = { exports: {} };
-  new Function('module', 'exports', code)(module, module.exports);
-  queryDiagnostics = module.exports;
-  return queryDiagnostics;
-}
 
 export function syntheticBinding(scenarioId = 'logging-pii-audit') {
   const binding = {
@@ -78,7 +45,6 @@ export function syntheticLogLine(tag, message, second = 10, level = 'I') {
 }
 
 export function syntheticLogBundle(t, categories) {
-  const { OrcaSqlError, queryFailureDiagnostic } = productionQueryDiagnostics();
   const root = syntheticEvidenceRoot(t);
   const binding = syntheticBinding();
   const manifest = {
@@ -111,8 +77,8 @@ export function syntheticLogBundle(t, categories) {
     syntheticLogLine('Orcas.Conn', 'handshake family=MySQL plugin=mysql_native_password'));
   replaceSyntheticLog(bundle, 'engine', 0,
     syntheticLogLine('Orcas.Worker', 'op=serverMetrics sessions=1', 20) +
-    syntheticLogLine('Orcas.Query', 'query failed ' +
-      queryFailureDiagnostic(OrcaSqlError.server('synthetic-query-failure', 1064, '42000'), 25), 20));
+    syntheticLogLine('Orcas.Query',
+      'query failed kind=Server code=1064 sqlState=42000 dur=25ms error=#1234', 20));
   for (const category of categories) {
     let anchor = { stream: 'engine', rotation: 1, line: 5 };
     if (['password', 'credential'].includes(category)) anchor = { stream: 'main', rotation: 1, line: 2 };

@@ -53,7 +53,7 @@ const sources = new Map([
     'release/release-version.mjs', 'release/prepare-release-version.mjs',
     'shared/release-io.mjs', 'release/release-credentials.mjs',
     'release/sdk-signing-provider.mjs', 'release/toolchain-zip.mjs',
-    'release/app-release-artifact.mjs', 'harmonyos/run-hvigor.mjs',
+    'release/app-release-artifact.mjs', 'harmonyos/run-hvigor.mjs', 'checks/check-arkdb-driver.mjs',
     'release/check-release-readiness.mjs', 'release/delivery-readiness.mjs',
     'shared/source-fingerprint.mjs', 'evidence/check-mysql-v1-evidence.mjs',
     'evidence/mysql-v1-evidence-input.mjs'

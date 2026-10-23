@@ -1,7 +1,8 @@
+import { AppLogTag } from '../infrastructure/logging/AppLogTag';
 import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { systemDateTime } from '@kit.BasicServicesKit';
-import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, OrcaSqlErrorKind,
-  OrcaSqlError, Logger, LogLevel, LogTag, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
+import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, ArkDbErrorKind,
+  ArkDbError, Logger, LogLevel, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
   QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef } from '@arkdb/mysql';
 import type { DbConnection, DbExecutionController, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
 import type { DriverCapabilities, ServerMetricsProvider } from '@arkdb/mysql';
@@ -182,18 +183,18 @@ workerPort.onmessage = (e: MessageEvents): void => {
   }
   if (req.op === 'cancelOpening') {
     if (!Number.isSafeInteger(req.targetRequestId) || req.targetRequestId <= 0) {
-      Logger.w(LogTag.Worker, 'Invalid connection opening cancellation');
+      Logger.w(AppLogTag.Worker, 'Invalid connection opening cancellation');
       return;
     }
     sessions.cancelOpeningRequest(req.targetRequestId).catch((error: Object): void => {
-      Logger.w(LogTag.Worker, 'Connection opening cancellation cleanup failed');
+      Logger.w(AppLogTag.Worker, 'Connection opening cancellation cleanup failed');
     });
     return;
   }
   if (isMetricsOperation(req.op) || req.op === 'shutdownWorker') {
-    Logger.d(LogTag.Worker, 'op=' + req.op + ' sessions=' + sessions.size);
+    Logger.d(AppLogTag.Worker, 'op=' + req.op + ' sessions=' + sessions.size);
   } else {
-    Logger.d(LogTag.Worker, 'op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
+    Logger.d(AppLogTag.Worker, 'op=' + req.op + ' connId=' + req.connId + ' sessions=' + sessions.size);
   }
   if (req.op === 'connect') {
     handleConnect(req);
@@ -247,10 +248,10 @@ workerPort.onmessage = (e: MessageEvents): void => {
 
 // Last-resort safety nets: surface anything that escapes a handler's try/catch.
 workerPort.onerror = (e: ErrorEvent): void => {
-  Logger.e(LogTag.Worker, 'uncaught worker error=' + Logger.errorToken(e as Object));
+  Logger.e(AppLogTag.Worker, 'uncaught worker error=' + Logger.errorToken(e as Object));
 };
 workerPort.onmessageerror = (e: MessageEvents): void => {
-  Logger.e(LogTag.Worker, 'message deserialization error');
+  Logger.e(AppLogTag.Worker, 'message deserialization error');
 };
 
 function levelFromNumber(n: number): LogLevel {
@@ -277,7 +278,7 @@ function handleInit(req: RpcRequest): void {
   if (req.logDir.length > 0) {
     Logger.enableFileSink(req.logDir, 'engine', level);
   }
-  Logger.i(LogTag.Worker, 'engine logging ready level=' + req.logLevel);
+  Logger.i(AppLogTag.Worker, 'engine logging ready level=' + req.logLevel);
 }
 
 function sslModeFromString(s: string): SslMode {
@@ -298,8 +299,6 @@ function sslModeFromString(s: string): SslMode {
 
 function buildConfig(req: RpcRequest): ConnectionConfig {
   const cfg = new ConnectionConfig();
-  cfg.driverId = req.driverId;
-  cfg.name = sessionIdFor(req).length > 0 ? sessionIdFor(req) : 'session';
   cfg.host = req.host;
   cfg.port = req.port;
   cfg.user = req.user;
@@ -307,7 +306,6 @@ function buildConfig(req: RpcRequest): ConnectionConfig {
     cfg.defaultSchema = req.database;
   }
   cfg.connectTimeoutMs = req.connectTimeoutMs;
-  cfg.charset = req.charset;
   cfg.autocommit = req.autocommit;
   const ssl = new SslConfig();
   ssl.mode = sslModeFromString(req.sslMode);
@@ -322,7 +320,7 @@ function buildConfig(req: RpcRequest): ConnectionConfig {
 
 function applyError(resp: RpcResponse, err: Object): void {
   resp.ok = false;
-  if (err instanceof OrcaSqlError) {
+  if (err instanceof ArkDbError) {
     resp.errorKind = String(err.kind);
     resp.errorCode = err.code !== undefined ? err.code : 0;
     resp.errorSqlState = err.sqlState !== undefined ? err.sqlState : '';
@@ -369,17 +367,17 @@ function fillConnectionDetails(resp: RpcResponse, connection: DbConnection,
 
 function handleUnsupportedVersion(req: RpcRequest): void {
   if (req.id === 0) {
-    Logger.e(LogTag.Worker, 'ignored unsupported RPC version=' + req.version);
+    Logger.e(AppLogTag.Worker, 'ignored unsupported RPC version=' + req.version);
     return;
   }
   const resp = newResponse(req);
-  applyError(resp, OrcaSqlError.protocol('Unsupported RPC version: ' + req.version));
+  applyError(resp, ArkDbError.protocol('Unsupported RPC version: ' + req.version));
   workerPort.postMessage(resp);
 }
 
 function handleUnknownOperation(req: RpcRequest): void {
   const resp = newResponse(req);
-  applyError(resp, OrcaSqlError.protocol('Unknown RPC operation: ' + req.op));
+  applyError(resp, ArkDbError.protocol('Unknown RPC operation: ' + req.op));
   workerPort.postMessage(resp);
 }
 
@@ -413,15 +411,15 @@ async function handleConnect(req: RpcRequest): Promise<void> {
     await opening;
     resp.ok = true;
     fillConnectionDetails(resp, conn, factory.capabilities);
-    Logger.i(LogTag.Worker, 'connect OK connId=' + req.connId + ' sessions=' + sessions.size);
+    Logger.i(AppLogTag.Worker, 'connect OK connId=' + req.connId + ' sessions=' + sessions.size);
   } catch (err) {
     applyError(resp, err);
-    Logger.e(LogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind);
+    Logger.e(AppLogTag.Worker, 'connect FAILED connId=' + req.connId + ' kind=' + resp.errorKind);
     if (!registryOwnsConnection && connection !== null) {
       try {
         await connection.close();
       } catch (e) {
-        Logger.d(LogTag.Worker, 'close after failed connect error=' + Logger.errorToken(e as Object));
+        Logger.d(AppLogTag.Worker, 'close after failed connect error=' + Logger.errorToken(e as Object));
       }
     }
   }
@@ -449,7 +447,7 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
     await opening;
     resp.ok = true;
     fillConnectionDetails(resp, candidate, factory.capabilities);
-    Logger.i(LogTag.Worker, 'editor session open sessionId=' + sessionIdFor(req) +
+    Logger.i(AppLogTag.Worker, 'editor session open sessionId=' + sessionIdFor(req) +
       ' profileId=' + profileId);
   } catch (err) {
     applyError(resp, err);
@@ -457,14 +455,14 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
       try {
         await controlConnection.close();
       } catch (error) {
-        Logger.w(LogTag.Worker, 'close after failed control creation error=' + Logger.errorToken(error));
+        Logger.w(AppLogTag.Worker, 'close after failed control creation error=' + Logger.errorToken(error));
       }
     }
     if (!editorRegistryOwnsConnection && conn !== null) {
       try {
         await conn.close();
       } catch (error) {
-        Logger.d(LogTag.Worker, 'close after failed editor open error=' +
+        Logger.d(AppLogTag.Worker, 'close after failed editor open error=' +
           Logger.errorToken(error as Object));
       }
     }
@@ -480,7 +478,7 @@ async function handleOpenMetricsSession(req: RpcRequest): Promise<void> {
     ensureMetricsIdentity(req);
     const factory: DbDriverFactory = driverFactoryById(req.driverId);
     if (!factory.capabilities.supportsServerMetrics) {
-      throw OrcaSqlError.validation('Server metrics are not supported by this database driver.');
+      throw ArkDbError.validation('Server metrics are not supported by this database driver.');
     }
     const config = buildConfig(req);
     const configErrors = config.validate();
@@ -491,15 +489,15 @@ async function handleOpenMetricsSession(req: RpcRequest): Promise<void> {
     await sessions.openMetrics(profileIdFor(req), conn, provider);
     resp.ok = true;
     fillConnectionDetails(resp, conn, factory.capabilities);
-    Logger.i(LogTag.Worker, 'metrics session open sessions=' + sessions.size);
+    Logger.i(AppLogTag.Worker, 'metrics session open sessions=' + sessions.size);
   } catch (err) {
     applyMetricsError(resp, err);
-    Logger.e(LogTag.Worker, 'metrics session open FAILED kind=' + resp.errorKind);
+    Logger.e(AppLogTag.Worker, 'metrics session open FAILED kind=' + resp.errorKind);
     if (!registryOwnsConnection && conn !== null) {
       try {
         await conn.close();
       } catch (error) {
-        Logger.d(LogTag.Worker, 'close after failed metrics open error=' + Logger.errorToken(error as Object));
+        Logger.d(AppLogTag.Worker, 'close after failed metrics open error=' + Logger.errorToken(error as Object));
       }
     }
   }
@@ -509,7 +507,7 @@ async function handleOpenMetricsSession(req: RpcRequest): Promise<void> {
 function ensureMetricsIdentity(req: RpcRequest): void {
   const expectedSessionId = 'metrics:' + profileIdFor(req);
   if (req.sessionKind !== 'metrics' || req.sessionId !== expectedSessionId || req.connId !== expectedSessionId) {
-    throw OrcaSqlError.protocol('Invalid metrics session identity.');
+    throw ArkDbError.protocol('Invalid metrics session identity.');
   }
 }
 
@@ -518,13 +516,13 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   const timing = createStatementTimingTracker(req.statementId);
   if (!Number.isSafeInteger(req.statementTimeoutMs) || req.statementTimeoutMs < 0 ||
     req.statementTimeoutMs > MAX_STATEMENT_TIMEOUT_MS) {
-    applyError(resp, OrcaSqlError.validation('statementTimeoutMs must be between 0 and ' +
+    applyError(resp, ArkDbError.validation('statementTimeoutMs must be between 0 and ' +
       MAX_STATEMENT_TIMEOUT_MS + '.'));
     workerPort.postMessage(resp);
     return;
   }
   if (req.statementTimeoutMs > 0 && !sessions.hasControl(profileIdFor(req))) {
-    applyError(resp, OrcaSqlError.validation('Statement timeout requires graceful cancellation support.'));
+    applyError(resp, ArkDbError.validation('Statement timeout requires graceful cancellation support.'));
     workerPort.postMessage(resp);
     return;
   }
@@ -532,7 +530,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   try {
     active = activeStatements.register(req.id, profileIdFor(req), sessionIdFor(req), req.runId, req.statementId);
   } catch (error) {
-    applyError(resp, OrcaSqlError.validation('A unique statementId is required.'));
+    applyError(resp, ArkDbError.validation('A unique statementId is required.'));
     workerPort.postMessage(resp);
     return;
   }
@@ -576,22 +574,22 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     const terminalErrorKind = terminalErrorKindAfterTruncation(
       summary.truncationInterrupted, active.interruptKind);
     if (terminalErrorKind === 'cancelled') {
-      applyError(resp, OrcaSqlError.cancelled('Statement cancelled.'));
+      applyError(resp, ArkDbError.cancelled('Statement cancelled.'));
     } else if (terminalErrorKind === 'timeout') {
-      applyError(resp, OrcaSqlError.timeout('Statement timed out.'));
+      applyError(resp, ArkDbError.timeout('Statement timed out.'));
     } else {
       resp.dataJson = JSON.stringify(data);
       resp.ok = true;
     }
   } catch (err) {
     if (active.interruptKind === StatementInterruptKind.Force) {
-      applyError(resp, OrcaSqlError.network('Editor session force-disconnected; statement outcome is unknown.'));
-    } else if (err instanceof OrcaSqlError && sessions.isInterruptionError(active.profileId, err) &&
+      applyError(resp, ArkDbError.network('Editor session force-disconnected; statement outcome is unknown.'));
+    } else if (err instanceof ArkDbError && sessions.isInterruptionError(active.profileId, err) &&
       active.interruptKind === StatementInterruptKind.User) {
-      applyError(resp, OrcaSqlError.cancelled('Statement cancelled.'));
-    } else if (err instanceof OrcaSqlError && sessions.isInterruptionError(active.profileId, err) &&
+      applyError(resp, ArkDbError.cancelled('Statement cancelled.'));
+    } else if (err instanceof ArkDbError && sessions.isInterruptionError(active.profileId, err) &&
       active.interruptKind === StatementInterruptKind.Timeout) {
-      applyError(resp, OrcaSqlError.timeout('Statement timed out.'));
+      applyError(resp, ArkDbError.timeout('Statement timed out.'));
     } else {
       applyError(resp, err);
     }
@@ -624,7 +622,7 @@ function postTimingProgress(req: RpcRequest, progress: StatementTimingProgress):
   try {
     workerPort.postMessage(event);
   } catch (error) {
-    Logger.w(LogTag.Worker, 'statement timing progress unavailable statementId=' + req.statementId);
+    Logger.w(AppLogTag.Worker, 'statement timing progress unavailable statementId=' + req.statementId);
   }
 }
 
@@ -642,7 +640,7 @@ function createStatementTimingTracker(statementId: string): StatementTimingTrack
 }
 
 function logTimingUnavailable(statementId: string, phase: string): void {
-  Logger.w(LogTag.Worker, 'statement timing ' + phase + ' unavailable statementId=' + statementId);
+  Logger.w(AppLogTag.Worker, 'statement timing ' + phase + ' unavailable statementId=' + statementId);
 }
 
 async function handleCloseEditorSession(req: RpcRequest): Promise<void> {
@@ -687,7 +685,7 @@ async function handleListServerProcesses(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
     if (!Number.isSafeInteger(req.metricsLimit) || req.metricsLimit < 1 || req.metricsLimit > 100) {
-      throw OrcaSqlError.validation('Process metrics limit must be between 1 and 100.');
+      throw ArkDbError.validation('Process metrics limit must be between 1 and 100.');
     }
     const category = await sessions.withServerMetrics(req.profileId, req.sessionId,
       async (metrics: ServerMetricsProvider) => await metrics.listProcesses(req.metricsLimit));
@@ -740,7 +738,7 @@ async function handleReadReplicationStatus(req: RpcRequest): Promise<void> {
 
 function handleInvalidMetricsRequest(req: RpcRequest): void {
   const resp = metricsResponseFor(req);
-  applyMetricsError(resp, OrcaSqlError.protocol('Invalid metrics RPC request.'));
+  applyMetricsError(resp, ArkDbError.protocol('Invalid metrics RPC request.'));
   postMetricsResponse(resp);
 }
 
@@ -781,7 +779,7 @@ function applyMetricsError(resp: RpcResponse, err: Object): void {
   resp.errorKind = 'protocol';
   resp.errorCode = 0;
   resp.errorSqlState = '';
-  if (err instanceof OrcaSqlError) {
+  if (err instanceof ArkDbError) {
     resp.errorKind = String(err.kind);
     resp.errorCode = err.code !== undefined && Number.isSafeInteger(err.code) ? err.code : 0;
     resp.errorSqlState = err.sqlState !== undefined && err.sqlState.length === 5 ? err.sqlState : '';
@@ -844,7 +842,7 @@ function requestStatementTimeout(expected: ActiveStatementRecord): void {
       settleCancellationAcknowledgements(active, streamAcks, false);
       activeStatements.clearInterrupt(active, StatementInterruptKind.Timeout);
       postStatementProgress(active, 'timeoutCancelFailed');
-      Logger.w(LogTag.Worker, 'statement timeout cancellation failed statementId=' + active.statementId);
+      Logger.w(AppLogTag.Worker, 'statement timeout cancellation failed statementId=' + active.statementId);
     }
   );
 }
@@ -860,7 +858,7 @@ async function requestStatementTruncation(expected: ActiveStatementRecord): Prom
   } catch (error) {
     settleCancellationAcknowledgements(active, streamAcks, false);
     activeStatements.clearInterrupt(active, StatementInterruptKind.Truncation);
-    Logger.w(LogTag.Worker, 'statement truncation cancellation unavailable statementId=' + active.statementId);
+    Logger.w(AppLogTag.Worker, 'statement truncation cancellation unavailable statementId=' + active.statementId);
     return false;
   }
 }
@@ -909,7 +907,7 @@ async function handleSessionOperation(req: RpcRequest): Promise<void> {
 async function handleListDatabases(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
-    Logger.d(LogTag.Worker, 'listDatabases connId=' + req.connId);
+    Logger.d(AppLogTag.Worker, 'listDatabases connId=' + req.connId);
     const schemas = await sessions.withMetadata(sessionIdFor(req),
       async (metadata: MetadataProvider) => await metadata.listSchemas(''));
     const names: string[] = [];
@@ -918,10 +916,10 @@ async function handleListDatabases(req: RpcRequest): Promise<void> {
     }
     resp.ok = true;
     resp.dataJson = JSON.stringify(names);
-    Logger.d(LogTag.Worker, 'listDatabases OK rows=' + names.length);
+    Logger.d(AppLogTag.Worker, 'listDatabases OK rows=' + names.length);
   } catch (err) {
     applyError(resp, err);
-    Logger.e(LogTag.Worker, 'listDatabases FAILED kind=' + resp.errorKind);
+    Logger.e(AppLogTag.Worker, 'listDatabases FAILED kind=' + resp.errorKind);
   }
   workerPort.postMessage(resp);
 }
@@ -1015,7 +1013,7 @@ async function handleDisconnect(req: RpcRequest): Promise<void> {
     resp.ok = true;
   } catch (error) {
     applyError(resp, error as Object);
-    Logger.d(LogTag.Worker, 'close on disconnect connId=' + req.connId +
+    Logger.d(AppLogTag.Worker, 'close on disconnect connId=' + req.connId +
       ' error=' + Logger.errorToken(error as Object));
   }
   workerPort.postMessage(resp);
@@ -1031,7 +1029,7 @@ async function handleShutdownWorker(req: RpcRequest): Promise<void> {
     resp.ok = true;
   } catch (err) {
     applyError(resp, err);
-    Logger.d(LogTag.Worker, 'close on worker shutdown error=' + Logger.errorToken(err as Object));
+    Logger.d(AppLogTag.Worker, 'close on worker shutdown error=' + Logger.errorToken(err as Object));
   }
   workerPort.postMessage(resp);
 }
@@ -1042,5 +1040,5 @@ function objectKindFromString(objectType: string): DbObjectKind {
   if (objectType === 'routines') return DbObjectKind.Routine;
   if (objectType === 'triggers') return DbObjectKind.Trigger;
   if (objectType === 'events') return DbObjectKind.Event;
-  throw OrcaSqlError.validation('Unknown object type: ' + objectType);
+  throw ArkDbError.validation('Unknown object type: ' + objectType);
 }

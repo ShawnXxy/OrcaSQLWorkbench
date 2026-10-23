@@ -14,7 +14,7 @@ test('fails on hvigor ERROR output when Hvigor exits zero', async (t) => {
   const output = `${result.stdout}${result.stderr}`;
 
   assert.equal(result.status, 1);
-  assert.match(output, /FAILED orcasql_core \(exit 0, 1 error lines\)/);
+  assert.match(output, /FAILED entry \(exit 0, 1 error lines\)/);
   assert.match(output, /hvigor ERROR: simulated assertion failure/);
   assert.match(output, /ArkTS unit tests failed/);
 });
@@ -25,7 +25,7 @@ test('fails on a non-zero Hvigor exit without assertion output', async (t) => {
   const output = `${result.stdout}${result.stderr}`;
 
   assert.equal(result.status, 1);
-  assert.match(output, /FAILED orcasql_core \(exit 9, 0 error lines\)/);
+  assert.match(output, /FAILED entry \(exit 9, 0 error lines\)/);
   assert.match(output, /simulated build failure/);
 });
 
@@ -35,14 +35,14 @@ test('reports Hvigor invocation errors without an uncaught stack', () => {
   const output = `${result.stdout}${result.stderr}`;
 
   assert.equal(result.status, 1);
-  assert.match(output, /FAILED orcasql_core \(Hvigor invocation failed\)/);
+  assert.match(output, /FAILED entry \(Hvigor invocation failed\)/);
   assert.match(output, /hvigorw not found/);
   assert.match(output, /ArkTS unit tests failed/);
   assert.doesNotMatch(output, /\s+at runHvigor /);
 });
 
 function runStrictRunner(executable) {
-  return spawnSync(process.execPath, [runnerPath, 'orcasql_core'], {
+  return spawnSync(process.execPath, [runnerPath, 'entry'], {
     encoding: 'utf8',
     env: {
       ...process.env,

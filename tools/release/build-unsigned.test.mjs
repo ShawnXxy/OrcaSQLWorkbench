@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { run } from './build-unsigned.mjs';
 import { isGuardedUnsignedWorkflow, releaseSourceViolation } from './release-policy.mjs';
 import { sha256 } from '../shared/release-io.mjs';
-import { makeHar, makeZip } from '../test-fixtures/toolchain-test-fixtures.mjs';
+import { makeZip } from '../test-fixtures/toolchain-test-fixtures.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const workflowPath = new URL('../../.github/workflows/build.yml', import.meta.url);
@@ -73,8 +73,10 @@ test('approved unsigned orchestration produces only verified artifacts without f
   assert.equal(report.signed, false);
   assert.equal(report.published, false);
   assert.deepEqual(report.artifacts.map((artifact) => artifact.fileName),
-    ['orcasql_core.har', 'entry-default-unsigned.hap']);
-  assert.equal(fixture.calls.length, 3);
+    ['arkdb-mysql-1.0.1.har', 'entry-default-unsigned.hap']);
+  assert.equal(fixture.calls.length, 2);
+  assert.deepEqual(await readFile(join(fixture.root, 'build', 'ci-unsigned', 'arkdb-mysql-1.0.1.har')),
+    await readFile(join(root, 'libs', 'arkdb-mysql-1.0.1.har')));
   for (const call of fixture.calls) {
     assert.equal(call.options.env.GITHUB_TOKEN, undefined);
     assert.equal(call.options.env.RELEASE_SECRET, undefined);
@@ -169,7 +171,7 @@ test('native diagnostic failures cannot create an unsigned-success manifest', as
 });
 
 test('restore and compilation failures remove the owned toolchain and permit retry', async (t) => {
-  for (const failedTask of [1, 2, 3]) {
+  for (const failedTask of [1, 2]) {
     const fixture = await buildFixture(t);
     await assert.rejects(fixture.run((task) => task === failedTask
       ? { status: 1, stdout: '', stderr: 'synthetic native failure' } : undefined), /Unsigned .* failed/);
@@ -211,14 +213,14 @@ test('failed validation preserves a modified toolchain for inspection', async (t
   assert.equal(await readFile(join(fixture.root, 'installed', 'tool', 'node.exe'), 'utf8'), 'foreign contents');
 });
 
-test('rejects an aliased native artifact before copying it to the output directory', async (t) => {
+test('rejects an aliased imported HAR before copying it to the output directory', async (t) => {
   const fixture = await buildFixture(t);
   fixture.afterBuild = () => {
-    linkSync(join(fixture.root, 'orcasql_core', 'build', 'default', 'outputs', 'default', 'orcasql_core.har'),
+    linkSync(join(fixture.root, 'libs', 'arkdb-mysql-1.0.1.har'),
       join(fixture.root, 'artifact-alias.har'));
   };
   await assert.rejects(fixture.run(), /single-link file/);
-  await assert.rejects(stat(join(fixture.root, 'build', 'ci-unsigned', 'orcasql_core.har')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(fixture.root, 'build', 'ci-unsigned', 'arkdb-mysql-1.0.1.har')), { code: 'ENOENT' });
   await assert.rejects(stat(join(fixture.root, 'build', 'ci-unsigned', 'manifest.json')), { code: 'ENOENT' });
 });
 
@@ -235,7 +237,14 @@ async function buildFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-unsigned-build-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
   const files = {
-    'build-profile.json5': JSON.stringify({ app: { signingConfigs: [] } }),
+    'build-profile.json5': JSON.stringify({
+      app: { signingConfigs: [] }, modules: [{ name: 'entry', srcPath: './entry' }]
+    }),
+    'entry/oh-package.json5': await readFile(new URL('../../entry/oh-package.json5', import.meta.url), 'utf8'),
+    'release/config/arkdb-driver.json':
+      await readFile(new URL('../../release/config/arkdb-driver.json', import.meta.url), 'utf8'),
+    'libs/arkdb-mysql-1.0.1.har':
+      await readFile(new URL('../../libs/arkdb-mysql-1.0.1.har', import.meta.url)),
     'AppScope/app.json5': JSON.stringify({ app: { vendor: 'example', bundleName: 'dev.example.fixture' } }),
     'entry/src/main/ets/App.ets': 'synthetic source',
     'release/config/release-prerequisites.json': JSON.stringify({
@@ -293,15 +302,6 @@ async function buildFixture(t) {
       const failed = failure?.(calls.length);
       if (failed !== undefined) return failed;
       if (calls.length === 2) {
-        const artifact = join(root, 'orcasql_core', 'build', 'default', 'outputs', 'default', 'orcasql_core.har');
-        mkdirSync(dirname(artifact), { recursive: true });
-        writeFileSync(artifact, makeHar([
-          { name: 'package/Index.d.ets', data: 'fixture' },
-          { name: 'package/oh-package.json5', data: '{}' },
-          { name: 'package/ets/modules.abc', data: 'fixture' }
-        ]));
-      }
-      if (calls.length === 3) {
         const artifact = join(root, 'entry', 'build', 'default', 'outputs', 'default', 'entry-default-unsigned.hap');
         mkdirSync(dirname(artifact), { recursive: true });
         writeFileSync(artifact, makeZip(['module.json', 'ets/modules.abc', 'resources.index', 'pack.info']

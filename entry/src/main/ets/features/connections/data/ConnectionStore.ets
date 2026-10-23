@@ -1,7 +1,8 @@
+import { AppLogTag } from '../../../infrastructure/logging/AppLogTag';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { ConnectionProfile, decodeConnectionProfiles } from '../model/ConnectionProfile';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 
 const STORE_NAME: string = 'orcasql_connections';
 const KEY: string = 'profiles';
@@ -55,7 +56,7 @@ export class RecoverableConnectionStore {
       this.recovered = true;
       return profiles;
     } catch (e) {
-      Logger.w(LogTag.Store, 'connection recovery failed; writes blocked error=' +
+      Logger.w(AppLogTag.Store, 'connection recovery failed; writes blocked error=' +
         Logger.errorToken(e as Object));
       throw new Error(CONNECTION_RECOVERY_ERROR);
     }

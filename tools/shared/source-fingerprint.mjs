@@ -8,10 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseJson5Document } from '../release/check-release-readiness.mjs';
 
 const DEFAULT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+// Former core paths remain part of historical-commit fingerprinting.
 const INCLUDED_DIRECTORIES = Object.freeze([
   'AppScope/resources/',
   'entry/src/main/ets/',
   'entry/src/main/resources/',
+  'libs/',
   'orcasql_core/src/main/ets/'
 ]);
 const INCLUDED_FILES = new Set([
@@ -24,6 +26,7 @@ const INCLUDED_FILES = new Set([
   'entry/hvigorfile.ts',
   'entry/oh-package.json5',
   'entry/obfuscation-rules.txt',
+  'release/config/arkdb-driver.json',
   'orcasql_core/Index.ets',
   'orcasql_core/build-profile.json5',
   'orcasql_core/consumer-rules.txt',

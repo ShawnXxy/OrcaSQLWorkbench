@@ -1,4 +1,4 @@
-import { OrcaSqlError } from '@arkdb/mysql';
+import { ArkDbError } from '@arkdb/mysql';
 import { StatementCancellationFlight } from './StatementCancellationFlight';
 
 export enum StatementInterruptKind {
@@ -18,7 +18,7 @@ export class ActiveStatementRecord {
   executionFinished: boolean = false;
   interruptKind: StatementInterruptKind = StatementInterruptKind.None;
   cancellation: StatementCancellationFlight = new StatementCancellationFlight();
-  cancellationFailure: OrcaSqlError | null = null;
+  cancellationFailure: ArkDbError | null = null;
 
   constructor(requestId: number, profileId: string, sessionId: string, runId: string, statementId: string) {
     this.requestId = requestId;
