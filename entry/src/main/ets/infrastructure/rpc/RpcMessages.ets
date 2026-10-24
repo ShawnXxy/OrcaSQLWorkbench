@@ -53,7 +53,6 @@ export class RpcRequest {
   sslCipherSuites: string = '';
   connectTimeoutMs: number = 10000;
   openDeadlineMs: number = 0;
-  charset: string = 'utf8mb4';
   autocommit: boolean = true;
   driverId: string = 'mysql';
 

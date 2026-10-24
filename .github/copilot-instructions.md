@@ -15,7 +15,7 @@ Repository context: [`AGENTS.md`](../AGENTS.md). Read it first.
 
 - Anything `npm run check:architecture` already enforces ([`tools/checks/check-architecture.mjs`](../tools/checks/check-architecture.mjs)): MySQL SQL leaking into UI layers, retired source directories, `backup_config.json` excludes, and driver-registry composition. It runs on every pull request.
 - The generated CodeMirror bundle under `entry/src/main/resources/rawfile/editor/`.
-- Protocol code that mirrors `mysql2` / `mysqljs`. It is a deliberate port — see [`AGENTS.md`](../AGENTS.md).
+- Internals of the vendored ArkDB HAR; driver implementation reviews belong in ArkDB.
 - Dependency manifests and lockfiles.
 
 ## Scrutinize
@@ -44,7 +44,7 @@ No `any`, structural typing, `globalThis`, `Function.call` / `.apply` / `.bind`,
 
 ### Portability (§4.2, §4.4)
 
-`orcasql_core` imports no UI code and ships as `@arkdb/mysql`. It must stay extractable without change. Deep imports that bypass `orcasql_core/Index.ets` break that contract.
+Workbench imports only `@arkdb/mysql` from its pinned HAR. Profiles, credentials, form validation and app tags remain app-owned. General driver-interface fixes belong in ArkDB, not a copied local driver or Workbench-specific compatibility exports.
 
 ### Bounded results
 

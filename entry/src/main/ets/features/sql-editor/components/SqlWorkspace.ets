@@ -102,11 +102,12 @@ export struct SqlWorkspace {
   @Prop @Watch('onWorkspaceMetadataRefresh') metadataRefreshToken: string;
   @Prop @Watch('onWorkspaceRuntimeRefresh') workspaceRuntimeRevision: number;
   @Prop @Watch('onEditorGuardStateChanged') profileOperationActive: boolean;
-  @Prop @Watch('onObjectBrowserActionRequest') objectActionRevision: number;
   @Prop objectActionKind: string;
   @Prop objectActionProfileId: string;
   @Prop objectActionSchema: string;
   @Prop objectActionText: string;
+  // The complete payload must be present when the watched revision changes.
+  @Prop @Watch('onObjectBrowserActionRequest') objectActionRevision: number;
   @State private editorStatus: string = 'Loading local editor...';
   @State private draftRecoveryRequired: boolean = false;
   @State private draftRecoveryMessage: string = DRAFT_RECOVERY_WARNING;

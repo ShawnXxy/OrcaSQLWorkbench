@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | OrcaSQL — HarmonyOS database client |
 | **Status** | MySQL v1 in progress — connector, object browser, SQL editor, bounded results, and MySQL 5.7/8.x/9.x server-metrics source selection are implemented; production-readiness and live compatibility evidence remain in the roadmap |
-| **Last updated** | 2026-08-31 |
+| **Last updated** | 2026-10-24 |
 | **Target platform** | HarmonyOS NEXT (API 6.1.1 / API 24), Stage model, ArkTS |
 | **Form factors** | `2in1` (PC) — primary, `tablet` — adaptive |
 | **Scope** | System-wide architecture, ArkTS/HarmonyOS constraints, threading, security, and dependencies. Feature detail lives in the corresponding area design. |
@@ -82,11 +82,11 @@ ArkTS uses TypeScript **syntax**, but it is **not** Node.js:
 | Background work | Worker / TaskPool | `@ohos.worker` / `@kit.ArkTS` taskpool |
 | Proxy (future) | SOCKS5 proxy options on sockets | `@ohos.net.socket` `ProxyOptions` |
 
-There is **no off-the-shelf network MySQL client** in the OpenHarmony package registry (ohpm only has local-`relationalStore`/SQLite ORMs). So we build the connector ourselves.
+Workbench consumes the independent ArkDB MySQL HAR, which maps these HarmonyOS Kits to the driver's public interface.
 
 ### 3.3 Chosen approach — Pure ArkTS connector (port, don't rewrite)
 
-We implement the **MySQL wire protocol in pure ArkTS**, on top of HarmonyOS sockets + crypto. Crucially, we **do not write the protocol from scratch off the raw spec** — we **port the protocol layer of an MIT-licensed JS driver** (`mysql2` / `mysqljs`), because:
+ArkDB implements the **MySQL wire protocol in pure ArkTS**, on top of HarmonyOS sockets + crypto. Its protocol implementation originated as a **port of the MIT-licensed JS drivers** (`mysql2` / `mysqljs`), rather than a rewrite from the raw specification:
 
 - Packet layouts, the auth scramble algorithms, and type decoders are **portable pure computation** — they carry over directly.
 - Only the **I/O + crypto + buffer glue** is rewritten against HarmonyOS Kits (`net`→`TCPSocket`/`TLSSocket`, `crypto`→`cryptoFramework`, `Buffer`→`buffer`/`Uint8Array`).
@@ -158,14 +158,14 @@ flowchart TB
 
 ### 4.2 Module layout
 
-Two HarmonyOS modules define the build boundary. Documentation is organized by feature area; the module READMEs provide the file-level maps.
+One local HarmonyOS module consumes an independently distributed HAR. Documentation is organized by feature area; `entry/README.md` provides the application file map.
 
 | Module | Type | Responsibility |
 |---|---|---|
 | `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, result grid, and Server Metrics page. |
-| `orcasql_core` | `har` (shared library) | Database-neutral contracts/services under `core/` plus the MySQL implementation under `mysql/`, including experimental MariaDB family detection and MySQL server-metrics providers. **No UI imports**; its package name is **`@arkdb/mysql`**. |
+| `libs/arkdb-mysql-1.0.2.har` | External bytecode HAR | ArkDB's headless `@arkdb/mysql` interface and implementation, including metadata, metrics and diagnostics. Not a local build module. |
 
-> Keeping `orcasql_core` UI-free allows non-UI consumers and later package distribution without introducing an application dependency. It is consumed as **`@arkdb/mysql`** (build module/folder `orcasql_core`); see [§4.4](#44-reusability--distribution-portability-contract).
+> Driver implementation and tests live in [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB), serving HarmonyOS consumers independently of Workbench. The app imports only **`@arkdb/mysql`**; see [§4.4](#44-reusability--distribution-portability-contract).
 
 **Source layout** (current):
 
@@ -190,31 +190,14 @@ OrcaSQL/
 │     │  └─ workers/            # engine.worker.ets + queued session/stream registries
 │     ├─ resources/rawfile/editor/   # generated local CodeMirror bundle
 │     └─ module.json5           # + ohos.permission.INTERNET
-└─ orcasql_core/                # shared library (HAR) — headless engine  ── docs/connector/
-   └─ src/main/ets/
-      ├─ core/                  # database-neutral, extractable boundary
-      │  ├─ connection/         # DbConnection
-      │  ├─ driver/             # DbDriverFactory + capabilities
-      │  ├─ metadata/           # neutral metadata provider/models
-      │  ├─ metrics/            # neutral metrics contracts and snapshots
-      │  ├─ model/              # config, context, results, server info, errors
-      │  ├─ diagnostics/        # Logger + sinks
-      │  └─ transport/          # reusable TCP byte stream
-      └─ mysql/                 # MySQL implementation + experimental MariaDB detection
-        ├─ MySqlConnection.ets
-        ├─ driver/             # MySqlDriverFactory
-        ├─ metadata/           # MySQL metadata SQL
-        ├─ metrics/            # fixed read-only metrics SQL and provider
-        ├─ auth/               # native + caching_sha2 + auth-switch
-        ├─ command/            # COM_* + result-set parser
-        ├─ protocol/           # MySQL packet framing/codecs/constants
-        └─ value/              # native type → SqlValue mapping
+└─ libs/                       # immutable external dependencies
+   └─ arkdb-mysql-1.0.2.har     # checksum/source pin: release/config/arkdb-driver.json
 ```
 
 ### 4.3 Threading model
 
 - HarmonyOS docs explicitly warn that socket/network work must run **off the UI thread**.
-- `orcasql_core` runs inside an **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
+- The ArkDB driver runs inside an app-owned **ArkTS `Worker`** (long-lived, stateful — better than `TaskPool`, which is for stateless short tasks). One Worker manages N connections.
 - The UI talks to the Worker through `EngineRpcClient`, using flat `@Sendable` request, response, and event DTOs. Live connector classes never cross the boundary.
 - `SessionRegistry` owns browser, editor, control, and dedicated metrics sessions. A per-session promise queue prevents overlapping commands on one connection while independent sessions can progress concurrently. Each profile has at most one `metrics:<profileId>` session; it has its own `DbConnection` and `ServerMetricsProvider`.
 - Stream events carry their profile, session, run, and statement identity. The UI drops stale or detached callbacks and acknowledges each bounded row chunk before the Worker continues.
@@ -223,56 +206,22 @@ OrcaSQL/
 
 The repository-only connector evidence check lives in [connector/evidence/README.md](./connector/evidence/README.md) and runs via `npm run check:connector-evidence`. A passing check confirms the stored document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. It does **not** validate live compatibility. C4, C5, C9, and C10 verdicts require exercising the production `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path on approved physical API-24 devices against operator-verified isolated synthetic fixtures.
 
-```mermaid
-sequenceDiagram
-  participant UI as UI thread (ArkUI)
-  participant W as Worker (orcasql_core)
-  participant DB as MySQL
-  UI->>W: postMessage {id, op:"connect", cfg}
-  W->>DB: TCP connect + handshake + auth
-  DB-->>W: OK
-  W-->>UI: {id, result:"connected"}
-  UI->>W: postMessage {id2, op:"listObjects", session, context}
-  W->>DB: provider-owned metadata query
-  DB-->>W: result set
-  W-->>UI: {id2, dataJson, typed error fields}
-```
-
 ### 4.4 Reusability & distribution (portability contract)
 
-The connector is developed **in-repo, alongside the app** (as designated), but it is a self-contained, **publishable HAR** — a standalone MySQL driver with experimental MariaDB protocol compatibility that another HarmonyOS project can reuse. Its package name is **`@arkdb/mysql`** (the build module/folder stays `orcasql_core` — folder name ≠ package name).
+The connector is developed in **ArkDB**, independently of this application. Workbench consumes the published **`@arkdb/mysql@1.0.2` engineering-preview HAR** from `libs/`, with an explicit source commit and SHA-256 in `release/config/arkdb-driver.json`. The archive includes its Apache-2.0 license and upstream MIT notices. It embeds ArkDB's shared core in one self-contained HAR; Workbench does not install a separate `@arkdb/core` package or other database drivers.
 
-**A driver family.** New data sources follow the same pattern under the `@arkdb` scope, so consumer code looks the same regardless of engine:
+The public interface is the seam: `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, execution control, capabilities and driver models. Only `entry/.../infrastructure/driver/DriverRegistry.ets` selects a concrete factory. Deep imports and copied protocol code are not consumer contracts.
 
-| Package | Role |
-|---|---|
-| **`@arkdb/mysql`** | this MySQL driver; MariaDB compatibility is experimental |
-| `@arkdb/core` | future extracted package for the proven contents of today's `orcasql_core/src/main/ets/core/` |
-| `@arkdb/postgres`, `@arkdb/redis`, … | future drivers, same pattern |
+Saved profile metadata, credentials, names, localized validation, driver selection and Worker orchestration remain app-owned. They are not restored as fields or compatibility aliases in ArkDB. The public error model is `ArkDbError` / `ArkDbErrorKind`; profile-name validation is combined with driver issues in `ConnectionFormValidation.ets`, and application log tags live in `AppLogTag.ets`.
 
-Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, and capability flags over the universal models. Application features and the Worker depend on those contracts; only `entry/.../infrastructure/driver/DriverRegistry.ets` selects concrete factories. MySQL wire/auth/metadata/metrics/value behavior stays under `mysql/`; a future PostgreSQL implementation lives in its own package and never shares protocol code with MySQL.
-
-**Portability contract.** The driver must be swappable from in-repo source to a published package **with zero changes to consumer code**. Four rules guarantee it:
-
-1. **Import only via the package name** — `import { MySqlConnection } from '@arkdb/mysql'` — and **never** deep-import internal paths (`.../src/main/ets/...`). Internals (`transport/`, `protocol/`, `auth/`, `command/`) are not exported.
-2. **The public API is the only contract:** neutral interfaces (`DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, capabilities), canonical models (`ConnectionConfig`, `DatabaseContext`, result/server/error/metrics models), plus concrete driver factories/classes for composition roots. Everything else is private and may change.
-3. **No reverse dependency:** the driver has **no UI imports** and no dependency on `entry`, so it lifts out untouched.
-4. **Stable package name.** The import specifier is the `name` field in the driver's `oh-package.json5`. Only the dependency *value* changes across channels; the `import` lines do not:
-
-   | Stage | `entry/oh-package.json5` dependency | App import |
-   |---|---|---|
-   | In-repo (now) | `"@arkdb/mysql": "file:../orcasql_core"` | `from '@arkdb/mysql'` |
-   | GitHub release | `"@arkdb/mysql": "<git or .har url>"` | `from '@arkdb/mysql'` (unchanged) |
-   | ohpm registry | `"@arkdb/mysql": "^1.0.0"` | `from '@arkdb/mysql'` (unchanged) |
-
-**Extraction path (when the second driver lands).** Move `src/main/ets/core/` to an `@arkdb/core` HAR; make `@arkdb/mysql` and `@arkdb/postgres` depend on it; register both factories in the app composition root. Because application code already targets the neutral interfaces, extraction is primarily package/path movement rather than another architecture redesign. Ship MIT attribution for adapted `mysql2`/`mysqljs` protocol logic when distributing the MySQL package.
+`npm run check:arkdb-driver` verifies the immutable dependency and the single app build module before native builds. The production-source fingerprint includes the HAR and pin. Upgrades require the matching archive, pin, dependency and workflow artifact paths, followed by OHPM restore and application validation. Driver implementation changes and tests belong upstream; Workbench consumes a new verified artifact instead of falling back to local source. See [connector integration](connector/design.md).
 
 ---
 
 ## 5. Security
 
 - **Permissions:** `entry/src/main/module.json5` requests `ohos.permission.INTERNET` for database sockets and `ohos.permission.FILE_ACCESS_PERSIST` so user-selected document/certificate URI access can be retained.
-- **Credential storage:** passwords and key files are stored via the **Asset Store Kit (HUKS-backed)** — never in plaintext preferences and never embedded in the saved `ConnectionConfig`.
+- **Credential storage:** passwords use the **Asset Store Kit (HUKS-backed)** — never plaintext preferences, persisted profiles or driver `ConnectionConfig`.
 - **TLS verification:** honor `SslMode` strictly — `VERIFY_CA` validates the server certificate chain against the supplied CA; `VERIFY_IDENTITY` additionally checks the hostname. `DISABLED`/`PREFERRED`/`REQUIRED` follow MySQL semantics.
 - **No `LOCAL INFILE`:** the client refuses server `LOCAL INFILE` requests (prevents a malicious/compromised server from reading local files).
 - **SQL injection scope:** the SQL editor runs user-authored SQL by design. For *app-generated* statements (object browser, metrics), use parameter/identifier escaping (sqlstring-style), and prepared statements once the binary protocol lands.
@@ -286,6 +235,7 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `Ser
 
 | Dependency | Use | Notes |
 |---|---|---|
+| `@arkdb/mysql` | Headless database driver | Pinned external bytecode HAR; Apache-2.0 with retained MIT notices |
 | `@kit.NetworkKit` (`@ohos.net.socket`) | TCP/TLS transport | system |
 | `@kit.CryptoArchitectureKit` (`cryptoFramework`) | SHA-1/256, RSA for auth | system |
 | `@kit.ArkTS` (`buffer`, `worker`, taskpool) | buffers + threading | system |
@@ -296,14 +246,14 @@ Every engine exposes `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `Ser
 | `sql-formatter` | MySQL-aware editor formatting (bundled with CodeMirror assets) | MIT; stored programs/custom delimiters are explicitly unsupported |
 | Ported `mysql2`/`mysqljs` protocol logic | basis of the ArkTS connector | MIT — adapted, not run as-is |
 
-No third-party **runtime** ArkTS packages are required for the connector itself.
+The HAR has no third-party runtime package dependencies; Workbench consumes it as an application dependency.
 
 ---
 
 ## 7. Verification boundaries
 
 - Node-based architecture and SQL-editor web checks run in CI.
-- ArkTS/Hypium suites exist under both modules and run locally through `npm run test:ohos`.
+- Workbench's ArkTS/Hypium suites consume the HAR interface and run locally through `npm run test:ohos`. Driver implementation tests run in ArkDB.
 - Live server, target-device, TLS, cancellation-race, supported-MySQL-version, experimental MariaDB, and server-metrics compatibility evidence is not reproducible from CI today. The authoritative pending checks and limitations are in [roadmap §4](./roadmap.md#4-pending-backlog) and [§5](./roadmap.md#5-current-limitations).
 - Commands and contributor expectations belong in [contributing.md](./contributing.md#4-checks-and-tests).
 

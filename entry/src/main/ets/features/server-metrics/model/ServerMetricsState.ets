@@ -1,4 +1,4 @@
-import { InnoDbSnapshot, MetricGauge, OrcaSqlErrorKind, QueryActivitySnapshot, ReplicationSnapshot,
+import { InnoDbSnapshot, MetricGauge, ArkDbErrorKind, QueryActivitySnapshot, ReplicationSnapshot,
   ServerMetricsErrorKind, ServerProcessSnapshot } from '@arkdb/mysql';
 
 export enum ServerMetricsLoadState {
@@ -45,7 +45,7 @@ export class ServerMetricsCategoryPresentation<T> {
   data: T | null = null;
   freshness: ServerMetricsFreshness = ServerMetricsFreshness.Fresh;
   hasRetainedData: boolean = false;
-  errorKind: ServerMetricsErrorKind | OrcaSqlErrorKind | null = null;
+  errorKind: ServerMetricsErrorKind | ArkDbErrorKind | null = null;
   errorCode: number | null = null;
   errorSqlState: string | null = null;
 }
@@ -85,7 +85,7 @@ export class ServerMetricsState {
   isRefreshing: boolean = false;
   isPolling: boolean = false;
   completedAtMs: number | null = null;
-  lifecycleErrorKind: OrcaSqlErrorKind | null = null;
+  lifecycleErrorKind: ArkDbErrorKind | null = null;
   lifecycleErrorCode: number | null = null;
   lifecycleErrorSqlState: string | null = null;
   truncated: boolean = false;

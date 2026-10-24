@@ -1375,8 +1375,7 @@ export function accessibilityAnnouncementViolations(accessibilitySource) {
 export async function findArchitectureViolations(rootInput) {
   const root = rootInput instanceof URL ? fileURLToPath(rootInput) : resolve(rootInput);
   const violations = [];
-  const sourceRoots = [join(root, 'entry', 'src', 'main', 'ets'),
-    join(root, 'orcasql_core', 'src', 'main', 'ets')];
+  const sourceRoots = [join(root, 'entry', 'src', 'main', 'ets')];
   for (const sourceRoot of sourceRoots) {
     for (const file of await sourceFiles(sourceRoot)) {
       const path = normalize(relative(root, file));

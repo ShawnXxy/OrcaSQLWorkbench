@@ -1,4 +1,33 @@
-import { ConnectionConfigField, ConnectionValidationIssue } from '@arkdb/mysql';
+import { ArkDbError, ConnectionConfig, ConnectionConfigField } from '@arkdb/mysql';
+
+export enum ConnectionProfileField {
+  Name = 'name'
+}
+
+export class ConnectionFormIssue {
+  field: ConnectionConfigField | ConnectionProfileField;
+  error: ArkDbError;
+  invalidValue?: string;
+
+  constructor(field: ConnectionConfigField | ConnectionProfileField, error: ArkDbError,
+    invalidValue?: string) {
+    this.field = field;
+    this.error = error;
+    this.invalidValue = invalidValue;
+  }
+}
+
+export function connectionFormIssues(name: string, config: ConnectionConfig): ConnectionFormIssue[] {
+  const issues: ConnectionFormIssue[] = [];
+  if (name.trim().length === 0) {
+    issues.push(new ConnectionFormIssue(ConnectionProfileField.Name,
+      ArkDbError.validation('Connection name is required')));
+  }
+  for (const issue of config.validateIssues()) {
+    issues.push(new ConnectionFormIssue(issue.field, issue.error, issue.invalidValue));
+  }
+  return issues;
+}
 
 export class ConnectionFormFeedbackState {
   nameError: string = '';
@@ -12,7 +41,7 @@ export class ConnectionFormFeedbackState {
 }
 
 export function dispatchConnectionActionIfValid(
-  issues: ConnectionValidationIssue[],
+  issues: ConnectionFormIssue[],
   action: () => void
 ): boolean {
   if (issues.length > 0) return false;
@@ -22,7 +51,7 @@ export function dispatchConnectionActionIfValid(
 
 export function clearEditedConnectionFieldFeedback(
   current: ConnectionFormFeedbackState,
-  field: ConnectionConfigField
+  field: ConnectionConfigField | ConnectionProfileField
 ): ConnectionFormFeedbackState {
   const next = new ConnectionFormFeedbackState();
   next.nameError = current.nameError;
@@ -34,7 +63,7 @@ export function clearEditedConnectionFieldFeedback(
   next.tlsVersionsError = current.tlsVersionsError;
   next.testMessage = current.testMessage;
 
-  if (field === ConnectionConfigField.Name) {
+  if (field === ConnectionProfileField.Name) {
     next.nameError = '';
   } else if (field === ConnectionConfigField.Host) {
     next.hostError = '';
@@ -52,7 +81,7 @@ export function clearEditedConnectionFieldFeedback(
   return next;
 }
 
-export function firstInvalidConnectionTab(issues: ConnectionValidationIssue[]): string {
+export function firstInvalidConnectionTab(issues: ConnectionFormIssue[]): string {
   if (issues.length === 0) return '';
   const field = issues[0].field;
   if (field === ConnectionConfigField.ConnectTimeoutMs) return 'advanced';

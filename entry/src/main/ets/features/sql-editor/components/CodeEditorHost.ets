@@ -1,7 +1,8 @@
+import { AppLogTag } from '../../../infrastructure/logging/AppLogTag';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { webview } from '@kit.ArkWeb';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { resolvedEditorTheme } from '../../../shared/theme/SystemTheme';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
@@ -147,7 +148,7 @@ export struct CodeEditorHost {
       }
       this.onEditorEvent(event);
     } catch (error) {
-      Logger.w(LogTag.App, 'editor bridge event rejected error=' + Logger.errorToken(error as Object));
+      Logger.w(AppLogTag.App, 'editor bridge event rejected error=' + Logger.errorToken(error as Object));
       this.markEditorFailure(EditorFailureKind.Bridge);
     }
   }
@@ -462,13 +463,13 @@ export struct CodeEditorHost {
       (metadataJson: string): void => {
         if (!this.pageReady || requestEpoch !== this.metadataRequestEpoch) return;
         if (metadataJson.length > 4 * 1024 * 1024) {
-          Logger.w(LogTag.App, 'completion metadata snapshot rejected: payload too large');
+          Logger.w(AppLogTag.App, 'completion metadata snapshot rejected: payload too large');
           return;
         }
         this.sendDialectContext(metadataJson, documentVersion);
       },
       (error: Object): void => {
-        Logger.w(LogTag.App, 'completion metadata unavailable');
+        Logger.w(AppLogTag.App, 'completion metadata unavailable');
       }
     );
   }
@@ -479,12 +480,12 @@ export struct CodeEditorHost {
       try {
         envelope = JSON.parse(metadataJson) as CompletionMetadataEnvelope;
       } catch (error) {
-        Logger.w(LogTag.App, 'completion metadata snapshot rejected: invalid JSON');
+        Logger.w(AppLogTag.App, 'completion metadata snapshot rejected: invalid JSON');
         return;
       }
       if (envelope.v !== 1 || !Number.isSafeInteger(envelope.generation) || envelope.generation < 1 ||
         envelope.schema !== this.defaultSchema) {
-        Logger.w(LogTag.App, 'completion metadata snapshot rejected: invalid envelope');
+        Logger.w(AppLogTag.App, 'completion metadata snapshot rejected: invalid envelope');
         return;
       }
       if (envelope.generation < this.metadataGeneration) return;
@@ -514,11 +515,11 @@ export struct CodeEditorHost {
       }
       this.controller.runJavaScript(script).catch((error: Object): void => {
         if (pageEpoch !== this.pageEpoch) return;
-        Logger.e(LogTag.App, 'editor command failed error=' + Logger.errorToken(error));
+        Logger.e(AppLogTag.App, 'editor command failed error=' + Logger.errorToken(error));
         this.markEditorFailure(EditorFailureKind.Bridge);
       });
     } catch (error) {
-      Logger.e(LogTag.App, 'editor command encode failed error=' + Logger.errorToken(error as Object));
+      Logger.e(AppLogTag.App, 'editor command encode failed error=' + Logger.errorToken(error as Object));
       this.markEditorFailure(EditorFailureKind.Bridge);
     }
   }
@@ -588,11 +589,11 @@ export struct CodeEditorHost {
           this.onRevealChanged();
         })
         .onErrorReceive((event: OnErrorReceiveEvent): void => {
-          Logger.e(LogTag.App, 'editor resource load failed code=' + event.error.getErrorCode());
+          Logger.e(AppLogTag.App, 'editor resource load failed code=' + event.error.getErrorCode());
           this.markEditorFailure(EditorFailureKind.Load);
         })
         .onRenderExited((event: OnRenderExitedEvent): void => {
-          Logger.e(LogTag.App, 'editor render process exited reason=' + String(event.renderExitReason));
+          Logger.e(AppLogTag.App, 'editor render process exited reason=' + String(event.renderExitReason));
           this.markEditorFailure(EditorFailureKind.Render);
         })
         .onRenderProcessNotResponding((data: RenderProcessNotRespondingData): void => {

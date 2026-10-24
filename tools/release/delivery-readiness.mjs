@@ -33,6 +33,7 @@ const DELIVERY_SOURCES = [
   'tools/release/invoke-local-app-release.ps1',
   'tools/release/toolchain-zip.mjs',
   'tools/harmonyos/run-hvigor.mjs',
+  'tools/checks/check-arkdb-driver.mjs',
   'tools/release/set-app-version.mjs',
   'tools/release/release-har.mjs',
   'tools/release/materialize-signing.mjs',

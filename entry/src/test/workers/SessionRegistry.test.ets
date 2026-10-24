@@ -2,7 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { CatalogInfo, ColumnInfo, ConnectionState, DatabaseContext, DatabaseSessionStatus, DbObjectInfo,
   DbObjectKind, ForeignKeyInfo, IndexInfo, QueryExecutionSummary, QueryOptions, QueryResult, SchemaInfo,
   ServerInfo, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot, InnoDbSnapshot,
-  OrcaSqlError, OrcaSqlErrorKind,
+  ArkDbError, ArkDbErrorKind,
   QueryActivitySnapshot, ReplicationSnapshot } from '@arkdb/mysql';
 import type { ConnectionTimerPort, DbConnection, DbExecutionController, MetadataProvider, QueryResultSink,
   ServerMetricsProvider } from '@arkdb/mysql';
@@ -165,12 +165,12 @@ class OpeningTimers implements ConnectionTimerPort {
 
 class OpeningOutcome {
   settled: boolean = false;
-  error: OrcaSqlError | null = null;
+  error: ArkDbError | null = null;
 
   observe(operation: Promise<void>): Promise<void> {
     return operation.then((): void => { this.settled = true; }, (error: Object): void => {
       this.settled = true;
-      this.error = error as OrcaSqlError;
+      this.error = error as ArkDbError;
     });
   }
 }
@@ -225,7 +225,7 @@ class FakeExecutionController implements DbExecutionController {
     this.cancelledHandles.push(connectionHandle);
   }
 
-  isInterruptionError(error: OrcaSqlError): boolean {
+  isInterruptionError(error: ArkDbError): boolean {
     return false;
   }
 }
@@ -233,7 +233,7 @@ class FakeExecutionController implements DbExecutionController {
 class GatedExecutionController extends FakeExecutionController {
   readonly started: Deferred = new Deferred();
   readonly gate: Deferred = new Deferred();
-  failure: OrcaSqlError | null = null;
+  failure: ArkDbError | null = null;
 
   async cancel(connectionHandle: string): Promise<void> {
     await super.cancel(connectionHandle);
@@ -298,7 +298,7 @@ export default function sessionRegistryTest() {
       const control = new FakeConnection('control');
       const outcome = new OpeningOutcome();
       await outcome.observe(openEditorRequest(registry, 101, 'editor', 'profile', editor, control, null, 25));
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Validation);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Validation);
       expect(editor.connectCount).assertEqual(0);
       expect(control.connectCount).assertEqual(0);
       expect(editor.closeCount).assertEqual(1);
@@ -318,13 +318,13 @@ export default function sessionRegistryTest() {
       timers.advance(25);
       await opening;
 
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(candidate.closeCount).assertEqual(1);
       expect(unrelated.closeCount).assertEqual(0);
       expect(registry.size).assertEqual(1);
       candidate.connectGate.resolve();
       await flush();
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       await registry.withConnection('unrelated', (connection: DbConnection): Promise<void> => connection.ping());
     });
 
@@ -337,11 +337,11 @@ export default function sessionRegistryTest() {
       await candidate.pingStarted.promise;
       timers.advance(25);
       await opening;
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(candidate.closeCount).assertEqual(1);
       candidate.pingGate.resolve();
       await flush();
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
     });
 
     it('rejectsAQueuedExpiredOpeningBeforeReplacingItsExistingSession', 0, async () => {
@@ -359,7 +359,7 @@ export default function sessionRegistryTest() {
       await flush();
       timers.advance(25);
       await opening;
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(candidate.connectCount).assertEqual(0);
       expect(candidate.closeCount).assertEqual(1);
       expect(existing.closeCount).assertEqual(0);
@@ -382,7 +382,7 @@ export default function sessionRegistryTest() {
       await control.connectStarted.promise;
       timers.advance(25);
       await opening;
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(editor.connectCount).assertEqual(0);
       expect(editor.closeCount).assertEqual(1);
       expect(control.closeCount).assertEqual(1);
@@ -407,7 +407,7 @@ export default function sessionRegistryTest() {
       await editor.connectStarted.promise;
       timers.advance(10);
       await opening;
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(editor.closeCount).assertEqual(1);
       expect(control.closeCount).assertEqual(1);
       expect(registry.size).assertEqual(0);
@@ -431,7 +431,7 @@ export default function sessionRegistryTest() {
       await candidate.connectStarted.promise;
       timers.advance(25);
       await opening;
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(unused.closeCount).assertEqual(1);
       expect(retained.closeCount).assertEqual(0);
       expect(candidate.closeCount).assertEqual(1);
@@ -458,7 +458,7 @@ export default function sessionRegistryTest() {
       candidate.connectGate.resolve();
       await Promise.all([opening, closing]);
 
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Cancelled);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Cancelled);
       expect(control.closeCount).assertEqual(0);
       expect(registry.hasControl('profile')).assertTrue();
       expect(registry.size).assertEqual(2);
@@ -484,7 +484,7 @@ export default function sessionRegistryTest() {
       candidate.connectGate.resolve();
       await Promise.all([opening, closing]);
 
-      expect(openingOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Cancelled);
+      expect(openingOutcome.error!.kind).assertEqual(ArkDbErrorKind.Cancelled);
       expect(closeOutcome.error !== null).assertTrue();
       expect(control.closeCount).assertEqual(0);
       expect(registry.size).assertEqual(2);
@@ -507,7 +507,7 @@ export default function sessionRegistryTest() {
       timers.advance(25);
       await first;
       await second;
-      expect(failed.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(failed.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(stalled.closeCount).assertEqual(1);
       expect(retained.closeCount).assertEqual(0);
       expect(registry.size).assertEqual(2);
@@ -524,7 +524,7 @@ export default function sessionRegistryTest() {
       const outcome = new OpeningOutcome();
       await outcome.observe(openBrowserRequest(registry, 10, 'browser', 'profile', candidate,
         new FakeMetadataProvider(), 25, timers.now));
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(candidate.connectCount).assertEqual(0);
       expect(candidate.closeCount).assertEqual(1);
       expect(registry.size).assertEqual(0);
@@ -566,7 +566,7 @@ export default function sessionRegistryTest() {
       expect(outcome.settled).assertFalse();
       timers.advance(3000);
       await replacement;
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
       expect(outcome.error!.message.indexOf('cleanup failed') >= 0).assertTrue();
       expect(previous.closeCount).assertEqual(1);
       expect(candidate.closeCount).assertEqual(1);
@@ -606,7 +606,7 @@ export default function sessionRegistryTest() {
         else timers.advance(3000);
         await operation;
         expect(outcome.error !== null).assertTrue();
-        expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+        expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Network);
         expect(outcome.error!.message.indexOf('cleanup') >= 0).assertTrue();
         expect(candidate.closeCount).assertEqual(1);
         expect(registry.size).assertEqual(0);
@@ -728,7 +728,7 @@ export default function sessionRegistryTest() {
     it('retiresOnlyTheTargetAfterAnUncertainCancellationAndWaitsForCleanup', 0, async () => {
       const registry = new SessionRegistry();
       const controller = new GatedExecutionController();
-      controller.failure = OrcaSqlError.network('Control response was lost.');
+      controller.failure = ArkDbError.network('Control response was lost.');
       const editor = new GatedCloseConnection('221');
       const control = new FakeConnection('control');
       await openEditorRequest(registry, 220, 'editor', 'profile', editor, control, controller, 1000);
@@ -767,7 +767,7 @@ export default function sessionRegistryTest() {
 
       expect(closesBeforeCleanup).assertEqual(1);
       expect(cancelledBeforeCleanup).assertFalse();
-      expect(firstOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(firstOutcome.error!.kind).assertEqual(ArkDbErrorKind.Network);
       expect(cancelOutcome.error !== null).assertTrue();
       expect(secondOutcome.error !== null).assertTrue();
       expect(secondStarted).assertFalse();
@@ -879,7 +879,7 @@ export default function sessionRegistryTest() {
         expect(activeIntent).assertEqual(StatementInterruptKind.None);
         expect(controller.cancelledHandles.length).assertEqual(0);
         expect(outcome.error!.kind).assertEqual(mode === 0 ?
-          OrcaSqlErrorKind.Cancelled : OrcaSqlErrorKind.Timeout);
+          ArkDbErrorKind.Cancelled : ArkDbErrorKind.Timeout);
       }
     });
 
@@ -1011,7 +1011,7 @@ export default function sessionRegistryTest() {
     it('preservesNaturalCompletionAndTransactionStateAfterADefinitiveCancelRefusal', 0, async () => {
       const registry = new SessionRegistry();
       const controller = new GatedExecutionController();
-      controller.failure = OrcaSqlError.server('Cancellation denied.', 1227, '42000');
+      controller.failure = ArkDbError.server('Cancellation denied.', 1227, '42000');
       const editor = new FakeConnection('281');
       editor.sessionStatus.autocommit = false;
       editor.sessionStatus.inTransaction = true;
@@ -1038,7 +1038,7 @@ export default function sessionRegistryTest() {
       await registry.closeEditor('editor');
 
       expect(cancelOutcome.error !== null).assertTrue();
-      expect(cancelOutcome.error!.kind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(cancelOutcome.error!.kind).assertEqual(ArkDbErrorKind.Server);
       expect(closesAfterRefusal).assertEqual(0);
       expect(editor.sessionStatus.autocommit).assertFalse();
       expect(editor.sessionStatus.inTransaction).assertTrue();
@@ -1050,8 +1050,8 @@ export default function sessionRegistryTest() {
         const registry = new SessionRegistry();
         const statements = new ActiveStatementRegistry();
         const controller = new GatedExecutionController();
-        controller.failure = mode === 0 ? OrcaSqlError.server('Cancellation denied.', 1227, '42000') :
-          OrcaSqlError.validation('Control handle rejected.');
+        controller.failure = mode === 0 ? ArkDbError.server('Cancellation denied.', 1227, '42000') :
+          ArkDbError.validation('Control handle rejected.');
         const editor = new FakeConnection('285');
         await openEditorRequest(registry, 284, 'editor', 'profile', editor,
           new FakeConnection('control'), controller, 1000);
@@ -1087,7 +1087,7 @@ export default function sessionRegistryTest() {
 
         expect(outcome.error !== null).assertTrue();
         expect(outcome.error!.kind).assertEqual(mode === 0 ?
-          OrcaSqlErrorKind.Server : OrcaSqlErrorKind.Validation);
+          ArkDbErrorKind.Server : ArkDbErrorKind.Validation);
         expect(editorCloses).assertEqual(0);
         expect(controller.cancelledHandles.length).assertEqual(1);
       }
@@ -1096,7 +1096,7 @@ export default function sessionRegistryTest() {
     it('clearsADefinitiveFailureOnlyAfterAnActuallyDispatchedRetrySucceeds', 0, async () => {
       const registry = new SessionRegistry();
       const controller = new GatedExecutionController();
-      controller.failure = OrcaSqlError.server('Cancellation refused.', 1227, '42000');
+      controller.failure = ArkDbError.server('Cancellation refused.', 1227, '42000');
       await openEditorRequest(registry, 286, 'editor', 'profile', new FakeConnection('287'),
         new FakeConnection('control'), controller, 1000);
       const active = new ActiveStatementRecord(287, 'profile', 'editor', 'run', 'statement');
@@ -1118,7 +1118,7 @@ export default function sessionRegistryTest() {
       controller.gate.resolve();
       await controlStarted.promise;
       await flush();
-      expect(active.cancellationFailure!.kind).assertEqual(OrcaSqlErrorKind.Server);
+      expect(active.cancellationFailure!.kind).assertEqual(ArkDbErrorKind.Server);
       controller.failure = null;
       controlGate.resolve();
       await Promise.all([busy, cancellation]);
@@ -1135,7 +1135,7 @@ export default function sessionRegistryTest() {
       const registry = new SessionRegistry();
       const acknowledgements = new StreamAckRegistry();
       const controller = new GatedExecutionController();
-      controller.failure = OrcaSqlError.timeout('Control response timed out.');
+      controller.failure = ArkDbError.timeout('Control response timed out.');
       const editor = new FakeConnection('291');
       await openEditorRequest(registry, 290, 'editor', 'profile', editor,
         new FakeConnection('control'), controller, 1000);
@@ -1161,7 +1161,7 @@ export default function sessionRegistryTest() {
       await statement;
 
       expect(settledWithoutUiAck).assertTrue();
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Network);
       expect(acknowledgements.size).assertEqual(0);
       expect(editor.closeCount).assertEqual(1);
       expect(controller.cancelledHandles.length).assertEqual(1);
@@ -1171,7 +1171,7 @@ export default function sessionRegistryTest() {
     it('reportsCleanupFailureAfterUncertainCancellationWithoutReusingTheEditor', 0, async () => {
       const registry = new SessionRegistry();
       const controller = new GatedExecutionController();
-      controller.failure = OrcaSqlError.protocol('Control response was incomplete.');
+      controller.failure = ArkDbError.protocol('Control response was incomplete.');
       const editor = new FakeConnection('301');
       editor.failClose = true;
       const control = new FakeConnection('control');
@@ -1194,7 +1194,7 @@ export default function sessionRegistryTest() {
       controller.gate.resolve();
       await Promise.all([statement, cancellation]);
 
-      expect(outcome.error!.kind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Network);
       expect(cancelOutcome.error!.message.indexOf('cleanup failed') >= 0).assertTrue();
       expect(editor.closeCount).assertEqual(1);
       expect(control.closeCount).assertEqual(1);
@@ -1522,10 +1522,10 @@ export default function sessionRegistryTest() {
       try {
         await registry.closeMetricsSession('profile', 'metrics:other-profile');
       } catch (error) {
-        if (error instanceof OrcaSqlError) errorKind = String(error.kind);
+        if (error instanceof ArkDbError) errorKind = String(error.kind);
       }
 
-      expect(errorKind).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(errorKind).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(connection.state).assertEqual(ConnectionState.Ready);
     });
 
@@ -1826,8 +1826,8 @@ export default function sessionRegistryTest() {
         await opening;
       } catch (error) {
         const openingError = error as Object;
-        openingCancelled = openingError instanceof OrcaSqlError &&
-          openingError.kind === OrcaSqlErrorKind.Cancelled;
+        openingCancelled = openingError instanceof ArkDbError &&
+          openingError.kind === ArkDbErrorKind.Cancelled;
       }
       await close;
 
@@ -1860,8 +1860,8 @@ export default function sessionRegistryTest() {
           await opening;
         } catch (error) {
           const openingError = error as Object;
-          openingCancelled = openingError instanceof OrcaSqlError &&
-            openingError.kind === OrcaSqlErrorKind.Cancelled;
+          openingCancelled = openingError instanceof ArkDbError &&
+            openingError.kind === ArkDbErrorKind.Cancelled;
         }
         await close;
 

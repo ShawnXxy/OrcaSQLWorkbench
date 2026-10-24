@@ -1,5 +1,6 @@
+import { AppLogTag } from '../infrastructure/logging/AppLogTag';
 import { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError,
-  Logger, LogTag, OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
+  Logger, ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
 import type { DbConnection, DbExecutionController, MetadataProvider, ServerMetricsProvider } from '@arkdb/mysql';
 import type { ConnectionTimerPort } from '@arkdb/mysql';
 import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
@@ -122,9 +123,9 @@ class OpeningRequest {
       (): void => { deadline.dispose(); },
       (error: Object): void => {
         deadline.dispose();
-        Logger.w(LogTag.Worker, 'Connection opening cleanup failed');
-        throw OrcaSqlError.network(error instanceof OrcaSqlError &&
-          error.kind === OrcaSqlErrorKind.Timeout ? 'Connection cleanup timed out.' :
+        Logger.w(AppLogTag.Worker, 'Connection opening cleanup failed');
+        throw ArkDbError.network(error instanceof ArkDbError &&
+          error.kind === ArkDbErrorKind.Timeout ? 'Connection cleanup timed out.' :
           'Connection cleanup failed.');
       });
     this.closes.set(connection, closing);
@@ -204,7 +205,7 @@ export class SessionRegistry {
     expiresAtMs: number, operation: (opening: OpeningRequest) => Promise<void>,
     transient: boolean = false): Promise<void> {
     if (!Number.isSafeInteger(requestId) || requestId <= 0 || this.openingRequests.has(requestId)) {
-      throw OrcaSqlError.protocol('A unique connection opening request is required.');
+      throw ArkDbError.protocol('A unique connection opening request is required.');
     }
     const opening = new OpeningRequest(requestId, connections, timeoutMs, expiresAtMs, this.openingTimers);
     this.openingRequests.set(requestId, opening);
@@ -221,14 +222,14 @@ export class SessionRegistry {
       if (!transient && (opening.opened === null ||
         this.records.get(opening.opened.sessionId) !== opening.opened ||
         opening.opened.state !== 'ready')) {
-        throw OrcaSqlError.cancelled('Session closed before opening completed.');
+        throw ArkDbError.cancelled('Session closed before opening completed.');
       }
       opening.deadline.dispose();
       if (transient) await this.cleanupOpening(opening);
-      if (opening.cancelled) throw OrcaSqlError.timeout('Connection opening timed out.');
+      if (opening.cancelled) throw ArkDbError.timeout('Connection opening timed out.');
     } catch (error) {
-      opening.deadline.cancel(error instanceof OrcaSqlError ? error :
-        OrcaSqlError.protocol('Connection opening failed.'));
+      opening.deadline.cancel(error instanceof ArkDbError ? error :
+        ArkDbError.protocol('Connection opening failed.'));
       try {
         await this.cleanupOpening(opening);
       } catch (cleanup) {
@@ -313,7 +314,7 @@ export class SessionRegistry {
       return this.runOpening(options.requestId, connections, options.timeoutMs, options.expiresAtMs,
         async (opening: OpeningRequest): Promise<void> => {
           if ((control === null) !== (controller === null)) {
-            throw OrcaSqlError.validation('Control connection and controller must be supplied together.');
+            throw ArkDbError.validation('Control connection and controller must be supplied together.');
           }
           const generation = this.resolveProfileOpenGeneration(profileId, openGeneration);
           if (control !== null && controller !== null) {
@@ -329,7 +330,7 @@ export class SessionRegistry {
   captureProfileOpenGeneration(profileId: string): number {
     const lifecycle = this.profileLifecycleFor(profileId);
     if (lifecycle.closingCount > 0) {
-      throw OrcaSqlError.cancelled('Profile is closing.');
+      throw ArkDbError.cancelled('Profile is closing.');
     }
     return lifecycle.openGeneration;
   }
@@ -346,12 +347,12 @@ export class SessionRegistry {
       try {
         await this.waitForMetricsClose(lifecycle);
         if (lifecycle.closeGeneration !== requestedGeneration) {
-          throw OrcaSqlError.cancelled('Metrics session closed before it opened.');
+          throw ArkDbError.cancelled('Metrics session closed before it opened.');
         }
         const existing = this.records.get(sessionId);
         if (existing !== undefined) {
           if (existing.kind !== 'metrics' || existing.profileId !== profileId) {
-            throw OrcaSqlError.protocol('Metrics session identity is unavailable.');
+            throw ArkDbError.protocol('Metrics session identity is unavailable.');
           }
           this.invalidateMetricsLifecycle(lifecycle);
           openGeneration = lifecycle.closeGeneration;
@@ -362,7 +363,7 @@ export class SessionRegistry {
             throw error as Error;
           }
           if (lifecycle.closeGeneration !== openGeneration) {
-            throw OrcaSqlError.cancelled('Metrics session closed before it opened.');
+            throw ArkDbError.cancelled('Metrics session closed before it opened.');
           }
         }
         record = new SessionRecord(sessionId, profileId, 'metrics', connection, null, null, metrics);
@@ -371,7 +372,7 @@ export class SessionRegistry {
         await connection.connect();
         if (this.records.get(sessionId) !== record ||
           lifecycle.closeGeneration !== openGeneration) {
-          throw OrcaSqlError.cancelled('Metrics session closed before it opened.');
+          throw ArkDbError.cancelled('Metrics session closed before it opened.');
         }
         record.state = 'ready';
       } catch (error) {
@@ -406,7 +407,7 @@ export class SessionRegistry {
         const existing = this.records.get(sessionId);
         if (existing !== undefined) {
           if (existing.kind !== 'control' || existing.profileId !== profileId) {
-            throw OrcaSqlError.protocol('Control session identity is unavailable.');
+            throw ArkDbError.protocol('Control session identity is unavailable.');
           }
           candidateCloseAttempted = true;
           await this.waitForOpening(request, (): Promise<void> =>
@@ -428,7 +429,7 @@ export class SessionRegistry {
         await this.waitForOpening(request, (): Promise<void> => connection.connect());
         this.ensureCurrentOpening(profileId, generation, request);
         if (this.records.get(sessionId) !== record) {
-          throw OrcaSqlError.cancelled('Profile closed before session opened.');
+          throw ArkDbError.cancelled('Profile closed before session opened.');
         }
         record.state = 'ready';
       } catch (error) {
@@ -469,7 +470,7 @@ export class SessionRegistry {
     connection: DbConnection, metadata: MetadataProvider | null, generation: number,
     request: OpeningRequest | null = null): Promise<void> {
     if (this.isMetricsSessionId(sessionId)) {
-      if (request !== null) return Promise.reject(OrcaSqlError.protocol('Metrics session identity is reserved.'));
+      if (request !== null) return Promise.reject(ArkDbError.protocol('Metrics session identity is reserved.'));
       return this.rejectReservedMetricsIdentity(connection);
     }
     const lifecycle = this.profileLifecycleFor(profileId);
@@ -507,7 +508,7 @@ export class SessionRegistry {
         await this.waitForOpening(request, (): Promise<void> => connection.connect());
         this.ensureCurrentOpening(profileId, generation, request);
         if (this.records.get(sessionId) !== record) {
-          throw OrcaSqlError.cancelled('Profile closed before session opened.');
+          throw ArkDbError.cancelled('Profile closed before session opened.');
         }
         record.connectionHandle = connection.serverInfo.connectionHandle;
         if (kind === 'editor' && request !== null) {
@@ -530,7 +531,7 @@ export class SessionRegistry {
   withConnection<T>(sessionId: string, operation: (connection: DbConnection) => Promise<T>,
     onDequeued?: () => void): Promise<T> {
     if (this.isMetricsSessionId(sessionId)) {
-      return Promise.reject(OrcaSqlError.protocol('Metrics sessions accept only metrics operations.'));
+      return Promise.reject(ArkDbError.protocol('Metrics sessions accept only metrics operations.'));
     }
     return this.queueFor(sessionId).run(async (): Promise<T> => {
       if (onDequeued !== undefined) {
@@ -549,18 +550,18 @@ export class SessionRegistry {
     operation: (connection: DbConnection) => Promise<T>, onDequeued?: () => void): Promise<T> {
     const record = this.require(active.sessionId);
     if (record.kind !== 'editor' || record.profileId !== active.profileId) {
-      throw OrcaSqlError.protocol('Statement does not belong to this editor session.');
+      throw ArkDbError.protocol('Statement does not belong to this editor session.');
     }
     return await this.withConnection(active.sessionId, async (connection: DbConnection): Promise<T> => {
       if (this.records.get(active.sessionId) !== record) {
-        throw OrcaSqlError.cancelled('Editor session changed before statement execution.');
+        throw ArkDbError.cancelled('Editor session changed before statement execution.');
       }
       if (active.interruptKind === StatementInterruptKind.Timeout) {
-        throw OrcaSqlError.timeout('Statement timed out before execution.');
+        throw ArkDbError.timeout('Statement timed out before execution.');
       }
       if (active.interruptKind === StatementInterruptKind.User ||
         active.interruptKind === StatementInterruptKind.Force) {
-        throw OrcaSqlError.cancelled('Statement cancelled before execution.');
+        throw ArkDbError.cancelled('Statement cancelled before execution.');
       }
       record.latestStatement = active;
       try {
@@ -583,12 +584,12 @@ export class SessionRegistry {
 
   withMetadata<T>(sessionId: string, operation: (metadata: MetadataProvider) => Promise<T>): Promise<T> {
     if (this.isMetricsSessionId(sessionId)) {
-      return Promise.reject(OrcaSqlError.protocol('Metrics sessions do not provide metadata.'));
+      return Promise.reject(ArkDbError.protocol('Metrics sessions do not provide metadata.'));
     }
     return this.queueFor(sessionId).run(async (): Promise<T> => {
       const metadata = this.require(sessionId).metadata;
       if (metadata === null) {
-        throw OrcaSqlError.protocol('Session does not provide metadata.');
+        throw ArkDbError.protocol('Session does not provide metadata.');
       }
       return await operation(metadata);
     });
@@ -597,17 +598,17 @@ export class SessionRegistry {
   withServerMetrics<T>(profileId: string, sessionId: string,
     operation: (metrics: ServerMetricsProvider) => Promise<T>): Promise<T> {
     if (sessionId !== this.metricsSessionId(profileId)) {
-      return Promise.reject(OrcaSqlError.protocol('No active metrics session — reconnect and try again.'));
+      return Promise.reject(ArkDbError.protocol('No active metrics session — reconnect and try again.'));
     }
     const lifecycle = this.metricsLifecycles.get(sessionId);
     if (lifecycle === undefined) {
-      return Promise.reject(OrcaSqlError.protocol('No active metrics session — reconnect and try again.'));
+      return Promise.reject(ArkDbError.protocol('No active metrics session — reconnect and try again.'));
     }
     return lifecycle.queue.run(async (): Promise<T> => {
       const record = this.require(sessionId);
       if (record.kind !== 'metrics' || record.profileId !== profileId || record.metrics === null ||
         record.state !== 'ready') {
-        throw OrcaSqlError.protocol('No active metrics session — reconnect and try again.');
+        throw ArkDbError.protocol('No active metrics session — reconnect and try again.');
       }
       return await operation(record.metrics);
     });
@@ -632,7 +633,7 @@ export class SessionRegistry {
       }
       const record = this.require(controlSessionId);
       if (record !== control || record.controller === null) {
-        throw OrcaSqlError.protocol('Control session is unavailable.');
+        throw ArkDbError.protocol('Control session is unavailable.');
       }
       dispatched = true;
       target.dispatchedCancellation = cancellation;
@@ -640,17 +641,17 @@ export class SessionRegistry {
       active.cancellationFailure = null;
     }).catch(async (error: Object): Promise<void> => {
       if (!dispatched) throw error as Error;
-      if (error instanceof OrcaSqlError && isDefinitiveCancellationError(error)) {
+      if (error instanceof ArkDbError && isDefinitiveCancellationError(error)) {
         active.cancellationFailure = error;
         throw error;
       }
-      active.cancellationFailure = OrcaSqlError.network(
+      active.cancellationFailure = ArkDbError.network(
         'Cancellation outcome is unknown; editor session was disconnected.');
       try {
         await this.retireEditor(target);
       } catch (cleanup) {
-        Logger.w(LogTag.Worker, 'Uncertain cancellation cleanup failed');
-        active.cancellationFailure = OrcaSqlError.network(
+        Logger.w(AppLogTag.Worker, 'Uncertain cancellation cleanup failed');
+        active.cancellationFailure = ArkDbError.network(
           'Cancellation outcome is unknown; editor session cleanup failed.');
       }
       throw active.cancellationFailure;
@@ -670,7 +671,7 @@ export class SessionRegistry {
     return record !== undefined && record.controller !== null;
   }
 
-  isInterruptionError(profileId: string, error: OrcaSqlError): boolean {
+  isInterruptionError(profileId: string, error: ArkDbError): boolean {
     const record = this.records.get(this.controlSessionId(profileId));
     return record !== undefined && record.controller !== null &&
       record.controller.isInterruptionError(error);
@@ -679,7 +680,7 @@ export class SessionRegistry {
   connectionHandle(sessionId: string): string {
     const record = this.require(sessionId);
     if (record.kind !== 'editor' || record.connectionHandle.length === 0) {
-      throw OrcaSqlError.protocol('Editor connection handle is unavailable.');
+      throw ArkDbError.protocol('Editor connection handle is unavailable.');
     }
     return record.connectionHandle;
   }
@@ -754,7 +755,7 @@ export class SessionRegistry {
 
   async closeMetricsSession(profileId: string, sessionId: string): Promise<void> {
     if (sessionId !== this.metricsSessionId(profileId)) {
-      throw OrcaSqlError.protocol('Invalid metrics session identity.');
+      throw ArkDbError.protocol('Invalid metrics session identity.');
     }
     const lifecycle = this.metricsLifecycles.get(sessionId);
     if (lifecycle === undefined) {
@@ -771,7 +772,7 @@ export class SessionRegistry {
       return;
     }
     if (record.kind !== 'metrics' || record.profileId !== profileId) {
-      throw OrcaSqlError.protocol('Metrics session identity is unavailable.');
+      throw ArkDbError.protocol('Metrics session identity is unavailable.');
     }
     await this.startMetricsClose(lifecycle, record);
   }
@@ -827,7 +828,7 @@ export class SessionRegistry {
 
   async closeEditor(sessionId: string): Promise<void> {
     if (this.isMetricsSessionId(sessionId)) {
-      throw OrcaSqlError.protocol('Metrics sessions must be closed through the metrics lifecycle.');
+      throw ArkDbError.protocol('Metrics sessions must be closed through the metrics lifecycle.');
     }
     let profileId = '';
     let openGeneration = -1;
@@ -857,7 +858,7 @@ export class SessionRegistry {
     const record = this.records.get(sessionId);
     if (record === undefined) return;
     if (record.kind !== 'editor') {
-      throw OrcaSqlError.protocol('Only editor sessions can be force-disconnected.');
+      throw ArkDbError.protocol('Only editor sessions can be force-disconnected.');
     }
     if (expected !== null && (record.profileId !== expected.profileId ||
       record.latestStatement !== expected)) return;
@@ -896,7 +897,7 @@ export class SessionRegistry {
   private require(sessionId: string): SessionRecord {
     const record = this.records.get(sessionId);
     if (record === undefined) {
-      throw OrcaSqlError.protocol('No active session — reconnect and try again.');
+      throw ArkDbError.protocol('No active session — reconnect and try again.');
     }
     return record;
   }
@@ -951,7 +952,7 @@ export class SessionRegistry {
   private ensureCurrentProfileOpening(profileId: string, generation: number): void {
     const lifecycle = this.profileLifecycleFor(profileId);
     if (lifecycle.closingCount > 0 || lifecycle.openGeneration !== generation) {
-      throw OrcaSqlError.cancelled('Profile closed before session opened.');
+      throw ArkDbError.cancelled('Profile closed before session opened.');
     }
   }
 
@@ -969,15 +970,15 @@ export class SessionRegistry {
     try {
       await connection.close();
     } catch (error) {
-      if (primaryError instanceof OrcaSqlError && primaryError.kind === OrcaSqlErrorKind.Cancelled) {
+      if (primaryError instanceof ArkDbError && primaryError.kind === ArkDbErrorKind.Cancelled) {
         throw error as Error;
       }
-      Logger.w(LogTag.Worker, 'Session opening cleanup failed');
+      Logger.w(AppLogTag.Worker, 'Session opening cleanup failed');
     }
   }
 
   private async rejectReservedMetricsIdentity(connection: DbConnection): Promise<void> {
-    const error: OrcaSqlError = OrcaSqlError.protocol('Metrics session identity is reserved.');
+    const error: ArkDbError = ArkDbError.protocol('Metrics session identity is reserved.');
     await this.closeRejectedOpenCandidate(connection, error as Error);
     throw error;
   }
@@ -1013,7 +1014,7 @@ export class SessionRegistry {
   }
 
   private isExpectedProfileCloseCancellation(error: Error): boolean {
-    return error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Cancelled;
+    return error instanceof ArkDbError && error.kind === ArkDbErrorKind.Cancelled;
   }
 
   private controlSessionId(profileId: string): string {
@@ -1096,7 +1097,7 @@ export class SessionRegistry {
       return;
     }
     if (record.kind !== 'metrics' || record.profileId !== lifecycle.profileId) {
-      throw OrcaSqlError.protocol('Metrics session identity is unavailable.');
+      throw ArkDbError.protocol('Metrics session identity is unavailable.');
     }
     if (onDirectClose !== undefined) onDirectClose(record.profileId, record.sessionId);
     try {
@@ -1132,9 +1133,9 @@ export class SessionRegistry {
       await connection.close();
       return null;
     } catch (error) {
-      if (preservePrimaryError || (primaryError instanceof OrcaSqlError &&
-        primaryError.kind === OrcaSqlErrorKind.Cancelled)) {
-        Logger.d(LogTag.Worker, 'metrics open cleanup failed error=' +
+      if (preservePrimaryError || (primaryError instanceof ArkDbError &&
+        primaryError.kind === ArkDbErrorKind.Cancelled)) {
+        Logger.d(AppLogTag.Worker, 'metrics open cleanup failed error=' +
           Logger.errorToken(error as Object));
         return null;
       }

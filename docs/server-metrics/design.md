@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Area** | Read-only server monitoring |
-| **Code boundary** | `orcasql_core/src/main/ets/mysql/metrics/` for MySQL statements and mapping; `entry/` for Worker RPC, state, and ArkUI |
+| **Code boundary** | External ArkDB HAR for MySQL statements and mapping; `entry/` for Worker RPC, state, and ArkUI |
 | **Status** | In progress for MySQL v1: MySQL 5.7/8.x/9.x source selection is implemented; live compatibility evidence remains pending; MariaDB metrics are unsupported |
 | **Scope** | MySQL v1 connections and processes, InnoDB, query activity, and replication status |
 | **Last updated** | 2026-08-31 |
@@ -12,7 +12,7 @@ Server metrics read server state without changing server state. The feature open
 
 The [MySQL v1 acceptance contract](../release/mysql-v1-acceptance.md) requires live metrics evidence for every candidate MySQL version family. MariaDB compatibility is experimental at the product level, but MariaDB server metrics are explicitly unsupported.
 
-The MySQL adapter uses only fixed read-only statements. No profile field, UI value, or server value selects a statement fragment. All implementation SQL belongs under `orcasql_core/src/main/ets/mysql/metrics/`; no Worker, RPC, state, or UI file contains MySQL SQL.
+The MySQL adapter uses only fixed read-only statements. No profile field, UI value, or server value selects a statement fragment. Implementation SQL is owned by ArkDB; no Workbench Worker, RPC, state, or UI file contains MySQL SQL. Driver-internal `core/` and `mysql/` paths in this document refer to ArkDB's `mysql` module, not local application sources.
 
 ## 1. Product contract
 
@@ -91,7 +91,7 @@ WHERE VARIABLE_NAME IN (
 )
 ```
 
-`VARIABLE_NAME` and `VARIABLE_VALUE` are required for every requested row. A missing row or `NULL` value is `unsupported`, not zero. A non-decimal or negative value is an `OrcaSqlErrorKind.Protocol` rejection. `Threads_connected`, `Threads_running`, and `Max_used_connections` are gauges; no rate is calculated for them.
+`VARIABLE_NAME` and `VARIABLE_VALUE` are required for every requested row. A missing row or `NULL` value is `unsupported`, not zero. A non-decimal or negative value is an `ArkDbErrorKind.Protocol` rejection. `Threads_connected`, `Threads_running`, and `Max_used_connections` are gauges; no rate is calculated for them.
 
 The documented global status table is available in the MySQL 5.7 and 8.4 manuals: <https://docs.oracle.com/cd/E17952_01/mysql-5.7-en/performance-schema-status-variable-tables.html> and <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/performance-schema-status-variable-tables.html>. The status-variable definitions are source-level evidence for the listed units and meanings: <https://docs.oracle.com/cd/E17952_01/mysql-5.7-en/server-status-variables.html> and <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/server-status-variables.html>.
 
@@ -162,7 +162,7 @@ WHERE VARIABLE_NAME IN (
 )
 ```
 
-Every listed status row and value is required. Missing or `NULL` values are `unsupported`; malformed values reject with `OrcaSqlErrorKind.Protocol`. Page values remain pages. The feature does not convert them to bytes because this contract contains no buffer-pool page-size source. The four `Innodb_rows_*` values are operation counters; the buffer-pool request, read, write, and flushed values are counters with the units shown above. The MySQL status-variable and global-status references are: <https://docs.oracle.com/cd/E17952_01/mysql-5.7-en/server-status-variables.html>, <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/server-status-variables.html>, and <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/performance-schema-status-variable-tables.html>.
+Every listed status row and value is required. Missing or `NULL` values are `unsupported`; malformed values reject with `ArkDbErrorKind.Protocol`. Page values remain pages. The feature does not convert them to bytes because this contract contains no buffer-pool page-size source. The four `Innodb_rows_*` values are operation counters; the buffer-pool request, read, write, and flushed values are counters with the units shown above. The MySQL status-variable and global-status references are: <https://docs.oracle.com/cd/E17952_01/mysql-5.7-en/server-status-variables.html>, <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/server-status-variables.html>, and <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/performance-schema-status-variable-tables.html>.
 
 The privilege and availability rules are the same as the connections category.
 
@@ -184,7 +184,7 @@ FROM performance_schema.global_status
 WHERE VARIABLE_NAME IN ('Queries', 'Questions', 'Slow_queries')
 ```
 
-All three values are required, non-null, non-negative counters. A missing or `NULL` row is `unsupported`; a malformed value rejects with `OrcaSqlErrorKind.Protocol`. `slowQueries` is a count, not a duration, percentage, or log record. The feature does not display query text, query digests, or individual slow-query records.
+All three values are required, non-null, non-negative counters. A missing or `NULL` row is `unsupported`; a malformed value rejects with `ArkDbErrorKind.Protocol`. `slowQueries` is a count, not a duration, percentage, or log record. The feature does not display query text, query digests, or individual slow-query records.
 
 The source-level definitions are in the MySQL status-variable manuals: <https://docs.oracle.com/cd/E17952_01/mysql-5.7-en/server-status-variables.html> and <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/server-status-variables.html>. The global-status table reference states that `Com_*` statement counters are not collected there; this design does not use `Com_*` variables: <https://docs.oracle.com/cd/E17952_01/mysql-8.4-en/performance-schema-status-variable-tables.html>.
 
@@ -256,7 +256,7 @@ The performance-schema probe is a fixed read-only statement:
 SHOW VARIABLES LIKE 'performance_schema'
 ```
 
-A zero-row probe returns `unsupported` with `errorKind: unsupported-source`; a malformed probe rejects with `OrcaSqlErrorKind.Protocol`. Neither condition is assumed to mean `OFF`. Process and replication reads remain independent of an unavailable or disabled `performance_schema`.
+A zero-row probe returns `unsupported` with `errorKind: unsupported-source`; a malformed probe rejects with `ArkDbErrorKind.Protocol`. Neither condition is assumed to mean `OFF`. Process and replication reads remain independent of an unavailable or disabled `performance_schema`.
 
 The following server errors are the complete mappings for source classifications:
 
@@ -270,7 +270,7 @@ The following server errors are the complete mappings for source classifications
 
 The mapped server code and SQLSTATE are retained in the category result. MySQL lists these codes and SQLSTATEs in its server-error references: <https://docs.oracle.com/cd/E17952_01/mysql-errors-5.7-en/server-error-reference.html> and <https://docs.oracle.com/cd/E17952_01/mysql-errors-8.4-en/server-error-reference.html>.
 
-Malformed source values, an oversized source field or result, an invalid provider result, every unmapped server error, and every network, TLS, authentication, protocol, timeout, cancellation, or validation error reject the provider operation. The Worker sends a metrics response with `ok: false`; `EngineRpcClient` rejects its typed promise after decoding that response. The Worker retains the original `OrcaSqlErrorKind`, server code, and SQLSTATE when available. Metrics responses never carry the raw error message.
+Malformed source values, an oversized source field or result, an invalid provider result, every unmapped server error, and every network, TLS, authentication, protocol, timeout, cancellation, or validation error reject the provider operation. The Worker sends a metrics response with `ok: false`; `EngineRpcClient` rejects its typed promise after decoding that response. The Worker retains the original `ArkDbErrorKind`, server code, and SQLSTATE when available. Metrics responses never carry the raw error message.
 
 `ServerMetricsCategoryPresentation` converts a rejected read into its local `unexpected-failure` state. It preserves the classified kind, code, and SQLSTATE. A read rejection of kind `network`, `tls`, `auth`, `protocol`, `timeout`, or `cancelled` is fatal: it starts the non-queued close in §5 and immediately transitions the page to `disconnected`. An unmapped `server` error becomes `unexpected-failure` and leaves the page connected only while the metrics connection reports `Ready`; any other connection state transitions it to `disconnected`. `validation` errors reject before a provider operation and do not alter an already-ready metrics session.
 

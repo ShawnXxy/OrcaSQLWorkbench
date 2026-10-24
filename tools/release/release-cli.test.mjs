@@ -13,7 +13,7 @@ import { run as setAppVersion } from './set-app-version.mjs';
 
 const tools = fileURLToPath(new URL('..', import.meta.url));
 const releaseOperations = [
-  'setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version', 'release-har',
+  'setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version',
   'materialize-signing', 'run-fallback-signing', 'agc-publish'
 ];
 
@@ -74,7 +74,7 @@ test('importing the CLI, IO helper and all operations does not read secrets, acc
 test('blocked CLI calls do not construct adapters or read input documents', async (t) => {
   const root = await fixture(t, false);
   let effects = 0;
-  for (const operation of ['setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version', 'release-har']) {
+  for (const operation of ['setup-harmonyos', 'build-unsigned', 'build-app', 'set-app-version']) {
     await assert.rejects(runReleaseCli({ root, argv: [operation, '--input', '../secret.json'] },
       () => { effects += 1; }), /is required for release activation/);
   }
@@ -243,7 +243,7 @@ test('setup command forwarding is lazy and cannot duplicate input-file arguments
 test('read-only code inspection reports missing bindings independently of owner approval', async () => {
   const inspection = await inspectReleaseImplementation();
   assert.equal(inspection.schemaVersion, 1);
-  assert.equal(inspection.operations.length, 8);
+  assert.equal(inspection.operations.length, releaseOperations.length);
   assert.deepEqual(inspection.operations.map((operation) => operation.operation), releaseOperations);
   for (const operation of inspection.operations) {
     assert.equal(operation.module, `tools/release/${operation.operation}.mjs`);
@@ -253,8 +253,7 @@ test('read-only code inspection reports missing bindings independently of owner 
     assert.equal(Object.hasOwn(operation, 'ready'), false);
     if (operation.providerIds.length === 0) assert.ok(operation.implementationBlockers.length > 0);
   }
-  assert.deepEqual(inspection.operations.find((entry) => entry.operation === 'release-har').providerIds,
-    ['github-rest-draft-har-v1']);
+  assert.equal(inspection.operations.some((entry) => entry.operation === 'release-har'), false);
   assert.deepEqual(await runReleaseCli({ argv: ['--inspect-code'] }), inspection);
 });
 

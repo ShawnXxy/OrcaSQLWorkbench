@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { OrcaSqlError } from '@arkdb/mysql';
+import { ArkDbError } from '@arkdb/mysql';
 import { ActiveStatementRecord, StatementInterruptKind } from '../../main/ets/workers/ActiveStatementRegistry';
 import { settleCancellationAcknowledgements, terminalErrorKindAfterTruncation } from
   '../../main/ets/workers/StatementInterruptionPolicy';
@@ -27,7 +27,7 @@ export default function statementInterruptionPolicyTest() {
       const invalidated = acknowledgements.wait(1, 'editor', 1).then(
         (): boolean => false, (error: Object): boolean => true);
       const independent = acknowledgements.wait(2, 'other-editor', 1);
-      active.cancellationFailure = OrcaSqlError.network('Cancellation outcome is unknown.');
+      active.cancellationFailure = ArkDbError.network('Cancellation outcome is unknown.');
 
       settleCancellationAcknowledgements(active, acknowledgements, false);
 
@@ -41,7 +41,7 @@ export default function statementInterruptionPolicyTest() {
       const acknowledgements = new StreamAckRegistry();
       const active = new ActiveStatementRecord(3, 'profile', 'editor', 'run', 'statement');
       const waiting = acknowledgements.wait(3, 'editor', 1);
-      active.cancellationFailure = OrcaSqlError.server('Cancellation denied.', 1227, '42000');
+      active.cancellationFailure = ArkDbError.server('Cancellation denied.', 1227, '42000');
 
       settleCancellationAcknowledgements(active, acknowledgements, false);
       expect(acknowledgements.size).assertEqual(1);

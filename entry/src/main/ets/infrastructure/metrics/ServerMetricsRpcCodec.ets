@@ -1,4 +1,4 @@
-import { InnoDbSnapshot, MetricCounter, MetricGauge, OrcaSqlError, QueryActivitySnapshot, ReplicationChannelInfo,
+import { InnoDbSnapshot, MetricCounter, MetricGauge, ArkDbError, QueryActivitySnapshot, ReplicationChannelInfo,
   ReplicationIoRunning, ReplicationSnapshot, ReplicationSqlRunning, ServerMetricsAvailability,
   ServerMetricsCategory, ServerMetricsErrorKind, ServerOverviewSnapshot, ServerProcessInfo,
   ServerProcessSnapshot, MAX_METRICS_PROCESS_ROWS, MAX_METRICS_REPLICATION_CHANNELS } from '@arkdb/mysql';
@@ -587,7 +587,7 @@ function hasDefaultMetricsRequestFields(request: RpcRequest): boolean {
     request.sslMode === 'preferred' && request.sslCaCertPath.length === 0 &&
     request.sslClientCertPath.length === 0 && request.sslClientKeyPath.length === 0 &&
     request.sslTlsVersions.length === 0 && request.sslCipherSuites.length === 0 &&
-    request.connectTimeoutMs === 10000 && request.charset === 'utf8mb4' &&
+    request.connectTimeoutMs === 10000 &&
     request.autocommit && request.driverId === 'mysql';
   const unrelatedDefaults = request.openDeadlineMs === 0 &&
     request.tabId.length === 0 && request.runId.length === 0 &&
@@ -618,7 +618,6 @@ function validRequestFieldTypes(request: RpcRequest): boolean {
     typeof request.sslClientCertPath === 'string' && typeof request.sslClientKeyPath === 'string' &&
     typeof request.sslTlsVersions === 'string' && typeof request.sslCipherSuites === 'string' &&
     Number.isSafeInteger(request.connectTimeoutMs) && Number.isSafeInteger(request.openDeadlineMs) &&
-    typeof request.charset === 'string' &&
     typeof request.autocommit === 'boolean' && typeof request.driverId === 'string' &&
     typeof request.schema === 'string' && typeof request.objectType === 'string' &&
     typeof request.objectName === 'string' && typeof request.logDir === 'string' &&
@@ -647,7 +646,7 @@ function hasExpectedRequestFields(request: RpcRequest): boolean {
     'sql', 'statementTimeoutMs', 'maxRows', 'maxChunkRows', 'maxChunkBytes', 'maxResultBytes',
     'maxResultSets', 'maxDrainBytes', 'maxDrainTimeMs', 'metricsLimit', 'host', 'port', 'user',
     'password', 'database', 'sslMode', 'sslCaCertPath', 'sslClientCertPath', 'sslClientKeyPath',
-    'sslTlsVersions', 'sslCipherSuites', 'connectTimeoutMs', 'openDeadlineMs', 'charset', 'autocommit', 'driverId',
+    'sslTlsVersions', 'sslCipherSuites', 'connectTimeoutMs', 'openDeadlineMs', 'autocommit', 'driverId',
     'schema', 'objectType', 'objectName', 'logDir', 'logLevel'];
   return hasExactlyFields(request, expected);
 }
@@ -719,9 +718,9 @@ function utf8ByteLength(value: string): number {
 }
 
 function protocolError(): Error {
-  return OrcaSqlError.protocol('Invalid server metrics RPC payload.');
+  return ArkDbError.protocol('Invalid server metrics RPC payload.');
 }
 
 function validationError(): Error {
-  return OrcaSqlError.validation('Invalid server metrics RPC request.');
+  return ArkDbError.validation('Invalid server metrics RPC request.');
 }

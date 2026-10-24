@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-19 |
+| **Last updated** | 2026-10-24 |
 
 ---
 
@@ -37,12 +37,12 @@ Linux CI also passes `-- --with-deps` to `install:browser` to install Chromium's
 | Path | What it is |
 |---|---|
 | `entry/` | The ArkUI application (HAP) — shell, connections, object browser, SQL editor |
-| `orcasql_core/` | Headless driver (HAR), package name `@arkdb/mysql` |
+| `libs/` | Immutable external ArkDB driver HAR |
 | `tools/` | Node and PowerShell tooling, grouped by responsibility below |
 | `docs/` | Architecture, roadmap, and feature-area design documents |
 | `release/` | Operational configuration, machine contracts, schemas, and sanitized release evidence |
 
-`orcasql_core` imports no UI code and must stay extractable without change. See [`architecture.md` §4.4](architecture.md#44-reusability--distribution-portability-contract).
+Driver implementation and tests live in [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB). Workbench consumes only its pinned public `@arkdb/mysql` interface. See [`architecture.md` §4.4](architecture.md#44-reusability--distribution-portability-contract).
 
 Keep design notes and developer documentation in `docs/`, including their supporting illustrations. Use the [release data layout](README.md#documentation-structure) for machine records, not companion JSON copies under `docs/`. The [campaign guide](release/mysql-v1-evidence.md) identifies the single canonical campaign, generated machine projections, and prose projections.
 
@@ -76,12 +76,19 @@ If you need to change the editor, change the TypeScript source and rebuild the b
 ## 3. Build
 
 ```powershell
-# Headless driver HAR
-npm run build:core
+# Restore native dependencies, including the pinned driver HAR
+& "C:\Program Files\Huawei\DevEco Studio\tools\ohpm\bin\ohpm.bat" install --all
+
+# Verify the distributed driver; do not rebuild it
+npm run check:arkdb-driver
 
 # Full application HAP
 npm run build:entry
 ```
+
+The archive is `libs/arkdb-mysql-1.0.2.har`; `release/config/arkdb-driver.json` records its official download URL, upstream source commit, size and SHA-256. Native build commands verify the pin and package identity before compiling. There is no source-driver fallback.
+
+For a driver upgrade, download the HAR, checksum and manifest from the same ArkDB release, verify their identities, and update the archive, pin and `entry/oh-package.json5` together. Update the exact HAR artifact path in the unsigned workflow and its policy guard, then restore with OHPM and run `npm run check`. Keep driver implementation fixes and reusable interface changes upstream. The source fingerprint includes the HAR and pin; new files must be staged for that check. Device/live-server acceptance remains separate.
 
 ### Application and store icons
 
@@ -130,11 +137,11 @@ This explicitly records `sourceCommit: null`. Offline development checks accept 
 
 `.github/workflows/build.yml` accepts only manual dispatch from `master` on `windows-2022`. It checks hosted-toolchain readiness before acquisition and does not reference a GitHub Environment, signing Secrets, or AGC credentials. While acquisition is unapproved, the workflow stops at that preflight rather than creating an unsigned-success artifact.
 
-Once the toolchain contract is approved, `npm run build:unsigned-ci` uses `release/config/hosted-build-input.json` to restore ohpm dependencies and clean-build a release HAR and unsigned HAP. It verifies the source commit/fingerprint and package structure before writing `build/ci-unsigned/manifest.json`. Only those two packages and the manifest are selected for artifact upload. This does not create a signed `.app`, run device tests, or publish an application. Failed restore/build/artifact steps remove the unchanged toolchain and owned output. Existing output directories and modified toolchain files are preserved rather than deleted.
+Once the toolchain contract is approved, `npm run build:unsigned-ci` uses `release/config/hosted-build-input.json` to restore OHPM dependencies and clean-build an unsigned release HAP. It verifies and copies the pinned ArkDB HAR without rebuilding it, then checks the source commit/fingerprint and package structures before writing `build/ci-unsigned/manifest.json`. Only the imported HAR, unsigned HAP and manifest are selected for artifact upload. This does not create a signed `.app`, run device tests, or publish an application. Failed restore/build/artifact steps remove the unchanged toolchain and owned output. Existing output directories and modified toolchain files are preserved rather than deleted.
 
 The workflow separately provisions Temurin `21.0.8+9`; the CLI archive contains no Java runtime. This unsigned Java choice does not change the existing SDK signing provider's runtime contract. See [toolchain evidence](release/toolchain-evidence.md#inspected-windows-cli-candidate-2026-10-05) for the inspected archive and the unresolved automatic-download requirement.
 
-The setup composite separately names `release/config/hosted-setup-input.json`, an operator-supplied setup input that is not committed. It is not an alias for the tracked unsigned-build input above. The dormant HAR workflow also names uncommitted `release/config/version-input.json` and `release/config/har-release-input.json` operation inputs. Their references do not create those files, choose providers, or supply missing approvals.
+The setup composite separately names `release/config/hosted-setup-input.json`, an operator-supplied setup input that is not committed. It is not an alias for the tracked unsigned-build input above. Workbench HAR publication is retired; the old dormant template is not an ArkDB release route.
 
 > **Use the real compiler, not just the editor.** The VS Code / DevEco language service misses several ArkTS restrictions that Hvigor rejects. A change that looks clean in the editor can still fail the build.
 
@@ -156,7 +163,7 @@ Release signing uses the existing guarded SDK provider with secrets supplied onl
 
 This route uses the installed Windows DevEco Studio SDK `6.1.1.125` / API 24 and JBR `21.0.8`. It does not download the hosted CLI, use the unsigned CI workflow, or upload to AGC. Node `>=22.19.0` and PowerShell `>=7.2` (`pwsh`) must be available.
 
-The shared policy now records `dev.orcas.orcasql`, vendor `Orcas`, and the first preview `0.1.0` / versionCode `1000001`. The `vendor` field does not change the AGC account's developer display name. `@arkdb/mysql` stays independently versioned at `1.0.0`. Each new release needs an explicit increasing versionCode mapping; stable versions do not reset the counter. Hosted acquisition, GitHub Release and AGC publication remain unapproved.
+The shared policy now records `dev.orcas.orcasql`, vendor `Orcas`, and the first preview `0.1.0` / versionCode `1000001`. The `vendor` field does not change the AGC account's developer display name. `@arkdb/mysql` is independently versioned upstream and currently pinned at `1.0.2`; application version preparation does not upgrade the driver. Each new release needs an explicit increasing versionCode mapping; stable versions do not reset the counter. Hosted acquisition, GitHub Release and AGC publication remain unapproved.
 
 Before running the release command, select a reviewed, clean, committed checkout. The owner must create the corresponding **annotated** tag (`v0.1.0` for this preview) at that commit. The command does not commit, tag, switch branches, or guess a release identity. Uncommitted work, a lightweight/moved tag, or a manifest version that differs from the approved mapping stops the build.
 
@@ -256,10 +263,11 @@ Upload only the verified signed `.app` manually in AGC and complete the chosen t
 | `npm --prefix tools/sql-editor-web run test:unit` | Runs only the deterministic editor unit tests | No |
 | `npm --prefix tools/sql-editor-web run test:browser` | Runs the real-Chromium editor regressions through the public bridge and browser UI | No |
 | `npm --prefix tools/sql-editor-web run check` | Asserts the committed bundle matches its source | No |
-| `npm run build:core` | Builds the `orcasql_core` HAR through the shared Hvigor wrapper | Yes |
+| `npm run test:arkdb-driver` | Tests checksum, package identity and source-fallback rejection for the imported HAR | No |
+| `npm run check:arkdb-driver` | Verifies the actual pinned HAR and its consumer configuration | No |
 | `npm run build:entry` | Builds the `entry` HAP through the shared Hvigor wrapper | Yes |
 | `npm run build:ohos-test` | Compiles and packages the registered `entry/src/ohosTest/` target-test HAP without installing or running it | Yes |
-| `npm run test:ohos` | Runs the ArkTS (Hypium) unit tests for `orcasql_core` and `entry` | Yes |
+| `npm run test:ohos` | Runs the application's ArkTS (Hypium) unit tests against the HAR interface | Yes |
 
 The browser suite builds editor assets in memory and serves only those assets on loopback. It opens search/replace, switches language and theme through `OrcaSqlEditor.receive`, and checks visible labels, query and replacement values/options, focus, selection, viewport, undo, and retained tabs. It also covers dark cold-start media preferences, dark syntax contrast, explicit light overrides, theme propagation to retained/new tabs, unchanged/rejected language requests, and tab activation before a pending viewport restore. `test:app-theme` is included in `check:sql-editor`; it uses the actual native resource catalogs and transformed native methods, not a HarmonyOS UI renderer. Browser contexts and the local server are closed after the suite. This is not HarmonyOS-device or native screen-reader evidence.
 
@@ -282,7 +290,7 @@ Cancellation or timeout is not success and does not certify the newer candidate.
 | Source set | Scope | Standard command |
 |---|---|---|
 | `entry/src/test/` | Deterministic application, RPC, Worker, editor, and persistence unit tests | `npm run test:ohos:entry` |
-| `orcasql_core/src/test/` | Deterministic connector, transport, protocol, and value unit tests | `npm run test:ohos:core` |
+| ArkDB driver source tests | Connector, transport, protocol and value tests owned upstream | Run in ArkDB, not this app |
 | `entry/src/ohosTest/` | Target-device application and platform integration tests | `npm run build:ohos-test` compiles only |
 | Live-server matrix | MySQL/MariaDB, TLS, cancellation races, and session reuse | C4, C5, C9, and C10 evidence workflow |
 
@@ -292,7 +300,7 @@ The [code-completeness gate](release/implementation-reference.md#code-completene
 
 ### Guarded operation commands
 
-`setup:hosted`, `release:set-version`, `release:har`, `release:sign`, `release:sign-fallback`, and `release:appgallery` dispatch through `tools/release/release-cli.mjs`. With npm, use `npm run release:har -- --input RELATIVE_JSON` (optionally adding `--root PATH`); npm consumes that first `--`. For direct invocation, put the input flags before the CLI separator: `node tools\release\release-cli.mjs release-har --input RELATIVE_JSON`. Only setup accepts bounded Hvigor arguments after the CLI's own separator, for example `npm run setup:hosted -- --input RELATIVE_JSON -- --mode module`. These are **operations**, not evidence checks. They require the independent approved capability and exact enablement flag where applicable, before input/credential materialization or adapter construction. Do not activate them merely because their fixture suites passed.
+`setup:hosted`, `release:set-version`, `release:sign`, `release:sign-fallback`, and `release:appgallery` dispatch through `tools/release/release-cli.mjs`. With npm, place operation flags after `--`, optionally adding `--root PATH`. Only setup accepts bounded Hvigor arguments after the CLI's own separator, for example `npm run setup:hosted -- --input RELATIVE_JSON -- --mode module`. These are **operations**, not evidence checks. They require the independent approved capability and exact enablement flag where applicable, before input/credential materialization or adapter construction. Do not activate them merely because their fixture suites passed. The legacy `release-har` operation explicitly rejects use: driver builds and publication belong to ArkDB.
 
 The implemented SDK signing/fallback provider does not supply credentials or permission to sign. AppGallery has guarded orchestration but still reports an unavailable complete default wire binding. Use the exact non-secret input contracts and sequence in [`release/release-prerequisites.md`](release/release-prerequisites.md); the code gate does not invoke these operations. Verifier input roots are absolute local bundle directories, while their manifest/expected-binding paths are relative to that root.
 
@@ -304,7 +312,7 @@ Physical SQL-editor evidence requires the approved device, OS build, production 
 
 `check:connector-evidence` is the repository-side guard for [`docs/connector/evidence/README.md`](connector/evidence/README.md). It verifies the stored document shape, blocked-row scaffolding, artifact path/SHA-256 rules, and privacy constraints. It does **not** replace live compatibility validation. C4, C5, C9, and C10 still require the production `ConnectionDialog` → `EngineRpcClient` → Worker → `MySqlConnection` path on approved physical API-24 devices against operator-verified isolated synthetic fixtures.
 
-`check:sql-editor` is what CI runs ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). It includes the release, campaign/HDC, verifier, and code-gate fixture suites plus `check:release-readiness`, so changes to release evidence, workflows, the setup action, target-test sources, `AppScope/app.json5`, or `build-profile.json5` preserve the distinction between dormant admission and activation. Explicitly classified offline tests, import-safe guarded source, and hard-disabled workflows may be added before external approval. Activating an operation still requires its approved capability and exact enablement flag where applicable; unknown executable paths remain rejected. See [release design](release/design.md#dormant-implementation-and-operation-activation). **PR CI does not compile ArkTS or run Hypium.** The manual unsigned workflow exists but cannot acquire tools while its hosted prerequisites are unapproved; no hosted-native result is implied. Those remaining inputs and execution evidence are [roadmap R3–R6](roadmap.md#r3). Core-only changes still trigger the fast Node gate. Run `npm run check` locally before pushing.
+`check:sql-editor` is what CI runs ([`.github/workflows/sql-editor-checks.yml`](../.github/workflows/sql-editor-checks.yml)). It includes the imported-driver, release, campaign/HDC, verifier, and code-gate fixture suites plus `check:release-readiness`, so changes to driver bytes, dependencies, release evidence, workflows, the setup action, target-test sources, `AppScope/app.json5`, or `build-profile.json5` preserve the distinction between dormant admission and activation. Explicitly classified offline tests, import-safe guarded source, and hard-disabled workflows may be added before external approval. Activating an operation still requires its approved capability and exact enablement flag where applicable; unknown executable paths remain rejected. See [release design](release/design.md#dormant-implementation-and-operation-activation). **PR CI does not compile ArkTS or run Hypium.** The manual unsigned workflow exists but cannot acquire tools while its hosted prerequisites are unapproved; no hosted-native result is implied. Those remaining inputs and execution evidence are [roadmap R3–R6](roadmap.md#r3). Run `npm run check` locally before pushing.
 
 > `hvigorw test` exits 0 and prints `BUILD SUCCESSFUL` even when assertions fail. That is why `test:ohos` goes through [`tools/harmonyos/run-ohos-tests.mjs`](../tools/harmonyos/run-ohos-tests.mjs) and the shared [`tools/harmonyos/run-hvigor.mjs`](../tools/harmonyos/run-hvigor.mjs) process wrapper. The strict runner fails on a non-zero exit or any `hvigor ERROR:` line. Do not call `hvigorw test` directly and trust the exit code.
 
@@ -347,7 +355,7 @@ Socket and protocol work runs on the Worker. Only flat `@Sendable` DTOs cross th
 
 ### Protocol code is a port
 
-`orcasql_core/src/main/ets/mysql/` is a deliberate port of the MIT-licensed `mysql2` / `mysqljs` protocol layer. Code that looks unidiomatic there is usually staying faithful to the original. Prefer matching the source implementation over "improving" it — divergence is how protocol bugs get introduced.
+The protocol implementation is maintained in ArkDB and originated as a port of the MIT-licensed `mysql2` / `mysqljs` protocol layer. Workbench changes consume a verified HAR rather than editing or copying its internals.
 
 ---
 
@@ -374,7 +382,7 @@ These are non-negotiable; see [`architecture.md` §5](architecture.md#5-security
 | [`docs/architecture.md`](architecture.md) | System architecture and the rationale behind it |
 | [`docs/roadmap.md`](roadmap.md) | **All** remaining work: future plan, backlog, limitations |
 | `docs/<area>/design.md` | How the shipped feature area actually works |
-| `entry/README.md` · `orcasql_core/README.md` | Day-to-day module reference and production file map |
+| `entry/README.md` | Day-to-day application reference and production file map |
 
 Three rules keep this from rotting:
 
@@ -390,7 +398,7 @@ Only the entry point (root `README.md`) is translated into Chinese. Everything u
 
 Update the owning feature area's `design.md` in the same change. If your change closes a roadmap item, delete the item; if it introduces a known gap, add one with a code reference.
 
-When adding, deleting, renaming, or materially repurposing a production `.ets` file, update the owning module's **Production file map** in `entry/README.md` or `orcasql_core/README.md`.
+When adding, deleting, renaming, or materially repurposing an application production `.ets` file, update the **Production file map** in `entry/README.md`. Driver file maps belong upstream.
 
 ---
 

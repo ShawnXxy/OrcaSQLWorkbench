@@ -1,3 +1,4 @@
+import { AppLogTag } from '../../infrastructure/logging/AppLogTag';
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
@@ -44,7 +45,7 @@ import { WorkspaceCloseDecision, WorkspaceViewModel } from
   '../../features/sql-editor/services/WorkspaceViewModel';
 import { WorkspaceExecutionRegistry } from
   '../../features/sql-editor/services/WorkspaceExecutionRegistry';
-import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
@@ -78,7 +79,8 @@ class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   openMetrics(profile: ConnectionProfile, password: string): Promise<TestResult> {
     const client = this.availableClient();
     return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
-      client.guardLifecycle(client.openMetricsSession(profile.id, configFromProfile(profile), password));
+      client.guardLifecycle(client.openMetricsSession(profile.id, configFromProfile(profile), password,
+        profile.driverId));
   }
 
   closeMetricsSession(profileId: string): Promise<void> {
@@ -323,11 +325,11 @@ struct Index {
   @State private visibleRows: TreeRow[] = [];
   @State private metadataRefreshToken: string = '';
   @State private navigatorActionStatus: string = '';
-  @State private objectActionRevision: number = 0;
   @State private objectActionKind: string = '';
   @State private objectActionProfileId: string = '';
   @State private objectActionSchema: string = '';
   @State private objectActionText: string = '';
+  @State private objectActionRevision: number = 0;
   @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
   @State private sqlEditorContext: SqlEditorContext = new SqlEditorContext();
@@ -397,7 +399,7 @@ struct Index {
           this.metricsRenderModel = renderModel;
         },
         (diagnostic: string): void => {
-          Logger.w(LogTag.App, diagnostic);
+          Logger.w(AppLogTag.App, diagnostic);
         });
     }
     return this.metricsController;
@@ -405,9 +407,9 @@ struct Index {
 
   private handleEngineFailure(message: string): void {
     this.profileLifecycleEpoch++;
-    Logger.e(LogTag.App, 'engine worker disconnected: ' + message);
+    Logger.e(AppLogTag.App, 'engine worker disconnected: ' + message);
     this.disposeMetricsForTransition(ShellPage.Home, '', true).catch(
-      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+      (): void => { Logger.w(AppLogTag.App, 'Server metrics close failed'); });
     this.engineClient = null;
     this.metadataCatalog = null;
     this.metadataRefreshToken = '';
@@ -483,9 +485,9 @@ struct Index {
     return this.metadataCatalog;
   }
 
-  private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  private testConn(cfg: ConnectionConfig, password: string, driverId: string): Promise<TestResult> {
     const client = this.engineClientInstance();
-    return client.guardLifecycle(client.testConnection(cfg, password)).then((result: TestResult): TestResult => {
+    return client.guardLifecycle(client.testConnection(cfg, password, driverId)).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
     });
@@ -512,7 +514,7 @@ struct Index {
     };
     const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
       return client.openEditorSession(profile.id, sessionId, tabId,
-        configFromProfile(profile, schema), password, canPost);
+        configFromProfile(profile, schema), password, canPost, profile.driverId);
     });
     return client.guardLifecycle(operation).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
@@ -546,7 +548,7 @@ struct Index {
 
   private transitionToShellPage(nextPage: ShellPage, nextProfileId: string): void {
     this.disposeMetricsForTransition(nextPage, nextProfileId, false).catch(
-      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+      (): void => { Logger.w(AppLogTag.App, 'Server metrics close failed'); });
     this.shellPage = nextPage;
   }
 
@@ -587,9 +589,9 @@ struct Index {
     this.selectedId = profile.id;
     this.selectedKey = profile.id;
     this.transitionToShellPage(ShellPage.Workspace, profile.id);
-    this.objectActionRevision++;
     this.navigatorActionStatus = profile.schema.length > 0 ?
       'Preparing new query in ' + profile.schema : 'Preparing new query';
+    this.objectActionRevision++;
   }
 
   private openServerMetrics(): void {
@@ -597,7 +599,7 @@ struct Index {
     if (profile === null || !this.canOpenServerMetrics()) return;
     this.shellPage = ShellPage.ServerMetrics;
     this.serverMetricsController().open(profile).catch(
-      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+      (): void => { Logger.w(AppLogTag.App, 'Server metrics close failed'); });
   }
 
   private disposeMetricsForTransition(nextPage: ShellPage, nextProfileId: string,
@@ -661,7 +663,7 @@ struct Index {
     try {
       Logger.enableFileSink(this.logDir, 'main', Logger.level);
     } catch (error) {
-      Logger.w(LogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(error as Object));
+      Logger.w(AppLogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(error as Object));
     }
     this.recoverConnections();
     this.applicationReady = true;
@@ -701,10 +703,10 @@ struct Index {
         if (client === null || client.isTerminated) return Promise.resolve();
         return client.shutdownWorker();
       },
-      (diagnostic: string): void => { Logger.w(LogTag.App, diagnostic); }
+      (diagnostic: string): void => { Logger.w(AppLogTag.App, diagnostic); }
     ))
       .catch((error: Object): void => {
-        Logger.w(LogTag.App, 'Engine Worker shutdown failed');
+        Logger.w(AppLogTag.App, 'Engine Worker shutdown failed');
       });
   }
 
@@ -738,7 +740,7 @@ struct Index {
     this.visibleRows = flatten(this.forest);
     this.selectedConnState = this.connStateOf(this.selectedId);
     this.activeConnState = this.activeConnId.length > 0 ? this.connStateOf(this.activeConnId) : 'disconnected';
-    Logger.d(LogTag.App, 'refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
+    Logger.d(AppLogTag.App, 'refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
   }
 
   private activeProfile(): ConnectionProfile | null {
@@ -1047,12 +1049,12 @@ struct Index {
         return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
           return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
             !this.profileLifecycleOperationActive(profile.id);
-        });
+        }, profile.driverId);
       });
     client.guardLifecycle(connection)
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
-        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId);
+        Logger.i(AppLogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId);
         node.loading = false;
         if (res.ok) {
           this.markEngineAvailable();
@@ -1089,11 +1091,11 @@ struct Index {
     const loadVersion = beginNodeLoad(node);
     node.error = '';
     this.refreshRows();
-    Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
+    Logger.d(AppLogTag.App, 'loadDatabases start conn=' + node.connId);
     catalog.listSchemas(node.connId)
       .then((names: string[]): void => {
         if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
-        Logger.d(LogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
+        Logger.d(AppLogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
         node.loading = false;
         node.metadataLoading = false;
         node.loaded = true;
@@ -1103,7 +1105,7 @@ struct Index {
       })
       .catch((e: Object): void => {
         if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
-        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId +
+        Logger.e(AppLogTag.App, 'loadDatabases failed conn=' + node.connId +
           ' error=' + Logger.errorToken(e));
         node.loading = false;
         node.metadataLoading = false;
@@ -1265,7 +1267,7 @@ struct Index {
   private reportProfileChangeFailure(error: Object): void {
     this.navigatorActionStatus = error instanceof ProfileLifecycleError ? error.message :
       'The connection could not be closed. Retry.';
-    Logger.w(LogTag.App, 'Profile change failed');
+    Logger.w(AppLogTag.App, 'Profile change failed');
   }
 
   private prepareProfileTeardown(p: ConnectionProfile): void {
@@ -1477,11 +1479,11 @@ struct Index {
       this.objectActionText = text;
       this.activeConnId = row.connId;
       this.transitionToShellPage(ShellPage.Workspace, row.connId);
-      this.objectActionRevision++;
       if (action !== ObjectBrowserAction.InsertQualifiedName) {
         this.selectedId = row.connId;
       }
       this.navigatorActionStatus = 'Preparing ' + row.label;
+      this.objectActionRevision++;
     } catch (error) {
       this.navigatorActionStatus = (error as Error).message;
     }
@@ -1496,41 +1498,11 @@ struct Index {
     this.navigatorActionStatus = status;
   }
 
-  // Build a display + reconnect profile from a dialog ConnectionConfig.
-  private deriveProfile(cfg: ConnectionConfig): ConnectionProfile {
-    const drv = driverById(cfg.driverId);
-    let id = cfg.id;
-    if (id.length === 0) {
-      id = util.generateRandomUUID(true);
-    }
-    const profile: ConnectionProfile = {
-      id: id,
-      name: cfg.name.length > 0 ? cfg.name : drv.name + ' connection',
-      host: cfg.host,
-      port: cfg.port,
-      user: cfg.user,
-      kind: drv.kind,
-      ssl: cfg.ssl.mode,
-      lastUsed: 'Just now',
-      glyph: drv.glyph,
-      driverId: cfg.driverId,
-      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : '',
-      autocommit: cfg.autocommit,
-      connectTimeoutMs: cfg.connectTimeoutMs,
-      caCertPath: cfg.ssl.caCertPath,
-      clientCertPath: cfg.ssl.clientCertPath,
-      clientKeyPath: cfg.ssl.clientKeyPath,
-      tlsVersions: cfg.ssl.tlsVersions !== undefined ? cfg.ssl.tlsVersions.join(',') : undefined,
-      cipherSuites: cfg.ssl.cipherSuites
-    };
-    return profile;
-  }
-
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> {
+  private saveConn(profile: ConnectionProfile, password: string | undefined, connect: boolean): Promise<void> {
     if (!this.admitConnectionMutation()) return Promise.reject(new Error(CONNECTION_RECOVERY_ERROR));
     const ctx = getContext(this) as common.Context;
-    const profile = this.deriveProfile(cfg);
+    if (profile.id.length === 0) profile.id = util.generateRandomUUID(true);
     let repointed = false;
     let previousProfile: ConnectionProfile | null = null;
     for (const c of this.connections) {
@@ -1632,10 +1604,11 @@ struct Index {
       endpointTransactionCount: this.profileContextTransactionCount,
       onResolveEndpoint: (commit: boolean): void => this.resolvePendingProfileContext(commit),
       onCancelEndpoint: (): void => this.cancelProfileContextResolution(),
-      onSaved: (cfg: ConnectionConfig, password: string | undefined,
-        connect: boolean): Promise<void> => this.saveConn(cfg, password, connect),
+      onSaved: (profile: ConnectionProfile, password: string | undefined,
+        connect: boolean): Promise<void> => this.saveConn(profile, password, connect),
       onCancel: (): void => {},
-      onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
+      onTest: (cfg: ConnectionConfig, password: string, driverId: string): Promise<TestResult> =>
+        this.testConn(cfg, password, driverId)
     }),
     customStyle: true,
     autoCancel: false,
@@ -2127,7 +2100,6 @@ struct Index {
         executionRegistry: this.executionRegistry,
         workspaceRuntimeRevision: this.workspaceRuntimeRevision,
         profileOperationActive: this.profileLifecycleOperationActive(this.activeConnId),
-        objectActionRevision: this.objectActionRevision,
         objectActionKind: this.objectActionKind,
         objectActionProfileId: this.objectActionProfileId,
         objectActionSchema: this.objectActionSchema,
@@ -2224,7 +2196,8 @@ struct Index {
         },
         onObjectActionHandled: (revision: number, status: string): void => {
           this.objectActionHandled(revision, status);
-        }
+        },
+        objectActionRevision: this.objectActionRevision
       })
         .layoutWeight(1)
         .width('100%')

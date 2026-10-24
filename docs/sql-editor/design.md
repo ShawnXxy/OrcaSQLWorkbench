@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
-| **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
+| **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + external `@arkdb/mysql` HAR (streaming query/result interface) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
 | **Last updated** | 2026-10-13 |
 | **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
@@ -413,7 +413,7 @@ The command updates the active editor and retained tab configurations without ch
 
 ## 7. Dialect architecture
 
-The UI chooses editor behavior through an entry-layer profile keyed by `ConnectionConfig.driverId`.
+The UI chooses editor behavior through an entry-layer profile keyed by `ConnectionProfile.driverId`.
 
 ```typescript
 // entry/src/main/ets/features/sql-editor/model/SqlDialectProfile.ets
@@ -1195,7 +1195,9 @@ Registered source under `entry/src/ohosTest/ets/test/sql-editor/` exercises reta
 
 ## 20. Module/file decomposition
 
-### 20.1 Headless engine (`orcasql_core`)
+### 20.1 External headless engine (`@arkdb/mysql`)
+
+The following paths describe ArkDB's source module, not files in Workbench. The app consumes only its public package interface; driver implementation and tests are maintained upstream.
 
 | File/module | Responsibility |
 |---|---|

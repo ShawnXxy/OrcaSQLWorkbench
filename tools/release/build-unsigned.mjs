@@ -5,6 +5,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   const { run: setup } = await import('./setup-harmonyos.mjs');
   const { runHvigor } = await import('../harmonyos/run-hvigor.mjs');
   const { parseJson5Document } = await import('./check-release-readiness.mjs');
+  const { checkArkDbDriver } = await import('../checks/check-arkdb-driver.mjs');
   const { computeProductionSourceFingerprint, computeProductionSourceFingerprintAtCommit } =
     await import('../shared/source-fingerprint.mjs');
   const { assertUnsignedZipLayout } = await import('./sdk-signing-provider.mjs');
@@ -36,6 +37,7 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
   if (computeProductionSourceFingerprintAtCommit(root, sourceCommit) !== fingerprint) {
     throw new Error('Unsigned CI requires production sources to match the recorded commit.');
   }
+  const driver = await checkArkDbDriver(root);
   const buildDirectory = await pathWithin(root, 'build', true);
   try { await fs.mkdir(buildDirectory); } catch (error) { if (error.code !== 'EEXIST') throw error; }
   await operations.verifyRoot();
@@ -55,9 +57,6 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     childEnvironment.DEVECO_SDK_HOME = toolchain.sdk;
     const tasks = [
       { name: 'dependency restore', executable: toolchain.ohpm, args: ['install', '--all'] },
-      { name: 'core HAR', executable: toolchain.hvigorw,
-        args: ['--mode', 'module', '-p', 'module=orcasql_core@default', '-p', 'product=default',
-          '-p', 'buildMode=release', 'clean', 'assembleHar', '--no-daemon'] },
       { name: 'unsigned entry HAP', executable: toolchain.hvigorw,
         args: ['--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default',
           '-p', 'buildMode=release', 'clean', 'assembleHap', '--no-daemon'] }
@@ -80,8 +79,8 @@ export const run = defineReleaseOperation('hostedCiReady', async (adapter) => {
     await assertSourceUnchanged();
     const specifications = [
       {
-        source: 'orcasql_core/build/default/outputs/default/orcasql_core.har',
-        fileName: 'orcasql_core.har', format: 'tar.gz',
+        source: driver.artifactPath,
+        fileName: driver.artifactPath.slice('libs/'.length), format: 'tar.gz',
         requiredMembers: ['package/Index.d.ets', 'package/oh-package.json5', 'package/ets/modules.abc']
       },
       {

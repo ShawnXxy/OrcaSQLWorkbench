@@ -1,10 +1,10 @@
-import { OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
+import { ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
 import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 
 export function isDefinitiveCancellationError(error: Object): boolean {
-  return error instanceof OrcaSqlError &&
-    (error.kind === OrcaSqlErrorKind.Server || error.kind === OrcaSqlErrorKind.Validation);
+  return error instanceof ArkDbError &&
+    (error.kind === ArkDbErrorKind.Server || error.kind === ArkDbErrorKind.Validation);
 }
 
 export function settleCancellationAcknowledgements(active: ActiveStatementRecord,

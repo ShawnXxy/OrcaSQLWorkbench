@@ -20,11 +20,6 @@ export const TEST_LAYOUT_CONFIGURATIONS = [
     ])
   },
   {
-    label: 'orcasql_core/src/test',
-    root: resolve(REPO_ROOT, 'orcasql_core', 'src', 'test'),
-    allowedAreas: new Set(['core', 'mysql'])
-  },
-  {
     label: 'entry/src/ohosTest/ets/test',
     root: resolve(REPO_ROOT, 'entry', 'src', 'ohosTest', 'ets', 'test'),
     allowedAreas: new Set(['sql-editor'])

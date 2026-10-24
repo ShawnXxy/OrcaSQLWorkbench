@@ -254,10 +254,10 @@ export function isGuardedUnsignedWorkflow(content) {
       shell: 'pwsh', run: 'npm ci --ignore-scripts --no-audit --no-fund' },
     { uses: 'actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3',
       with: { distribution: 'temurin', 'java-version': '21.0.8+9' } },
-    { name: 'Build unsigned HAR and HAP', shell: 'pwsh', run: 'npm run build:unsigned-ci' },
+    { name: 'Build unsigned HAP with pinned ArkDB HAR', shell: 'pwsh', run: 'npm run build:unsigned-ci' },
     { uses: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
       with: { name: 'orcasql-unsigned',
-        path: 'build/ci-unsigned/orcasql_core.har\nbuild/ci-unsigned/entry-default-unsigned.hap\nbuild/ci-unsigned/manifest.json',
+        path: 'build/ci-unsigned/arkdb-mysql-1.0.2.har\nbuild/ci-unsigned/entry-default-unsigned.hap\nbuild/ci-unsigned/manifest.json',
         'if-no-files-found': 'error', 'retention-days': 7 } }
   ];
   return JSON.stringify(job.steps) === JSON.stringify(expected);

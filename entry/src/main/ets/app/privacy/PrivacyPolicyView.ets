@@ -1,5 +1,6 @@
+import { AppLogTag } from '../../infrastructure/logging/AppLogTag';
 import { common } from '@kit.AbilityKit';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
 import { privacyPolicyParagraphs, PrivacyPolicyParagraph, PRIVACY_POLICY_URL } from './PrivacyPolicy';
 import { readPrivacyPolicy } from './PrivacyConsentStore';
@@ -53,7 +54,7 @@ export struct PrivacyPolicyDialog {
     } catch (error) {
       this.policyText = '';
       this.policyFailed = true;
-      Logger.e(LogTag.App, 'privacy policy read failed error=' + Logger.errorToken(error as Object));
+      Logger.e(AppLogTag.App, 'privacy policy read failed error=' + Logger.errorToken(error as Object));
     }
   }
 

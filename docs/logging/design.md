@@ -3,11 +3,11 @@
 | | |
 |---|---|
 | **Module** | `logging` — cross-cutting observability: one `Logger` facade + pluggable sinks used by **every** module |
-| **Code** | `orcasql_core/src/main/ets/core/diagnostics/` (Logger + internal sinks, public API exported via **`@arkdb/mysql`**) · consumed across `entry/` (UI · Worker · RPC · stores · abilities) |
+| **Code** | ArkDB's public **`@arkdb/mysql`** logging interface · app tags in `entry/src/main/ets/infrastructure/logging/AppLogTag.ets` |
 | **Companion docs** | [../architecture.md](../architecture.md) (threading & security) · [../connector/design.md](../connector/design.md#11-error-handling) (typed error model) · [../roadmap.md](../roadmap.md#43-logging) (remaining work) |
 | **Last updated** | 2026-10-14 |
 
-OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `orcasql_core`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. Before this module the logging was **ad-hoc** (hand-written `console.*` with manual prefixes on one side; untouched template `hilog` on the other) and the engine logged **nothing**. It is replaced by a single **structured, privacy-aware `Logger`** that writes to two sinks — **`hilog`** (live, both threads, DevEco/`hdc`) and a **rotating file in the app sandbox designed to exclude raw sensitive values; device audit pending** (field troubleshooting without a debugger). It deliberately reuses the existing UI↔Worker RPC bridge and the typed [`OrcaSqlError`](../connector/design.md#11-error-handling) rather than inventing a new transport.
+OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module boundary** (`entry` ↔ `@arkdb/mysql`): a connect can fail in TCP, in the handshake, in an auth scramble, or in result-set framing — all on a background thread, inside a headless HAR. The application uses the driver's **structured, privacy-aware `Logger`** with **`hilog`** and opt-in rotating files in the app sandbox. It reuses the existing UI↔Worker RPC bridge and typed [`ArkDbError`](../connector/design.md#11-error-handling). App tags and the application's verbosity policy remain app-owned; neither is added back to ArkDB.
 
 > **Status: implemented.** The “baseline / today” descriptions in §2 are the **pre-implementation state** that motivated this design — the unified `Logger`, `hilog`/rotating file sinks across both threads, typed bridge errors, silent-catch handling, and architecture guards are present. Known transport and ability exception paths use `Logger.errorToken()`, and the guard rejects raw error extraction or interpolation inside `Logger.*` calls. Authentication plugin diagnostics are allowlisted/masked, packet anomalies carry numeric sequence/length fields only, and buffered/streaming query failures include safe typed metadata plus elapsed duration. Handshake, Worker connect, and UI open-session diagnostics omit server version strings without changing the version exposed through `ServerInfo` and RPC to the UI. Deterministic mask values remain pseudonymous correlation tokens, and the on-device audit in [../roadmap.md §4.3](../roadmap.md#43-logging) is still pending.
 
@@ -23,9 +23,9 @@ OrcaSQL's hardest bugs span a **thread boundary** (UI ↔ Worker) and a **module
 - **Two sinks:** `hilog` (always on) + an **opt-in rotating file** in the app sandbox.
 - **Exclude raw sensitive values on disk; device audit pending** — passwords stay outside log messages, while host/user/schema/SQL values use pseudonymous correlation tokens.
 - **Spans both threads** without a new channel — `hilog` aggregates natively; the file sink runs per-thread.
-- **Keeps `orcasql_core` portable** — the engine logs through the same facade but defaults to `hilog`-only, so a CLI/ohpm consumer is unaffected.
+- **Keeps ArkDB independent** — the engine logs through the public facade but defaults to `hilog`-only, so another host chooses its own file output and tags.
 - **Build-aware verbosity** — chatty in debug, quiet in release, overridable at runtime.
-- **Better failure forensics** — preserve `OrcaSqlError.kind/code/sqlState` across the Worker boundary and close the currently-silent `catch` blocks.
+- **Better failure forensics** — preserve `ArkDbError.kind/code/sqlState` across the Worker boundary.
 
 ### 1.2 Non-goals (deferred)
 
@@ -44,7 +44,7 @@ Logging must work across the UI and Worker contexts without creating another cro
 
 ## 3. Architecture overview
 
-A thin `Logger` **facade** fans every call out to a registry of **sinks**. The facade and sinks live in `orcasql_core/src/main/ets/core/diagnostics/` and are exported from the package barrel, so both modules — and both threads — use the *same* code. Because the UI thread and Worker are separate JS contexts, each loads its own Logger instance; they converge in the shared `hilog` stream and app-sandbox log directory.
+A thin `Logger` **facade** fans every call out to a registry of **sinks** inside the external HAR. Both app contexts import it through `@arkdb/mysql`. Because the UI thread and Worker are separate JS contexts, each loads its own Logger instance; they converge in the shared `hilog` stream and app-sandbox log directory.
 
 ```mermaid
 flowchart TB
@@ -82,7 +82,7 @@ LW --> FSW["FileSink → engine.log"]
 | Decision | Choice | Why |
 |---|---|---|
 | Mechanism | **`hilog`** primary | Native levels/domains/tags, `%{private}` redaction, cross-thread merge, no new dependency (§6.1). *(User-confirmed.)* |
-| Logger home | **`orcasql_core`, exported** | One implementation for both modules/threads; the engine ships with real logging yet stays portable (`hilog`-only unless a file path is supplied) (§8). |
+| Logger home | **External `@arkdb/mysql` HAR** | One public implementation for both app contexts; the driver stays `hilog`-only unless the host supplies a file path (§8). |
 | On-disk logs | **Rotating file sink, opt-in** | Field troubleshooting without DevEco; designed to exclude raw sensitive values, with device audit pending (§6.2, §7). |
 | File coverage | **Both threads** (per-thread files) | The engine's protocol/auth traces are exactly the on-disk signal we want; per-thread files avoid cross-thread contention (§8). |
 | Verbosity | **Build-aware default + runtime override** | Verbose locally, quiet in release, tunable live (§9). *(User-confirmed.)* |
@@ -141,19 +141,19 @@ Logger.e('Orcas.App', `loadDatabases failed conn=${connId} host=${Logger.mask(ho
 
 ## 5. Tag taxonomy & domain
 
-A single app-wide **domain** replaces the template `0x0000`; **tags** distinguish subsystems and all share an `Orcas.` prefix so one filter (`tag:Orcas.*`) shows everything while `tag:Orcas.Auth` narrows to auth. Tags are static members of a `LogTag` class rather than free constants — ArkTS has no ambient const namespace, and a class keeps the barrel export to a single symbol.
+The shared **domain** is `0xF0C5`. Workbench's `AppLogTag` owns the `Orcas.*` application tags; ArkDB's exported `LogTag` owns the `ArkDB.*` driver tags. Capturing only `Orcas.*` omits driver records. Both prefixes are needed for current combined diagnostics.
 
 ```typescript
 export const LOG_DOMAIN = 0xF0C5;   // app-wide hilog service domain (was 0x0000 'testTag')
 
-export class LogTag {
+export class AppLogTag {
   static readonly Ability: string = 'Orcas.Ability';
   static readonly App: string = 'Orcas.App';
   // … one static per row of the table below
 }
 ```
 
-Call sites use `Logger.i(LogTag.App, …)`.
+Application call sites use `Logger.i(AppLogTag.App, …)`.
 
 | Tag | Owner | Typical events |
 |---|---|---|
@@ -162,11 +162,13 @@ Call sites use `Logger.i(LogTag.App, …)`.
 | `Orcas.Store` | `features/connections/data` | persistence load/save, keystore outcomes (never the secret) |
 | `Orcas.Rpc` | `infrastructure/rpc/EngineRpcClient` | request/response correlation by `id`, timings, worker errors |
 | `Orcas.Worker` | `workers/engine.worker` | op dispatch, session-map size, handler outcomes |
-| `Orcas.Conn` | `MySqlConnection` | state transitions, connect/close, `useDatabase` |
-| `Orcas.Auth` | `MySqlConnection` auth orchestration | allowlisted/masked plugin selection, auth-switch, caching_sha2 fast/full path |
-| `Orcas.Proto` | `protocol/PacketChannel` | packet seq/length anomalies, reassembly |
-| `Orcas.Net` | `transport/TcpTransport` | TCP connect/close, read timeout, socket errors |
-| `Orcas.Query` | `MySqlConnection` + `command/Query` | row/result counts, failure kind/code/SQLSTATE, duration |
+| `ArkDB.Conn` | ArkDB connection | state transitions and connection lifecycle |
+| `ArkDB.Auth` | ArkDB authentication | allowlisted/masked plugin selection, auth-switch, caching_sha2 fast/full path |
+| `ArkDB.Proto` | ArkDB framing | packet seq/length anomalies, reassembly |
+| `ArkDB.Net` | ArkDB transport | TCP connect/close, read timeout, socket errors |
+| `ArkDB.Query` | ArkDB query execution | row/result counts, failure kind/code/SQLSTATE, duration |
+
+The FileSink auditor accepts the current driver prefix and legacy `Orcas.Conn/Auth/Proto/Net/Query` rotations. Both use the same strict privacy/format checks and required subsystem coverage. These are capture-format aliases, not a fallback driver. Workbench's Node tests exercise the public record contract; private driver diagnostic-producer tests belong in ArkDB.
 
 ---
 
@@ -202,7 +204,7 @@ The file sink is designed to exclude **raw sensitive values**, and `hilog` shoul
 
 1. **Secrets are never passed to the Logger.** Passwords (`RpcRequest.password`, `SecretStore` values), auth scrambles, RSA ciphertext, and the handshake salt **must not appear in any message**. This is absolute.
 2. **Sensitive identifiers and errors use pseudonymous tokens.** Host/IP, user, schema/table/object names, and **SQL text** should use `Logger.mask()`; exception and RPC error text should use `Logger.errorToken()` when correlation is useful. For non-empty values, both return the first four hex characters of an unkeyed FNV-1a hash; empty values return the fixed `#empty` marker. The hash token is deterministic, dictionary-guessable, and collision-prone; it supports correlation but is not anonymization or a non-reversible privacy boundary.
-3. **Non-sensitive identifiers stay public.** Our generated `connId` (a UUID, not user data), op names, RPC `id`, counts, durations, booleans, `OrcaSqlErrorKind`, MySQL error `code`/`sqlState`, and `ConnectionState` are logged in the clear — they carry the troubleshooting signal.
+3. **Non-sensitive identifiers stay public.** Our generated `connId` (a UUID, not user data), op names, RPC `id`, counts, durations, booleans, `ArkDbErrorKind`, MySQL error `code`/`sqlState`, and `ConnectionState` are logged in the clear — they carry the troubleshooting signal.
 4. **Server version strings are excluded from diagnostics.** The server controls their suffixes, which may contain sensitive identifiers or control characters. Handshake logs retain only the detected family and allowlisted/masked authentication plugin; Worker connect logs retain the connection ID and session count, and UI open-session logs retain the outcome and connection ID. The parsed version remains unchanged in `ServerInfo`, RPC responses, UI display, and capability decisions.
 
 | Value | File / hilog | Mechanism |
@@ -220,7 +222,7 @@ MySQL call sites apply these bounded formatters/contracts:
 - `queryFailureDiagnostic()` emits only error kind, a valid optional numeric code, a valid optional uppercase alphanumeric 5-character SQLSTATE, a bounded non-negative integer duration, and `Logger.errorToken(error)`. SQL text and server-message text are excluded.
 - `PacketChannel` sequence and logical-size anomaly records contain numeric expected/actual or current/next/maximum fields only; payload bytes and decoded text are excluded.
 
-> **Guarded call-site policy.** `check-architecture.mjs` inspects `Logger.d/i/w/e/f` calls and rejects raw `.message` / `.errorMessage` access, `asMessage(error)`, `JSON.stringify(error)`, `String(error)`, and direct interpolation of `error`, `err`, or `e`. It permits `Logger.errorToken()`, `Logger.mask()`, typed error kind/code/SQLSTATE metadata, durations, counts, and raw detail in surfaced `OrcaSqlError` values that are not persisted as diagnostics.
+> **Guarded call-site policy.** `check-architecture.mjs` inspects application `Logger.d/i/w/e/f` calls and rejects raw `.message` / `.errorMessage` access, `asMessage(error)`, `JSON.stringify(error)`, `String(error)`, and direct interpolation of `error`, `err`, or `e`. It permits `Logger.errorToken()`, `Logger.mask()`, typed error kind/code/SQLSTATE metadata, durations, counts, and raw detail in surfaced `ArkDbError` values that are not persisted as diagnostics. HAR-internal producer behavior is tested upstream.
 
 > The model is **redact-at-source**: the same intended-redacted string feeds both sinks, so the design does not rely on a sink's formatting flags. The zero-sensitive-log device audit must confirm that raw canary values are absent before release; it cannot establish that deterministic correlation tokens are anonymous.
 
@@ -228,7 +230,7 @@ MySQL call sites apply these bounded formatters/contracts:
 
 ## 8. Cross-thread & cross-module strategy
 
-- **Home:** `orcasql_core/src/main/ets/core/diagnostics/` (`Logger.ets`, `LogSink.ets`, `HilogSink.ets`, `FileSink.ets`). [orcasql_core/Index.ets](../../orcasql_core/Index.ets) exports the facade, levels, tags, domain, and sink contract; concrete sink classes remain internal. `entry` imports the public API through `@arkdb/mysql`.
+- **Home:** ArkDB owns the facade and concrete sinks. `entry` imports the public interface through `@arkdb/mysql`; app tags remain in `infrastructure/logging/AppLogTag.ets`.
 - **Portability preserved:** the engine calls `Logger.d/i/w/e` but **never** calls `enableFileSink`. With no file sink configured it is `hilog`-only — a CLI/ohpm consumer gets clean default behavior and zero app coupling. The HAR's "UI-free / independently shippable" contract ([../architecture.md](../architecture.md#44-reusability--distribution-portability-contract)) is intact: `hilog` is a diagnostic kit, not UI.
 - **Per-thread instances:** each context configures its own `Logger.level` and `FileSink`. The UI enables its `main` file sink in [`Index.initializeAfterPrivacy`](../../entry/src/main/ets/app/pages/Index.ets), only after [`PrivacyGate`](../../entry/src/main/ets/app/privacy/PrivacyGate.ets) reports a ready, accepted decision: either the stored current revision was recovered or a new explicit agreement was successfully flushed. Before admission, ability and privacy-gate diagnostics use `hilog` only; neither file sink nor the Worker is initialized. The startup decision and failure recovery are described in [UI design §1.4](../ui/design.md#14-first-launch-privacy-notice).
 - **Lazy Worker initialization:** privacy admission restores connection profiles and mounts the business shell; it does not start the Worker or automatically connect to a database. When later work requires `Index.engineClientInstance`, the [`EngineRpcClient`](../../entry/src/main/ets/infrastructure/rpc/EngineRpcClient.ets) constructor creates the Worker and sends `logDir` and `logLevel` in the flat `@Sendable` `init` message ([RpcMessages.ets](../../entry/src/main/ets/infrastructure/rpc/RpcMessages.ets)). [`engine.worker.handleInit`](../../entry/src/main/ets/workers/engine.worker.ets) sets the level and enables its `engine` file sink.
@@ -265,7 +267,7 @@ sequenceDiagram
 
 ## 9. Build-aware level & runtime override
 
-- **Default by build type:** `DEBUG` in debug builds, `INFO` (or `WARN`) in release — derived from the generated `BuildProfile` / a `buildConfigField` in [entry/build-profile.json5](../../entry/build-profile.json5), read once at startup.
+- **Host-owned default:** `EntryAbility.onCreate()` calls `Logger.setLevel()` using the application's generated `entry/BuildProfile`: `DEBUG` for a debug app and `INFO` for a release app. The distributed HAR is itself release-built, so its own default cannot determine the application's debug policy.
 - **Runtime override:** `Logger.setLevel(LogLevel.DEBUG)` re-opens verbosity live (e.g. a hidden diagnostics toggle later). The Worker receives its level via the `init` message so both threads agree.
 - **Gating is cheap:** `emit()` returns immediately when `level > requested`, so disabled `DEBUG` traces in the hot protocol path cost a single comparison.
 
@@ -287,13 +289,12 @@ One line per record, fixed leading columns then the free message — greppable a
 
 ```
 2026-06-27T14:32:05.123Z  I  Orcas.Rpc       <- connect id=42 ok=true dur=85ms
-2026-06-27T14:32:05.130Z  I  Orcas.Conn      handshake family=MySQL plugin=mysql_native_password
-2026-06-27T14:32:05.140Z  E  Orcas.Query     ERR 1142 (42000) id=43 host=#a3f9 schema=#7f3a
+2026-06-27T14:32:05.130Z  I  ArkDB.Conn      handshake family=MySQL plugin=mysql_native_password
 ```
 
 - **Timestamp** — ISO-8601 UTC, millisecond precision (sortable, locale-free).
 - **Level** — single char `D/I/W/E/F`.
-- **Tag** — `Orcas.*`, right-padded to 14 characters so messages align.
+- **Tag** — app `Orcas.*` or driver `ArkDB.*`, right-padded to 14 characters so messages align.
 - **Message** — the string designed to exclude raw sensitive values; pseudonymous correlation tokens (`#a3f9`) replace selected identifiers. Device audit remains pending.
 
 Correlation is carried **inside the message** (`id=42` for the RPC id, `connId=…` for a connection) rather than as a dedicated column. That keeps the format to four columns while still allowing a UI line and its Worker/engine lines to be stitched across the two files.
@@ -304,8 +305,8 @@ Correlation is carried **inside the message** (`id=42` for the RPC id, `connId=�
 
 | Phase | Where | Action |
 |---|---|---|
-| **Before privacy admission (UI)** | `EntryAbility.onCreate` → `Index` / `PrivacyGate` | Restore language and configure window appearance; keep lifecycle/privacy diagnostics `hilog`-only. No file sink, saved-connection recovery, business shell, or Worker is initialized. |
-| **Privacy admission (UI)** | `PrivacyGate.onAccepted` → `Index.initializeAfterPrivacy` | Only a ready, accepted decision enables `enableFileSink(logDir,'main',Logger.level)`, then connection-profile recovery and the business shell. A new agreement requires successful Preferences flush; refusal or recovery failure leaves the gate in place. The level is already build-aware in `Logger.ets`. A file-sink initialization failure is tokenized in `hilog` and does not prevent the admitted shell from loading. |
+| **Before privacy admission (UI)** | `EntryAbility.onCreate` → `Index` / `PrivacyGate` | Select verbosity from the app BuildProfile, restore language and configure window appearance; keep lifecycle/privacy diagnostics `hilog`-only. No file sink, saved-connection recovery, business shell, or Worker is initialized. |
+| **Privacy admission (UI)** | `PrivacyGate.onAccepted` → `Index.initializeAfterPrivacy` | Only a ready, accepted decision enables `enableFileSink(logDir,'main',Logger.level)`, then connection-profile recovery and the business shell. A new agreement requires successful Preferences flush; refusal or recovery failure leaves the gate in place. `EntryAbility` has already selected the app's level independently of the release HAR. A file-sink initialization failure is tokenized in `hilog` and does not prevent the admitted shell from loading. |
 | **Worker spawn (lazy, after admission)** | `Index.engineClientInstance` → `EngineRpcClient` ctor → `init` msg → `engine.worker.handleInit` | Later database work creates the Worker; admission alone does not. The `init` message supplies `logDir` and `logLevel`; the Worker sets its level and calls `enableFileSink(logDir,'engine',level)` for the supplied non-empty directory. |
 | **Worker terminal signal** | `EngineRpcClient.failWorker()` | Mark the client terminated before callbacks, terminate once, clear and reject all pending requests, then invoke the failure listener once. Later RPCs reject before posting. |
 | **Steady state** | every layer | call `Logger.d/i/w/e/f(tag, message)` only. |
@@ -368,5 +369,5 @@ The producer/operator must independently establish source inventory completeness
 
 - HarmonyOS `@kit.PerformanceAnalysisKit` `hilog` — levels, domain/tag, `%{public}`/`%{private}` privacy formatting.
 - HarmonyOS `@kit.CoreFileKit` `fileIo` — sandbox file open/write/stat/rename/unlink; `Context.filesDir`.
-- [../connector/design.md](../connector/design.md#11-error-handling) — the `OrcaSqlError` model preserved across the bridge.
+- [../connector/design.md](../connector/design.md#11-error-handling) — the `ArkDbError` model preserved across the bridge.
 - [../architecture.md](../architecture.md#43-threading-model) — Worker threading; [§5](../architecture.md#5-security) security; [§4.4](../architecture.md#44-reusability--distribution-portability-contract) portability contract.

@@ -2337,7 +2337,7 @@ async function createCertifiedCliFixture(t, name) {
     'release/sdk-signing-provider.mjs', 'release/setup-harmonyos.mjs',
     'release/build-unsigned.mjs', 'release/build-app.mjs',
     'release/app-release-artifact.mjs', 'release/toolchain-zip.mjs',
-    'harmonyos/run-hvigor.mjs', 'release/set-app-version.mjs',
+    'harmonyos/run-hvigor.mjs', 'checks/check-arkdb-driver.mjs', 'release/set-app-version.mjs',
     'release/release-har.mjs', 'release/materialize-signing.mjs',
     'release/run-fallback-signing.mjs', 'release/agc-publish.mjs',
     'release/check-release-readiness.mjs', 'release/delivery-readiness.mjs',

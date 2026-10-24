@@ -520,7 +520,7 @@ test('root startup does no connection or file-log recovery before consent and in
   const context = {
     target, action: undefined,
     getContext: () => ({ filesDir: 'synthetic-private' }),
-    LogTag: { Ability: 'ability' },
+    AppLogTag: { Ability: 'ability' },
     Logger: {
       level: 'info',
       enableFileSink(directory, thread, level) {
@@ -569,7 +569,7 @@ test('the gate admits only a ready confirmed decision and never admits failed or
           target,
           action() { if (fail) throw new Error('Synthetic operation failure.'); },
           Logger: { e: () => { logged++; }, errorToken: () => 'synthetic' },
-          LogTag: { App: 'app' }
+          AppLogTag: { App: 'app' }
         });
         assert.equal(started, !fail && active && state.ready && state.accepted ? 1 : 0);
         assert.equal(logged, fail ? 1 : 0);
