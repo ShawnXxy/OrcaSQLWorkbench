@@ -15,6 +15,7 @@ Navigation index. Written references are English; the [root README](../README.md
 | Check the frozen MySQL v1 scope and release acceptance criteria | [`release/mysql-v1-acceptance.md`](release/mysql-v1-acceptance.md) |
 | Know what is left to do, or what does not work yet | [`roadmap.md`](roadmap.md) |
 | Build, test, or contribute | [`contributing.md`](contributing.md) |
+| Name automation runs and jobs without changing workflow contracts | [`automation-naming.md`](automation-naming.md) |
 | Create feature PRs or prepare preview/release promotion | [`contributing.md` §9](contributing.md#9-development-branches-and-promotion) |
 | Follow development, testing, preview and formal-delivery boundaries visually | [Interactive lifecycle guide](release/development-release.html) *(中文; open the local HTML in a browser)* · [step-by-step operations](contributing.md#walkthrough-and-entry-points) |
 | Understand one feature area in depth | [Feature-area documentation](#feature-area-documentation) |
@@ -48,6 +49,7 @@ docs/README.md                This index
 docs/architecture.md          System architecture and rationale
 docs/roadmap.md               Future plan + pending backlog + current limitations
 docs/contributing.md          Environment, build, tests, conventions
+docs/automation-naming.md     Workflow run titles, job labels, and naming compatibility
 docs/release/design.md        Short release guide, terms, and inline Mermaid workflows
 docs/release/implementation-reference.md  Detailed release contracts and safety rules
 docs/release/mysql-v1-acceptance.md    Frozen MySQL v1 product and evidence contract

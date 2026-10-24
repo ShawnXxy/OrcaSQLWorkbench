@@ -172,6 +172,8 @@ merge to annotated tagging, accepted native/device evidence and authorized chann
 R16/R8-R12; no APP publishing workflow is enabled by this preparation implementation.
 See the [owner contract](release/release-prerequisites.md#automated-version-preparation-contract).
 
+<a id="r18"></a>**R18** — Adopt the approved [automation naming convention](automation-naming.md) across the nine repository-owned workflows in `.github/workflows/` without altering their triggers, permissions, dependencies, concurrency keys or activation guards. Add event-aware run titles and explicit labels only after checking required-status-check bindings. Preserve current workflow names, job IDs and full digest-bound proof names, and update the exact canonical workflow expectations in `tools/branches/branch-policy.mjs` and `tools/release/release-policy.mjs` with their regressions. Naming must not introduce PR lookup jobs or enable publication.
+
 ---
 
 ## 5. Current limitations
