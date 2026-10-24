@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "repository": "OrcaSQL-Workbench/orcasql-workbench.github.io",
-  "sourceCommit": null,
+  "sourceCommit": "542cd6e156ac35425e743f164afbaf8f4bbbcb78",
   "manifest": {
     "schemaVersion": 1,
     "locale": "zh-Hans",
