@@ -7,7 +7,7 @@ Start with the [release guide](design.md) for the workflows and terms. This refe
 | **Area** | Repository checks, local ArkTS verification, and current distribution state |
 | **Code and records** | `.github/workflows/` · `package.json` · `tools/` · `release/` · HarmonyOS build profiles |
 | **Companion docs** | [../contributing.md](../contributing.md) (commands) · [../roadmap.md](../roadmap.md#46-build--release) (all pending CI/release work) |
-| **Last updated** | 2026-10-19 |
+| **Last updated** | 2026-10-24 |
 | **Status** | Local source-bound APP build and shared HAP/APP signing with manual AGC handoff are implemented; hosted acquisition/execution, real release signing, physical certification and publication remain unestablished |
 
 This document describes the implemented automation and its current guards. Remaining engineering bindings, external inputs, activation, and executed certification belong in [roadmap §4.6](../roadmap.md#46-build--release).
@@ -338,7 +338,7 @@ There is no active tag-driven release workflow or checked-in proof of completed 
 
 - [`AppScope/app.json5`](../../AppScope/app.json5) records the current `versionName` and `versionCode`; the approved mapping is in [`release/config/release-prerequisites.json`](../../release/config/release-prerequisites.json).
 - [`release/config/arkdb-driver.json`](../../release/config/arkdb-driver.json) records the independently versioned upstream package and its artifact/source pin.
-- `entry/oh-package.json5` consumes `@arkdb/mysql` through `file:../libs/arkdb-mysql-1.0.1.har`.
+- `entry/oh-package.json5` consumes `@arkdb/mysql` through `file:../libs/arkdb-mysql-1.0.2.har`.
 - Root `build-profile.json5` has no signing configuration.
 - No active workflow creates a GitHub Release, signs an application package, or uploads to AppGallery.
 

@@ -123,14 +123,14 @@ test('fingerprint ignores release-only and excluded files', async (t) => {
 
 test('fingerprint covers the imported driver bytes and its dependency pin', async (t) => {
   const root = await createRepository(t, 'driver-dependency', [
-    ['libs/arkdb-mysql-1.0.1.har', Buffer.from([0x1f, 0x8b, 0x00])],
-    ['release/config/arkdb-driver.json', '{"version":"1.0.1"}\n']
+    ['libs/arkdb-mysql-1.0.2.har', Buffer.from([0x1f, 0x8b, 0x00])],
+    ['release/config/arkdb-driver.json', '{"version":"1.0.2"}\n']
   ]);
   const original = computeProductionSourceFingerprint(root);
-  await writeFile(join(root, 'libs', 'arkdb-mysql-1.0.1.har'), Buffer.from([0x1f, 0x8b, 0x01]));
+  await writeFile(join(root, 'libs', 'arkdb-mysql-1.0.2.har'), Buffer.from([0x1f, 0x8b, 0x01]));
   const changed = computeProductionSourceFingerprint(root);
   assert.notEqual(changed, original);
-  await writeFile(join(root, 'release', 'config', 'arkdb-driver.json'), '{"version":"1.0.2"}\n');
+  await writeFile(join(root, 'release', 'config', 'arkdb-driver.json'), '{"version":"1.0.3"}\n');
   assert.notEqual(computeProductionSourceFingerprint(root), changed);
 });
 

@@ -12,7 +12,7 @@ OrcaSQL Workbench 是一款面向 **HarmonyOS NEXT** 的原生数据库客户端
 
 鸿蒙不是 Node.js —— 没有 `net`、`tls`、`crypto`、`stream`、`Buffer`，也没有 npm 运行时解析；ArkTS 还禁止结构化类型、`any`、原型赋值、`Function.call/apply/bind`、`globalThis` 和动态 `require`。这些限制由 Hvigor 编译器强制执行，不是 lint 规则。
 
-数据库驱动已独立为面向 HarmonyOS 开发者的 [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB)。Workbench 使用它发布的 **`@arkdb/mysql@1.0.1` 工程预览 HAR**，不再保留本地驱动实现。ArkDB 的路线是：
+数据库驱动已独立为面向 HarmonyOS 开发者的 [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB)。Workbench 使用它发布的 **`@arkdb/mysql@1.0.2` 工程预览 HAR**，不再保留本地驱动实现。ArkDB 的路线是：
 
 > 把 MIT 协议的 `mysql2` / `mysqljs` 驱动的**协议层移植**到纯 ArkTS，运行在 Worker 线程上。
 

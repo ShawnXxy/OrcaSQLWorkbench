@@ -257,7 +257,7 @@ export function isGuardedUnsignedWorkflow(content) {
     { name: 'Build unsigned HAP with pinned ArkDB HAR', shell: 'pwsh', run: 'npm run build:unsigned-ci' },
     { uses: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
       with: { name: 'orcasql-unsigned',
-        path: 'build/ci-unsigned/arkdb-mysql-1.0.1.har\nbuild/ci-unsigned/entry-default-unsigned.hap\nbuild/ci-unsigned/manifest.json',
+        path: 'build/ci-unsigned/arkdb-mysql-1.0.2.har\nbuild/ci-unsigned/entry-default-unsigned.hap\nbuild/ci-unsigned/manifest.json',
         'if-no-files-found': 'error', 'retention-days': 7 } }
   ];
   return JSON.stringify(job.steps) === JSON.stringify(expected);

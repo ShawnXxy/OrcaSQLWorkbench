@@ -12,18 +12,18 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 test('verifies the actual distributed bytecode HAR without local driver sources', async () => {
   const pin = await checkArkDbDriver();
   assert.equal(pin.packageName, '@arkdb/mysql');
-  assert.equal(pin.version, '1.0.1');
+  assert.equal(pin.version, '1.0.2');
 });
 
 test('rejects a changed HAR before archive inspection', async (t) => {
   const root = await fixture(t);
-  await appendFile(join(root, 'libs', 'arkdb-mysql-1.0.1.har'), 'changed');
+  await appendFile(join(root, 'libs', 'arkdb-mysql-1.0.2.har'), 'changed');
   await assert.rejects(checkArkDbDriver(root), /size or SHA-256/);
 });
 
 test('rejects fallback to a local source driver or unpinned version', async (t) => {
   const root = await fixture(t);
-  for (const source of ['file:../orcasql_core', '^1.0.1']) {
+  for (const source of ['file:../orcasql_core', '^1.0.2']) {
     await writeFile(join(root, 'entry', 'oh-package.json5'),
       JSON.stringify({ dependencies: { '@arkdb/mysql': source } }));
     await assert.rejects(checkArkDbDriver(root), /must consume the pinned ArkDB HAR/);
@@ -35,7 +35,7 @@ test('a matching checksum cannot turn an invalid archive into a driver', async (
   const path = join(root, 'release', 'config', 'arkdb-driver.json');
   const pin = JSON.parse(await readFile(path, 'utf8'));
   const bytes = Buffer.from('not a bytecode HAR');
-  await writeFile(join(root, 'libs', 'arkdb-mysql-1.0.1.har'), bytes);
+  await writeFile(join(root, 'libs', 'arkdb-mysql-1.0.2.har'), bytes);
   await writeFile(path, JSON.stringify({ ...pin, byteLength: bytes.length, sha256: sha256(bytes) }));
   await assert.rejects(checkArkDbDriver(root));
 });
@@ -54,7 +54,7 @@ test('rejects mixed release identities and duplicate pin keys', async (t) => {
   const original = await readFile(path, 'utf8');
   const pin = JSON.parse(original);
   for (const changed of [
-    { ...pin, version: '1.0.2' },
+    { ...pin, version: '1.0.3' },
     { ...pin, downloadUrl: 'https://example.invalid/driver.har' },
     { ...pin, sha256: '0'.repeat(64) },
     { ...pin, sourceCommit: null },
@@ -71,7 +71,7 @@ async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-arkdb-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const path of [
-    'libs/arkdb-mysql-1.0.1.har', 'release/config/arkdb-driver.json',
+    'libs/arkdb-mysql-1.0.2.har', 'release/config/arkdb-driver.json',
     'entry/oh-package.json5', 'build-profile.json5'
   ]) {
     const target = join(root, ...path.split('/'));
