@@ -163,7 +163,7 @@ One local HarmonyOS module consumes an independently distributed HAR. Documentat
 | Module | Type | Responsibility |
 |---|---|---|
 | `entry` | `entry` HAP | ArkUI app: shell, connection manager, browser, editor, result grid, and Server Metrics page. |
-| `libs/arkdb-mysql-1.0.2.har` | External bytecode HAR | ArkDB's headless `@arkdb/mysql` interface and implementation, including metadata, metrics and diagnostics. Not a local build module. |
+| `libs/arkdb-mysql-1.1.0.har` | External bytecode HAR | ArkDB's headless `@arkdb/mysql` interface and implementation, including metadata, metrics and diagnostics. Not a local build module. |
 
 > Driver implementation and tests live in [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB), serving HarmonyOS consumers independently of Workbench. The app imports only **`@arkdb/mysql`**; see [§4.4](#44-reusability--distribution-portability-contract).
 
@@ -191,7 +191,7 @@ OrcaSQL/
 │     ├─ resources/rawfile/editor/   # generated local CodeMirror bundle
 │     └─ module.json5           # + ohos.permission.INTERNET
 └─ libs/                       # immutable external dependencies
-   └─ arkdb-mysql-1.0.2.har     # checksum/source pin: release/config/arkdb-driver.json
+   └─ arkdb-mysql-1.1.0.har     # checksum/source pin: release/config/arkdb-driver.json
 ```
 
 ### 4.3 Threading model
@@ -208,7 +208,7 @@ The repository-only connector evidence check lives in [connector/evidence/README
 
 ### 4.4 Reusability & distribution (portability contract)
 
-The connector is developed in **ArkDB**, independently of this application. Workbench consumes the published **`@arkdb/mysql@1.0.2` engineering-preview HAR** from `libs/`, with an explicit source commit and SHA-256 in `release/config/arkdb-driver.json`. The archive includes its Apache-2.0 license and upstream MIT notices. It embeds ArkDB's shared core in one self-contained HAR; Workbench does not install a separate `@arkdb/core` package or other database drivers.
+The connector is developed in **ArkDB**, independently of this application. Workbench consumes the published **`@arkdb/mysql@1.1.0` engineering-preview HAR** from `libs/`, with an explicit source commit and SHA-256 in `release/config/arkdb-driver.json`. The archive includes its Apache-2.0 license and upstream MIT notices. It embeds ArkDB's shared core in one self-contained HAR; Workbench does not install a separate `@arkdb/core` package or other database drivers.
 
 The public interface is the seam: `DbConnection`, `DbDriverFactory`, `MetadataProvider`, `ServerMetricsProvider`, execution control, capabilities and driver models. Only `entry/.../infrastructure/driver/DriverRegistry.ets` selects a concrete factory. Deep imports and copied protocol code are not consumer contracts.
 

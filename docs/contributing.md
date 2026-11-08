@@ -86,7 +86,7 @@ npm run check:arkdb-driver
 npm run build:entry
 ```
 
-The archive is `libs/arkdb-mysql-1.0.2.har`; `release/config/arkdb-driver.json` records its official download URL, upstream source commit, size and SHA-256. Native build commands verify the pin and package identity before compiling. There is no source-driver fallback.
+The archive is `libs/arkdb-mysql-1.1.0.har`; `release/config/arkdb-driver.json` records its official download URL, upstream source commit, size and SHA-256. Native build commands verify the pin and package identity before compiling. There is no source-driver fallback.
 
 For a driver upgrade, download the HAR, checksum and manifest from the same ArkDB release, verify their identities, and update the archive, pin and `entry/oh-package.json5` together. Update the exact HAR artifact path in the unsigned workflow and its policy guard, then restore with OHPM and run `npm run check`. Keep driver implementation fixes and reusable interface changes upstream. The source fingerprint includes the HAR and pin; new files must be staged for that check. Device/live-server acceptance remains separate.
 
@@ -163,7 +163,7 @@ Release signing uses the existing guarded SDK provider with secrets supplied onl
 
 This route uses the installed Windows DevEco Studio SDK `6.1.1.125` / API 24 and JBR `21.0.8`. It does not download the hosted CLI, use the unsigned CI workflow, or upload to AGC. Node `>=22.19.0` and PowerShell `>=7.2` (`pwsh`) must be available.
 
-The shared policy now records `dev.orcas.orcasql`, vendor `Orcas`, and the first preview `0.1.0` / versionCode `1000001`. The `vendor` field does not change the AGC account's developer display name. `@arkdb/mysql` is independently versioned upstream and currently pinned at `1.0.2`; application version preparation does not upgrade the driver. Each new release needs an explicit increasing versionCode mapping; stable versions do not reset the counter. Hosted acquisition, GitHub Release and AGC publication remain unapproved.
+The shared policy now records `dev.orcas.orcasql`, vendor `Orcas`, and the first preview `0.1.0` / versionCode `1000001`. The `vendor` field does not change the AGC account's developer display name. `@arkdb/mysql` is independently versioned upstream and currently pinned at `1.1.0`; application version preparation does not upgrade the driver. Each new release needs an explicit increasing versionCode mapping; stable versions do not reset the counter. Hosted acquisition, GitHub Release and AGC publication remain unapproved.
 
 Before running the release command, select a reviewed, clean, committed checkout. The owner must create the corresponding **annotated** tag (`v0.1.0` for this preview) at that commit. The command does not commit, tag, switch branches, or guess a release identity. Uncommitted work, a lightweight/moved tag, or a manifest version that differs from the approved mapping stops the build.
 

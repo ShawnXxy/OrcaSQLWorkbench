@@ -2,7 +2,7 @@
 
 `entry` is the executable HarmonyOS module. It owns ArkUI, application state, secure persistence, the UI-to-Worker RPC bridge, and the stateful database Worker. Database wire implementations remain in driver HAR packages.
 
-The dependency is the verified `libs/arkdb-mysql-1.0.2.har`, pinned by `release/config/arkdb-driver.json` and imported only through `@arkdb/mysql`. There is no local driver build or fallback. See [connector integration](../docs/connector/design.md) for the ownership and upgrade contract.
+The dependency is the verified `libs/arkdb-mysql-1.1.0.har`, pinned by `release/config/arkdb-driver.json` and imported only through `@arkdb/mysql`. There is no local driver build or fallback. See [connector integration](../docs/connector/design.md) for the ownership and upgrade contract.
 
 | | |
 |---|---|

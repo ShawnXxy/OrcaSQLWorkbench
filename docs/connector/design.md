@@ -7,7 +7,7 @@
 | **Dependency identity** | [`release/config/arkdb-driver.json`](../../release/config/arkdb-driver.json) |
 | **Companion docs** | [Architecture](../architecture.md) · [object browser](../object-browser/design.md) · [SQL editor](../sql-editor/design.md) · [logging](../logging/design.md) |
 
-Workbench consumes the distributed HAR, not an ArkDB source checkout. Only `entry` is registered in the build profile; there is no local `orcasql_core` implementation or fallback. Protocol implementation and driver tests belong in ArkDB. The [package guide](https://github.com/OrcaSQL-Workbench/ArkDB/blob/mysql-v1.0.2/mysql/README.md) describes the pinned driver's interface and limitations.
+Workbench consumes the distributed HAR, not an ArkDB source checkout. Only `entry` is registered in the build profile; there is no local `orcasql_core` implementation or fallback. Protocol implementation and driver tests belong in ArkDB. The [package guide](https://github.com/OrcaSQL-Workbench/ArkDB/blob/mysql-v1.1.0/mysql/README.md) describes the pinned driver's interface and limitations.
 
 ## 1. Ownership
 
@@ -22,7 +22,7 @@ General-purpose driver defects or interface gaps are fixed in ArkDB and delivere
 
 ## 2. Dependency and upgrade contract
 
-`entry/oh-package.json5` points to `file:../libs/arkdb-mysql-1.0.2.har`. The dependency pin records its package/version, official download URL, upstream source commit, byte length and SHA-256. The single self-contained HAR embeds ArkDB's shared core; no separate core package is installed by Workbench.
+`entry/oh-package.json5` points to `file:../libs/arkdb-mysql-1.1.0.har`. The dependency pin records its package/version, official download URL, upstream source commit, byte length and SHA-256. The single self-contained HAR embeds ArkDB's shared core; no separate core package is installed by Workbench.
 
 `npm run check:arkdb-driver` verifies the pin, dependency path, single application build module, archive digest and package identity. It requires the API-24 HarmonyOS bytecode-HAR contract, normalized OHM URLs, declarations, bytecode and legal notices. Native build commands and the standard Node gate run this check. The production-source fingerprint includes the archive and pin, so an app's source identity changes when its driver changes.
 
@@ -64,7 +64,7 @@ The [connector evidence contract](evidence/README.md) and `npm run check:connect
 
 All imports use `@arkdb/mysql`, never archive-internal paths. `DriverRegistry.ets` is the application's concrete-factory composition root. Callers use `DbDriverFactory`, `DbConnection`, `MetadataProvider`, `ServerMetricsProvider`, `DbExecutionController` and capability flags.
 
-`DbConnection` exposes connect/ping/close, buffered and streamed queries, context changes, transaction operations, connection state, server information and session status. Metadata and execution implementations are obtained through the factory rather than deep imports. See the pinned [package interface](https://github.com/OrcaSQL-Workbench/ArkDB/blob/mysql-v1.0.2/mysql/Index.ets).
+`DbConnection` exposes connect/ping/close, buffered and streamed queries, context changes, transaction operations, connection state, server information and session status. Metadata and execution implementations are obtained through the factory rather than deep imports. See the pinned [package interface](https://github.com/OrcaSQL-Workbench/ArkDB/blob/mysql-v1.1.0/mysql/Index.ets).
 
 ### 8.1 Streaming
 
@@ -132,7 +132,7 @@ Raw server diagnostics may be displayed for the originating operation, but logs 
 
 ## 12. References
 
-- [ArkDB package guide](https://github.com/OrcaSQL-Workbench/ArkDB/blob/mysql-v1.0.2/mysql/README.md)
+- [ArkDB package guide](https://github.com/OrcaSQL-Workbench/ArkDB/blob/mysql-v1.1.0/mysql/README.md)
 - [Pinned dependency](../../release/config/arkdb-driver.json)
 - [Protocol extraction provenance](protocol-test-provenance.md)
 - [Remaining connector work](../roadmap.md#41-connector)
