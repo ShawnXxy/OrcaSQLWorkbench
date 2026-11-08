@@ -17,7 +17,7 @@ ArkDB serves HarmonyOS consumers beyond Workbench. Driver-interface changes, pro
 | Module | Type | Owns |
 |---|---|---|
 | `entry` | HAP | ArkUI app: shell, connections, object browser, SQL editor, result grid |
-| `libs/arkdb-mysql-1.0.2.har` | External HAR, package name `@arkdb/mysql` | Headless connection/query, metadata, metrics and diagnostics interface |
+| `libs/arkdb-mysql-1.1.0.har` | External HAR, package name `@arkdb/mysql` | Headless connection/query, metadata, metrics and diagnostics interface |
 
 Only `entry` is a local build module. Import the driver through `@arkdb/mysql`, never HAR internals. Saved-profile metadata and driver selection remain outside the driver's `ConnectionConfig`.
 

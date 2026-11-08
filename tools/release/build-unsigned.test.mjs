@@ -73,10 +73,10 @@ test('approved unsigned orchestration produces only verified artifacts without f
   assert.equal(report.signed, false);
   assert.equal(report.published, false);
   assert.deepEqual(report.artifacts.map((artifact) => artifact.fileName),
-    ['arkdb-mysql-1.0.2.har', 'entry-default-unsigned.hap']);
+    ['arkdb-mysql-1.1.0.har', 'entry-default-unsigned.hap']);
   assert.equal(fixture.calls.length, 2);
-  assert.deepEqual(await readFile(join(fixture.root, 'build', 'ci-unsigned', 'arkdb-mysql-1.0.2.har')),
-    await readFile(join(root, 'libs', 'arkdb-mysql-1.0.2.har')));
+  assert.deepEqual(await readFile(join(fixture.root, 'build', 'ci-unsigned', 'arkdb-mysql-1.1.0.har')),
+    await readFile(join(root, 'libs', 'arkdb-mysql-1.1.0.har')));
   for (const call of fixture.calls) {
     assert.equal(call.options.env.GITHUB_TOKEN, undefined);
     assert.equal(call.options.env.RELEASE_SECRET, undefined);
@@ -216,11 +216,11 @@ test('failed validation preserves a modified toolchain for inspection', async (t
 test('rejects an aliased imported HAR before copying it to the output directory', async (t) => {
   const fixture = await buildFixture(t);
   fixture.afterBuild = () => {
-    linkSync(join(fixture.root, 'libs', 'arkdb-mysql-1.0.2.har'),
+    linkSync(join(fixture.root, 'libs', 'arkdb-mysql-1.1.0.har'),
       join(fixture.root, 'artifact-alias.har'));
   };
   await assert.rejects(fixture.run(), /single-link file/);
-  await assert.rejects(stat(join(fixture.root, 'build', 'ci-unsigned', 'arkdb-mysql-1.0.2.har')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(fixture.root, 'build', 'ci-unsigned', 'arkdb-mysql-1.1.0.har')), { code: 'ENOENT' });
   await assert.rejects(stat(join(fixture.root, 'build', 'ci-unsigned', 'manifest.json')), { code: 'ENOENT' });
 });
 
@@ -243,8 +243,8 @@ async function buildFixture(t) {
     'entry/oh-package.json5': await readFile(new URL('../../entry/oh-package.json5', import.meta.url), 'utf8'),
     'release/config/arkdb-driver.json':
       await readFile(new URL('../../release/config/arkdb-driver.json', import.meta.url), 'utf8'),
-    'libs/arkdb-mysql-1.0.2.har':
-      await readFile(new URL('../../libs/arkdb-mysql-1.0.2.har', import.meta.url)),
+    'libs/arkdb-mysql-1.1.0.har':
+      await readFile(new URL('../../libs/arkdb-mysql-1.1.0.har', import.meta.url)),
     'AppScope/app.json5': JSON.stringify({ app: { vendor: 'example', bundleName: 'dev.example.fixture' } }),
     'entry/src/main/ets/App.ets': 'synthetic source',
     'release/config/release-prerequisites.json': JSON.stringify({

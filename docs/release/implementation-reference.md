@@ -338,7 +338,7 @@ There is no active tag-driven release workflow or checked-in proof of completed 
 
 - [`AppScope/app.json5`](../../AppScope/app.json5) records the current `versionName` and `versionCode`; the approved mapping is in [`release/config/release-prerequisites.json`](../../release/config/release-prerequisites.json).
 - [`release/config/arkdb-driver.json`](../../release/config/arkdb-driver.json) records the independently versioned upstream package and its artifact/source pin.
-- `entry/oh-package.json5` consumes `@arkdb/mysql` through `file:../libs/arkdb-mysql-1.0.2.har`.
+- `entry/oh-package.json5` consumes `@arkdb/mysql` through `file:../libs/arkdb-mysql-1.1.0.har`.
 - Root `build-profile.json5` has no signing configuration.
 - No active workflow creates a GitHub Release, signs an application package, or uploads to AppGallery.
 
