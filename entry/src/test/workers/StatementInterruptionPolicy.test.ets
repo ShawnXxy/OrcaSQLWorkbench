@@ -65,5 +65,22 @@ export default function statementInterruptionPolicyTest() {
       await waiting;
       expect(acknowledgements.size).assertEqual(0);
     });
+
+    it('doesNotRecreateAckReleaseAfterExecutionFinishes', 0, async () => {
+      const acknowledgements = new StreamAckRegistry();
+      const active = new ActiveStatementRecord(4, 'profile', 'editor', 'run', 'statement');
+      active.executionFinished = true;
+      settleCancellationAcknowledgements(active, acknowledgements, true);
+      let resolved = false;
+      const waiting = acknowledgements.wait(4, 'editor', 1).then(
+        (): void => { resolved = true; },
+        (error: Object): void => {}
+      );
+      await Promise.resolve();
+
+      expect(resolved).assertFalse();
+      expect(acknowledgements.rejectRequest(4, 'Statement completed.')).assertTrue();
+      await waiting;
+    });
   });
 }

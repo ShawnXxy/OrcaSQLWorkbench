@@ -6,7 +6,8 @@ import { EditorExecutionStatement } from
   '../../../main/ets/features/sql-editor/model/EditorBridgeMessages';
 import { QueryExecutionState, ResultStartPayload } from
   '../../../main/ets/features/sql-editor/model/QueryExecution';
-import { beginStatementCancellation, finishExecutionFailure } from
+import { beginStatementCancellation, finishExecutionFailure,
+  recoverFailedStatementCancellation } from
   '../../../main/ets/features/sql-editor/services/CancellationPolicy';
 import { finishWorkspaceResult, retainWorkspaceChunk } from
   '../../../main/ets/features/sql-editor/services/RetentionPressurePolicy';
@@ -46,7 +47,59 @@ export default function retentionTimeoutOrderingTest() {
         .assertEqual(QueryExecutionState.TimedOut);
       expect(context.results.activeRun()!.state).assertEqual(QueryExecutionState.TimedOut);
     });
+
+    it('preparesCancelledRetentionStopWhenPressureArrivesAfterUserStop', 0, () => {
+      const context = executionContext();
+      const runId = context.coordinator.runId;
+      const statementId = context.coordinator.activeStatementId;
+      beginResult(context, runId, statementId);
+      expect(beginStatementCancellation(context, statementId)).assertTrue();
+
+      expect(retainWorkspaceChunk(context, rowChunk(runId, statementId), null)).assertFalse();
+      expect(context.retentionBlocked).assertFalse();
+      expect(context.retentionStopRequested).assertTrue();
+      expect(context.retentionStopState).assertEqual(QueryExecutionState.Cancelled);
+      expect(context.results.resultById('result')!.state)
+        .assertEqual(QueryExecutionState.Cancelled);
+
+      finishWorkspaceResult(context, resultEnd(runId, statementId));
+      const response = new RpcResponse();
+      response.runId = runId;
+      response.statementId = statementId;
+      response.errorKind = 'cancelled';
+      response.errorMessage = 'Statement cancelled.';
+      finishExecutionFailure(context, response, true, 37, null, (): void => {});
+
+      expect(context.results.resultById('result')!.state)
+        .assertEqual(QueryExecutionState.Cancelled);
+      expect(context.results.activeRun()!.state).assertEqual(QueryExecutionState.Cancelled);
+    });
+
+    it('restoresUserStopPressureWhenCancellationIsRefused', 0, () => {
+      const context = executionContext();
+      const runId = context.coordinator.runId;
+      const statementId = context.coordinator.activeStatementId;
+      beginResult(context, runId, statementId);
+      expect(beginStatementCancellation(context, statementId)).assertTrue();
+      expect(retainWorkspaceChunk(context, rowChunk(runId, statementId), null)).assertFalse();
+
+      expect(recoverFailedStatementCancellation(context, statementId)).assertTrue();
+
+      expect(context.retentionBlocked).assertTrue();
+      expect(context.retentionStopRequested).assertFalse();
+      expect(context.retentionStopState).assertEqual(QueryExecutionState.Pending);
+      expect(context.results.resultById('result')!.state)
+        .assertEqual(QueryExecutionState.RetentionBlocked);
+    });
   });
+}
+
+function beginResult(context: WorkspaceExecutionContext,
+  runId: string, statementId: string): void {
+  context.results.beginRun(runId);
+  context.results.beginStatement(runId, statementId, 0, 1, 1);
+  context.results.startResult(runId, statementId, 'result', 0, startPayload());
+  context.results.retainedBytes = DEFAULT_WORKSPACE_RESULT_BYTES - 4;
 }
 
 function executionContext(): WorkspaceExecutionContext {

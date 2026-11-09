@@ -66,8 +66,10 @@ export function beginStatementCancellation(context: WorkspaceExecutionContext,
 export function recoverFailedStatementCancellation(context: WorkspaceExecutionContext,
   statementId: string, timedOut: boolean = false): boolean {
   if (!context.coordinator.restoreAfterStopFailure(statementId)) return false;
-  if (timedOut && context.retentionStopRequested &&
-    context.retentionStopState === QueryExecutionState.TimedOut) {
+  const retentionStopState = timedOut ?
+    QueryExecutionState.TimedOut : QueryExecutionState.Cancelled;
+  if (context.retentionStopRequested &&
+    context.retentionStopState === retentionStopState) {
     const event = context.pendingChunkEvent;
     if (event !== null && event.runId === context.coordinator.runId &&
       event.statementId === statementId) {

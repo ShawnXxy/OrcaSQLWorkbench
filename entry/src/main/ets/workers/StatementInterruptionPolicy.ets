@@ -13,7 +13,7 @@ export function settleCancellationAcknowledgements(active: ActiveStatementRecord
   acknowledgements: StreamAckRegistry, succeeded: boolean): void {
   if (active.cancellationFailure !== null && !isDefinitiveCancellationError(active.cancellationFailure)) {
     acknowledgements.rejectRequest(active.requestId, 'Editor session invalidated after uncertain cancellation.');
-  } else if (succeeded) {
+  } else if (succeeded && !active.executionFinished) {
     acknowledgements.releaseRequest(active.requestId, active.sessionId);
   }
 }
