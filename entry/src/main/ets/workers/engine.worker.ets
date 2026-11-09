@@ -17,9 +17,11 @@ import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
 import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
 import { SessionOpeningOptions, SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
-import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind } from './ActiveStatementRegistry';
+import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind,
+  StatementInterruptSettlement } from './ActiveStatementRegistry';
 import { StatementTimingProgress, StatementTimingTracker } from './StatementTimingTracker';
-import { settleCancellationAcknowledgements, terminalErrorKindAfterTruncation } from './StatementInterruptionPolicy';
+import { applyCompletedExecutionResponse, executionErrorAfterInterruption,
+  settleCancellationAcknowledgements } from './StatementInterruptionPolicy';
 
 /**
  * Engine worker — hosts registered @arkdb drivers off the UI thread.
@@ -571,28 +573,11 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     data.loadedRowCount = summary.loadedRowCount;
     data.loadedBytes = summary.loadedBytes;
     data.executionTimeMs = summary.executionTimeMs;
-    const terminalErrorKind = terminalErrorKindAfterTruncation(
-      summary.truncationInterrupted, active.interruptKind);
-    if (terminalErrorKind === 'cancelled') {
-      applyError(resp, ArkDbError.cancelled('Statement cancelled.'));
-    } else if (terminalErrorKind === 'timeout') {
-      applyError(resp, ArkDbError.timeout('Statement timed out.'));
-    } else {
-      resp.dataJson = JSON.stringify(data);
-      resp.ok = true;
-    }
+    applyCompletedExecutionResponse(resp, JSON.stringify(data), active);
   } catch (err) {
-    if (active.interruptKind === StatementInterruptKind.Force) {
-      applyError(resp, ArkDbError.network('Editor session force-disconnected; statement outcome is unknown.'));
-    } else if (err instanceof ArkDbError && sessions.isInterruptionError(active.profileId, err) &&
-      active.interruptKind === StatementInterruptKind.User) {
-      applyError(resp, ArkDbError.cancelled('Statement cancelled.'));
-    } else if (err instanceof ArkDbError && sessions.isInterruptionError(active.profileId, err) &&
-      active.interruptKind === StatementInterruptKind.Timeout) {
-      applyError(resp, ArkDbError.timeout('Statement timed out.'));
-    } else {
-      applyError(resp, err);
-    }
+    const interruptionError = err instanceof ArkDbError &&
+      sessions.isInterruptionError(active.profileId, err);
+    applyError(resp, executionErrorAfterInterruption(err, active, interruptionError));
   } finally {
     if (timing !== null) {
       try {
@@ -797,6 +782,7 @@ async function handleForceDisconnectEditorSession(req: RpcRequest): Promise<void
       sessions.statementForForceDisconnect(profileIdFor(req), sessionIdFor(req), req.statementId);
     if (active !== null && active.profileId === profileIdFor(req) && active.sessionId === sessionIdFor(req)) {
       active.interruptKind = StatementInterruptKind.Force;
+      active.interruptSettlement = StatementInterruptSettlement.Unknown;
       activeStatements.complete(active);
       streamAcks.rejectRequest(active.requestId, 'Editor session force-disconnected.');
       await sessions.forceCloseEditor(active.sessionId, active);

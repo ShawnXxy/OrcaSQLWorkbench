@@ -1,24 +1,40 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ArkDbError } from '@arkdb/mysql';
-import { ActiveStatementRecord, StatementInterruptKind } from '../../main/ets/workers/ActiveStatementRegistry';
-import { settleCancellationAcknowledgements, terminalErrorKindAfterTruncation } from
+import { RpcResponse } from '../../main/ets/infrastructure/rpc/RpcMessages';
+import { ActiveStatementRecord, StatementInterruptKind,
+  StatementInterruptSettlement } from '../../main/ets/workers/ActiveStatementRegistry';
+import { applyCompletedExecutionResponse, settleCancellationAcknowledgements,
+  terminalErrorKindForCompletedExecution } from
   '../../main/ets/workers/StatementInterruptionPolicy';
 import { StreamAckRegistry } from '../../main/ets/workers/StreamAckRegistry';
 
 export default function statementInterruptionPolicyTest() {
   describe('StatementInterruptionPolicy', () => {
-    it('letsPromotedUserAndTimeoutIntentOverrideTruncationSuccess', 0, () => {
-      expect(terminalErrorKindAfterTruncation(true, StatementInterruptKind.User))
+    it('reportsUserAndTimeoutCancellationWhenInterruptedExecutionReturnsSuccess', 0, () => {
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.User))
         .assertEqual('cancelled');
-      expect(terminalErrorKindAfterTruncation(true, StatementInterruptKind.Timeout))
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.Timeout))
         .assertEqual('timeout');
     });
 
     it('keepsPlainTruncationAndNormalCompletionSuccessful', 0, () => {
-      expect(terminalErrorKindAfterTruncation(true, StatementInterruptKind.Truncation))
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.Truncation))
         .assertEqual('');
-      expect(terminalErrorKindAfterTruncation(false, StatementInterruptKind.User))
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.None))
         .assertEqual('');
+    });
+
+    it('preservesDriverSuccessWhenInterruptChangesTheDisplayedOutcome', 0, () => {
+      const active = new ActiveStatementRecord(1, 'profile', 'editor', 'run', 'statement');
+      active.interruptKind = StatementInterruptKind.User;
+      active.interruptSettlement = StatementInterruptSettlement.Accepted;
+      const response = new RpcResponse();
+
+      applyCompletedExecutionResponse(response, '{"executionTimeMs":37}', active);
+
+      expect(response.ok).assertFalse();
+      expect(response.errorKind).assertEqual('cancelled');
+      expect(JSON.stringify(response).includes('"driverSucceeded":true')).assertTrue();
     });
 
     it('rejectsOnlyTheInvalidatedStatementsBlockedChunk', 0, async () => {
@@ -48,6 +64,23 @@ export default function statementInterruptionPolicyTest() {
       settleCancellationAcknowledgements(active, acknowledgements, true);
       await waiting;
       expect(acknowledgements.size).assertEqual(0);
+    });
+
+    it('doesNotRecreateAckReleaseAfterExecutionFinishes', 0, async () => {
+      const acknowledgements = new StreamAckRegistry();
+      const active = new ActiveStatementRecord(4, 'profile', 'editor', 'run', 'statement');
+      active.executionFinished = true;
+      settleCancellationAcknowledgements(active, acknowledgements, true);
+      let resolved = false;
+      const waiting = acknowledgements.wait(4, 'editor', 1).then(
+        (): void => { resolved = true; },
+        (error: Object): void => {}
+      );
+      await Promise.resolve();
+
+      expect(resolved).assertFalse();
+      expect(acknowledgements.rejectRequest(4, 'Statement completed.')).assertTrue();
+      await waiting;
     });
   });
 }

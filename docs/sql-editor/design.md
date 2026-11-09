@@ -230,6 +230,10 @@ The implemented toolbar exposes **Stop on error** (default) and **Continue on er
 
 Stop, timeout, and truncation share the statement's in-flight cancellation. A queued cancellation cannot target a different statement or a replacement editor session. After dispatch, the editor session cannot run another statement or session command, and the execution response does not complete, until cancellation settles. A definitive server or validation refusal leaves the statement's own result and transaction status intact, and a late no-op retry cannot turn that refusal into cancellation success. An uncertain control failure instead invalidates the originating editor session, waits for its cleanup, rejects blocked chunk acknowledgements, and reports an unknown outcome; SQL is not replayed. Other editor sessions remain usable, and their shared control references are retained.
 
+If execution fails while a cancellation is still queued, the Worker retains the Stop or timeout owner while classifying a recognized interruption and marks the unsent cancellation accordingly; unrelated server errors retain their own kind. A successful execution can win before cancellation dispatch, or after a definitive refusal. Once dispatched, an accepted cancellation owns the outcome even if the driver returns success before the control acknowledgement. When history is enabled, the workspace records the completed dispatch before advancing the coordinator to a later statement or terminal state.
+
+When the workspace receives a timeout request while a chunk is blocked by retention pressure, it prepares a reversible timeout stop so that a later result summary can be reconciled after the withheld acknowledgement is released. Already retained rows stay within the workspace budget, and later chunks are acknowledged without being retained. A refused timeout cancellation restores the blocked chunk and its pressure decision; an uncertain outcome remains unknown.
+
 Late timeout, truncation, cancellation-failure, and completion callbacks cannot alter a replacement statement. Force disconnect still closes the originating session if its statement completes first, but does not close a replacement session or interrupt a later command.
 
 ### 4.5 Transactions
@@ -1239,7 +1243,8 @@ The following paths describe ArkDB's source module, not files in Workbench. The 
 | `services/ResultEventCodec.ets` | Typed JSON row decoding (§10.3) |
 | `services/SqlDialectRegistry.ets` | Builds the MySQL `SqlDialectProfile` |
 | `services/CancellationPolicy.ets` · `SessionControlPolicy.ets` | Cancel/timeout decisions and control-session lifetime |
-| `services/RetentionPressurePolicy.ets` · `ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Pure decision functions, unit-testable without UI |
+| `services/RetentionPressurePolicy.ets` | Workspace stream result handling and reversible retention-stop decisions |
+| `services/ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Decision functions, unit-testable without UI |
 | `services/SqlAccessibility.ets` | Screen-reader announcements |
 | `model/EditorTab.ets` · `QueryExecution.ets` · `QueryHistory.ets` · `SqlEditorSettings.ets` · `SqlEditorContext.ets` · `SqlDialectProfile.ets` · `EditorBridgeMessages.ets` | Data shapes and bridge envelopes |
 | `model/Utf8Length.ets` | Shared allocation-free UTF-8 byte counting for draft manifests and history budgets |

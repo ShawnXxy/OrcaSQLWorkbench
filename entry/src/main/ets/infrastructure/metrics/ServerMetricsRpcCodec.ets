@@ -568,7 +568,7 @@ function validServerFamily(value: string): boolean {
 }
 
 function hasDefaultMetricsResponseFields(response: RpcResponse): boolean {
-  return response.autocommit && !response.inTransaction &&
+  return !response.driverSucceeded && response.autocommit && !response.inTransaction &&
     !response.supportsTransactions && !response.supportsStreamingResults &&
     !response.supportsMultipleResults && !response.supportsGracefulCancel &&
     !response.supportsExplain && !response.supportsServerMetrics &&
@@ -628,7 +628,8 @@ function validResponseFieldTypes(response: RpcResponse): boolean {
   return typeof response.op === 'string' && typeof response.ok === 'boolean' &&
     typeof response.profileId === 'string' && typeof response.sessionId === 'string' &&
     typeof response.sessionKind === 'string' && typeof response.runId === 'string' &&
-    typeof response.statementId === 'string' && typeof response.autocommit === 'boolean' &&
+    typeof response.statementId === 'string' && typeof response.driverSucceeded === 'boolean' &&
+    typeof response.autocommit === 'boolean' &&
     typeof response.inTransaction === 'boolean' && typeof response.supportsTransactions === 'boolean' &&
     typeof response.supportsStreamingResults === 'boolean' &&
     typeof response.supportsMultipleResults === 'boolean' &&
@@ -653,7 +654,8 @@ function hasExpectedRequestFields(request: RpcRequest): boolean {
 
 function hasExpectedResponseFields(response: RpcResponse): boolean {
   const expected = ['version', 'messageType', 'id', 'op', 'ok', 'profileId', 'sessionId',
-    'sessionKind', 'runId', 'statementId', 'autocommit', 'inTransaction', 'supportsTransactions',
+    'sessionKind', 'runId', 'statementId', 'driverSucceeded', 'autocommit', 'inTransaction',
+    'supportsTransactions',
     'supportsStreamingResults', 'supportsMultipleResults', 'supportsGracefulCancel', 'supportsExplain',
     'supportsServerMetrics', 'serverProduct', 'serverVersion', 'serverFamily', 'tlsActive', 'dataJson',
     'errorKind', 'errorCode', 'errorSqlState', 'errorMessage'];

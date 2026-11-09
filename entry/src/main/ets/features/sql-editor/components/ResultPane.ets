@@ -18,7 +18,8 @@ import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COL
   ResultCellPosition, ResultCellRange, ResultSortDirection, ResultViewOptions,
   ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
 import { ResultRowDataSource } from '../services/ResultRowDataSource';
-import { buildQueryMessages, failureMessageForAttention } from '../services/QueryMessages';
+import { buildQueryMessageRows, buildQueryMessages, failureMessageForAttention,
+  QueryMessageRow } from '../services/QueryMessages';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { localizedText } from '../../../shared/i18n/LocalizedText';
@@ -223,6 +224,10 @@ export struct ResultPane {
 
   private messages(): QueryMessage[] {
     return buildQueryMessages(this.currentStore().runs);
+  }
+
+  private messageRows(): QueryMessageRow[] {
+    return buildQueryMessageRows(this.currentStore().runs);
   }
 
   private revealNewFailureMessage(): void {
@@ -1136,7 +1141,7 @@ export struct ResultPane {
           .fontSize(AppFonts.xs)
           .fontColor(this.noticeMatches(this.messageActionStatus, $r('app.string.source_range_stale')) ? AppColors.warn : AppColors.muted)
       }
-      if (this.messages().length === 0) {
+      if (this.messageRows().length === 0) {
         Column() {
           Text($r('app.string.no_messages'))
             .fontSize(AppFonts.sm)
@@ -1146,42 +1151,42 @@ export struct ResultPane {
         .justifyContent(FlexAlign.Center)
       } else {
         List({ space: 0 }) {
-          ForEach(this.messages(), (message: QueryMessage) => {
+          ForEach(this.messageRows(), (row: QueryMessageRow) => {
             ListItem() {
               Column({ space: 4 }) {
                 Row({ space: 8 }) {
-                  Text(this.messageTitle(message))
+                  Text(this.messageTitle(row.message))
                     .fontSize(AppFonts.sm)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(AppColors.text)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  if (this.messageTimestamp(message.timestampMs).length > 0) {
-                    Text(this.messageTimestamp(message.timestampMs))
+                  if (this.messageTimestamp(row.message.timestampMs).length > 0) {
+                    Text(this.messageTimestamp(row.message.timestampMs))
                       .fontSize(AppFonts.xs)
                       .fontColor(AppColors.muted)
                   }
-                  Text(this.messageStateLabel(message))
+                  Text(this.messageStateLabel(row.message))
                     .fontSize(AppFonts.xs)
-                    .fontColor(this.messageStateColor(message))
+                    .fontColor(this.messageStateColor(row.message))
                   Button($r('app.string.reveal'))
                     .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
-                    .enabled(message.sourceTo > message.sourceFrom)
+                    .enabled(row.message.sourceTo > row.message.sourceFrom)
                     .accessibilityText($r('app.string.reveal_statement_source'))
-                    .onClick((): void => this.revealMessage(message))
+                    .onClick((): void => this.revealMessage(row.message))
                 }
-                Text(this.messageSummary(message))
+                Text(this.messageSummary(row.message))
                   .width('100%')
                   .fontSize(AppFonts.xs)
                   .fontColor(AppColors.muted)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (this.messageError(message).length > 0) {
-                  Text(this.messageError(message))
+                if (this.messageError(row.message).length > 0) {
+                  Text(this.messageError(row.message))
                     .width('100%')
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.err)
@@ -1193,7 +1198,7 @@ export struct ResultPane {
               .padding({ left: 10, right: 8, top: 7, bottom: 7 })
               .border({ width: { bottom: 1 }, color: AppColors.border })
             }
-          }, (message: QueryMessage): string => message.id)
+          }, (row: QueryMessageRow): string => row.key)
         }
         .layoutWeight(1)
         .width('100%')

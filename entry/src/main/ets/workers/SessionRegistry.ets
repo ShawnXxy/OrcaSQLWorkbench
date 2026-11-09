@@ -3,7 +3,8 @@ import { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError,
   Logger, ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
 import type { DbConnection, DbExecutionController, MetadataProvider, ServerMetricsProvider } from '@arkdb/mysql';
 import type { ConnectionTimerPort } from '@arkdb/mysql';
-import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
+import { ActiveStatementRecord, StatementInterruptKind,
+  StatementInterruptSettlement } from './ActiveStatementRegistry';
 import { isDefinitiveCancellationError } from './StatementInterruptionPolicy';
 
 class SessionQueue {
@@ -564,18 +565,32 @@ export class SessionRegistry {
         throw ArkDbError.cancelled('Statement cancelled before execution.');
       }
       record.latestStatement = active;
+      let completedSuccessfully = false;
       try {
-        return await operation(connection);
+        const result = await operation(connection);
+        completedSuccessfully = true;
+        return result;
       } finally {
         active.executionFinished = true;
         const cancellation = record.dispatchedCancellation;
         record.dispatchedCancellation = null;
-        if (cancellation !== null) {
+        const settledInterruptKind = this.currentInterruptKind(active);
+        if (completedSuccessfully && cancellation === null &&
+          (settledInterruptKind === StatementInterruptKind.User ||
+            settledInterruptKind === StatementInterruptKind.Timeout) &&
+          active.interruptSettlement === StatementInterruptSettlement.Pending) {
+          active.interruptKind = StatementInterruptKind.None;
+          active.interruptSettlement = StatementInterruptSettlement.CompletionWon;
+        } else if (cancellation !== null) {
           try {
             await cancellation;
           } catch (error) {
             // A definitive refusal belongs to the cancellation response, not the statement result.
             if (!isDefinitiveCancellationError(error as Object)) throw error as Error;
+            if (this.cancellationOwnsCurrentInterrupt(active)) {
+              active.interruptKind = StatementInterruptKind.None;
+              active.interruptSettlement = StatementInterruptSettlement.Refused;
+            }
           }
         }
       }
@@ -616,10 +631,19 @@ export class SessionRegistry {
 
   async cancel(active: ActiveStatementRecord): Promise<void> {
     if (active.cancellationFailure !== null &&
-      !isDefinitiveCancellationError(active.cancellationFailure)) throw active.cancellationFailure;
+      !isDefinitiveCancellationError(active.cancellationFailure)) {
+      active.interruptSettlement = StatementInterruptSettlement.Unknown;
+      throw active.cancellationFailure;
+    }
     const target = this.records.get(active.sessionId);
     if (target === undefined || !this.isCurrentStatement(target, active)) {
-      if (active.cancellationFailure !== null) throw active.cancellationFailure;
+      if (active.cancellationFailure !== null) {
+        if (this.cancellationOwnsCurrentInterrupt(active)) {
+          active.interruptSettlement = StatementInterruptSettlement.Refused;
+        }
+        throw active.cancellationFailure;
+      }
+      this.settleUndispatchedCancellation(active);
       return;
     }
     const targetHandle = this.connectionHandle(active.sessionId);
@@ -628,7 +652,13 @@ export class SessionRegistry {
     let dispatched = false;
     const cancellation: Promise<void> = this.queueFor(controlSessionId).run(async (): Promise<void> => {
       if (!this.isCurrentStatement(target, active)) {
-        if (active.cancellationFailure !== null) throw active.cancellationFailure;
+        if (active.cancellationFailure !== null) {
+          if (this.cancellationOwnsCurrentInterrupt(active)) {
+            active.interruptSettlement = StatementInterruptSettlement.Refused;
+          }
+          throw active.cancellationFailure;
+        }
+        this.settleUndispatchedCancellation(active);
         return;
       }
       const record = this.require(controlSessionId);
@@ -636,17 +666,29 @@ export class SessionRegistry {
         throw ArkDbError.protocol('Control session is unavailable.');
       }
       dispatched = true;
+      active.dispatchedInterruptKind = active.interruptKind;
+      active.interruptSettlement = StatementInterruptSettlement.Dispatched;
       target.dispatchedCancellation = cancellation;
       await record.controller.cancel(targetHandle);
       active.cancellationFailure = null;
+      if (active.interruptSettlement === StatementInterruptSettlement.Dispatched &&
+        this.cancellationOwnsCurrentInterrupt(active)) {
+        active.interruptSettlement = StatementInterruptSettlement.Accepted;
+      }
     }).catch(async (error: Object): Promise<void> => {
       if (!dispatched) throw error as Error;
       if (error instanceof ArkDbError && isDefinitiveCancellationError(error)) {
         active.cancellationFailure = error;
+        if (this.cancellationOwnsCurrentInterrupt(active)) {
+          active.interruptSettlement = StatementInterruptSettlement.Refused;
+        }
         throw error;
       }
       active.cancellationFailure = ArkDbError.network(
         'Cancellation outcome is unknown; editor session was disconnected.');
+      if (this.cancellationOwnsCurrentInterrupt(active)) {
+        active.interruptSettlement = StatementInterruptSettlement.Unknown;
+      }
       try {
         await this.retireEditor(target);
       } catch (cleanup) {
@@ -730,6 +772,25 @@ export class SessionRegistry {
     } finally {
       lifecycle.closingCount--;
     }
+  }
+
+  private currentInterruptKind(active: ActiveStatementRecord): StatementInterruptKind {
+    return active.interruptKind;
+  }
+
+  private settleUndispatchedCancellation(active: ActiveStatementRecord): void {
+    if (active.interruptSettlement === StatementInterruptSettlement.Pending) {
+      active.interruptSettlement = StatementInterruptSettlement.NotDispatched;
+    }
+  }
+
+  private cancellationOwnsCurrentInterrupt(active: ActiveStatementRecord): boolean {
+    const current = this.currentInterruptKind(active);
+    if (active.dispatchedInterruptKind === current) return true;
+    return active.dispatchedInterruptKind === StatementInterruptKind.Truncation &&
+      (current === StatementInterruptKind.Truncation ||
+        current === StatementInterruptKind.User ||
+        current === StatementInterruptKind.Timeout);
   }
 
   close(sessionId: string): Promise<void> {
