@@ -14,7 +14,7 @@ export function settleCancellationAcknowledgements(active: ActiveStatementRecord
   if (active.cancellationFailure !== null && !isDefinitiveCancellationError(active.cancellationFailure)) {
     acknowledgements.rejectRequest(active.requestId, 'Editor session invalidated after uncertain cancellation.');
   } else if (succeeded) {
-    acknowledgements.releaseRequest(active.requestId);
+    acknowledgements.releaseRequest(active.requestId, active.sessionId);
   }
 }
 
