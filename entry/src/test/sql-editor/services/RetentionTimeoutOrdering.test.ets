@@ -91,6 +91,23 @@ export default function retentionTimeoutOrderingTest() {
       expect(context.results.resultById('result')!.state)
         .assertEqual(QueryExecutionState.RetentionBlocked);
     });
+
+    it('restoresUserStopPressureWhenWorkerTimeoutIsRefused', 0, () => {
+      const context = executionContext();
+      const runId = context.coordinator.runId;
+      const statementId = context.coordinator.activeStatementId;
+      beginResult(context, runId, statementId);
+      expect(beginStatementCancellation(context, statementId)).assertTrue();
+      expect(retainWorkspaceChunk(context, rowChunk(runId, statementId), null)).assertFalse();
+
+      expect(recoverFailedStatementCancellation(context, statementId, true)).assertTrue();
+
+      expect(context.retentionBlocked).assertTrue();
+      expect(context.retentionStopRequested).assertFalse();
+      expect(context.retentionStopState).assertEqual(QueryExecutionState.Pending);
+      expect(context.results.resultById('result')!.state)
+        .assertEqual(QueryExecutionState.RetentionBlocked);
+    });
   });
 }
 
