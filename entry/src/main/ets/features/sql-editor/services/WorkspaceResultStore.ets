@@ -190,6 +190,9 @@ export class WorkspaceResultStore {
     for (const result of statement.results) {
       if (result.state === QueryExecutionState.Running ||
         result.state === QueryExecutionState.RetentionBlocked ||
+        (result.state === QueryExecutionState.Cancelled &&
+          (statement.state === QueryExecutionState.TimedOut ||
+            statement.state === QueryExecutionState.UnknownOutcome)) ||
         (result.state === QueryExecutionState.TimedOut && statement.state !== QueryExecutionState.TimedOut) ||
         (!result.statusKnown && result.state === QueryExecutionState.Succeeded)) {
         result.state = statement.state;

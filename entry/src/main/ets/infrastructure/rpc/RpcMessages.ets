@@ -78,6 +78,7 @@ export class RpcResponse {
   sessionKind: string = '';
   runId: string = '';
   statementId: string = '';
+  driverSucceeded: boolean = false;
 
   // normalized session status
   autocommit: boolean = true;

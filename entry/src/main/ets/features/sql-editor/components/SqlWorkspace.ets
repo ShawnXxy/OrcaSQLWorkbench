@@ -50,7 +50,8 @@ import { autocommitChangeAction, AutocommitChangeAction,
   stoppedResponsePreservesStopIntent, transactionCommandEnabled,
   workerDisconnectSuppressedContinuation } from
   '../services/SessionControlPolicy';
-import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
+import { mayChangeMetadata, shouldInvalidateMetadataAfterExecution } from
+  '../services/MetadataInvalidationPolicy';
 import { applyCoordinatedRunResultState, beginStatementCancellation,
   ExecutionHistoryTarget, finishExecutionFailure, recordExecutionHistory,
   recoverFailedStatementCancellation,
@@ -2440,15 +2441,17 @@ export struct SqlWorkspace {
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
     const invalidatesSession = !response.ok && sessionInvalidatedByExecutionError(response.errorKind);
     if (!invalidatesSession && execution.workerAvailable) this.applyResponseStatus(context, response);
+    const completedStatement = context.coordinator.activeStatement;
+    if (completedStatement !== null &&
+      shouldInvalidateMetadataAfterExecution(response, execution.workerAvailable,
+        completedStatement.sql)) {
+      this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
+    }
     if (response.ok) {
       try {
         const summary = decodeExecutionSummary(response.dataJson);
         context.results.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision(context);
-        const completedStatement = context.coordinator.activeStatement;
-        if (completedStatement !== null && execution.workerAvailable) {
-          this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
-        }
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
         const stopWasRequested =
           context.coordinator.state === ExecutionCoordinatorState.CancelRequested;

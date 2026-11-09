@@ -79,6 +79,38 @@ export default function retentionPressurePolicyTest() {
       expect(context.results.activeRun()!.state).assertEqual(QueryExecutionState.TimedOut);
     });
 
+    it('promotesProvisionalStopCancellationWhenWorkerTimeoutWins', 0, async () => {
+      const ids = new TestIds(['run', 'statement-1']);
+      const context = new WorkspaceExecutionContext('tab', 'profile',
+        (): string => ids.next(), (): number => 10);
+      const dispatch = context.coordinator.start([statement(0, 'SELECT 1')]);
+      context.results.beginRun(dispatch.runId);
+      context.results.beginStatement(dispatch.runId, dispatch.statementId, 0, 1, 1);
+      context.results.startResult(dispatch.runId, dispatch.statementId, 'result', 0, startPayload());
+      context.results.retainedBytes = DEFAULT_WORKSPACE_RESULT_BYTES - 16;
+      context.results.appendChunk(dispatch.runId, dispatch.statementId, 'result', 0, [['ab', 1]]);
+      context.results.appendChunk(dispatch.runId, dispatch.statementId, 'result', 1, [['cd', 2]]);
+      const event = rowChunkEvent(dispatch.runId, dispatch.statementId, 'result');
+      context.pendingChunkEvent = event;
+      context.retentionBlocked = true;
+      const stop = requestRetentionStop(context, event, QueryExecutionState.Cancelled,
+        (): Promise<void> => Promise.resolve());
+      const response = new RpcResponse();
+      response.runId = dispatch.runId;
+      response.statementId = dispatch.statementId;
+      response.errorKind = 'timeout';
+      response.errorMessage = 'Statement timed out.';
+
+      finishExecutionFailure(context, response, true, 37, null, (): void => {});
+      await stop;
+
+      expect(context.results.resultById('result')!.state)
+        .assertEqual(QueryExecutionState.TimedOut);
+      expect(context.results.activeRun()!.statements[0].state)
+        .assertEqual(QueryExecutionState.TimedOut);
+      expect(context.results.activeRun()!.state).assertEqual(QueryExecutionState.TimedOut);
+    });
+
     it('preservesUnknownOutcomeIfTimeoutCancellationCannotBeConfirmed', 0, () => {
       const ids = new TestIds(['run', 'statement-1']);
       const context = new WorkspaceExecutionContext('tab', 'profile',

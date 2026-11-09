@@ -1,7 +1,10 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ArkDbError } from '@arkdb/mysql';
-import { ActiveStatementRecord, StatementInterruptKind } from '../../main/ets/workers/ActiveStatementRegistry';
-import { settleCancellationAcknowledgements, terminalErrorKindForCompletedExecution } from
+import { RpcResponse } from '../../main/ets/infrastructure/rpc/RpcMessages';
+import { ActiveStatementRecord, StatementInterruptKind,
+  StatementInterruptSettlement } from '../../main/ets/workers/ActiveStatementRegistry';
+import { applyCompletedExecutionResponse, settleCancellationAcknowledgements,
+  terminalErrorKindForCompletedExecution } from
   '../../main/ets/workers/StatementInterruptionPolicy';
 import { StreamAckRegistry } from '../../main/ets/workers/StreamAckRegistry';
 
@@ -19,6 +22,19 @@ export default function statementInterruptionPolicyTest() {
         .assertEqual('');
       expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.None))
         .assertEqual('');
+    });
+
+    it('preservesDriverSuccessWhenInterruptChangesTheDisplayedOutcome', 0, () => {
+      const active = new ActiveStatementRecord(1, 'profile', 'editor', 'run', 'statement');
+      active.interruptKind = StatementInterruptKind.User;
+      active.interruptSettlement = StatementInterruptSettlement.Accepted;
+      const response = new RpcResponse();
+
+      applyCompletedExecutionResponse(response, '{"executionTimeMs":37}', active);
+
+      expect(response.ok).assertFalse();
+      expect(response.errorKind).assertEqual('cancelled');
+      expect(JSON.stringify(response).includes('"driverSucceeded":true')).assertTrue();
     });
 
     it('rejectsOnlyTheInvalidatedStatementsBlockedChunk', 0, async () => {

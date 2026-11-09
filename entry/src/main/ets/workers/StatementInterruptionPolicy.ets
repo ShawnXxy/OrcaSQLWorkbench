@@ -26,6 +26,8 @@ export function terminalErrorKindForCompletedExecution(interruptKind: StatementI
 
 export function applyCompletedExecutionResponse(response: RpcResponse, dataJson: string,
   active: ActiveStatementRecord): void {
+  response.driverSucceeded = true;
+  response.dataJson = dataJson;
   const terminalErrorKind = active.interruptSettlement === StatementInterruptSettlement.Accepted ?
     terminalErrorKindForCompletedExecution(active.interruptKind) : '';
   if (terminalErrorKind === 'cancelled') {
@@ -37,7 +39,6 @@ export function applyCompletedExecutionResponse(response: RpcResponse, dataJson:
     response.errorKind = 'timeout';
     response.errorMessage = 'Statement timed out.';
   } else {
-    response.dataJson = dataJson;
     response.ok = true;
   }
 }

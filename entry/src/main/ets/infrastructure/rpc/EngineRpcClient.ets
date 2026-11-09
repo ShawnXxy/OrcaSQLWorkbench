@@ -874,6 +874,7 @@ function validRpcResponse(response: RpcResponse): boolean {
     typeof response.sessionKind === 'string' &&
     typeof response.runId === 'string' &&
     typeof response.statementId === 'string' &&
+    typeof response.driverSucceeded === 'boolean' &&
     typeof response.autocommit === 'boolean' &&
     typeof response.inTransaction === 'boolean' &&
     typeof response.supportsTransactions === 'boolean' &&
