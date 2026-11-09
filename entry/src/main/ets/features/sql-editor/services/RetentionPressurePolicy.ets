@@ -31,6 +31,13 @@ export function retainWorkspaceChunk(context: WorkspaceExecutionContext, event: 
     context.pendingChunkEvent = event;
     context.pendingChunkExecution = execution;
     context.retentionBlocked = true;
+    if (context.timeoutStopRequested && context.cancelling) {
+      context.results.cancelBlockedResult(event.runId, event.statementId,
+        event.resultSetId, QueryExecutionState.TimedOut);
+      context.retentionBlocked = false;
+      context.retentionStopRequested = true;
+      context.retentionStopState = QueryExecutionState.TimedOut;
+    }
     return false;
   }
   context.pendingChunkEvent = null;
