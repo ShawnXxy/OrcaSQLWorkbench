@@ -1,23 +1,23 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { ArkDbError } from '@arkdb/mysql';
 import { ActiveStatementRecord, StatementInterruptKind } from '../../main/ets/workers/ActiveStatementRegistry';
-import { settleCancellationAcknowledgements, terminalErrorKindAfterTruncation } from
+import { settleCancellationAcknowledgements, terminalErrorKindForCompletedExecution } from
   '../../main/ets/workers/StatementInterruptionPolicy';
 import { StreamAckRegistry } from '../../main/ets/workers/StreamAckRegistry';
 
 export default function statementInterruptionPolicyTest() {
   describe('StatementInterruptionPolicy', () => {
-    it('letsPromotedUserAndTimeoutIntentOverrideTruncationSuccess', 0, () => {
-      expect(terminalErrorKindAfterTruncation(true, StatementInterruptKind.User))
+    it('reportsUserAndTimeoutCancellationWhenInterruptedExecutionReturnsSuccess', 0, () => {
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.User))
         .assertEqual('cancelled');
-      expect(terminalErrorKindAfterTruncation(true, StatementInterruptKind.Timeout))
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.Timeout))
         .assertEqual('timeout');
     });
 
     it('keepsPlainTruncationAndNormalCompletionSuccessful', 0, () => {
-      expect(terminalErrorKindAfterTruncation(true, StatementInterruptKind.Truncation))
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.Truncation))
         .assertEqual('');
-      expect(terminalErrorKindAfterTruncation(false, StatementInterruptKind.User))
+      expect(terminalErrorKindForCompletedExecution(StatementInterruptKind.None))
         .assertEqual('');
     });
 

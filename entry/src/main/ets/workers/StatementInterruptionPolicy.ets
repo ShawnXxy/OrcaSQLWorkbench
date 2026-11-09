@@ -1,5 +1,7 @@
 import { ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
-import { ActiveStatementRecord, StatementInterruptKind } from './ActiveStatementRegistry';
+import { RpcResponse } from '../infrastructure/rpc/RpcMessages';
+import { ActiveStatementRecord, StatementInterruptKind,
+  StatementInterruptSettlement } from './ActiveStatementRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 
 export function isDefinitiveCancellationError(error: Object): boolean {
@@ -16,10 +18,42 @@ export function settleCancellationAcknowledgements(active: ActiveStatementRecord
   }
 }
 
-export function terminalErrorKindAfterTruncation(truncationInterrupted: boolean,
-  interruptKind: StatementInterruptKind): string {
-  if (!truncationInterrupted) return '';
+export function terminalErrorKindForCompletedExecution(interruptKind: StatementInterruptKind): string {
   if (interruptKind === StatementInterruptKind.User) return 'cancelled';
   if (interruptKind === StatementInterruptKind.Timeout) return 'timeout';
   return '';
+}
+
+export function applyCompletedExecutionResponse(response: RpcResponse, dataJson: string,
+  active: ActiveStatementRecord): void {
+  const terminalErrorKind = active.interruptSettlement === StatementInterruptSettlement.Accepted ?
+    terminalErrorKindForCompletedExecution(active.interruptKind) : '';
+  if (terminalErrorKind === 'cancelled') {
+    response.ok = false;
+    response.errorKind = 'cancelled';
+    response.errorMessage = 'Statement cancelled.';
+  } else if (terminalErrorKind === 'timeout') {
+    response.ok = false;
+    response.errorKind = 'timeout';
+    response.errorMessage = 'Statement timed out.';
+  } else {
+    response.dataJson = dataJson;
+    response.ok = true;
+  }
+}
+
+export function executionErrorAfterInterruption(error: Object,
+  active: ActiveStatementRecord, interruptionError: boolean): Object {
+  if (active.interruptKind === StatementInterruptKind.Force) {
+    return ArkDbError.network('Editor session force-disconnected; statement outcome is unknown.');
+  }
+  if (error instanceof ArkDbError && interruptionError &&
+    active.interruptKind === StatementInterruptKind.User) {
+    return ArkDbError.cancelled('Statement cancelled.');
+  }
+  if (error instanceof ArkDbError && interruptionError &&
+    active.interruptKind === StatementInterruptKind.Timeout) {
+    return ArkDbError.timeout('Statement timed out.');
+  }
+  return error;
 }

@@ -1,9 +1,13 @@
 import { describe, it, expect } from '@ohos/hypium';
+import { QueryHistoryOutcome } from '../../../main/ets/features/sql-editor/model/QueryHistory';
+import { QueryExecutionState } from '../../../main/ets/features/sql-editor/model/QueryExecution';
 import { autocommitChangeAction, AutocommitChangeAction,
   closeBlockedByPendingExecutionCleanup, connectionChangeAction,
   ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind,
   executionTerminalFailureKind, executionTransportFailureKind, schemaChangeAction,
+  queryHistoryOutcomeForExecutionError,
   schemaOptionIndex, SchemaChangeAction, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  stoppedRunStateForExecution,
   stoppedResponsePreservesStopIntent, transactionCommandEnabled,
   workerDisconnectSuppressedContinuation } from
   '../../../main/ets/features/sql-editor/services/SessionControlPolicy';
@@ -86,6 +90,17 @@ export default function sessionControlPolicyTest() {
       expect(stoppedResponsePreservesStopIntent('cancelled')).assertTrue();
       expect(stoppedResponsePreservesStopIntent('timeout')).assertTrue();
       expect(stoppedResponsePreservesStopIntent('unknownOutcome')).assertFalse();
+    });
+
+    it('usesTheFinalWorkerOutcomeForRunAndHistoryTerminalState', 0, () => {
+      expect(stoppedRunStateForExecution('timeout', false))
+        .assertEqual(QueryExecutionState.TimedOut);
+      expect(stoppedRunStateForExecution('cancelled', true))
+        .assertEqual(QueryExecutionState.Cancelled);
+      expect(queryHistoryOutcomeForExecutionError('timeout'))
+        .assertEqual(QueryHistoryOutcome.TimedOut);
+      expect(queryHistoryOutcomeForExecutionError('cancelled'))
+        .assertEqual(QueryHistoryOutcome.Cancelled);
     });
 
     it('attributesSuppressedContinuationOnlyToWorkerLossWithoutPriorStopIntent', 0, () => {
