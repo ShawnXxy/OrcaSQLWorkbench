@@ -91,9 +91,9 @@ export function completionRequestAt(snapshot: CompletionMetadataSnapshot | null,
   cursor: number, requested: Set<string>): CompletionMetadataRequest | null {
   if (snapshot === null || cursor < 0 || cursor > document.length) return null;
   const prefix = document.slice(Math.max(0, cursor - 512), cursor);
-  const match = /(?:`([^`]+)`|([A-Za-z_$][\w$]*))\.\s*(?:`[^`]*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
+  const match = /(?:`([^`]+)`|"([^"]+)"|([A-Za-z_$][\w$]*))\.\s*(?:`[^`]*|"[^"]*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
   if (match === null) return null;
-  const typedName = match[1] ?? match[2];
+  const typedName = match[1] ?? match[2] ?? match[3];
   const object = findObject(snapshot.objects, typedName);
   if (object === null || object.columnsLoaded) return null;
   const key = snapshot.generation + '\u0000' + snapshot.schema + '\u0000' + object.name;

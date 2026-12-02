@@ -1,11 +1,13 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { picker } from '@kit.CoreFileKit';
-import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
+import { ArkDbError, DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { resolvedEditorTheme } from '../../../shared/theme/SystemTheme';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { localizedText } from '../../../shared/i18n/LocalizedText';
+import { driverById, driverCatalogIsDatabase, driverSupportsAutocommitToggle } from
+  '../../connections/data/DbDrivers';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
 import { ObjectBrowserAction, objectBrowserQueryStatus } from
   '../../object-browser/model/ObjectBrowserActions';
@@ -305,8 +307,19 @@ export struct SqlWorkspace {
 
   private defaultSchemaFor(profileId: string): string {
     const connection = this.connectionById(profileId);
-    if (connection !== null) return connection.schema;
-    return profileId === this.profileId ? this.schema : '';
+    if (connection !== null) {
+      return driverCatalogIsDatabase(connection.driverId) ? '' : connection.schema;
+    }
+    return profileId === this.profileId && !driverCatalogIsDatabase(this.driverId) ? this.schema : '';
+  }
+
+  private reconcileAbortedCommit(context: WorkspaceExecutionContext, commit: boolean,
+    error: Object): boolean {
+    if (commit && error instanceof ArkDbError && error.sqlState === '25P02') {
+      this.applyContextSessionStatus(context, true, false);
+      return true;
+    }
+    return false;
   }
 
   private syncConnectionOptions(): void {
@@ -372,9 +385,11 @@ export struct SqlWorkspace {
     context.timeoutIndex = this.timeoutIndex;
     context.errorPolicyLabels = ERROR_POLICY_LABELS;
     context.errorPolicyIndex = this.scriptErrorPolicyIndex;
-    context.autocommitEnabled = this.autocommitPreference;
-    context.autocommitEditable = !contextBusy && !anyForceDisconnectPending && !this.running &&
-      !this.sessionCommandPending && !this.profileOperationActive;
+    const activeDriver = this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId;
+    const supportsAutocommitToggle = driverSupportsAutocommitToggle(activeDriver);
+    context.autocommitEnabled = supportsAutocommitToggle ? this.autocommitPreference : true;
+    context.autocommitEditable = supportsAutocommitToggle && !contextBusy && !anyForceDisconnectPending &&
+      !this.running && !this.sessionCommandPending && !this.profileOperationActive;
     context.rowLimitLabels = ROW_LIMIT_LABELS;
     context.rowLimitIndex = this.resultLimitIndex;
     const executionIdle = this.editorExecutionRequestId.length === 0 &&
@@ -708,7 +723,9 @@ export struct SqlWorkspace {
   }
 
   private activeServerDiagnosticsJson(): string {
-    return serverDiagnosticsJson(this.resultStore.activeRun(), this.initialDocumentVersion);
+    const activeDriver = this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId;
+    return serverDiagnosticsJson(this.resultStore.activeRun(), this.initialDocumentVersion,
+      driverById(activeDriver).name);
   }
 
   private executionContext(tabId: string = this.tabId()): WorkspaceExecutionContext {
@@ -1284,6 +1301,10 @@ export struct SqlWorkspace {
         }
       },
       (error: Object): void => {
+        if (this.reconcileAbortedCommit(context, commit, error)) {
+          this.closeResolution = TabCloseResolution.None;
+          this.closingTabId = '';
+        }
         this.setWorkspaceCommandPending(false, context);
         this.closePending = false;
         this.editorStatus = (error as Error).message;
@@ -1589,7 +1610,9 @@ export struct SqlWorkspace {
     for (const tab of this.workspaceModel.tabs()) {
       const runtime = this.workspaceModel.runtime(tab.id);
       if (runtime.sessionState !== WorkspaceSessionState.Ready ||
-        !runtime.supportsTransactions || runtime.autocommit === enabled) continue;
+        !runtime.supportsTransactions ||
+        !driverSupportsAutocommitToggle(this.driverIdFor(tab.profileId)) ||
+        runtime.autocommit === enabled) continue;
       if (runtime.inTransaction) blocked.push(this.tabLabel(tab));
       else targets.push(tab);
     }
@@ -1651,6 +1674,7 @@ export struct SqlWorkspace {
         this.editorStatus = commit ? 'Transaction committed' : 'Transaction rolled back';
       },
       (error: Object): void => {
+        this.reconcileAbortedCommit(context, commit, error);
         this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
@@ -1751,6 +1775,7 @@ export struct SqlWorkspace {
           (commit ? 'Committed; ' : 'Rolled back; ') + 'schema changed to ' + schema);
       },
       (error: Object): void => {
+        this.reconcileAbortedCommit(context, commit, error);
         this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
@@ -1837,6 +1862,7 @@ export struct SqlWorkspace {
           'connection changed; previous results cleared');
       },
       (error: Object): void => {
+        this.reconcileAbortedCommit(context, commit, error);
         this.setWorkspaceCommandPending(false, context);
         this.editorStatus = (error as Error).message;
       }
@@ -1869,7 +1895,8 @@ export struct SqlWorkspace {
         return;
       }
       if (oldContext !== null) this.executionRegistry.remove(tabId);
-      const tab = this.workspaceModel.updateBinding(tabId, profileId, connection.schema);
+      const nextSchema = driverCatalogIsDatabase(connection.driverId) ? '' : connection.schema;
+      const tab = this.workspaceModel.updateBinding(tabId, profileId, nextSchema);
       this.applyActiveTab(tab);
       this.refreshVisibleTabs();
       this.resultRevision++;
@@ -2048,7 +2075,9 @@ export struct SqlWorkspace {
         }
         // A session opened with the profile default must adopt the shared preference
         // before any statement runs, otherwise the first run uses the wrong mode.
-        if (!result.supportsTransactions || result.autocommit === this.autocommitPreference) {
+        if (!result.supportsTransactions ||
+          !driverSupportsAutocommitToggle(this.driverIdFor(context.profileId)) ||
+          result.autocommit === this.autocommitPreference) {
           return Promise.resolve(true);
         }
         return this.setSessionAutocommit(context.profileId, this.sessionId(context.tabId),

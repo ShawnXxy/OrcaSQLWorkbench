@@ -67,11 +67,22 @@ test('rejects mixed release identities and duplicate pin keys', async (t) => {
   await assert.rejects(checkArkDbDriver(root), /duplicate/i);
 });
 
+test('rejects a changed PostgreSQL HAR or missing PostgreSQL pin when declared', async (t) => {
+  const root = await fixture(t);
+  await appendFile(join(root, 'libs', 'arkdb-postgres-1.0.0-local.har'), 'changed');
+  await assert.rejects(checkArkDbDriver(root), /size or SHA-256/);
+
+  const rootNoPin = await fixture(t);
+  await rm(join(rootNoPin, 'release', 'config', 'arkdb-postgres-driver.json'));
+  await assert.rejects(checkArkDbDriver(rootNoPin), /PostgreSQL dependency requires a matching pin/);
+});
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'orcasql-arkdb-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const path of [
     'libs/arkdb-mysql-1.1.0.har', 'release/config/arkdb-driver.json',
+    'libs/arkdb-postgres-1.0.0-local.har', 'release/config/arkdb-postgres-driver.json',
     'entry/oh-package.json5', 'build-profile.json5'
   ]) {
     const target = join(root, ...path.split('/'));

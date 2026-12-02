@@ -497,8 +497,16 @@
       "value": "Default Schema (optional)"
     },
     {
+      "name": "default_database_optional",
+      "value": "Default Database (optional)"
+    },
+    {
       "name": "schema_example",
       "value": "e.g. app_production"
+    },
+    {
+      "name": "database_example",
+      "value": "e.g. postgres (defaults to username)"
     },
     {
       "name": "ssl_mode",
@@ -507,6 +515,14 @@
     {
       "name": "ssl_description",
       "value": "Preferred uses TLS when the server offers it. Verify CA/Identity also validate the server certificate."
+    },
+    {
+      "name": "ssl_description_postgres",
+      "value": "PostgreSQL never silently downgrades TLS. Verify Identity validates both the certificate chain and hostname."
+    },
+    {
+      "name": "autocommit_postgres_note",
+      "value": "PostgreSQL uses autocommit by default; run BEGIN / COMMIT / ROLLBACK in the SQL editor for transactions."
     },
     {
       "name": "ca_certificate",

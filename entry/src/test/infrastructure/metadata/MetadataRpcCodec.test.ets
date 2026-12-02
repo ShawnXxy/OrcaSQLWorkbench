@@ -39,6 +39,20 @@ export default function metadataRpcCodecTest() {
       expect(foreignKeys[0].columns[1].referencedName).assertEqual('id');
     });
 
+    it('acceptsZeroKeyColumnIndexesFromPostgresMetadata', 0, () => {
+      const zeroKey = new IndexInfo();
+      zeroKey.name = 'idx_include_only';
+      zeroKey.unique = false;
+      zeroKey.primary = false;
+      zeroKey.columns = [];
+
+      const encoded = encodeMetadataIndexes([zeroKey]);
+      const decoded = decodeMetadataIndexes(encoded);
+      expect(decoded.length).assertEqual(1);
+      expect(decoded[0].name).assertEqual('idx_include_only');
+      expect(decoded[0].columns.length).assertEqual(0);
+    });
+
     it('encodesOnlyBoundedTableMetadataFields', 0, () => {
       const indexColumn = new IndexColumnInfo();
       indexColumn.name = 'id';

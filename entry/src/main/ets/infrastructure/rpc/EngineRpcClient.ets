@@ -248,7 +248,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   openEditorSession(profileId: string, sessionId: string, tabId: string,
     cfg: ConnectionConfig, password: string, canPost?: () => boolean,
-    driverId: string = 'mysql'): Promise<TestResult> {
+    driverId: string = 'mysql', initialSchema: string = ''): Promise<TestResult> {
     const req = new RpcRequest();
     req.op = 'openEditorSession';
     req.connId = sessionId;
@@ -257,6 +257,9 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionKind = 'editor';
     req.tabId = tabId;
     this.fillConn(req, cfg, password, driverId);
+    if (initialSchema.length > 0) {
+      req.schema = initialSchema;
+    }
     return this.sendOpening(req, cfg, canPost).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
@@ -944,6 +947,8 @@ function kindFromString(s: string): ArkDbErrorKind {
       return ArkDbErrorKind.Cancelled;
     case 'validation':
       return ArkDbErrorKind.Validation;
+    case 'unsupported':
+      return ArkDbErrorKind.Unsupported;
     default:
       return ArkDbErrorKind.Protocol;
   }

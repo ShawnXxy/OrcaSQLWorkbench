@@ -1,7 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { CatalogInfo, ColumnDef, ColumnInfo, ConnectionState, DatabaseContext, DatabaseSessionStatus,
+import { CancellationOutcome, CatalogInfo, ColumnDef, ColumnInfo, ConnectionReuse, ConnectionState,
+  DatabaseContext, DatabaseSessionStatus,
   DbObjectInfo, DbObjectKind, DbValueKind, estimateSqlRowsBytes, ForeignKeyInfo, IndexInfo,
-  QueryExecutionSummary, QueryOptions, QueryResult, SchemaInfo,
+  QueryCancellationResult, QueryExecutionSummary, QueryOptions, QueryResult, SchemaInfo,
   QueryResultMeta, QueryRowChunk, QueryResultSummary,
   ServerInfo, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot, InnoDbSnapshot,
   ArkDbError, ArkDbErrorKind,
@@ -35,7 +36,8 @@ import { WorkspaceExecutionContext } from
   '../../main/ets/features/sql-editor/services/WorkspaceExecutionRegistry';
 import { DEFAULT_WORKSPACE_RESULT_BYTES } from
   '../../main/ets/features/sql-editor/services/WorkspaceResultStore';
-import { SessionOpeningOptions, SessionRegistry } from '../../main/ets/workers/SessionRegistry';
+import { ConnectionCancellationController, SessionOpeningOptions, SessionRegistry } from
+  '../../main/ets/workers/SessionRegistry';
 import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind,
   StatementInterruptSettlement } from
   '../../main/ets/workers/ActiveStatementRegistry';
@@ -45,6 +47,21 @@ import { applyCompletedExecutionResponse, executionErrorAfterInterruption,
   '../../main/ets/workers/StatementInterruptionPolicy';
 import { StreamAckRegistry } from '../../main/ets/workers/StreamAckRegistry';
 import { FakeEngineWorkerPort } from '../infrastructure/rpc/FakeEngineWorkerPort';
+
+class FakeSelfCancelController implements ConnectionCancellationController {
+  cancelCalls: number = 0;
+  outcome: CancellationOutcome = CancellationOutcome.Requested;
+  reuse: ConnectionReuse = ConnectionReuse.AwaitingCompletion;
+
+  async cancel(): Promise<QueryCancellationResult> {
+    this.cancelCalls++;
+    return new QueryCancellationResult(this.outcome, this.reuse);
+  }
+
+  isInterruptionError(error: ArkDbError): boolean {
+    return error.kind === ArkDbErrorKind.Server && error.sqlState === '57014';
+  }
+}
 
 class Deferred {
   readonly promise: Promise<void>;
@@ -907,6 +924,27 @@ export default function sessionRegistryTest() {
       candidate.pingGate.resolve();
       await flush();
       expect(outcome.error!.kind).assertEqual(ArkDbErrorKind.Timeout);
+    });
+
+    it('invokesTestConnectionOnVerifiedBeforeClosingTheTransientConnection', 0, async () => {
+      const timers = new OpeningTimers();
+      const registry = new SessionRegistry(timers);
+      const candidate = new FakeConnection('pg-test');
+      candidate.serverInfo.productName = 'PostgreSQL';
+      candidate.serverInfo.version = '16.16';
+      candidate.serverInfo.tlsActive = true;
+      let capturedVersion = '';
+      let capturedTls = false;
+      let closeCountDuringCallback = -1;
+      await registry.testConnectionRequest(3, candidate, 25, 0, (verified: DbConnection): void => {
+        capturedVersion = verified.serverInfo.version;
+        capturedTls = verified.serverInfo.tlsActive;
+        closeCountDuringCallback = candidate.closeCount;
+      });
+      expect(closeCountDuringCallback).assertEqual(0);
+      expect(capturedVersion).assertEqual('16.16');
+      expect(capturedTls).assertTrue();
+      expect(candidate.closeCount).assertEqual(1);
     });
 
     it('rejectsAQueuedExpiredOpeningBeforeReplacingItsExistingSession', 0, async () => {
@@ -2112,6 +2150,103 @@ export default function sessionRegistryTest() {
           await registry.closeAll();
         }
       });
+
+    it('supportsConnectionBoundCancellationAndAfterConnectInitialSchemaWithoutControlSession', 0, async () => {
+      const registry = new SessionRegistry();
+      const statements = new ActiveStatementRegistry();
+      const selfCancel = new FakeSelfCancelController();
+      const editor = new FakeConnection('pg-1');
+      let appliedSchema = '';
+      await registry.openEditor('pg-editor', 'pg-profile', editor, -1,
+        new SessionOpeningOptions(259, 1000, 0, null, null, selfCancel,
+          async (connection: DbConnection): Promise<void> => {
+            const ctx = new DatabaseContext();
+            ctx.schema = 'analytics';
+            await connection.changeContext(ctx);
+            appliedSchema = ctx.schema;
+          }));
+
+      expect(appliedSchema).assertEqual('analytics');
+      expect(registry.hasControl('pg-profile', 'pg-editor')).assertTrue();
+      expect(registry.isInterruptionError('pg-profile',
+        ArkDbError.server('canceling statement', '57014', '57014'), 'pg-editor')).assertTrue();
+      expect(registry.isInterruptionError('pg-profile',
+        ArkDbError.server('syntax error', '42601', '42601'), 'pg-editor')).assertFalse();
+
+      const active = statements.register(260, 'pg-profile', 'pg-editor', 'pg-run', 'pg-stmt');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const execution = registry.withStatement(active, async (connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+      const requested = statements.requestUser(active.statementId, active.profileId, active.sessionId)!;
+      await requested.cancellation.request((): Promise<void> => registry.cancel(requested), true);
+      gate.resolve();
+      await execution;
+      await registry.closeAll();
+
+      expect(selfCancel.cancelCalls).assertEqual(1);
+      expect(active.interruptSettlement).assertEqual(StatementInterruptSettlement.Accepted);
+    });
+
+    it('treatsConnectionBoundNotRunningAsUndispatchedAndRetiresRequiresSynchronization', 0, async () => {
+      const registry = new SessionRegistry();
+      const statements = new ActiveStatementRegistry();
+      const notRunning = new FakeSelfCancelController();
+      notRunning.outcome = CancellationOutcome.NotRunning;
+      notRunning.reuse = ConnectionReuse.Ready;
+      const editor = new FakeConnection('pg-nr');
+      await registry.openEditor('pg-editor-nr', 'pg-profile', editor, -1,
+        new SessionOpeningOptions(261, 1000, 0, null, null, notRunning));
+      const active = statements.register(262, 'pg-profile', 'pg-editor-nr', 'run-nr', 'stmt-nr');
+      const started = new Deferred();
+      const gate = new Deferred();
+      const execution = registry.withStatement(active, async (_connection: DbConnection): Promise<void> => {
+        started.resolve();
+        await gate.promise;
+      });
+      await started.promise;
+      const requested = statements.requestUser(active.statementId, active.profileId, active.sessionId)!;
+      await requested.cancellation.request((): Promise<void> => registry.cancel(requested), true);
+      gate.resolve();
+      await execution;
+      const response = new RpcResponse();
+      applyCompletedExecutionResponse(response, '{}', active);
+      expect(active.interruptSettlement).assertEqual(StatementInterruptSettlement.NotDispatched);
+      expect(response.ok).assertTrue();
+      expect(editor.closeCount).assertEqual(0);
+
+      const unsync = new FakeSelfCancelController();
+      unsync.outcome = CancellationOutcome.Requested;
+      unsync.reuse = ConnectionReuse.RequiresSynchronization;
+      const editor2 = new FakeConnection('pg-us');
+      await registry.openEditor('pg-editor-us', 'pg-profile', editor2, -1,
+        new SessionOpeningOptions(263, 1000, 0, null, null, unsync));
+      const active2 = statements.register(264, 'pg-profile', 'pg-editor-us', 'run-us', 'stmt-us');
+      const started2 = new Deferred();
+      const gate2 = new Deferred();
+      const execution2 = registry.withStatement(active2, async (_connection: DbConnection): Promise<void> => {
+        started2.resolve();
+        await gate2.promise;
+      }).catch((_error: Object): void => {});
+      await started2.promise;
+      const requested2 = statements.requestUser(active2.statementId, active2.profileId, active2.sessionId)!;
+      let cancelFailed = false;
+      try {
+        await requested2.cancellation.request((): Promise<void> => registry.cancel(requested2), true);
+      } catch (_error) {
+        cancelFailed = true;
+      }
+      gate2.resolve();
+      await execution2;
+      await registry.closeAll();
+
+      expect(cancelFailed).assertTrue();
+      expect(active2.interruptSettlement).assertEqual(StatementInterruptSettlement.Unknown);
+      expect(editor2.closeCount).assertEqual(1);
+    });
 
     it('doesNotDispatchAnOldQueuedCancellationIntoAReopenedSession', 0, async () => {
       const registry = new SessionRegistry();

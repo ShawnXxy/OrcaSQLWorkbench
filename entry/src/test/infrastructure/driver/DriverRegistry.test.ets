@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { ArkDbError, ArkDbErrorKind, ConnectionConfig, ConnectionState } from '@arkdb/mysql';
-import { driverFactoryById } from '../../../main/ets/infrastructure/driver/DriverRegistry';
+import { ArkDbError, ArkDbErrorKind, ConnectionConfig, ConnectionState, DatabaseContext,
+  ServerFamily, SslMode } from '@arkdb/mysql';
+import { driverFactoryById, driverUsesConnectionBoundCancel } from
+  '../../../main/ets/infrastructure/driver/DriverRegistry';
 
 export default function driverRegistryTest(): void {
   describe('DriverRegistry', () => {
@@ -35,6 +37,103 @@ export default function driverRegistryTest(): void {
       } finally {
         await control.close();
       }
+    });
+
+    it('createsRealPostgresHarConnectionsAndTranslatesPackageLocalContracts', 0, async () => {
+      const factory = driverFactoryById('postgresql');
+      expect(factory.driverId).assertEqual('postgresql');
+      expect(driverUsesConnectionBoundCancel('postgresql')).assertTrue();
+      expect(driverUsesConnectionBoundCancel('mysql')).assertFalse();
+      expect(factory.capabilities.supportsTransactions).assertTrue();
+      expect(factory.capabilities.supportsCatalogs).assertTrue();
+      expect(factory.capabilities.supportsSchemas).assertTrue();
+      expect(factory.capabilities.supportsStreamingResults).assertTrue();
+      expect(factory.capabilities.supportsMultipleResults).assertTrue();
+      expect(factory.capabilities.supportsGracefulCancel).assertTrue();
+      expect(factory.capabilities.supportsMetadata).assertTrue();
+      expect(factory.capabilities.supportsServerMetrics).assertFalse();
+
+      const options = connectionOptions();
+      options.port = 5432;
+      options.ssl.mode = SslMode.VERIFY_IDENTITY;
+      const connection = factory.createConnection(options, '');
+      try {
+        expect(connection.state).assertEqual(ConnectionState.Idle);
+        expect(connection.serverInfo.productName).assertEqual('PostgreSQL');
+        expect(connection.serverInfo.family).assertEqual(ServerFamily.PostgreSQL);
+        expect(connection.features?.streaming !== undefined).assertTrue();
+        expect(connection.features?.cancellation !== undefined).assertTrue();
+        expect(connection.features?.cancellation?.isInterruptionError(
+          ArkDbError.server('canceling statement due to user request', '57014', '57014'))).assertTrue();
+        expect(connection.features?.cancellation?.isInterruptionError(
+          ArkDbError.server('syntax error', '42601', '42601'))).assertFalse();
+        expect(connection.features?.cancellation?.isInterruptionError(
+          ArkDbError.network('network error'))).assertFalse();
+
+        const metadata = factory.createMetadataProvider(connection);
+        expect(metadata !== null).assertTrue();
+
+        let queryErrorTranslated = false;
+        try {
+          await connection.query('SELECT 1');
+        } catch (error) {
+          queryErrorTranslated = error instanceof ArkDbError;
+        }
+        expect(queryErrorTranslated).assertTrue();
+
+        let metadataErrorTranslated = false;
+        try {
+          await metadata.listSchemas('');
+        } catch (error) {
+          metadataErrorTranslated = error instanceof ArkDbError;
+        }
+        expect(metadataErrorTranslated).assertTrue();
+
+        let contextErrorTranslated = false;
+        try {
+          const ctx = new DatabaseContext();
+          ctx.schema = 'public';
+          await connection.changeContext(ctx);
+        } catch (error) {
+          contextErrorTranslated = error instanceof ArkDbError;
+        }
+        expect(contextErrorTranslated).assertTrue();
+
+        let autocommitUnsupported = false;
+        try {
+          await connection.setAutocommit(false);
+        } catch (error) {
+          autocommitUnsupported = error instanceof ArkDbError &&
+            error.kind === ArkDbErrorKind.Unsupported;
+        }
+        expect(autocommitUnsupported).assertTrue();
+
+        let metricsUnsupported = false;
+        try {
+          factory.createServerMetricsProvider(connection);
+        } catch (error) {
+          metricsUnsupported = error instanceof ArkDbError &&
+            error.kind === ArkDbErrorKind.Unsupported;
+        }
+        expect(metricsUnsupported).assertTrue();
+      } finally {
+        await connection.close();
+      }
+      expect(connection.state).assertEqual(ConnectionState.Closed);
+    });
+
+    it('rejectsPreferredSslModeForPostgresWithoutSilentDowngrade', 0, () => {
+      const factory = driverFactoryById('postgresql');
+      const options = connectionOptions();
+      options.port = 5432;
+      options.ssl.mode = SslMode.PREFERRED;
+      let rejected = false;
+      try {
+        factory.createConnection(options, '');
+      } catch (error) {
+        rejected = error instanceof ArkDbError && error.kind === ArkDbErrorKind.Validation;
+      }
+      expect(rejected).assertTrue();
     });
 
     it('rejectsAnUnregisteredDriverWithoutFallingBackToMysql', 0, () => {

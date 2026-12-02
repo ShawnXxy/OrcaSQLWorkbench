@@ -416,8 +416,12 @@ export struct CodeEditorHost {
     this.activationSequence++;
     command.requestId = command.requestId + '-' + this.activationSequence;
     if (this.editorRecovering) this.recoveryRequestId = command.requestId;
-    this.sendCommand(command);
-    this.sendDialectContext('', this.documentVersion);
+    this.contextSequence++;
+    const dialect = dialectContextCommand('dialect-' + this.tabId + '-' + this.contextSequence,
+      this.tabId, this.documentVersion, this.codeMirrorDialect, this.formatterLanguage,
+      this.defaultSchema, this.defaultDelimiter, this.supportsDelimiterCommand,
+      this.keywordCase, '');
+    this.sendCommands([command, dialect]);
     this.sendEditorPreferences();
     this.sendServerDiagnostics();
     this.refreshCompletionMetadata(this.defaultSchema, '', this.documentVersion);

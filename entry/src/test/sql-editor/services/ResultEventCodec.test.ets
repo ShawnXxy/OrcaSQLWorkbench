@@ -33,6 +33,17 @@ export default function resultEventCodecTest() {
       expect(timing.totalTimeMs).assertEqual(31);
     });
 
+    it('decodesPortableNonMySqlColumnsWithoutVendorWireFields', 0, () => {
+      const start = decodeResultStart('{"version":1,"hasRows":true,"columns":[' +
+        '{"name":"active","sourceSchema":"","sourceTable":"","nativeTypeId":"16",' +
+        '"nativeTypeName":"bool","valueKind":"boolean","nullable":true}]}');
+      expect(start.columns.length).assertEqual(1);
+      expect(start.columns[0].name).assertEqual('active');
+      expect(start.columns[0].nativeTypeName).assertEqual('bool');
+      expect(start.columns[0].valueKind).assertEqual(DbValueKind.Boolean);
+      expect(start.columns[0].type).assertEqual(0);
+    });
+
     it('rejectsUnknownKindsAndMismatchedCounts', 0, () => {
       expectRejected((): void => {
         decodeResultStart('{"version":1,"hasRows":true,"columns":[]}');

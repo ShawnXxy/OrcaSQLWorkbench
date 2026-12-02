@@ -6,7 +6,8 @@ import { StreamAckRegistry } from './StreamAckRegistry';
 
 export function isDefinitiveCancellationError(error: Object): boolean {
   return error instanceof ArkDbError &&
-    (error.kind === ArkDbErrorKind.Server || error.kind === ArkDbErrorKind.Validation);
+    (error.kind === ArkDbErrorKind.Server || error.kind === ArkDbErrorKind.Validation ||
+      error.kind === ArkDbErrorKind.Unsupported);
 }
 
 export function settleCancellationAcknowledgements(active: ActiveStatementRecord,

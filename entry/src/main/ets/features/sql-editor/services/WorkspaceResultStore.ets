@@ -1,5 +1,5 @@
 import { estimateSqlRowsBytes } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ChunkRetentionDecision, ExecutionSummaryPayload, QueryExecutionState, ResultEndPayload,
   ResultSetState, ResultStartPayload, RunResultState, StatementProgressPayload,
   StatementResultState } from '../model/QueryExecution';

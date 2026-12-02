@@ -1,7 +1,8 @@
 import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { DbDriver, DbCategory } from '../model/DbDriver';
-import { visibleCategories, availableDriversByCategory, driverById } from '../data/DbDrivers';
-import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
+import { visibleCategories, availableDriversByCategory, driverById, driverDefaultSslMode,
+  driverSslModes } from '../data/DbDrivers';
+import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
 import { profileFromConfig } from '../model/ConnectionProfileMapper';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { CredentialSaveError, editedPassword } from '../data/CredentialPersistence';
@@ -9,7 +10,8 @@ import {
   ConnectionConfig,
   ConnectionConfigField,
   ArkDbErrorKind,
-  SslConfig
+  SslConfig,
+  SslMode
 } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { fileShare, picker } from '@kit.CoreFileKit';
@@ -151,22 +153,42 @@ export struct ConnectionDialog {
   @State private clientCredentialsError: string = '';
   @State private tlsVersionsError: string = '';
 
-  private sslOptions: SelectOption[] = [
-    { value: $r('app.string.disabled') },
-    { value: $r('app.string.preferred') },
-    { value: $r('app.string.required') },
-    { value: $r('app.string.verify_ca') },
-    { value: $r('app.string.verify_identity') }
-  ];
-  private sslLabels: ResourceStr[] = [
-    $r('app.string.disabled'), $r('app.string.preferred'), $r('app.string.required'),
-    $r('app.string.verify_ca'), $r('app.string.verify_identity')
-  ];
   private tlsVersionOptions: SelectOption[] = [
     { value: 'TLSv1.2' },
     { value: 'TLSv1.3' }
   ];
   private tlsVersionLabels: string[] = ['TLSv1.2', 'TLSv1.3'];
+  private appliedDriverId: string = '';
+
+  private activeSslModes(): SslMode[] {
+    return driverSslModes(this.driverId);
+  }
+
+  private defaultSslIndexFor(driverId: string): number {
+    const modes = driverSslModes(driverId);
+    const defaultIndex = modes.indexOf(driverDefaultSslMode(driverId));
+    return defaultIndex >= 0 ? defaultIndex : 0;
+  }
+
+  private sslIndexFor(driverId: string, mode: SslMode): number {
+    const modes = driverSslModes(driverId);
+    const index = modes.indexOf(mode);
+    return index >= 0 ? index : this.defaultSslIndexFor(driverId);
+  }
+
+  private currentSslMode(): SslMode {
+    const modes = this.activeSslModes();
+    return this.sslIndex >= 0 && this.sslIndex < modes.length ?
+      modes[this.sslIndex] : driverDefaultSslMode(this.driverId);
+  }
+
+  private activeSslOptions(): SelectOption[] {
+    const options: SelectOption[] = [];
+    for (const mode of this.activeSslModes()) {
+      options.push({ value: sslModeLabel(mode) });
+    }
+    return options;
+  }
 
   aboutToAppear(): void {
     this.step = this.startAtForm ? 1 : 0;
@@ -187,8 +209,7 @@ export struct ConnectionDialog {
       this.autocommit = target.autocommit !== undefined ? target.autocommit : true;
       this.connectTimeout = target.connectTimeoutMs !== undefined ?
         target.connectTimeoutMs.toString() : '10000';
-      const savedSslIndex = SSL_MODE_ORDER.indexOf(target.ssl);
-      this.sslIndex = savedSslIndex >= 0 ? savedSslIndex : 1;
+      this.sslIndex = this.sslIndexFor(target.driverId, target.ssl);
       this.caCertPath = target.caCertPath !== undefined ? target.caCertPath : '';
       this.clientCertPath = target.clientCertPath !== undefined ? target.clientCertPath : '';
       this.clientKeyPath = target.clientKeyPath !== undefined ? target.clientKeyPath : '';
@@ -206,13 +227,14 @@ export struct ConnectionDialog {
       this.schema = '';
       this.autocommit = true;
       this.connectTimeout = '10000';
-      this.sslIndex = 1;
+      this.sslIndex = this.defaultSslIndexFor(this.initialDriverId);
       this.caCertPath = '';
       this.clientCertPath = '';
       this.clientKeyPath = '';
       this.tlsVersionIndex = 0;
       this.cipherSuites = '';
     }
+    this.appliedDriverId = this.driverId;
   }
 
   currentDriver(): DbDriver {
@@ -220,7 +242,12 @@ export struct ConnectionDialog {
   }
 
   goToForm(): void {
-    this.port = this.currentDriver().defaultPort.toString();
+    if (this.driverId !== this.appliedDriverId) {
+      this.port = this.currentDriver().defaultPort.toString();
+      this.sslIndex = this.defaultSslIndexFor(this.driverId);
+      this.autocommit = true;
+      this.appliedDriverId = this.driverId;
+    }
     this.testState = 0;
     this.testMessage = '';
     this.clearFieldErrors();
@@ -233,14 +260,14 @@ export struct ConnectionDialog {
     const parsedPort = parseConnectionInteger(this.port, 1, 65535);
     cfg.port = parsedPort === null ? Number.NaN : parsedPort;
     cfg.user = this.user;
-    cfg.autocommit = this.autocommit;
+    cfg.autocommit = this.currentDriver().supportsAutocommitToggle ? this.autocommit : true;
     const parsedTimeout = parseConnectionInteger(this.connectTimeout, 1, Number.MAX_SAFE_INTEGER);
     cfg.connectTimeoutMs = parsedTimeout === null ? Number.NaN : parsedTimeout;
     if (this.schema.length > 0) {
       cfg.defaultSchema = this.schema;
     }
     const ssl = new SslConfig();
-    ssl.mode = SSL_MODE_ORDER[this.sslIndex];
+    ssl.mode = this.currentSslMode();
     ssl.caCertPath = optionalText(this.caCertPath);
     ssl.clientCertPath = optionalText(this.clientCertPath);
     ssl.clientKeyPath = optionalText(this.clientKeyPath);
@@ -500,8 +527,13 @@ export struct ConnectionDialog {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').margin({ bottom: 14 })
 
-      Text($r('app.string.default_schema_optional')).fieldLabel()
-      TextInput({ placeholder: $r('app.string.schema_example'), text: this.schema }).inputBox().onChange((v: string): void => { this.schema = v; })
+      Text(this.currentDriver().catalogIsDatabase ?
+        $r('app.string.default_database_optional') : $r('app.string.default_schema_optional')).fieldLabel()
+      TextInput({
+        placeholder: this.currentDriver().catalogIsDatabase ?
+          $r('app.string.database_example') : $r('app.string.schema_example'),
+        text: this.schema
+      }).inputBox().onChange((v: string): void => { this.schema = v; })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -511,9 +543,9 @@ export struct ConnectionDialog {
   sslPane() {
     Column() {
       Text($r('app.string.ssl_mode')).fieldLabel()
-      Select(this.sslOptions)
+      Select(this.activeSslOptions())
         .selected(this.sslIndex)
-        .value(this.sslLabels[this.sslIndex])
+        .value(sslModeLabel(this.currentSslMode()))
         .font({ size: AppFonts.md })
         .width('100%')
         .onSelect((index: number, value: string): void => {
@@ -521,12 +553,13 @@ export struct ConnectionDialog {
           this.clearEditedField(ConnectionConfigField.ClientCredentials);
           this.clearEditedField(ConnectionConfigField.TlsVersions);
         })
-      Text($r('app.string.ssl_description'))
+      Text(this.driverId === 'postgresql' ?
+        $r('app.string.ssl_description_postgres') : $r('app.string.ssl_description'))
         .fontSize(AppFonts.xs)
         .fontColor(AppColors.muted)
         .margin({ top: 6, bottom: 14 })
 
-      if (this.sslIndex > 0) {
+      if (this.currentSslMode() !== SslMode.DISABLED) {
         Text($r('app.string.ca_certificate')).fieldLabel()
         Row({ space: 8 }) {
           TextInput({ placeholder: $r('app.string.system_ca_placeholder'), text: this.caCertPath })
@@ -643,12 +676,19 @@ export struct ConnectionDialog {
       }
 
       Text($r('app.string.autocommit')).fieldLabel()
-      Row({ space: 10 }) {
-        Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
-          .selectedColor(AppColors.accent)
-          .onChange((enabled: boolean): void => { this.autocommit = enabled; })
-        Text(this.autocommit ? $r('app.string.enabled') : $r('app.string.disabled')).fontSize(AppFonts.md).fontColor(AppColors.text)
-      }.width('100%')
+      if (this.currentDriver().supportsAutocommitToggle) {
+        Row({ space: 10 }) {
+          Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
+            .selectedColor(AppColors.accent)
+            .onChange((enabled: boolean): void => { this.autocommit = enabled; })
+          Text(this.autocommit ? $r('app.string.enabled') : $r('app.string.disabled')).fontSize(AppFonts.md).fontColor(AppColors.text)
+        }.width('100%')
+      } else {
+        Text($r('app.string.autocommit_postgres_note'))
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .width('100%')
+      }
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

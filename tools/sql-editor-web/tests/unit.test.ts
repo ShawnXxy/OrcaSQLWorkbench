@@ -11,7 +11,7 @@ import { parserHintDiagnostics, parserHintDiagnosticsFromView } from '../src/par
 import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, executionModePayload, insertTextPayload,
   keymapPreferencePayload, languagePreferencePayload, parseEditorCommand,
   revealRangePayload, serverDiagnosticsPayload, themePreferencePayload } from '../src/protocol';
-import { MySqlStatementPlanner, planExecution } from '../src/statement-planner';
+import { MySqlStatementPlanner, planExecution, PostgresStatementPlanner } from '../src/statement-planner';
 import { TabStateStore } from '../src/tab-store';
 import { EditorView, keymap } from '@codemirror/view';
 
@@ -538,6 +538,66 @@ test('validates bounded activation viewport offsets', () => {
   assert.throws(() => activationViewportPayload({
     ...command, payload: { scrollLeft: 0, scrollTop: 1_000_000_001 }
   }), /viewport/);
+});
+
+test('plans PostgreSQL statements with dollar quotes nested comments and double-quoted identifiers', () => {
+  const pgPlanner = new PostgresStatementPlanner();
+  const sql = [
+    'SELECT "col;1", \'a\'\';b\', E\'it\\\';s\', $tag$SELECT 1; SELECT 2;$tag$;',
+    '/* outer /* nested ; comment */ still comment */ SELECT 1 # 2;',
+    '--comment without space;',
+    'DO $$ BEGIN PERFORM 1; PERFORM 2; END $$;',
+    'SELECT 3;'
+  ].join('\n');
+  const statements = pgPlanner.statementsIn(sql, 0, sql.length);
+  assert.equal(statements.length, 4);
+  assert.equal(statements[0].sql, 'SELECT "col;1", \'a\'\';b\', E\'it\\\';s\', $tag$SELECT 1; SELECT 2;$tag$');
+  assert.equal(statements[1].sql, '/* outer /* nested ; comment */ still comment */ SELECT 1 # 2');
+  assert.equal(statements[2].sql, '--comment without space;\nDO $$ BEGIN PERFORM 1; PERFORM 2; END $$');
+  assert.equal(statements[3].sql, 'SELECT 3');
+
+  const cursor = sql.indexOf('PERFORM 2');
+  assert.equal(pgPlanner.statementAt(sql, cursor)?.sql, statements[2].sql);
+
+  const identDollars = 'SELECT a$b$c, v$session$x, foo$$ FROM t; SELECT 2;';
+  assert.deepEqual(pgPlanner.statementsIn(identDollars, 0, identDollars.length).map(s => s.sql), [
+    'SELECT a$b$c, v$session$x, foo$$ FROM t',
+    'SELECT 2'
+  ]);
+  const partialDollar = 'SELECT $$abc$$; SELECT 2;';
+  assert.deepEqual(pgPlanner.statementsIn(partialDollar, 0, partialDollar.indexOf('$$;') + 1).map(s => s.sql), [
+    'SELECT $$abc$'
+  ]);
+});
+
+test('formats PostgreSQL statements and rejects PostgreSQL stored-program regions', () => {
+  const pgPlanner = new PostgresStatementPlanner();
+  const sql = 'select id, active::bool from "public"."users" where id = 1;';
+  const cursor = sql.indexOf('from');
+  const edit = formatSelectionOrCurrentStatement(sql, cursor, cursor, cursor, pgPlanner, 'upper', 'postgresql');
+  assert.match(edit.text, /^SELECT[\s\S]*FROM[\s\S]*"public"\."users"/);
+
+  const fn = 'CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql;';
+  assert.throws(() => formatSelectionOrCurrentStatement(fn, 0, 0, 10, pgPlanner, 'upper', 'postgresql'),
+    /Formatting unavailable/);
+  const doBlock = 'DO $$ BEGIN PERFORM 1; END $$;';
+  assert.throws(() => formatSelectionOrCurrentStatement(doBlock, 0, 0, 5, pgPlanner, 'upper', 'postgresql'),
+    /Formatting unavailable/);
+});
+
+test('requests unloaded columns for double-quoted PostgreSQL table qualifiers', () => {
+  const snapshot = parseCompletionMetadata(JSON.stringify({
+    v: 1,
+    generation: 6,
+    schema: 'public',
+    objects: [{ name: 'orders', kind: 'table', columns: [], columnsLoaded: false }]
+  }));
+  const requested = new Set<string>();
+  const sql = 'SELECT "orders".tot';
+  const request = completionRequestAt(snapshot, sql, sql.length, requested);
+  assert.deepEqual(request, {
+    schema: 'public', objectName: 'orders', generation: 6, key: '6\u0000public\u0000orders'
+  });
 });
 
 function undoState(state: EditorState): EditorState {

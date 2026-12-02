@@ -318,14 +318,15 @@ test('navigator acknowledgement is not overwritten by later Preparing feedback',
   assert.ok(acknowledge);
   const target = {
     navigatorActionStatus: '',
-    activeProfile: () => ({ id: 'fixture', schema: 'smoke' }),
+    activeProfile: () => ({ id: 'fixture', driverId: 'mysql', schema: 'smoke' }),
     canOpenQueryEditor: () => true,
     transitionToShellPage() {}
   };
   target.objectActionHandled = new Function(
     'return function (revision, status) {' + acknowledge[1] + '\n};')();
-  target.openQueryEditor = new Function('ObjectBrowserAction', 'ShellPage',
-    'return function () {' + open[1] + '\n};')(navigatorActions, { Workspace: 'workspace' });
+  target.openQueryEditor = new Function('ObjectBrowserAction', 'ShellPage', 'driverCatalogIsDatabase',
+    'return function () {' + open[1] + '\n};')(
+    navigatorActions, { Workspace: 'workspace' }, (driverId) => driverId === 'postgresql');
   let revision = 0;
   let publishedStatus = '';
   Object.defineProperty(target, 'objectActionRevision', {
