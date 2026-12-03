@@ -590,13 +590,33 @@ test('requests unloaded columns for double-quoted PostgreSQL table qualifiers', 
     v: 1,
     generation: 6,
     schema: 'public',
-    objects: [{ name: 'orders', kind: 'table', columns: [], columnsLoaded: false }]
+    objects: [
+      { name: 'orders', kind: 'table', columns: [], columnsLoaded: false },
+      { name: 'my"orders', kind: 'table', columns: [], columnsLoaded: false },
+      { name: '"quoted', kind: 'table', columns: [], columnsLoaded: false },
+      { name: 'my`items', kind: 'table', columns: [], columnsLoaded: false }
+    ]
   }));
   const requested = new Set<string>();
   const sql = 'SELECT "orders".tot';
   const request = completionRequestAt(snapshot, sql, sql.length, requested);
   assert.deepEqual(request, {
     schema: 'public', objectName: 'orders', generation: 6, key: '6\u0000public\u0000orders'
+  });
+
+  const escapedSql = 'SELECT "my""orders".tot';
+  assert.deepEqual(completionRequestAt(snapshot, escapedSql, escapedSql.length, requested), {
+    schema: 'public', objectName: 'my"orders', generation: 6, key: '6\u0000public\u0000my"orders'
+  });
+
+  const leadingQuoteSql = 'SELECT "other", """quoted"."col""1';
+  assert.deepEqual(completionRequestAt(snapshot, leadingQuoteSql, leadingQuoteSql.length, requested), {
+    schema: 'public', objectName: '"quoted', generation: 6, key: '6\u0000public\u0000"quoted'
+  });
+
+  const backtickSql = 'SELECT `my``items`.qty';
+  assert.deepEqual(completionRequestAt(snapshot, backtickSql, backtickSql.length, requested), {
+    schema: 'public', objectName: 'my`items', generation: 6, key: '6\u0000public\u0000my`items'
   });
 });
 

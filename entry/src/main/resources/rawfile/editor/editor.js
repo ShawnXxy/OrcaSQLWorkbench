@@ -25364,9 +25364,8 @@
   function completionRequestAt(snapshot, document2, cursor, requested) {
     if (snapshot === null || cursor < 0 || cursor > document2.length) return null;
     const prefix = document2.slice(Math.max(0, cursor - 512), cursor);
-    const match = /(?:`([^`]+)`|"([^"]+)"|([A-Za-z_$][\w$]*))\.\s*(?:`[^`]*|"[^"]*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
-    if (match === null) return null;
-    const typedName = match[1] ?? match[2] ?? match[3];
+    const typedName = extractQualifierAtCursor(prefix);
+    if (typedName === null) return null;
     const object = findObject(snapshot.objects, typedName);
     if (object === null || object.columnsLoaded) return null;
     const key = snapshot.generation + "\0" + snapshot.schema + "\0" + object.name;
@@ -25378,6 +25377,32 @@
       generation: snapshot.generation,
       key
     };
+  }
+  function extractQualifierAtCursor(prefix) {
+    const dotMatch = /\.\s*(?:`(?:``|[^`])*|"(?:""|[^"])*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
+    if (dotMatch === null || dotMatch.index <= 0) return null;
+    const dotIndex = dotMatch.index;
+    const closing2 = prefix.charAt(dotIndex - 1);
+    if (closing2 === '"' || closing2 === "`") {
+      for (let i2 = dotIndex - 2; i2 >= 0; i2 -= 1) {
+        if (prefix.charAt(i2) === closing2) {
+          if (i2 > 0 && prefix.charAt(i2 - 1) === closing2) {
+            i2 -= 1;
+            continue;
+          }
+          const raw = prefix.slice(i2 + 1, dotIndex - 1);
+          return raw.length === 0 ? null : raw.split(closing2 + closing2).join(closing2);
+        }
+      }
+      return null;
+    }
+    let start = dotIndex;
+    while (start > 0 && /[\w$]/.test(prefix.charAt(start - 1))) {
+      start -= 1;
+    }
+    if (start === dotIndex) return null;
+    const identifier2 = prefix.slice(start, dotIndex);
+    return /^[A-Za-z_$]/.test(identifier2) ? identifier2 : null;
   }
   function findObject(objects, name2) {
     for (const object of objects) {

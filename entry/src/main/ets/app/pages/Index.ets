@@ -971,6 +971,11 @@ struct Index {
     }
   }
 
+  private driverIdForProfile(profileId: string): string {
+    const profile = this.profileById(profileId);
+    return profile !== null ? profile.driverId : 'mysql';
+  }
+
   private supportsEventsForProfile(profileId: string): boolean {
     const profile = this.profileById(profileId);
     return profile === null ? true : driverSupportsEvents(profile.driverId);
@@ -1111,7 +1116,7 @@ struct Index {
         node.loading = false;
         node.metadataLoading = false;
         node.loaded = true;
-        node.children = buildDatabaseChildren(node.connId, names);
+        node.children = buildDatabaseChildren(node.connId, names, this.driverIdForProfile(node.connId));
         node.expanded = true;
         this.refreshRows();
       })

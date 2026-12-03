@@ -232,12 +232,23 @@ export default function objectTreeTest() {
     });
 
     it('groupsPostgresSystemSchemasOmitsUnsupportedEventsAndFormatsZeroColumnIndexes', 0, () => {
-      const children = buildDatabaseChildren('pg', ['public', 'sales', 'pg_catalog', 'pg_toast', 'information_schema']);
-      expect(children.length).assertEqual(3);
-      expect(children[0].label).assertEqual('public');
-      expect(children[1].label).assertEqual('sales');
-      expect(children[2].kind).assertEqual(TreeKind.SystemGroup);
-      expect(children[2].children.length).assertEqual(3);
+      const pgChildren = buildDatabaseChildren(
+        'pg', ['public', 'sales', 'sys', 'pg_catalog', 'pg_toast', 'information_schema'], 'postgresql');
+      expect(pgChildren.length).assertEqual(4);
+      expect(pgChildren[0].label).assertEqual('public');
+      expect(pgChildren[1].label).assertEqual('sales');
+      expect(pgChildren[2].label).assertEqual('sys');
+      expect(pgChildren[3].kind).assertEqual(TreeKind.SystemGroup);
+      expect(pgChildren[3].children.length).assertEqual(3);
+
+      const mysqlChildren = buildDatabaseChildren(
+        'my', ['pg_sales', 'pg_catalog', 'app', 'mysql', 'information_schema', 'performance_schema', 'sys'], 'mysql');
+      expect(mysqlChildren.length).assertEqual(4);
+      expect(mysqlChildren[0].label).assertEqual('pg_sales');
+      expect(mysqlChildren[1].label).assertEqual('pg_catalog');
+      expect(mysqlChildren[2].label).assertEqual('app');
+      expect(mysqlChildren[3].kind).assertEqual(TreeKind.SystemGroup);
+      expect(mysqlChildren[3].children.length).assertEqual(4);
 
       const groups = objectGroupNodes('pg', 'public', false);
       expect(groups.length).assertEqual(4);
