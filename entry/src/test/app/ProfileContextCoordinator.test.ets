@@ -369,11 +369,15 @@ export default function profileContextCoordinatorTest(): void {
       await harness.context.resolve(true);
 
       expect(harness.workspace.runtime('query').inTransaction).assertFalse();
+      expect(harness.workspace.runtime('query').commandPending).assertFalse();
       expect(harness.state.transactionCount).assertEqual(0);
       expect(harness.state.error).assertContain('rolled back');
       expect(harness.saved).assertNull();
       harness.context.cancel();
       expect((await saving).includes('cancelled')).assertTrue();
+
+      expect(await saveResult(harness)).assertEqual('');
+      expect(harness.saved !== null).assertTrue();
     });
 
     it('checksAllTabsForExecutionBeforePendingCommandsAndTransactions', 0, async () => {

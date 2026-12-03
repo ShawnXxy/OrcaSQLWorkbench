@@ -827,9 +827,8 @@ export class SessionRegistry {
     if (sessionId.length > 0) {
       const target = this.records.get(sessionId);
       if (target !== undefined && target.profileId === profileId &&
-        target.selfCancelController !== null &&
-        target.selfCancelController.isInterruptionError(error)) {
-        return true;
+        target.selfCancelController !== null) {
+        return target.selfCancelController.isInterruptionError(error);
       }
     }
     let matched = false;

@@ -79,8 +79,11 @@ export function buildPostgresConfig(config: ConnectionConfig): PostgresConnectio
   return pgConfig;
 }
 
+const postgresInterruptionClassifications: WeakMap<ArkDbError, boolean> =
+  new WeakMap<ArkDbError, boolean>();
+
 export function translatePostgresError(err: Object,
-  interruptionErrors?: WeakSet<ArkDbError>,
+  interruptionClassifications: WeakMap<ArkDbError, boolean> = postgresInterruptionClassifications,
   isPgInterruption?: (error: PgArkDbError) => boolean): ArkDbError {
   if (err instanceof ArkDbError) {
     return err;
@@ -90,8 +93,8 @@ export function translatePostgresError(err: Object,
     const code: number | string | undefined = err.code !== undefined ? err.code : err.nativeCode;
     const message = formatPgErrorMessage(err);
     const translated = new ArkDbError(kind, message, code, err.sqlState);
-    if (interruptionErrors !== undefined && isPgInterruption !== undefined && isPgInterruption(err)) {
-      interruptionErrors.add(translated);
+    if (isPgInterruption !== undefined) {
+      interruptionClassifications.set(translated, isPgInterruption(err));
     }
     return translated;
   }
@@ -703,7 +706,6 @@ export class PostgresAdaptedConnection implements DbConnection {
   private readonly pg: PostgresConnection;
   readonly connectedDatabase: string;
   readonly features: DbConnectionFeatures = new DbConnectionFeatures();
-  private readonly interruptionErrors: WeakSet<ArkDbError> = new WeakSet<ArkDbError>();
   private readonly metadataAdapter: PostgresMetadataAdapter;
 
   constructor(pg: PostgresConnection, connectedDatabase: string) {
@@ -726,7 +728,7 @@ export class PostgresAdaptedConnection implements DbConnection {
   }
 
   translateError(error: Object): ArkDbError {
-    return translatePostgresError(error, this.interruptionErrors,
+    return translatePostgresError(error, postgresInterruptionClassifications,
       (pgErr: PgArkDbError): boolean => this.pg.isInterruptionError(pgErr));
   }
 
@@ -873,8 +875,9 @@ export class PostgresAdaptedConnection implements DbConnection {
   }
 
   isInterruptionError(error: ArkDbError): boolean {
-    if (this.interruptionErrors.has(error)) {
-      return true;
+    const classified = postgresInterruptionClassifications.get(error);
+    if (classified !== undefined) {
+      return classified;
     }
     if (error.kind !== ArkDbErrorKind.Server || error.sqlState !== '57014') {
       return false;

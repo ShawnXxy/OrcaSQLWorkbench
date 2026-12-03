@@ -1,8 +1,12 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { ArkDbError, ArkDbErrorKind, ConnectionConfig, ConnectionState, DatabaseContext,
   ServerFamily, SslMode } from '@arkdb/mysql';
+import { ArkDbError as PgArkDbError, ArkDbErrorKind as PgArkDbErrorKind,
+  PostgresError } from '@arkdb/postgres';
 import { driverFactoryById, driverUsesConnectionBoundCancel } from
   '../../../main/ets/infrastructure/driver/DriverRegistry';
+import { PostgresAdaptedConnection, translatePostgresError } from
+  '../../../main/ets/infrastructure/driver/PostgresDriverAdapter';
 
 export default function driverRegistryTest(): void {
   describe('DriverRegistry', () => {
@@ -120,6 +124,47 @@ export default function driverRegistryTest(): void {
         await connection.close();
       }
       expect(connection.state).assertEqual(ConnectionState.Closed);
+    });
+
+    it('preservesNegativeAndPositiveInterruptionClassificationsAcrossPostgresErrorTranslation', 0, async () => {
+      const factory = driverFactoryById('postgresql');
+      const options = connectionOptions();
+      options.port = 5432;
+      options.ssl.mode = SslMode.VERIFY_IDENTITY;
+      const primary = factory.createConnection(options, '') as PostgresAdaptedConnection;
+      const sibling = factory.createConnection(options, '') as PostgresAdaptedConnection;
+      try {
+        const regularCancel = new PostgresError(
+          PgArkDbErrorKind.Server, 'canceling statement due to user request', '57014', '57014');
+        regularCancel.severity = 'ERROR';
+        const translatedRegular = primary.translateError(regularCancel);
+        expect(primary.features.cancellation?.isInterruptionError(translatedRegular)).assertTrue();
+        expect(sibling.features.cancellation?.isInterruptionError(translatedRegular)).assertTrue();
+
+        const fatalCancel = new PostgresError(
+          PgArkDbErrorKind.Server, 'terminating connection during cancel', '57014', '57014');
+        fatalCancel.severity = 'FATAL';
+        const translatedFatal = primary.translateError(fatalCancel);
+        expect(primary.features.cancellation?.isInterruptionError(translatedFatal)).assertFalse();
+        expect(sibling.features.cancellation?.isInterruptionError(translatedFatal)).assertFalse();
+
+        const localizedFatal = new PostgresError(
+          PgArkDbErrorKind.Server, 'localized fatal cancel', '57014', '57014');
+        localizedFatal.severity = 'ERROR';
+        localizedFatal.localizedSeverity = 'FATAL';
+        const translatedLocalizedFatal = primary.translateError(localizedFatal);
+        expect(primary.features.cancellation?.isInterruptionError(translatedLocalizedFatal)).assertFalse();
+
+        const cleanupComposed = new PgArkDbError(
+          PgArkDbErrorKind.Server, 'canceling statement; close failed', '57014', '57014');
+        const translatedCleanup = translatePostgresError(
+          cleanupComposed, undefined, (_err: PgArkDbError): boolean => false);
+        expect(primary.features.cancellation?.isInterruptionError(translatedCleanup)).assertFalse();
+        expect(sibling.features.cancellation?.isInterruptionError(translatedCleanup)).assertFalse();
+      } finally {
+        await primary.close();
+        await sibling.close();
+      }
     });
 
     it('rejectsPreferredSslModeForPostgresWithoutSilentDowngrade', 0, () => {
