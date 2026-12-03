@@ -1,9 +1,11 @@
-import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inspectArchive, object, readFileWithin, readJsonWithin, sha256 } from '../shared/release-io.mjs';
 import { parseJson5Document } from '../release/check-release-readiness.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const POSTGRES_PIN_PATH = 'release/config/arkdb-postgres-driver.json';
 
 export async function checkArkDbDriver(root = ROOT) {
   const pin = object(await readJsonWithin(root, 'release/config/arkdb-driver.json'), 'ArkDB dependency pin');
@@ -29,6 +31,42 @@ export async function checkArkDbDriver(root = ROOT) {
     profile.modules[0]?.name !== 'entry' || profile.modules[0]?.srcPath !== './entry') {
     throw new Error('Workbench must build only entry; the driver is an external HAR.');
   }
+  await verifyDriverArchive(root, pin);
+  await verifyOptionalPostgresDriver(root, dependency);
+  return pin;
+}
+
+async function verifyOptionalPostgresDriver(root, dependency) {
+  const hasDependency = dependency.dependencies?.['@arkdb/postgres'] !== undefined;
+  const hasPin = existsSync(join(root, ...POSTGRES_PIN_PATH.split('/')));
+  if (!hasDependency && !hasPin) {
+    return;
+  }
+  if (!hasPin) {
+    throw new Error('ArkDB PostgreSQL dependency requires a matching pin at release/config/arkdb-postgres-driver.json.');
+  }
+  const pin = object(await readJsonWithin(root, POSTGRES_PIN_PATH), 'ArkDB PostgreSQL dependency pin');
+  if (pin.schemaVersion !== 1 || pin.packageName !== '@arkdb/postgres' ||
+    typeof pin.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(pin.version) ||
+    (pin.channel !== 'local' && pin.channel !== 'release') ||
+    !/^[0-9a-f]{64}$/.test(pin.sha256) || !/^[0-9a-f]{40}$/.test(pin.checkoutHead) ||
+    typeof pin.sourceClean !== 'boolean' ||
+    !Number.isSafeInteger(pin.byteLength) || pin.byteLength <= 0 ||
+    pin.byteLength > 32 * 1024 * 1024) {
+    throw new Error('ArkDB PostgreSQL pin requires explicit package, version, channel, checkout head, size and SHA-256.');
+  }
+  const suffix = pin.channel === 'local' ? '-local' : '';
+  const filename = `arkdb-postgres-${pin.version}${suffix}.har`;
+  if (pin.artifactPath !== `libs/${filename}`) {
+    throw new Error('ArkDB PostgreSQL pin must identify the exact packaged HAR.');
+  }
+  if (dependency.dependencies?.['@arkdb/postgres'] !== `file:../${pin.artifactPath}`) {
+    throw new Error('The app must consume the pinned ArkDB PostgreSQL HAR, not a source module or registry range.');
+  }
+  await verifyDriverArchive(root, pin);
+}
+
+async function verifyDriverArchive(root, pin) {
   const { bytes } = await readFileWithin(root, pin.artifactPath, 32 * 1024 * 1024);
   if (bytes.length !== pin.byteLength || sha256(bytes) !== pin.sha256) {
     throw new Error('ArkDB HAR size or SHA-256 does not match the reviewed dependency pin.');
@@ -58,7 +96,6 @@ export async function checkArkDbDriver(root = ROOT) {
   member('package/src/main/module.json');
   member('package/LICENSE');
   member('package/README.OpenSource');
-  return pin;
 }
 
 async function json5(root, path) {

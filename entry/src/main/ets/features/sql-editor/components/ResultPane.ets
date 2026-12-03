@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { ColumnDef } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../model/QueryHistory';

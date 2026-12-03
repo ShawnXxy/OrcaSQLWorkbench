@@ -497,8 +497,16 @@
       "value": "默认数据库（可选）"
     },
     {
+      "name": "default_database_optional",
+      "value": "默认数据库（可选）"
+    },
+    {
       "name": "schema_example",
       "value": "例如 app_production"
+    },
+    {
+      "name": "database_example",
+      "value": "例如 postgres（留空则与用户名相同）"
     },
     {
       "name": "ssl_mode",
@@ -507,6 +515,14 @@
     {
       "name": "ssl_description",
       "value": "“优先”模式在服务器支持时使用 TLS。“验证 CA”和“验证身份”还会验证服务器证书。"
+    },
+    {
+      "name": "ssl_description_postgres",
+      "value": "PostgreSQL 不允许静默降级 TLS。“验证身份”会同时校验服务器证书链和主机名。"
+    },
+    {
+      "name": "autocommit_postgres_note",
+      "value": "PostgreSQL 默认自动提交；请在 SQL 编辑器中使用 BEGIN / COMMIT / ROLLBACK 管理事务。"
     },
     {
       "name": "ca_certificate",

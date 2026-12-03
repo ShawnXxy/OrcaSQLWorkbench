@@ -57,6 +57,19 @@ export default function resultExportModelTest() {
       expect(resultRowsToJson(result, 18)).assertEqual(expected);
       expectRejected((): void => { resultRowsToJson(result, 17); });
     });
+
+    it('exportsBooleanValuesToCsvAndJsonWithExactByteCounting', 0, () => {
+      const result = resultWithColumns(['ok', 'archived']);
+      result.rows = [[true, false]];
+      const csvOptions = new ResultCsvOptions();
+      csvOptions.lineEnding = '\n';
+
+      expect(resultRowsToCsv(result, csvOptions)).assertEqual('ok,archived\ntrue,false');
+      const json = resultRowsToJson(result);
+      expect(json).assertEqual('[{"ok":true,"archived":false}]');
+      expect(resultRowsToJson(result, json.length)).assertEqual(json);
+      expectRejected((): void => { resultRowsToJson(result, json.length - 1); });
+    });
   });
 }
 

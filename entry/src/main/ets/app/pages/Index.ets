@@ -9,7 +9,8 @@ import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
-import { driverById } from '../../features/connections/data/DbDrivers';
+import { driverById, driverCatalogIsDatabase, driverSupportsEvents } from
+  '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, endpointIdentityChanged, isCurrentConnectionEditTarget, sslModeLabel,
   upsertConnectionProfile } from
   '../../features/connections/model/ConnectionProfile';
@@ -513,6 +514,10 @@ struct Index {
         !this.engineFailureVisible && !client.isTerminated;
     };
     const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
+      if (driverCatalogIsDatabase(profile.driverId)) {
+        return client.openEditorSession(profile.id, sessionId, tabId,
+          configFromProfile(profile), password, canPost, profile.driverId, schema);
+      }
       return client.openEditorSession(profile.id, sessionId, tabId,
         configFromProfile(profile, schema), password, canPost, profile.driverId);
     });
@@ -581,16 +586,17 @@ struct Index {
   private openQueryEditor(): void {
     const profile = this.activeProfile();
     if (profile === null || !this.canOpenQueryEditor()) return;
+    const initialSchema = driverCatalogIsDatabase(profile.driverId) ? '' : profile.schema;
     this.objectActionKind = ObjectBrowserAction.NewQuery;
     this.objectActionProfileId = profile.id;
-    this.objectActionSchema = profile.schema;
+    this.objectActionSchema = initialSchema;
     this.objectActionText = '';
     this.activeConnId = profile.id;
     this.selectedId = profile.id;
     this.selectedKey = profile.id;
     this.transitionToShellPage(ShellPage.Workspace, profile.id);
-    this.navigatorActionStatus = profile.schema.length > 0 ?
-      'Preparing new query in ' + profile.schema : 'Preparing new query';
+    this.navigatorActionStatus = initialSchema.length > 0 ?
+      'Preparing new query in ' + initialSchema : 'Preparing new query';
     this.objectActionRevision++;
   }
 
@@ -763,7 +769,7 @@ struct Index {
 
   private workspaceSchema(): string {
     const profile = this.activeProfile();
-    return profile !== null ? profile.schema : '';
+    return profile !== null && !driverCatalogIsDatabase(profile.driverId) ? profile.schema : '';
   }
 
   private workspaceGlyph(): string {
@@ -965,11 +971,22 @@ struct Index {
     }
   }
 
+  private driverIdForProfile(profileId: string): string {
+    const profile = this.profileById(profileId);
+    return profile !== null ? profile.driverId : 'mysql';
+  }
+
+  private supportsEventsForProfile(profileId: string): boolean {
+    const profile = this.profileById(profileId);
+    return profile === null ? true : driverSupportsEvents(profile.driverId);
+  }
+
   private loadChildren(node: TreeNode): void {
     if (node.kind === TreeKind.Connection) {
       this.connectAndLoad(node);
     } else if (node.kind === TreeKind.Database) {
-      node.children = objectGroupNodes(node.connId, node.schema);
+      node.children = objectGroupNodes(node.connId, node.schema,
+        this.supportsEventsForProfile(node.connId));
       node.loaded = true;
       node.stale = false;
       this.refreshRows();
@@ -1099,7 +1116,7 @@ struct Index {
         node.loading = false;
         node.metadataLoading = false;
         node.loaded = true;
-        node.children = buildDatabaseChildren(node.connId, names);
+        node.children = buildDatabaseChildren(node.connId, names, this.driverIdForProfile(node.connId));
         node.expanded = true;
         this.refreshRows();
       })
@@ -1367,7 +1384,8 @@ struct Index {
       this.loadDatabases(node);
     } else if (node.kind === TreeKind.Database) {
       this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
-      node.children = objectGroupNodes(node.connId, node.schema);
+      node.children = objectGroupNodes(node.connId, node.schema,
+        this.supportsEventsForProfile(node.connId));
       node.loaded = true;
       node.stale = false;
       this.refreshRows();

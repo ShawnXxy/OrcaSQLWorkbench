@@ -245,6 +245,10 @@ async function buildFixture(t) {
       await readFile(new URL('../../release/config/arkdb-driver.json', import.meta.url), 'utf8'),
     'libs/arkdb-mysql-1.1.0.har':
       await readFile(new URL('../../libs/arkdb-mysql-1.1.0.har', import.meta.url)),
+    'release/config/arkdb-postgres-driver.json':
+      await readFile(new URL('../../release/config/arkdb-postgres-driver.json', import.meta.url), 'utf8'),
+    'libs/arkdb-postgres-1.0.0-local.har':
+      await readFile(new URL('../../libs/arkdb-postgres-1.0.0-local.har', import.meta.url)),
     'AppScope/app.json5': JSON.stringify({ app: { vendor: 'example', bundleName: 'dev.example.fixture' } }),
     'entry/src/main/ets/App.ets': 'synthetic source',
     'release/config/release-prerequisites.json': JSON.stringify({

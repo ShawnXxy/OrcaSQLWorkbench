@@ -25364,9 +25364,8 @@
   function completionRequestAt(snapshot, document2, cursor, requested) {
     if (snapshot === null || cursor < 0 || cursor > document2.length) return null;
     const prefix = document2.slice(Math.max(0, cursor - 512), cursor);
-    const match = /(?:`([^`]+)`|([A-Za-z_$][\w$]*))\.\s*(?:`[^`]*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
-    if (match === null) return null;
-    const typedName = match[1] ?? match[2];
+    const typedName = extractQualifierAtCursor(prefix);
+    if (typedName === null) return null;
     const object = findObject(snapshot.objects, typedName);
     if (object === null || object.columnsLoaded) return null;
     const key = snapshot.generation + "\0" + snapshot.schema + "\0" + object.name;
@@ -25378,6 +25377,32 @@
       generation: snapshot.generation,
       key
     };
+  }
+  function extractQualifierAtCursor(prefix) {
+    const dotMatch = /\.\s*(?:`(?:``|[^`])*|"(?:""|[^"])*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
+    if (dotMatch === null || dotMatch.index <= 0) return null;
+    const dotIndex = dotMatch.index;
+    const closing2 = prefix.charAt(dotIndex - 1);
+    if (closing2 === '"' || closing2 === "`") {
+      for (let i2 = dotIndex - 2; i2 >= 0; i2 -= 1) {
+        if (prefix.charAt(i2) === closing2) {
+          if (i2 > 0 && prefix.charAt(i2 - 1) === closing2) {
+            i2 -= 1;
+            continue;
+          }
+          const raw = prefix.slice(i2 + 1, dotIndex - 1);
+          return raw.length === 0 ? null : raw.split(closing2 + closing2).join(closing2);
+        }
+      }
+      return null;
+    }
+    let start = dotIndex;
+    while (start > 0 && /[\w$]/.test(prefix.charAt(start - 1))) {
+      start -= 1;
+    }
+    if (start === dotIndex) return null;
+    const identifier2 = prefix.slice(start, dotIndex);
+    return /^[A-Za-z_$]/.test(identifier2) ? identifier2 : null;
   }
   function findObject(objects, name2) {
     for (const object of objects) {
@@ -46031,27 +46056,33 @@ ${JSON.stringify(results, void 0, 2)}`);
   };
 
   // src/formatting.ts
-  function formatSelectionOrCurrentStatement(document2, selectionFrom, selectionTo, cursor, planner, keywordCase = "upper") {
+  function formatSelectionOrCurrentStatement(document2, selectionFrom, selectionTo, cursor, planner, keywordCase = "upper", language2 = "mysql") {
     if (selectionFrom !== selectionTo) {
-      return formatMySqlRange(document2, selectionFrom, selectionTo, planner, void 0, keywordCase);
+      return formatSqlRange(document2, selectionFrom, selectionTo, planner, void 0, keywordCase, language2);
     }
     const statement = planner.statementAt(document2, cursor);
     if (statement === null) throw new Error("No executable statement to format");
-    return formatMySqlRange(document2, statement.range.from, statement.range.to, planner, statement, keywordCase);
+    return formatSqlRange(document2, statement.range.from, statement.range.to, planner, statement, keywordCase, language2);
   }
-  function formatMySqlRange(document2, from, to, planner, knownStatement, keywordCase = "upper") {
+  function formatSqlRange(document2, from, to, planner, knownStatement, keywordCase = "upper", language2 = "mysql") {
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to > document2.length) {
       throw new Error("Invalid SQL formatting range");
     }
     const source = document2.slice(from, to);
     const statements = knownStatement === void 0 ? planner.statementsIn(document2, from, to) : [knownStatement];
-    if (/^\s*DELIMITER\s+/im.test(source) || /\bCREATE\s+(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(source) || statements.some((statement) => statement.delimiter !== ";")) {
-      throw new Error("Formatting unavailable for stored-program or custom-delimiter regions");
+    if (language2 === "mysql") {
+      if (/^\s*DELIMITER\s+/im.test(source) || /\bCREATE\s+(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(source) || statements.some((statement) => statement.delimiter !== ";")) {
+        throw new Error("Formatting unavailable for stored-program or custom-delimiter regions");
+      }
+    } else {
+      if (/\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:PROCEDURE|FUNCTION|TRIGGER)\b/i.test(source) || /^\s*DO\s+\$/im.test(source)) {
+        throw new Error("Formatting unavailable for stored-program or custom-delimiter regions");
+      }
     }
     return {
       from,
       to,
-      text: format(source, { language: "mysql", keywordCase })
+      text: format(source, { language: language2, keywordCase })
     };
   }
 
@@ -46426,18 +46457,18 @@ ${JSON.stringify(results, void 0, 2)}`);
           continue;
         }
         if (character2 === "#") {
-          state = 4 /* LineComment */;
+          state = 5 /* LineComment */;
           offset++;
           continue;
         }
         if (character2 === "-" && startsDashComment(sql3, offset, to)) {
-          state = 4 /* LineComment */;
+          state = 5 /* LineComment */;
           offset += 2;
           continue;
         }
         if (character2 === "/" && offset + 1 < to && sql3.charAt(offset + 1) === "*") {
           if (offset + 2 < to && sql3.charAt(offset + 2) === "!") executable = true;
-          state = 5 /* BlockComment */;
+          state = 6 /* BlockComment */;
           offset += 2;
           continue;
         }
@@ -46445,12 +46476,12 @@ ${JSON.stringify(results, void 0, 2)}`);
         offset++;
         continue;
       }
-      if (state === 4 /* LineComment */) {
+      if (state === 5 /* LineComment */) {
         if (sql3.charAt(offset) === "\n" || sql3.charAt(offset) === "\r") state = 0 /* Normal */;
         offset++;
         continue;
       }
-      if (state === 5 /* BlockComment */) {
+      if (state === 6 /* BlockComment */) {
         if (sql3.charAt(offset) === "*" && offset + 1 < to && sql3.charAt(offset + 1) === "/") {
           state = 0 /* Normal */;
           offset += 2;
@@ -46555,6 +46586,168 @@ ${JSON.stringify(results, void 0, 2)}`);
       else high = middle - 1;
     }
     return high + 1;
+  }
+  var PostgresStatementPlanner = class {
+    statementAt(sql3, cursor) {
+      validateOffset(sql3, cursor, "cursor");
+      const scanned = scanPostgresRange(sql3, 0, sql3.length);
+      if (scanned.length === 0) return null;
+      for (const candidate of scanned) {
+        const range = candidate.statement.range;
+        if (cursor >= range.from && cursor <= range.to) return candidate.statement;
+      }
+      const preceding = precedingStatement(scanned, cursor);
+      if (preceding !== null && trailsOnSameLine(sql3, preceding, cursor)) return preceding.statement;
+      for (const candidate of scanned) {
+        if (cursor >= candidate.segmentFrom && cursor < candidate.segmentTo) return candidate.statement;
+      }
+      const last2 = scanned[scanned.length - 1];
+      if (cursor >= last2.segmentTo && isBlankRange(sql3, last2.segmentTo, sql3.length)) {
+        return last2.statement;
+      }
+      return null;
+    }
+    statementsIn(sql3, from, to) {
+      validateOffset(sql3, from, "from");
+      validateOffset(sql3, to, "to");
+      if (to < from) throw new Error("Statement range end must not precede its start");
+      if (from === to) return [];
+      return scanPostgresRange(sql3, from, to).map((item) => item.statement);
+    }
+  };
+  function scanPostgresRange(sql3, from, to) {
+    const lineStarts = buildLineStarts(sql3);
+    const statements = [];
+    let state = 0 /* Normal */;
+    let escapeSingleQuote = false;
+    let dollarTag = "";
+    let blockCommentDepth = 0;
+    let segmentFrom = from;
+    let executable = false;
+    let offset = from;
+    while (offset < to) {
+      if (state === 0 /* Normal */) {
+        const character2 = sql3.charAt(offset);
+        if (character2 === ";") {
+          appendStatement(sql3, segmentFrom, offset, offset + 1, ";", executable, lineStarts, statements);
+          offset += 1;
+          segmentFrom = offset;
+          executable = false;
+          continue;
+        }
+        if (character2 === "'") {
+          executable = true;
+          escapeSingleQuote = isPostgresEscapeStringPrefix(sql3, from, offset);
+          state = 1 /* SingleQuote */;
+          offset += 1;
+          continue;
+        }
+        if (character2 === '"') {
+          executable = true;
+          state = 2 /* DoubleQuote */;
+          offset += 1;
+          continue;
+        }
+        if (character2 === "$") {
+          const tag = readDollarQuoteTag(sql3, from, offset, to);
+          if (tag !== null) {
+            executable = true;
+            dollarTag = tag;
+            state = 4 /* DollarQuote */;
+            offset += tag.length;
+            continue;
+          }
+        }
+        if (character2 === "-" && offset + 1 < to && sql3.charAt(offset + 1) === "-") {
+          state = 5 /* LineComment */;
+          offset += 2;
+          continue;
+        }
+        if (character2 === "/" && offset + 1 < to && sql3.charAt(offset + 1) === "*") {
+          state = 6 /* BlockComment */;
+          blockCommentDepth = 1;
+          offset += 2;
+          continue;
+        }
+        if (!isWhitespace(character2)) executable = true;
+        offset += 1;
+        continue;
+      }
+      if (state === 4 /* DollarQuote */) {
+        if (sql3.charAt(offset) === "$" && offset + dollarTag.length <= to && sql3.startsWith(dollarTag, offset)) {
+          offset += dollarTag.length;
+          dollarTag = "";
+          state = 0 /* Normal */;
+        } else {
+          offset += 1;
+        }
+        continue;
+      }
+      if (state === 5 /* LineComment */) {
+        if (sql3.charAt(offset) === "\n" || sql3.charAt(offset) === "\r") state = 0 /* Normal */;
+        offset += 1;
+        continue;
+      }
+      if (state === 6 /* BlockComment */) {
+        if (sql3.charAt(offset) === "/" && offset + 1 < to && sql3.charAt(offset + 1) === "*") {
+          blockCommentDepth += 1;
+          offset += 2;
+        } else if (sql3.charAt(offset) === "*" && offset + 1 < to && sql3.charAt(offset + 1) === "/") {
+          blockCommentDepth -= 1;
+          offset += 2;
+          if (blockCommentDepth === 0) state = 0 /* Normal */;
+        } else {
+          offset += 1;
+        }
+        continue;
+      }
+      if (state === 1 /* SingleQuote */) {
+        const character2 = sql3.charAt(offset);
+        if (escapeSingleQuote && character2 === "\\" && offset + 1 < to) {
+          offset += 2;
+        } else if (character2 === "'" && offset + 1 < to && sql3.charAt(offset + 1) === "'") {
+          offset += 2;
+        } else if (character2 === "'") {
+          state = 0 /* Normal */;
+          escapeSingleQuote = false;
+          offset += 1;
+        } else {
+          offset += 1;
+        }
+        continue;
+      }
+      const character = sql3.charAt(offset);
+      if (character === '"' && offset + 1 < to && sql3.charAt(offset + 1) === '"') {
+        offset += 2;
+      } else if (character === '"') {
+        state = 0 /* Normal */;
+        offset += 1;
+      } else {
+        offset += 1;
+      }
+    }
+    appendStatement(sql3, segmentFrom, to, to, ";", executable, lineStarts, statements);
+    return statements;
+  }
+  function isPostgresEscapeStringPrefix(sql3, minOffset, quoteOffset) {
+    if (quoteOffset <= minOffset) return false;
+    const previous = sql3.charAt(quoteOffset - 1);
+    if (previous !== "E" && previous !== "e") return false;
+    if (quoteOffset - 1 === minOffset) return true;
+    return !/[A-Za-z0-9_$]/.test(sql3.charAt(quoteOffset - 2));
+  }
+  function readDollarQuoteTag(sql3, minOffset, offset, end) {
+    if (offset + 1 >= end || sql3.charAt(offset) !== "$") return null;
+    if (offset > minOffset && /[A-Za-z0-9_\u0080-\uffff$]/.test(sql3.charAt(offset - 1))) return null;
+    if (sql3.charAt(offset + 1) === "$") return "$$";
+    const first = sql3.charAt(offset + 1);
+    if (!/[A-Za-z_\u0080-\uffff]/.test(first)) return null;
+    for (let cursor = offset + 2; cursor < end; cursor++) {
+      const ch = sql3.charAt(cursor);
+      if (ch === "$") return sql3.slice(offset, cursor + 1);
+      if (!/[A-Za-z0-9_\u0080-\uffff]/.test(ch)) return null;
+    }
+    return null;
   }
   function planExecution(planner, sql3, mode, selectionFrom, selectionTo, cursor) {
     if (selectionFrom !== selectionTo) return planner.statementsIn(sql3, selectionFrom, selectionTo);
@@ -46685,7 +46878,11 @@ ${JSON.stringify(results, void 0, 2)}`);
   var view;
   var snapshotTimer = 0;
   var completionRequestTimer = 0;
-  var statementPlanner = new MySqlStatementPlanner();
+  var mysqlStatementPlanner = new MySqlStatementPlanner();
+  var postgresStatementPlanner = new PostgresStatementPlanner();
+  var tabDialects = /* @__PURE__ */ new Map();
+  var activeDialect = "mysql";
+  var statementPlanner = mysqlStatementPlanner;
   var dialectCompartment = new Compartment();
   var diagnosticsCompartment = new Compartment();
   var themeCompartment = new Compartment();
@@ -46695,6 +46892,14 @@ ${JSON.stringify(results, void 0, 2)}`);
   var completionMetadata = null;
   var formatterKeywordCase = "upper";
   var requestedCompletionColumns = /* @__PURE__ */ new Set();
+  function applyTabDialectContext(tabId) {
+    const saved = tabDialects.get(tabId);
+    activeDialect = saved?.dialect ?? "mysql";
+    statementPlanner = activeDialect === "postgresql" ? postgresStatementPlanner : mysqlStatementPlanner;
+    formatterKeywordCase = saved?.keywordCase ?? "upper";
+    completionMetadata = saved?.completionMetadata ?? null;
+    requestedCompletionColumns.clear();
+  }
   var lastDiagnosticCount = 0;
   var initialTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   document.documentElement.dataset.theme = initialTheme;
@@ -46820,19 +47025,30 @@ ${JSON.stringify(results, void 0, 2)}`);
         scrollTop: viewport.scrollTop
       }, view.state, view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop);
       view.setState(state);
+      applyTabDialectContext(command2.tabId);
       restoreTabViewport(command2.tabId);
       status.textContent = editorStatusText(appLanguage, "active", command2.tabId);
       bridge.emit(eventFor(command2, "commandComplete", { active: true }));
     } else if (command2.command === "closeTab") {
       if (store.activeTabId === command2.tabId) captureActiveViewport();
+      tabDialects.delete(command2.tabId);
       const nextId = store.close(command2.tabId);
       if (nextId.length > 0) {
         view.setState(store.state(nextId));
+        applyTabDialectContext(nextId);
         restoreTabViewport(nextId);
+      } else {
+        applyTabDialectContext("");
       }
       bridge.emit(eventFor(command2, "commandComplete", { nextTabId: nextId }));
     } else if (command2.command === "replaceDocument") {
-      const state = store.replace(command2.tabId, stringPayload(command2, "text", ""), command2.documentVersion);
+      const previousState = store.activeTabId === command2.tabId ? view.state : store.state(command2.tabId);
+      const previousDialect = dialectCompartment.get(previousState);
+      let state = store.replace(command2.tabId, stringPayload(command2, "text", ""), command2.documentVersion);
+      if (previousDialect !== void 0) {
+        state = state.update({ effects: dialectCompartment.reconfigure(previousDialect) }).state;
+        store.save(command2.tabId, state);
+      }
       if (store.activeTabId === command2.tabId) {
         view.setState(state);
         restoreTabViewport(command2.tabId);
@@ -46953,13 +47169,14 @@ ${JSON.stringify(results, void 0, 2)}`);
     const selection = view.state.selection.main;
     const requestedFrom = optionalNumberPayload(command2, "from");
     const requestedTo = optionalNumberPayload(command2, "to");
-    const edit = requestedFrom !== null && requestedTo !== null ? formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner, void 0, formatterKeywordCase) : formatSelectionOrCurrentStatement(
+    const edit = requestedFrom !== null && requestedTo !== null ? formatSqlRange(text, requestedFrom, requestedTo, statementPlanner, void 0, formatterKeywordCase, activeDialect) : formatSelectionOrCurrentStatement(
       text,
       selection.from,
       selection.to,
       selection.head,
       statementPlanner,
-      formatterKeywordCase
+      formatterKeywordCase,
+      activeDialect
     );
     applyFormat(edit);
     bridge.emit(eventFor(command2, "commandComplete", { from: edit.from, to: edit.from + edit.text.length }));
@@ -46973,7 +47190,8 @@ ${JSON.stringify(results, void 0, 2)}`);
         selection.to,
         selection.head,
         statementPlanner,
-        formatterKeywordCase
+        formatterKeywordCase,
+        activeDialect
       );
       applyFormat(edit);
       status.textContent = editorStatusText(appLanguage, "formatted");
@@ -47068,16 +47286,26 @@ ${JSON.stringify(results, void 0, 2)}`);
     const defaultDelimiter = stringPayload(command2, "defaultDelimiter", ";");
     const supportsDelimiterCommand = booleanPayload(command2, "supportsDelimiterCommand", false);
     const metadataJson = stringPayload(command2, "metadataJson", "");
-    if (dialect2 !== "mysql" || formatterLanguage !== "mysql") {
+    const isMySql = dialect2 === "mysql" && formatterLanguage === "mysql";
+    const isPostgreSql = dialect2 === "postgresql" && formatterLanguage === "postgresql";
+    if (!isMySql && !isPostgreSql) {
       throw new Error("Unsupported SQL editor dialect: " + dialect2);
     }
     if (keywordCase !== "upper" && keywordCase !== "lower") throw new Error("Unsupported keyword case");
+    activeDialect = isPostgreSql ? "postgresql" : "mysql";
+    statementPlanner = isPostgreSql ? postgresStatementPlanner : mysqlStatementPlanner;
     formatterKeywordCase = keywordCase;
     if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error("Invalid default delimiter");
-    completionMetadata = metadataJson.length === 0 ? null : mergeCompletionMetadata(completionMetadata, parseCompletionMetadata(metadataJson));
+    const previousMetadata = tabDialects.get(command2.tabId)?.completionMetadata ?? null;
+    completionMetadata = metadataJson.length === 0 ? null : mergeCompletionMetadata(previousMetadata, parseCompletionMetadata(metadataJson));
+    tabDialects.set(command2.tabId, {
+      dialect: activeDialect,
+      keywordCase: formatterKeywordCase,
+      completionMetadata
+    });
     requestedCompletionColumns.clear();
     view.dispatch({ effects: dialectCompartment.reconfigure(sql({
-      dialect: MySQL,
+      dialect: isPostgreSql ? PostgreSQL : MySQL,
       schema: completionNamespace(completionMetadata),
       defaultSchema: defaultSchema.length > 0 ? defaultSchema : void 0,
       upperCaseKeywords: keywordCase === "upper"

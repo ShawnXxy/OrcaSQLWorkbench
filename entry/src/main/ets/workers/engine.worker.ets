@@ -2,9 +2,11 @@ import { AppLogTag } from '../infrastructure/logging/AppLogTag';
 import { worker, ThreadWorkerGlobalScope, MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { ConnectionConfig, SslConfig, SslMode, DatabaseContext, DbObjectKind, ArkDbErrorKind,
-  ArkDbError, Logger, LogLevel, MAX_STATEMENT_TIMEOUT_MS, QueryOptions, QueryResultMeta,
-  QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef } from '@arkdb/mysql';
-import type { DbConnection, DbExecutionController, MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
+  ArkDbError, Logger, LogLevel, MAX_STATEMENT_TIMEOUT_MS, QueryCancellationResult, QueryOptions, QueryResultMeta,
+  QueryRowChunk, QueryTruncation, QueryResultSummary, QueryExecutionSummary, ColumnDef,
+  CoreQueryExecutionSummary, CoreQueryResultMeta, CoreQueryResultSummary, CoreQueryRowChunk } from '@arkdb/mysql';
+import type { CoreDbExecutionController, CoreQueryResultSink, DbConnection, DbExecutionController,
+  MetadataProvider, DbDriverFactory, QueryResultSink } from '@arkdb/mysql';
 import type { DriverCapabilities, ServerMetricsProvider } from '@arkdb/mysql';
 import { copyCapabilitiesToRpcResponse, RPC_PROTOCOL_VERSION, RpcEvent, RpcRequest, RpcResponse } from
   '../infrastructure/rpc/RpcMessages';
@@ -14,8 +16,8 @@ import { encodeInnoDbMetrics, encodeQueryActivity, encodeReplicationStatus, enco
 import { encodeMetadataForeignKeys, encodeMetadataIndexes } from
   '../infrastructure/metadata/MetadataRpcCodec';
 import { ResultCodec } from '../infrastructure/rpc/ResultCodec';
-import { driverFactoryById } from '../infrastructure/driver/DriverRegistry';
-import { SessionOpeningOptions, SessionRegistry } from './SessionRegistry';
+import { driverFactoryById, driverUsesConnectionBoundCancel } from '../infrastructure/driver/DriverRegistry';
+import { ConnectionCancellationController, SessionOpeningOptions, SessionRegistry } from './SessionRegistry';
 import { StreamAckRegistry } from './StreamAckRegistry';
 import { ActiveStatementRecord, ActiveStatementRegistry, StatementInterruptKind,
   StatementInterruptSettlement } from './ActiveStatementRegistry';
@@ -45,10 +47,60 @@ class ColumnRow {
   nullable: boolean = true;
 }
 
+class ResultColumnData {
+  name: string = '';
+  sourceSchema: string = '';
+  sourceTable: string = '';
+  nativeTypeId: string = '';
+  nativeTypeName: string = '';
+  valueKind: string = 'unknown';
+  nullable: boolean = true;
+  table: string = '';
+  type: number = 0;
+  charset: number = 0;
+  columnLength: number = 0;
+  flags: number = 0;
+  decimals: number = 0;
+}
+
 class ResultStartData {
   version: number = 1;
   hasRows: boolean = false;
-  columns: ColumnDef[] = [];
+  columns: ResultColumnData[] = [];
+}
+
+function toResultColumnData(column: ColumnDef): ResultColumnData {
+  const data = new ResultColumnData();
+  data.name = column.name;
+  data.sourceSchema = column.sourceSchema;
+  data.sourceTable = column.sourceTable;
+  data.nativeTypeId = column.nativeTypeId;
+  data.nativeTypeName = column.nativeTypeName;
+  data.valueKind = String(column.valueKind);
+  data.nullable = column.nullable;
+  data.table = column.table !== undefined ? column.table : column.sourceTable;
+  data.type = column.type !== undefined ? column.type : 0;
+  data.charset = column.charset !== undefined ? column.charset : 0;
+  data.columnLength = column.columnLength !== undefined ? column.columnLength : 0;
+  data.flags = column.flags !== undefined ? column.flags : 0;
+  data.decimals = column.decimals !== undefined ? column.decimals : 0;
+  return data;
+}
+
+class ConnectionBoundCancellationAdapter implements ConnectionCancellationController {
+  private readonly controller: CoreDbExecutionController;
+
+  constructor(controller: CoreDbExecutionController) {
+    this.controller = controller;
+  }
+
+  cancel(): Promise<QueryCancellationResult> {
+    return this.controller.cancel();
+  }
+
+  isInterruptionError(error: ArkDbError): boolean {
+    return this.controller.isInterruptionError(error);
+  }
 }
 
 class ResultEndData {
@@ -103,7 +155,9 @@ class WorkerQuerySink implements QueryResultSink {
     }
     const data = new ResultStartData();
     data.hasRows = meta.hasRows;
-    data.columns = meta.columns;
+    for (const column of meta.columns) {
+      data.columns.push(toResultColumnData(column));
+    }
     const event = this.event('resultStart', meta.resultIndex);
     event.dataJson = JSON.stringify(data);
     workerPort.postMessage(event);
@@ -135,6 +189,110 @@ class WorkerQuerySink implements QueryResultSink {
     data.affectedRows = summary.affectedRows;
     data.lastInsertId = ResultCodec.encodeInt64(summary.lastInsertId);
     data.warningCount = summary.warningCount;
+    data.truncated = summary.truncated;
+    data.truncationReason = summary.truncationReason;
+    data.statusKnown = summary.statusKnown;
+    data.autocommit = summary.status.autocommit;
+    data.inTransaction = summary.status.inTransaction;
+    const event = this.event('resultEnd', summary.resultIndex);
+    event.dataJson = JSON.stringify(data);
+    workerPort.postMessage(event);
+  }
+
+  private event(name: string, resultIndex: number): RpcEvent {
+    const event = new RpcEvent();
+    event.requestId = this.request.id;
+    event.op = this.request.op;
+    event.event = name;
+    event.profileId = this.request.profileId;
+    event.sessionId = this.request.sessionId;
+    event.sessionKind = this.request.sessionKind;
+    event.runId = this.request.runId;
+    event.statementId = this.request.statementId;
+    event.resultIndex = resultIndex;
+    event.resultSetId = this.request.statementId + ':' + resultIndex;
+    return event;
+  }
+}
+
+class WorkerCoreQuerySink implements CoreQueryResultSink {
+  private request: RpcRequest;
+  private acknowledgements: StreamAckRegistry;
+  private timing: StatementTimingTracker | null;
+  private active: ActiveStatementRecord;
+  private nextSequence: number = 1;
+
+  constructor(request: RpcRequest, acknowledgements: StreamAckRegistry,
+    timing: StatementTimingTracker | null, active: ActiveStatementRecord) {
+    this.request = request;
+    this.acknowledgements = acknowledgements;
+    this.timing = timing;
+    this.active = active;
+  }
+
+  async onResultStart(meta: CoreQueryResultMeta): Promise<void> {
+    if (this.timing !== null) {
+      try {
+        const timingProgress = this.timing.markFirstResponse(statementClockMs());
+        if (timingProgress !== null) postTimingProgress(this.request, timingProgress);
+      } catch (error) {
+        logTimingUnavailable(this.request.statementId, 'first response');
+      }
+    }
+    const data = new ResultStartData();
+    data.hasRows = meta.hasRows;
+    for (const column of meta.columns) {
+      const colData = new ResultColumnData();
+      colData.name = column.name;
+      colData.sourceSchema = column.sourceSchema;
+      colData.sourceTable = column.sourceTable;
+      colData.nativeTypeId = column.nativeTypeId;
+      colData.nativeTypeName = column.nativeTypeName;
+      colData.valueKind = String(column.valueKind);
+      colData.nullable = column.nullable;
+      if (column instanceof ColumnDef) {
+        colData.table = column.table;
+        colData.type = column.type;
+        colData.charset = column.charset;
+        colData.columnLength = column.columnLength;
+        colData.flags = column.flags;
+        colData.decimals = column.decimals;
+      } else {
+        colData.table = column.sourceTable;
+      }
+      data.columns.push(colData);
+    }
+    const event = this.event('resultStart', meta.resultIndex);
+    event.dataJson = JSON.stringify(data);
+    workerPort.postMessage(event);
+  }
+
+  async onRows(chunk: CoreQueryRowChunk): Promise<void> {
+    const sequence = this.nextSequence++;
+    const event = this.event('rowChunk', chunk.resultIndex);
+    event.sequence = sequence;
+    event.rowOffset = chunk.rowOffset;
+    event.encodedBytes = chunk.encodedBytes;
+    event.dataJson = ResultCodec.encodeRows(chunk.rows);
+    const acknowledged = this.acknowledgements.wait(
+      this.request.id, this.request.sessionId, sequence);
+    workerPort.postMessage(event);
+    await acknowledged;
+  }
+
+  async onTruncation(truncation: QueryTruncation): Promise<boolean> {
+    return await requestStatementTruncation(this.active);
+  }
+
+  async onResultEnd(summary: CoreQueryResultSummary): Promise<void> {
+    const data = new ResultEndData();
+    data.rowCount = summary.rowCount;
+    data.rowCountKnown = summary.rowCountKnown;
+    data.loadedRowCount = summary.loadedRowCount;
+    data.loadedBytes = summary.loadedBytes;
+    data.affectedRows = summary.affectedRows;
+    data.lastInsertId = ResultCodec.encodeInt64(summary.lastInsertId !== undefined ? summary.lastInsertId : 0n);
+    data.warningCount = summary.warningCount !== undefined ? summary.warningCount : 0;
     data.truncated = summary.truncated;
     data.truncationReason = summary.truncationReason;
     data.statusKnown = summary.statusKnown;
@@ -354,17 +512,42 @@ function profileIdFor(req: RpcRequest): string {
   return req.profileId.length > 0 ? req.profileId : req.connId;
 }
 
+class VerifiedConnectionSnapshot {
+  serverProduct: string = '';
+  serverVersion: string = '';
+  serverFamily: string = '';
+  tlsActive: boolean = false;
+  autocommit: boolean = true;
+  inTransaction: boolean = false;
+}
+
+function captureConnectionSnapshot(connection: DbConnection): VerifiedConnectionSnapshot {
+  const snapshot = new VerifiedConnectionSnapshot();
+  snapshot.serverProduct = connection.serverInfo.productName;
+  snapshot.serverVersion = connection.serverInfo.version;
+  snapshot.serverFamily = connection.serverInfo.family !== undefined ? String(connection.serverInfo.family) : '';
+  snapshot.tlsActive = connection.serverInfo.tlsActive;
+  snapshot.autocommit = connection.sessionStatus.autocommit;
+  snapshot.inTransaction = connection.sessionStatus.inTransaction;
+  return snapshot;
+}
+
+function applyConnectionSnapshot(resp: RpcResponse, snapshot: VerifiedConnectionSnapshot,
+  capabilities: DriverCapabilities): void {
+  resp.serverProduct = snapshot.serverProduct;
+  resp.serverVersion = snapshot.serverVersion;
+  resp.serverFamily = snapshot.serverFamily;
+  resp.tlsActive = snapshot.tlsActive;
+  resp.autocommit = snapshot.autocommit;
+  resp.inTransaction = snapshot.inTransaction;
+  copyCapabilitiesToRpcResponse(resp, capabilities);
+}
+
 function fillConnectionDetails(resp: RpcResponse, connection: DbConnection,
   capabilities: DriverCapabilities): void {
   // Neutral identity: every driver reports its own product, so no engine-specific
   // branch belongs here. An empty product lets the UI fall back to the configured driver.
-  resp.serverProduct = connection.serverInfo.productName;
-  resp.serverVersion = connection.serverInfo.version;
-  resp.serverFamily = String(connection.serverInfo.family);
-  resp.tlsActive = connection.serverInfo.tlsActive;
-  resp.autocommit = connection.sessionStatus.autocommit;
-  resp.inTransaction = connection.sessionStatus.inTransaction;
-  copyCapabilitiesToRpcResponse(resp, capabilities);
+  applyConnectionSnapshot(resp, captureConnectionSnapshot(connection), capabilities);
 }
 
 function handleUnsupportedVersion(req: RpcRequest): void {
@@ -388,9 +571,19 @@ async function handleTest(req: RpcRequest): Promise<void> {
   try {
     const factory = driverFactoryById(req.driverId);
     const conn = factory.createConnection(buildConfig(req), req.password);
-    await sessions.testConnectionRequest(req.id, conn, req.connectTimeoutMs, req.openDeadlineMs);
+    // Capture server identity while connected: drivers such as @arkdb/postgres reset
+    // serverInfo (version, tlsActive) during close() before testConnectionRequest returns.
+    let verifiedSnapshot: VerifiedConnectionSnapshot | null = null;
+    await sessions.testConnectionRequest(req.id, conn, req.connectTimeoutMs, req.openDeadlineMs,
+      (verified: DbConnection): void => {
+        verifiedSnapshot = captureConnectionSnapshot(verified);
+      });
     resp.ok = true;
-    fillConnectionDetails(resp, conn, factory.capabilities);
+    if (verifiedSnapshot !== null) {
+      applyConnectionSnapshot(resp, verifiedSnapshot, factory.capabilities);
+    } else {
+      fillConnectionDetails(resp, conn, factory.capabilities);
+    }
   } catch (err) {
     applyError(resp, err);
   }
@@ -437,14 +630,31 @@ async function handleOpenEditorSession(req: RpcRequest): Promise<void> {
     const profileId = profileIdFor(req);
     const factory: DbDriverFactory = driverFactoryById(req.driverId);
     let controller: DbExecutionController | null = null;
+    let selfCancelController: ConnectionCancellationController | null = null;
     const candidate = factory.createConnection(buildConfig(req), req.password);
     conn = candidate;
     if (factory.capabilities.supportsGracefulCancel) {
-      controlConnection = factory.createConnection(buildConfig(req), req.password);
-      controller = factory.createExecutionController(controlConnection);
+      if (driverUsesConnectionBoundCancel(req.driverId)) {
+        const connectionCancel = candidate.features?.cancellation;
+        if (connectionCancel !== undefined) {
+          selfCancelController = new ConnectionBoundCancellationAdapter(connectionCancel);
+        }
+      } else {
+        controlConnection = factory.createConnection(buildConfig(req), req.password);
+        controller = factory.createExecutionController(controlConnection);
+      }
     }
+    const initialSchema = req.schema;
+    const afterConnect: ((connection: DbConnection) => Promise<void>) | null =
+      initialSchema.length > 0 && req.driverId === 'postgresql' ?
+        async (opened: DbConnection): Promise<void> => {
+          const context = new DatabaseContext();
+          context.schema = initialSchema;
+          await opened.changeContext(context);
+        } : null;
     const opening = sessions.openEditor(sessionIdFor(req), profileId, candidate, -1,
-      new SessionOpeningOptions(req.id, req.connectTimeoutMs, req.openDeadlineMs, controlConnection, controller));
+      new SessionOpeningOptions(req.id, req.connectTimeoutMs, req.openDeadlineMs,
+        controlConnection, controller, selfCancelController, afterConnect));
     editorRegistryOwnsConnection = true;
     await opening;
     resp.ok = true;
@@ -523,7 +733,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     workerPort.postMessage(resp);
     return;
   }
-  if (req.statementTimeoutMs > 0 && !sessions.hasControl(profileIdFor(req))) {
+  if (req.statementTimeoutMs > 0 && !sessions.hasControl(profileIdFor(req), sessionIdFor(req))) {
     applyError(resp, ArkDbError.validation('Statement timeout requires graceful cancellation support.'));
     workerPort.postMessage(resp);
     return;
@@ -550,8 +760,13 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
   options.maxDrainTimeMs = req.maxDrainTimeMs;
   try {
     const summary = await sessions.withStatement(active,
-      async (connection: DbConnection): Promise<QueryExecutionSummary> => {
+      async (connection: DbConnection): Promise<CoreQueryExecutionSummary> => {
         try {
+          const streaming = connection.features?.streaming;
+          if (streaming !== undefined) {
+            return await streaming.queryStream(req.sql, options,
+              new WorkerCoreQuerySink(req, streamAcks, timing, active));
+          }
           return await connection.queryStream(req.sql, options,
             new WorkerQuerySink(req, streamAcks, timing, active));
         } finally {
@@ -576,7 +791,7 @@ async function handleExecuteStatement(req: RpcRequest): Promise<void> {
     applyCompletedExecutionResponse(resp, JSON.stringify(data), active);
   } catch (err) {
     const interruptionError = err instanceof ArkDbError &&
-      sessions.isInterruptionError(active.profileId, err);
+      sessions.isInterruptionError(active.profileId, err, active.sessionId);
     applyError(resp, executionErrorAfterInterruption(err, active, interruptionError));
   } finally {
     if (timing !== null) {
@@ -805,7 +1020,8 @@ async function handleCancelStatement(req: RpcRequest): Promise<void> {
   try {
     await active.cancellation.request(
       (): Promise<void> => sessions.cancel(active), true);
-    settleCancellationAcknowledgements(active, streamAcks, true);
+    settleCancellationAcknowledgements(active, streamAcks,
+      active.interruptSettlement === StatementInterruptSettlement.Accepted);
     resp.ok = true;
   } catch (err) {
     settleCancellationAcknowledgements(active, streamAcks, false);
@@ -822,7 +1038,8 @@ function requestStatementTimeout(expected: ActiveStatementRecord): void {
   active.cancellation.request(
     (): Promise<void> => sessions.cancel(active), true).then(
     (): void => {
-      settleCancellationAcknowledgements(active, streamAcks, true);
+      settleCancellationAcknowledgements(active, streamAcks,
+        active.interruptSettlement === StatementInterruptSettlement.Accepted);
     },
     (error: Object): void => {
       settleCancellationAcknowledgements(active, streamAcks, false);
@@ -839,8 +1056,9 @@ async function requestStatementTruncation(expected: ActiveStatementRecord): Prom
   try {
     await active.cancellation.request(
       (): Promise<void> => sessions.cancel(active), false);
-    settleCancellationAcknowledgements(active, streamAcks, true);
-    return true;
+    const accepted = active.interruptSettlement === StatementInterruptSettlement.Accepted;
+    settleCancellationAcknowledgements(active, streamAcks, accepted);
+    return accepted;
   } catch (error) {
     settleCancellationAcknowledgements(active, streamAcks, false);
     activeStatements.clearInterrupt(active, StatementInterruptKind.Truncation);
@@ -867,21 +1085,24 @@ async function handleSessionOperation(req: RpcRequest): Promise<void> {
   const resp = newResponse(req);
   try {
     await sessions.withConnection(sessionIdFor(req), async (connection: DbConnection): Promise<void> => {
-      if (req.op === 'changeSchema') {
-        const context = new DatabaseContext();
-        context.schema = req.schema;
-        await connection.changeContext(context);
-      } else if (req.op === 'setAutocommit') {
-        await connection.setAutocommit(req.autocommit);
-      } else if (req.op === 'commit') {
-        await connection.commit();
-      } else if (req.op === 'rollback') {
-        await connection.rollback();
-      } else {
-        await connection.ping();
+      try {
+        if (req.op === 'changeSchema') {
+          const context = new DatabaseContext();
+          context.schema = req.schema;
+          await connection.changeContext(context);
+        } else if (req.op === 'setAutocommit') {
+          await connection.setAutocommit(req.autocommit);
+        } else if (req.op === 'commit') {
+          await connection.commit();
+        } else if (req.op === 'rollback') {
+          await connection.rollback();
+        } else {
+          await connection.ping();
+        }
+      } finally {
+        resp.autocommit = connection.sessionStatus.autocommit;
+        resp.inTransaction = connection.sessionStatus.inTransaction;
       }
-      resp.autocommit = connection.sessionStatus.autocommit;
-      resp.inTransaction = connection.sessionStatus.inTransaction;
     });
     resp.ok = true;
   } catch (err) {

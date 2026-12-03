@@ -1,5 +1,5 @@
 import { ColumnDef } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 
 export enum QueryExecutionState {
   Pending = 'pending',

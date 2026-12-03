@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "packageName": "@arkdb/postgres",
+  "version": "1.0.0",
+  "channel": "local",
+  "artifactPath": "libs/arkdb-postgres-1.0.0-local.har",
+  "sha256": "57ba4639d31c1b1e2d8da21a7f2aebeddb4befc9fcc2f6dfce5f0a8b0f3be2ff",
+  "byteLength": 282454,
+  "checkoutHead": "d61d35fd0f3ff5fb38d60c8dd4af3ec6eb3f0a3f",
+  "sourceClean": true
+}

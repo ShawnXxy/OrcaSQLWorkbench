@@ -1,6 +1,6 @@
 import { AppLogTag } from '../infrastructure/logging/AppLogTag';
-import { ConnectionDeadline, SystemConnectionTimerPort, connectionCleanupError,
-  Logger, ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
+import { CancellationOutcome, ConnectionDeadline, ConnectionReuse, QueryCancellationResult,
+  SystemConnectionTimerPort, connectionCleanupError, Logger, ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
 import type { DbConnection, DbExecutionController, MetadataProvider, ServerMetricsProvider } from '@arkdb/mysql';
 import type { ConnectionTimerPort } from '@arkdb/mysql';
 import { ActiveStatementRecord, StatementInterruptKind,
@@ -24,6 +24,11 @@ class SessionQueue {
   }
 }
 
+export interface ConnectionCancellationController {
+  cancel(): Promise<QueryCancellationResult>;
+  isInterruptionError(error: ArkDbError): boolean;
+}
+
 class SessionRecord {
   sessionId: string;
   profileId: string;
@@ -33,6 +38,7 @@ class SessionRecord {
   metadata: MetadataProvider | null;
   metrics: ServerMetricsProvider | null;
   controller: DbExecutionController | null;
+  selfCancelController: ConnectionCancellationController | null = null;
   controlReferences: number = 0;
   state: string = 'ready';
   openGeneration: number;
@@ -140,14 +146,20 @@ export class SessionOpeningOptions {
   expiresAtMs: number;
   controlConnection: DbConnection | null;
   controller: DbExecutionController | null;
+  selfCancelController: ConnectionCancellationController | null;
+  afterConnect: ((connection: DbConnection) => Promise<void>) | null;
 
   constructor(requestId: number, timeoutMs: number, expiresAtMs: number = 0,
-    controlConnection: DbConnection | null = null, controller: DbExecutionController | null = null) {
+    controlConnection: DbConnection | null = null, controller: DbExecutionController | null = null,
+    selfCancelController: ConnectionCancellationController | null = null,
+    afterConnect: ((connection: DbConnection) => Promise<void>) | null = null) {
     this.requestId = requestId;
     this.timeoutMs = timeoutMs;
     this.expiresAtMs = expiresAtMs;
     this.controlConnection = controlConnection;
     this.controller = controller;
+    this.selfCancelController = selfCancelController;
+    this.afterConnect = afterConnect;
   }
 }
 
@@ -168,11 +180,13 @@ export class SessionRegistry {
   }
 
   testConnectionRequest(requestId: number, connection: DbConnection,
-    timeoutMs: number, expiresAtMs: number = 0): Promise<void> {
+    timeoutMs: number, expiresAtMs: number = 0,
+    onVerified?: (connection: DbConnection) => void): Promise<void> {
     return this.runOpening(requestId, [connection], timeoutMs, expiresAtMs,
       async (opening: OpeningRequest): Promise<void> => {
         await opening.deadline.wait((): Promise<void> => connection.connect());
         await opening.deadline.wait((): Promise<void> => connection.ping());
+        if (onVerified !== undefined) onVerified(connection);
       }, true);
   }
 
@@ -321,7 +335,8 @@ export class SessionRegistry {
           if (control !== null && controller !== null) {
             await this.retainControl(profileId, control, controller, generation, opening);
           }
-          await this.openRecord(sessionId, profileId, 'editor', connection, null, generation, opening);
+          await this.openRecord(sessionId, profileId, 'editor', connection, null, generation, opening,
+            options.selfCancelController, options.afterConnect);
         });
     }
     return this.openRecord(sessionId, profileId, 'editor', connection, null,
@@ -469,7 +484,9 @@ export class SessionRegistry {
 
   private openRecord(sessionId: string, profileId: string, kind: string,
     connection: DbConnection, metadata: MetadataProvider | null, generation: number,
-    request: OpeningRequest | null = null): Promise<void> {
+    request: OpeningRequest | null = null,
+    selfCancelController: ConnectionCancellationController | null = null,
+    afterConnect: ((connection: DbConnection) => Promise<void>) | null = null): Promise<void> {
     if (this.isMetricsSessionId(sessionId)) {
       if (request !== null) return Promise.reject(ArkDbError.protocol('Metrics session identity is reserved.'));
       return this.rejectReservedMetricsIdentity(connection);
@@ -500,6 +517,7 @@ export class SessionRegistry {
         this.ensureCurrentOpening(profileId, generation, request);
         record = new SessionRecord(sessionId, profileId, kind, connection, metadata, null, null,
           generation);
+        record.selfCancelController = selfCancelController;
         record.state = 'opening';
         if (request !== null) {
           record.openRequestId = request.requestId;
@@ -510,6 +528,13 @@ export class SessionRegistry {
         this.ensureCurrentOpening(profileId, generation, request);
         if (this.records.get(sessionId) !== record) {
           throw ArkDbError.cancelled('Profile closed before session opened.');
+        }
+        if (afterConnect !== null) {
+          await this.waitForOpening(request, (): Promise<void> => afterConnect(connection));
+          this.ensureCurrentOpening(profileId, generation, request);
+          if (this.records.get(sessionId) !== record) {
+            throw ArkDbError.cancelled('Profile closed before session opened.');
+          }
         }
         record.connectionHandle = connection.serverInfo.connectionHandle;
         if (kind === 'editor' && request !== null) {
@@ -646,6 +671,9 @@ export class SessionRegistry {
       this.settleUndispatchedCancellation(active);
       return;
     }
+    if (target.selfCancelController !== null) {
+      return this.cancelConnectionBound(target, target.selfCancelController, active);
+    }
     const targetHandle = this.connectionHandle(active.sessionId);
     const controlSessionId = this.controlSessionId(active.profileId);
     const control = this.require(controlSessionId);
@@ -701,6 +729,67 @@ export class SessionRegistry {
     return cancellation;
   }
 
+  private cancelConnectionBound(target: SessionRecord,
+    controller: ConnectionCancellationController, active: ActiveStatementRecord): Promise<void> {
+    const cancelQueueId = 'cancel:' + active.sessionId;
+    let dispatched = false;
+    const cancellation: Promise<void> = this.queueFor(cancelQueueId).run(async (): Promise<void> => {
+      if (!this.isCurrentStatement(target, active)) {
+        if (active.cancellationFailure !== null) {
+          if (this.cancellationOwnsCurrentInterrupt(active)) {
+            active.interruptSettlement = StatementInterruptSettlement.Refused;
+          }
+          throw active.cancellationFailure;
+        }
+        this.settleUndispatchedCancellation(active);
+        return;
+      }
+      dispatched = true;
+      active.dispatchedInterruptKind = active.interruptKind;
+      active.interruptSettlement = StatementInterruptSettlement.Dispatched;
+      target.dispatchedCancellation = cancellation;
+      const result = await controller.cancel();
+      if (result.connectionReuse === ConnectionReuse.RequiresSynchronization) {
+        throw ArkDbError.network('Cancellation outcome is unknown; editor session requires synchronization.');
+      }
+      active.cancellationFailure = null;
+      if (result.outcome === CancellationOutcome.NotRunning) {
+        if (active.interruptSettlement === StatementInterruptSettlement.Dispatched &&
+          this.cancellationOwnsCurrentInterrupt(active)) {
+          active.interruptSettlement = StatementInterruptSettlement.NotDispatched;
+        }
+        return;
+      }
+      if (active.interruptSettlement === StatementInterruptSettlement.Dispatched &&
+        this.cancellationOwnsCurrentInterrupt(active)) {
+        active.interruptSettlement = StatementInterruptSettlement.Accepted;
+      }
+    }).catch(async (error: Object): Promise<void> => {
+      if (!dispatched) throw error as Error;
+      if (error instanceof ArkDbError && isDefinitiveCancellationError(error)) {
+        active.cancellationFailure = error;
+        if (this.cancellationOwnsCurrentInterrupt(active)) {
+          active.interruptSettlement = StatementInterruptSettlement.Refused;
+        }
+        throw error;
+      }
+      active.cancellationFailure = ArkDbError.network(
+        'Cancellation outcome is unknown; editor session was disconnected.');
+      if (this.cancellationOwnsCurrentInterrupt(active)) {
+        active.interruptSettlement = StatementInterruptSettlement.Unknown;
+      }
+      try {
+        await this.retireEditor(target);
+      } catch (cleanup) {
+        Logger.w(AppLogTag.Worker, 'Uncertain cancellation cleanup failed');
+        active.cancellationFailure = ArkDbError.network(
+          'Cancellation outcome is unknown; editor session cleanup failed.');
+      }
+      throw active.cancellationFailure;
+    });
+    return cancellation;
+  }
+
   private isCurrentStatement(record: SessionRecord, active: ActiveStatementRecord): boolean {
     return this.records.get(active.sessionId) === record && record.kind === 'editor' &&
       record.profileId === active.profileId && record.state === 'ready' &&
@@ -708,15 +797,49 @@ export class SessionRegistry {
       active.interruptKind !== StatementInterruptKind.Force;
   }
 
-  hasControl(profileId: string): boolean {
+  hasControl(profileId: string, sessionId: string = ''): boolean {
     const record = this.records.get(this.controlSessionId(profileId));
-    return record !== undefined && record.controller !== null;
+    if (record !== undefined && record.controller !== null) {
+      return true;
+    }
+    if (sessionId.length > 0) {
+      const target = this.records.get(sessionId);
+      if (target !== undefined && target.profileId === profileId && target.selfCancelController !== null) {
+        return true;
+      }
+    }
+    let found = false;
+    this.records.forEach((candidate: SessionRecord): void => {
+      if (candidate.profileId === profileId && candidate.kind === 'editor' &&
+        candidate.selfCancelController !== null) {
+        found = true;
+      }
+    });
+    return found;
   }
 
-  isInterruptionError(profileId: string, error: ArkDbError): boolean {
+  isInterruptionError(profileId: string, error: ArkDbError, sessionId: string = ''): boolean {
     const record = this.records.get(this.controlSessionId(profileId));
-    return record !== undefined && record.controller !== null &&
-      record.controller.isInterruptionError(error);
+    if (record !== undefined && record.controller !== null &&
+      record.controller.isInterruptionError(error)) {
+      return true;
+    }
+    if (sessionId.length > 0) {
+      const target = this.records.get(sessionId);
+      if (target !== undefined && target.profileId === profileId &&
+        target.selfCancelController !== null) {
+        return target.selfCancelController.isInterruptionError(error);
+      }
+    }
+    let matched = false;
+    this.records.forEach((candidate: SessionRecord): void => {
+      if (!matched && candidate.profileId === profileId && candidate.kind === 'editor' &&
+        candidate.selfCancelController !== null &&
+        candidate.selfCancelController.isInterruptionError(error)) {
+        matched = true;
+      }
+    });
+    return matched;
   }
 
   connectionHandle(sessionId: string): string {
