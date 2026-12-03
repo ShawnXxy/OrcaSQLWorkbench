@@ -89,7 +89,7 @@ export function translatePostgresError(err: Object,
     return err;
   }
   if (err instanceof PgArkDbError) {
-    const kind = mapPgErrorKind(err.kind);
+    const kind = isTerminalPostgresServerError(err) ? ArkDbErrorKind.Protocol : mapPgErrorKind(err.kind);
     const code: number | string | undefined = err.code !== undefined ? err.code : err.nativeCode;
     const message = formatPgErrorMessage(err);
     const translated = new ArkDbError(kind, message, code, err.sqlState);
@@ -102,6 +102,12 @@ export function translatePostgresError(err: Object,
     return ArkDbError.protocol(err.message.length > 0 ? err.message : 'PostgreSQL driver error.');
   }
   return ArkDbError.protocol(String(err));
+}
+
+function isTerminalPostgresServerError(err: PgArkDbError): boolean {
+  return err.kind === PgArkDbErrorKind.Server && err instanceof PostgresError &&
+    (err.severity === 'FATAL' || err.severity === 'PANIC' ||
+      err.localizedSeverity === 'FATAL' || err.localizedSeverity === 'PANIC');
 }
 
 function formatPgErrorMessage(err: PgArkDbError): string {

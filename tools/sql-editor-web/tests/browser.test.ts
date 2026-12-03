@@ -468,6 +468,67 @@ test('a language-switch viewport restore cannot overwrite a newly activated tab'
     assert.deepEqual(active.viewport, { scrollLeft: 60, scrollTop: 120 });
     assert.deepEqual((await snapshot(page, 'second')).payload, second.payload);
     assert.equal(await page.locator('.cm-search').count(), 0);
+  });
+
+test('replaceDocument preserves PostgreSQL dialect highlighting and completion on active and inactive tabs',
+  { timeout: 60_000 }, async t => {
+    const page = await editorPage(t);
+    await activate(page, 'pg-tab', 'SELECT 1;');
+    const metadataJson = JSON.stringify({
+      v: 1,
+      generation: 1,
+      schema: 'public',
+      objects: [{ name: 'pg_orders', kind: 'table', columns: ['order_total'], columnsLoaded: true }]
+    });
+    const dialectEvent = await command(page, 'setDialectContext', 'pg-tab', {
+      dialect: 'postgresql',
+      formatterLanguage: 'postgresql',
+      keywordCase: 'upper',
+      defaultSchema: 'public',
+      defaultDelimiter: ';',
+      supportsDelimiterCommand: false,
+      metadataJson
+    }, 4);
+    assert.equal(dialectEvent.event, 'commandComplete');
+    await settleFrames(page);
+
+    // Replace active PostgreSQL tab and verify both dollar-quoted highlighting and completion survive.
+    const activeReplace = await command(page, 'replaceDocument', 'pg-tab', {
+      text: 'SELECT $tag$hello$tag$;\nSELECT pg_orders.'
+    }, 5);
+    assert.equal(activeReplace.event, 'commandComplete');
+    await settleFrames(page);
+    const activeSpans = await page.locator('.cm-line').first().locator('span').allTextContents();
+    assert.ok(activeSpans.includes('$tag$hello$tag$'),
+      `Expected PostgreSQL dollar-quoted string token, got: ${JSON.stringify(activeSpans)}`);
+    const editor = page.locator('.cm-content');
+    await editor.focus();
+    await editor.press(`${modifier}+End`);
+    await page.keyboard.press('Control+Space');
+    await page.locator('.cm-tooltip-autocomplete').waitFor({ state: 'visible', timeout: 5000 });
+    const activeCompletions = await page.locator('.cm-tooltip-autocomplete .cm-completionLabel').allTextContents();
+    assert.ok(activeCompletions.includes('order_total'),
+      `Expected order_total completion after active replaceDocument, got: ${JSON.stringify(activeCompletions)}`);
+    await page.keyboard.press('Escape');
+
+    // Switch to another tab, replace the inactive PostgreSQL tab, switch back, and verify dialect survives.
+    await activate(page, 'my-tab', 'SELECT 1;');
+    const inactiveReplace = await command(page, 'replaceDocument', 'pg-tab', {
+      text: 'SELECT $q$world$q$;\nSELECT pg_orders.'
+    }, 6);
+    assert.equal(inactiveReplace.event, 'commandComplete');
+    await activate(page, 'pg-tab', '');
+    await settleFrames(page);
+    const inactiveSpans = await page.locator('.cm-line').first().locator('span').allTextContents();
+    assert.ok(inactiveSpans.includes('$q$world$q$'),
+      `Expected PostgreSQL dollar-quoted string token after inactive replaceDocument, got: ${JSON.stringify(inactiveSpans)}`);
+    await editor.focus();
+    await editor.press(`${modifier}+End`);
+    await page.keyboard.press('Control+Space');
+    await page.locator('.cm-tooltip-autocomplete').waitFor({ state: 'visible', timeout: 5000 });
+    const inactiveCompletions = await page.locator('.cm-tooltip-autocomplete .cm-completionLabel').allTextContents();
+    assert.ok(inactiveCompletions.includes('order_total'),
+      `Expected order_total completion after inactive replaceDocument, got: ${JSON.stringify(inactiveCompletions)}`);
     assert.deepEqual(await page.evaluate(() =>
       window.editorTestEvents.filter(event => event.event === 'bridgeError')), []);
   });

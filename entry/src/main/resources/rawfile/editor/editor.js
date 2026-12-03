@@ -47042,7 +47042,13 @@ ${JSON.stringify(results, void 0, 2)}`);
       }
       bridge.emit(eventFor(command2, "commandComplete", { nextTabId: nextId }));
     } else if (command2.command === "replaceDocument") {
-      const state = store.replace(command2.tabId, stringPayload(command2, "text", ""), command2.documentVersion);
+      const previousState = store.activeTabId === command2.tabId ? view.state : store.state(command2.tabId);
+      const previousDialect = dialectCompartment.get(previousState);
+      let state = store.replace(command2.tabId, stringPayload(command2, "text", ""), command2.documentVersion);
+      if (previousDialect !== void 0) {
+        state = state.update({ effects: dialectCompartment.reconfigure(previousDialect) }).state;
+        store.save(command2.tabId, state);
+      }
       if (store.activeTabId === command2.tabId) {
         view.setState(state);
         restoreTabViewport(command2.tabId);

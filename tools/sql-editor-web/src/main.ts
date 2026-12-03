@@ -207,7 +207,13 @@ function handle(command: EditorCommand): void {
     }
     bridge.emit(eventFor(command, 'commandComplete', { nextTabId: nextId }));
   } else if (command.command === 'replaceDocument') {
-    const state = store.replace(command.tabId, stringPayload(command, 'text', ''), command.documentVersion);
+    const previousState = store.activeTabId === command.tabId ? view.state : store.state(command.tabId);
+    const previousDialect = dialectCompartment.get(previousState);
+    let state = store.replace(command.tabId, stringPayload(command, 'text', ''), command.documentVersion);
+    if (previousDialect !== undefined) {
+      state = state.update({ effects: dialectCompartment.reconfigure(previousDialect) }).state;
+      store.save(command.tabId, state);
+    }
     if (store.activeTabId === command.tabId) {
       view.setState(state);
       restoreTabViewport(command.tabId);

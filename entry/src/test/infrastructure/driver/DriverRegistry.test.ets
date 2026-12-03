@@ -138,6 +138,7 @@ export default function driverRegistryTest(): void {
           PgArkDbErrorKind.Server, 'canceling statement due to user request', '57014', '57014');
         regularCancel.severity = 'ERROR';
         const translatedRegular = primary.translateError(regularCancel);
+        expect(translatedRegular.kind).assertEqual(ArkDbErrorKind.Server);
         expect(primary.features.cancellation?.isInterruptionError(translatedRegular)).assertTrue();
         expect(sibling.features.cancellation?.isInterruptionError(translatedRegular)).assertTrue();
 
@@ -145,20 +146,40 @@ export default function driverRegistryTest(): void {
           PgArkDbErrorKind.Server, 'terminating connection during cancel', '57014', '57014');
         fatalCancel.severity = 'FATAL';
         const translatedFatal = primary.translateError(fatalCancel);
+        expect(translatedFatal.kind).assertEqual(ArkDbErrorKind.Protocol);
+        expect(translatedFatal.sqlState).assertEqual('57014');
+        expect(translatedFatal.message).assertEqual('terminating connection during cancel');
         expect(primary.features.cancellation?.isInterruptionError(translatedFatal)).assertFalse();
         expect(sibling.features.cancellation?.isInterruptionError(translatedFatal)).assertFalse();
+
+        const panicShutdown = new PostgresError(
+          PgArkDbErrorKind.Server, 'server crash', 'XX000', 'XX000');
+        panicShutdown.severity = 'PANIC';
+        const translatedPanic = primary.translateError(panicShutdown);
+        expect(translatedPanic.kind).assertEqual(ArkDbErrorKind.Protocol);
+        expect(translatedPanic.sqlState).assertEqual('XX000');
+        expect(translatedPanic.message).assertEqual('server crash');
 
         const localizedFatal = new PostgresError(
           PgArkDbErrorKind.Server, 'localized fatal cancel', '57014', '57014');
         localizedFatal.severity = 'ERROR';
         localizedFatal.localizedSeverity = 'FATAL';
         const translatedLocalizedFatal = primary.translateError(localizedFatal);
+        expect(translatedLocalizedFatal.kind).assertEqual(ArkDbErrorKind.Protocol);
         expect(primary.features.cancellation?.isInterruptionError(translatedLocalizedFatal)).assertFalse();
+
+        const fatalAuth = new PostgresError(
+          PgArkDbErrorKind.Auth, 'password authentication failed', '28P01', '28P01');
+        fatalAuth.severity = 'FATAL';
+        const translatedAuth = primary.translateError(fatalAuth);
+        expect(translatedAuth.kind).assertEqual(ArkDbErrorKind.Auth);
+        expect(translatedAuth.sqlState).assertEqual('28P01');
 
         const cleanupComposed = new PgArkDbError(
           PgArkDbErrorKind.Server, 'canceling statement; close failed', '57014', '57014');
         const translatedCleanup = translatePostgresError(
           cleanupComposed, undefined, (_err: PgArkDbError): boolean => false);
+        expect(translatedCleanup.kind).assertEqual(ArkDbErrorKind.Server);
         expect(primary.features.cancellation?.isInterruptionError(translatedCleanup)).assertFalse();
         expect(sibling.features.cancellation?.isInterruptionError(translatedCleanup)).assertFalse();
       } finally {
