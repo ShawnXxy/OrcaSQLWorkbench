@@ -1,3 +1,4 @@
+import { AppLogTag } from '../../infrastructure/logging/AppLogTag';
 import { TitleBar } from '../shell/TitleBar';
 import { MenuBar } from '../shell/MenuBar';
 import { Toolbar } from '../shell/Toolbar';
@@ -8,7 +9,8 @@ import { SideNav } from '../../features/object-browser/components/SideNav';
 import { StatusBar } from '../shell/StatusBar';
 import { ConnectionCard } from '../../features/connections/components/ConnectionCard';
 import { ConnectionDialog } from '../../features/connections/dialog/ConnectionDialog';
-import { driverById } from '../../features/connections/data/DbDrivers';
+import { driverById, driverCatalogIsDatabase, driverSupportsEvents } from
+  '../../features/connections/data/DbDrivers';
 import { ConnectionProfile, endpointIdentityChanged, isCurrentConnectionEditTarget, sslModeLabel,
   upsertConnectionProfile } from
   '../../features/connections/model/ConnectionProfile';
@@ -44,7 +46,7 @@ import { WorkspaceCloseDecision, WorkspaceViewModel } from
   '../../features/sql-editor/services/WorkspaceViewModel';
 import { WorkspaceExecutionRegistry } from
   '../../features/sql-editor/services/WorkspaceExecutionRegistry';
-import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger, LogTag } from '@arkdb/mysql';
+import { ConnectionConfig, DatabaseSessionStatus, QueryOptions, Logger } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { AppColors, AppDimens, AppFonts } from '../../shared/theme/Tokens';
@@ -61,6 +63,8 @@ import { applySavedConnectionFailure, openSavedConnection } from '../services/Sa
 import { AppLanguage } from '../../shared/i18n/AppLanguage';
 import { AppLanguageService } from '../services/AppLanguageService';
 import { localizedText } from '../../shared/i18n/LocalizedText';
+import { PrivacyGate } from '../privacy/PrivacyGate';
+import { PrivacyPolicyDialog } from '../privacy/PrivacyPolicyView';
 
 class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   private clientProvider: () => EngineRpcClient | null;
@@ -76,7 +80,8 @@ class IndexServerMetricsPagePort implements ServerMetricsPagePort {
   openMetrics(profile: ConnectionProfile, password: string): Promise<TestResult> {
     const client = this.availableClient();
     return client === null ? Promise.reject(new Error('Database engine unavailable.')) :
-      client.guardLifecycle(client.openMetricsSession(profile.id, configFromProfile(profile), password));
+      client.guardLifecycle(client.openMetricsSession(profile.id, configFromProfile(profile), password,
+        profile.driverId));
   }
 
   closeMetricsSession(profileId: string): Promise<void> {
@@ -308,6 +313,7 @@ class IndexRootShutdownPort implements RootShutdownPort {
 @Component
 struct Index {
   @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
+  @State private applicationReady: boolean = false;
   @State private connections: ConnectionProfile[] = [];
   @State private connectionProfilesReady: boolean = false;
   @State private connectionRecoveryError: string = '';
@@ -320,11 +326,11 @@ struct Index {
   @State private visibleRows: TreeRow[] = [];
   @State private metadataRefreshToken: string = '';
   @State private navigatorActionStatus: string = '';
-  @State private objectActionRevision: number = 0;
   @State private objectActionKind: string = '';
   @State private objectActionProfileId: string = '';
   @State private objectActionSchema: string = '';
   @State private objectActionText: string = '';
+  @State private objectActionRevision: number = 0;
   @State private engineFailureVisible: boolean = false;
   @State private workspaceRuntimeRevision: number = 0;
   @State private sqlEditorContext: SqlEditorContext = new SqlEditorContext();
@@ -394,7 +400,7 @@ struct Index {
           this.metricsRenderModel = renderModel;
         },
         (diagnostic: string): void => {
-          Logger.w(LogTag.App, diagnostic);
+          Logger.w(AppLogTag.App, diagnostic);
         });
     }
     return this.metricsController;
@@ -402,9 +408,9 @@ struct Index {
 
   private handleEngineFailure(message: string): void {
     this.profileLifecycleEpoch++;
-    Logger.e(LogTag.App, 'engine worker disconnected: ' + message);
+    Logger.e(AppLogTag.App, 'engine worker disconnected: ' + message);
     this.disposeMetricsForTransition(ShellPage.Home, '', true).catch(
-      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+      (): void => { Logger.w(AppLogTag.App, 'Server metrics close failed'); });
     this.engineClient = null;
     this.metadataCatalog = null;
     this.metadataRefreshToken = '';
@@ -480,9 +486,9 @@ struct Index {
     return this.metadataCatalog;
   }
 
-  private testConn(cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  private testConn(cfg: ConnectionConfig, password: string, driverId: string): Promise<TestResult> {
     const client = this.engineClientInstance();
-    return client.guardLifecycle(client.testConnection(cfg, password)).then((result: TestResult): TestResult => {
+    return client.guardLifecycle(client.testConnection(cfg, password, driverId)).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
       return result;
     });
@@ -508,8 +514,12 @@ struct Index {
         !this.engineFailureVisible && !client.isTerminated;
     };
     const operation = SecretStore.getPassword(profile.id).then((password: string): Promise<TestResult> => {
+      if (driverCatalogIsDatabase(profile.driverId)) {
+        return client.openEditorSession(profile.id, sessionId, tabId,
+          configFromProfile(profile), password, canPost, profile.driverId, schema);
+      }
       return client.openEditorSession(profile.id, sessionId, tabId,
-        configFromProfile(profile, schema), password, canPost);
+        configFromProfile(profile, schema), password, canPost, profile.driverId);
     });
     return client.guardLifecycle(operation).then((result: TestResult): TestResult => {
       if (result.ok) this.markEngineAvailable();
@@ -543,7 +553,7 @@ struct Index {
 
   private transitionToShellPage(nextPage: ShellPage, nextProfileId: string): void {
     this.disposeMetricsForTransition(nextPage, nextProfileId, false).catch(
-      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+      (): void => { Logger.w(AppLogTag.App, 'Server metrics close failed'); });
     this.shellPage = nextPage;
   }
 
@@ -576,17 +586,18 @@ struct Index {
   private openQueryEditor(): void {
     const profile = this.activeProfile();
     if (profile === null || !this.canOpenQueryEditor()) return;
+    const initialSchema = driverCatalogIsDatabase(profile.driverId) ? '' : profile.schema;
     this.objectActionKind = ObjectBrowserAction.NewQuery;
     this.objectActionProfileId = profile.id;
-    this.objectActionSchema = profile.schema;
+    this.objectActionSchema = initialSchema;
     this.objectActionText = '';
     this.activeConnId = profile.id;
     this.selectedId = profile.id;
     this.selectedKey = profile.id;
     this.transitionToShellPage(ShellPage.Workspace, profile.id);
+    this.navigatorActionStatus = initialSchema.length > 0 ?
+      'Preparing new query in ' + initialSchema : 'Preparing new query';
     this.objectActionRevision++;
-    this.navigatorActionStatus = profile.schema.length > 0 ?
-      'Preparing new query in ' + profile.schema : 'Preparing new query';
   }
 
   private openServerMetrics(): void {
@@ -594,7 +605,7 @@ struct Index {
     if (profile === null || !this.canOpenServerMetrics()) return;
     this.shellPage = ShellPage.ServerMetrics;
     this.serverMetricsController().open(profile).catch(
-      (): void => { Logger.w(LogTag.App, 'Server metrics close failed'); });
+      (): void => { Logger.w(AppLogTag.App, 'Server metrics close failed'); });
   }
 
   private disposeMetricsForTransition(nextPage: ShellPage, nextProfileId: string,
@@ -648,9 +659,24 @@ struct Index {
   }
 
   aboutToAppear(): void {
+    if (this.applicationReady) this.recoverConnections();
+  }
+
+  private initializeAfterPrivacy(): void {
+    if (this.applicationReady) return;
     const ctx = getContext(this) as common.Context;
     this.logDir = ctx.filesDir + '/logs';
+    try {
+      Logger.enableFileSink(this.logDir, 'main', Logger.level);
+    } catch (error) {
+      Logger.w(AppLogTag.Ability, 'file log sink unavailable error=' + Logger.errorToken(error as Object));
+    }
     this.recoverConnections();
+    this.applicationReady = true;
+  }
+
+  onBackPress(): boolean {
+    return !this.applicationReady;
   }
 
   private recoverConnections(): void {
@@ -673,6 +699,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    if (!this.applicationReady) return;
     this.profileLifecycleEpoch++;
     this.profileContextCoordinator.invalidate();
     const client = this.engineClient;
@@ -682,10 +709,10 @@ struct Index {
         if (client === null || client.isTerminated) return Promise.resolve();
         return client.shutdownWorker();
       },
-      (diagnostic: string): void => { Logger.w(LogTag.App, diagnostic); }
+      (diagnostic: string): void => { Logger.w(AppLogTag.App, diagnostic); }
     ))
       .catch((error: Object): void => {
-        Logger.w(LogTag.App, 'Engine Worker shutdown failed');
+        Logger.w(AppLogTag.App, 'Engine Worker shutdown failed');
       });
   }
 
@@ -719,7 +746,7 @@ struct Index {
     this.visibleRows = flatten(this.forest);
     this.selectedConnState = this.connStateOf(this.selectedId);
     this.activeConnState = this.activeConnId.length > 0 ? this.connStateOf(this.activeConnId) : 'disconnected';
-    Logger.d(LogTag.App, 'refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
+    Logger.d(AppLogTag.App, 'refreshRows rows=' + this.visibleRows.length + ' activeState=' + this.activeConnState);
   }
 
   private activeProfile(): ConnectionProfile | null {
@@ -742,7 +769,7 @@ struct Index {
 
   private workspaceSchema(): string {
     const profile = this.activeProfile();
-    return profile !== null ? profile.schema : '';
+    return profile !== null && !driverCatalogIsDatabase(profile.driverId) ? profile.schema : '';
   }
 
   private workspaceGlyph(): string {
@@ -944,11 +971,22 @@ struct Index {
     }
   }
 
+  private driverIdForProfile(profileId: string): string {
+    const profile = this.profileById(profileId);
+    return profile !== null ? profile.driverId : 'mysql';
+  }
+
+  private supportsEventsForProfile(profileId: string): boolean {
+    const profile = this.profileById(profileId);
+    return profile === null ? true : driverSupportsEvents(profile.driverId);
+  }
+
   private loadChildren(node: TreeNode): void {
     if (node.kind === TreeKind.Connection) {
       this.connectAndLoad(node);
     } else if (node.kind === TreeKind.Database) {
-      node.children = objectGroupNodes(node.connId, node.schema);
+      node.children = objectGroupNodes(node.connId, node.schema,
+        this.supportsEventsForProfile(node.connId));
       node.loaded = true;
       node.stale = false;
       this.refreshRows();
@@ -1028,12 +1066,12 @@ struct Index {
         return client.openSession(profile.id, configFromProfile(profile), pwd, (): boolean => {
           return isCurrentConnectionLoad(this.forest, node, connectionVersion) &&
             !this.profileLifecycleOperationActive(profile.id);
-        });
+        }, profile.driverId);
       });
     client.guardLifecycle(connection)
       .then((res: TestResult): void => {
         if (!isCurrentConnectionLoad(this.forest, node, connectionVersion)) return;
-        Logger.i(LogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId);
+        Logger.i(AppLogTag.App, 'openSession ok=' + res.ok + ' conn=' + node.connId);
         node.loading = false;
         if (res.ok) {
           this.markEngineAvailable();
@@ -1070,21 +1108,21 @@ struct Index {
     const loadVersion = beginNodeLoad(node);
     node.error = '';
     this.refreshRows();
-    Logger.d(LogTag.App, 'loadDatabases start conn=' + node.connId);
+    Logger.d(AppLogTag.App, 'loadDatabases start conn=' + node.connId);
     catalog.listSchemas(node.connId)
       .then((names: string[]): void => {
         if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
-        Logger.d(LogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
+        Logger.d(AppLogTag.App, 'loadDatabases ok conn=' + node.connId + ' count=' + names.length);
         node.loading = false;
         node.metadataLoading = false;
         node.loaded = true;
-        node.children = buildDatabaseChildren(node.connId, names);
+        node.children = buildDatabaseChildren(node.connId, names, this.driverIdForProfile(node.connId));
         node.expanded = true;
         this.refreshRows();
       })
       .catch((e: Object): void => {
         if (!isCurrentNodeLoad(this.forest, node, loadVersion)) return;
-        Logger.e(LogTag.App, 'loadDatabases failed conn=' + node.connId +
+        Logger.e(AppLogTag.App, 'loadDatabases failed conn=' + node.connId +
           ' error=' + Logger.errorToken(e));
         node.loading = false;
         node.metadataLoading = false;
@@ -1246,7 +1284,7 @@ struct Index {
   private reportProfileChangeFailure(error: Object): void {
     this.navigatorActionStatus = error instanceof ProfileLifecycleError ? error.message :
       'The connection could not be closed. Retry.';
-    Logger.w(LogTag.App, 'Profile change failed');
+    Logger.w(AppLogTag.App, 'Profile change failed');
   }
 
   private prepareProfileTeardown(p: ConnectionProfile): void {
@@ -1346,7 +1384,8 @@ struct Index {
       this.loadDatabases(node);
     } else if (node.kind === TreeKind.Database) {
       this.metadataCatalogInstance().invalidateSchema(node.connId, node.schema);
-      node.children = objectGroupNodes(node.connId, node.schema);
+      node.children = objectGroupNodes(node.connId, node.schema,
+        this.supportsEventsForProfile(node.connId));
       node.loaded = true;
       node.stale = false;
       this.refreshRows();
@@ -1458,11 +1497,11 @@ struct Index {
       this.objectActionText = text;
       this.activeConnId = row.connId;
       this.transitionToShellPage(ShellPage.Workspace, row.connId);
-      this.objectActionRevision++;
       if (action !== ObjectBrowserAction.InsertQualifiedName) {
         this.selectedId = row.connId;
       }
       this.navigatorActionStatus = 'Preparing ' + row.label;
+      this.objectActionRevision++;
     } catch (error) {
       this.navigatorActionStatus = (error as Error).message;
     }
@@ -1477,41 +1516,11 @@ struct Index {
     this.navigatorActionStatus = status;
   }
 
-  // Build a display + reconnect profile from a dialog ConnectionConfig.
-  private deriveProfile(cfg: ConnectionConfig): ConnectionProfile {
-    const drv = driverById(cfg.driverId);
-    let id = cfg.id;
-    if (id.length === 0) {
-      id = util.generateRandomUUID(true);
-    }
-    const profile: ConnectionProfile = {
-      id: id,
-      name: cfg.name.length > 0 ? cfg.name : drv.name + ' connection',
-      host: cfg.host,
-      port: cfg.port,
-      user: cfg.user,
-      kind: drv.kind,
-      ssl: cfg.ssl.mode,
-      lastUsed: 'Just now',
-      glyph: drv.glyph,
-      driverId: cfg.driverId,
-      schema: cfg.defaultSchema !== undefined ? cfg.defaultSchema : '',
-      autocommit: cfg.autocommit,
-      connectTimeoutMs: cfg.connectTimeoutMs,
-      caCertPath: cfg.ssl.caCertPath,
-      clientCertPath: cfg.ssl.clientCertPath,
-      clientKeyPath: cfg.ssl.clientKeyPath,
-      tlsVersions: cfg.ssl.tlsVersions !== undefined ? cfg.ssl.tlsVersions.join(',') : undefined,
-      cipherSuites: cfg.ssl.cipherSuites
-    };
-    return profile;
-  }
-
   // Persist a connection (settings -> Preferences, password -> keystore) and refresh the list.
-  private saveConn(cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> {
+  private saveConn(profile: ConnectionProfile, password: string | undefined, connect: boolean): Promise<void> {
     if (!this.admitConnectionMutation()) return Promise.reject(new Error(CONNECTION_RECOVERY_ERROR));
     const ctx = getContext(this) as common.Context;
-    const profile = this.deriveProfile(cfg);
+    if (profile.id.length === 0) profile.id = util.generateRandomUUID(true);
     let repointed = false;
     let previousProfile: ConnectionProfile | null = null;
     for (const c of this.connections) {
@@ -1613,10 +1622,11 @@ struct Index {
       endpointTransactionCount: this.profileContextTransactionCount,
       onResolveEndpoint: (commit: boolean): void => this.resolvePendingProfileContext(commit),
       onCancelEndpoint: (): void => this.cancelProfileContextResolution(),
-      onSaved: (cfg: ConnectionConfig, password: string | undefined,
-        connect: boolean): Promise<void> => this.saveConn(cfg, password, connect),
+      onSaved: (profile: ConnectionProfile, password: string | undefined,
+        connect: boolean): Promise<void> => this.saveConn(profile, password, connect),
       onCancel: (): void => {},
-      onTest: (cfg: ConnectionConfig, password: string): Promise<TestResult> => this.testConn(cfg, password)
+      onTest: (cfg: ConnectionConfig, password: string, driverId: string): Promise<TestResult> =>
+        this.testConn(cfg, password, driverId)
     }),
     customStyle: true,
     autoCancel: false,
@@ -1628,13 +1638,25 @@ struct Index {
       context: this.sqlEditorContext,
       onLanguageSelected: (language: AppLanguage): void => AppLanguageService.select(language),
       onLanguageRetry: (): void => AppLanguageService.initialize(getContext(this) as common.Context),
+      onPrivacyPolicy: (): void => {
+        this.preferencesController.close();
+        this.privacyPolicyController.open();
+      },
       onKeywordSelected: (index: number): void => this.sqlEditorHandlers.selectKeywordCase(index),
       onTabKeySelected: (index: number): void => this.sqlEditorHandlers.selectTabKey(index),
+      onThemeSelected: (index: number): void => this.sqlEditorHandlers.selectTheme(index),
       onTimeoutSelected: (index: number): void => this.sqlEditorHandlers.selectTimeout(index),
       onErrorPolicySelected: (index: number): void => this.sqlEditorHandlers.selectErrorPolicy(index),
       onRowLimitSelected: (index: number): void => this.sqlEditorHandlers.selectRowLimit(index),
       onAutocommitChanged: (enabled: boolean): void => this.sqlEditorHandlers.setAutocommit(enabled)
     }),
+    customStyle: true,
+    autoCancel: true,
+    alignment: DialogAlignment.Center
+  });
+
+  private privacyPolicyController: CustomDialogController = new CustomDialogController({
+    builder: PrivacyPolicyDialog(),
     customStyle: true,
     autoCancel: true,
     alignment: DialogAlignment.Center
@@ -1723,7 +1745,7 @@ struct Index {
     Scroll() {
       Column() {
         Column() {
-          Text($r('app.string.connections')).fontSize(AppFonts.xl).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+          Text($r('app.string.connections')).fontSize(AppFonts.xl).fontColor(AppColors.heading).fontWeight(FontWeight.Bold)
           Text($r('app.string.saved_connections_description'))
             .fontSize(AppFonts.md).fontColor(AppColors.muted).margin({ top: 2 })
         }
@@ -1790,7 +1812,7 @@ struct Index {
               .onClick((): void => { this.disconnectProfile(p); })
           } else {
             Button(this.selectedConnState === 'connecting' ? $r('app.string.connecting') : $r('app.string.connect'))
-              .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(Color.White)
+              .height(38).borderRadius(8).backgroundColor(AppColors.accent).fontColor(AppColors.onAccent)
               .enabled(this.selectedConnState !== 'connecting' && !this.profileLifecycleOperationActive(p.id))
               .onClick((): void => { this.connectProfile(p); })
           }
@@ -1850,7 +1872,7 @@ struct Index {
           .height(30)
           .fontSize(AppFonts.sm)
           .backgroundColor(AppColors.err)
-          .fontColor(AppColors.panel)
+          .fontColor(AppColors.onAccent)
           .enabled(!this.profileDeleteOperationActive(profile.id))
           .accessibilityText($r('app.string.retry_deleting_connection', profile.name))
           .onClick((): void => this.confirmDelete(profile))
@@ -1872,7 +1894,7 @@ struct Index {
         .height(32)
         .fontSize(AppFonts.xs)
         .backgroundColor(AppColors.err)
-        .fontColor(AppColors.panel)
+        .fontColor(AppColors.onAccent)
         .accessibilityText($r('app.string.retry_connection_recovery'))
         .onClick((): void => this.recoverConnections())
     }
@@ -1895,7 +1917,7 @@ struct Index {
         .fontSize(AppFonts.xs)
         .enabled(this.activeProfile() !== null || this.currentProfile() !== null)
         .backgroundColor(AppColors.err)
-        .fontColor(AppColors.panel)
+        .fontColor(AppColors.onAccent)
         .onClick((): void => {
           const profile = this.activeProfile() !== null ? this.activeProfile() : this.currentProfile();
           if (profile !== null) this.connectProfile(profile);
@@ -1939,7 +1961,7 @@ struct Index {
           .fontSize(AppFonts.xs)
           .enabled(!this.profileContextPending)
           .backgroundColor(AppColors.accent)
-          .fontColor(AppColors.panel)
+          .fontColor(AppColors.onAccent)
           .onClick((): void => this.resolvePendingProfileContext(true))
       }
       .width('100%')
@@ -1969,7 +1991,7 @@ struct Index {
         Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.stop_circle_fill'))
             .fontSize(20)
-            .fontColor([AppColors.panel])
+            .fontColor([AppColors.onAccent])
         }
         .width(44)
         .height(44)
@@ -1985,7 +2007,7 @@ struct Index {
         Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.play_fill'))
             .fontSize(20)
-            .fontColor([AppColors.panel])
+            .fontColor([AppColors.onAccent])
         }
         .width(44)
         .height(44)
@@ -2096,7 +2118,6 @@ struct Index {
         executionRegistry: this.executionRegistry,
         workspaceRuntimeRevision: this.workspaceRuntimeRevision,
         profileOperationActive: this.profileLifecycleOperationActive(this.activeConnId),
-        objectActionRevision: this.objectActionRevision,
         objectActionKind: this.objectActionKind,
         objectActionProfileId: this.objectActionProfileId,
         objectActionSchema: this.objectActionSchema,
@@ -2193,7 +2214,8 @@ struct Index {
         },
         onObjectActionHandled: (revision: number, status: string): void => {
           this.objectActionHandled(revision, status);
-        }
+        },
+        objectActionRevision: this.objectActionRevision
       })
         .layoutWeight(1)
         .width('100%')
@@ -2243,7 +2265,8 @@ struct Index {
     .backgroundColor(AppColors.bg)
   }
 
-  build() {
+  @Builder
+  applicationShell() {
     Column() {
       TitleBar()
       MenuBar({
@@ -2319,5 +2342,18 @@ struct Index {
     .height('100%')
     .backgroundColor(AppColors.bg)
     .onAreaChange((oldValue: Area, newValue: Area): void => { this.updateShellArea(newValue); })
+  }
+
+  build() {
+    Column() {
+      if (this.applicationReady) {
+        this.applicationShell()
+      } else {
+        PrivacyGate({ onAccepted: (): void => this.initializeAfterPrivacy() })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppColors.bg)
   }
 }

@@ -1,5 +1,5 @@
 import { estimateSqlRowsBytes } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ChunkRetentionDecision, ExecutionSummaryPayload, QueryExecutionState, ResultEndPayload,
   ResultSetState, ResultStartPayload, RunResultState, StatementProgressPayload,
   StatementResultState } from '../model/QueryExecution';
@@ -127,14 +127,15 @@ export class WorkspaceResultStore {
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
     const discarded = result.state === QueryExecutionState.Discarded;
-    const cancelled = result.state === QueryExecutionState.Cancelled;
-    if (!discarded && !cancelled && (result.state === QueryExecutionState.RetentionBlocked ||
+    const stopped = result.state === QueryExecutionState.Cancelled ||
+      result.state === QueryExecutionState.TimedOut;
+    if (!discarded && !stopped && (result.state === QueryExecutionState.RetentionBlocked ||
       payload.loadedRowCount !== result.rows.length || payload.loadedBytes !== result.retainedBytes)) {
       throw new Error('Result summary does not match retained rows.');
     }
     result.rowCount = payload.rowCount;
     result.rowCountKnown = payload.rowCountKnown;
-    result.loadedRowCount = discarded ? 0 : cancelled ? result.rows.length : payload.loadedRowCount;
+    result.loadedRowCount = discarded ? 0 : stopped ? result.rows.length : payload.loadedRowCount;
     result.affectedRows = payload.affectedRows;
     result.lastInsertId = payload.lastInsertId;
     result.warningCount = payload.warningCount;
@@ -143,7 +144,7 @@ export class WorkspaceResultStore {
     result.autocommit = payload.autocommit;
     result.inTransaction = payload.inTransaction;
     result.statusKnown = payload.statusKnown;
-    if (!discarded && !cancelled) result.state = QueryExecutionState.Succeeded;
+    if (!discarded && !stopped) result.state = QueryExecutionState.Succeeded;
     statement.resultSetCount = Math.max(statement.resultSetCount, result.resultIndex + 1);
     statement.rowCount += payload.rowCount;
     statement.rowCountKnown = statement.rowCountKnown && payload.rowCountKnown;
@@ -189,6 +190,10 @@ export class WorkspaceResultStore {
     for (const result of statement.results) {
       if (result.state === QueryExecutionState.Running ||
         result.state === QueryExecutionState.RetentionBlocked ||
+        (result.state === QueryExecutionState.Cancelled &&
+          (statement.state === QueryExecutionState.TimedOut ||
+            statement.state === QueryExecutionState.UnknownOutcome)) ||
+        (result.state === QueryExecutionState.TimedOut && statement.state !== QueryExecutionState.TimedOut) ||
         (!result.statusKnown && result.state === QueryExecutionState.Succeeded)) {
         result.state = statement.state;
       }
@@ -327,13 +332,15 @@ export class WorkspaceResultStore {
     return released;
   }
 
-  cancelBlockedResult(runId: string, statementId: string, resultSetId: string): void {
+  cancelBlockedResult(runId: string, statementId: string, resultSetId: string,
+    state: QueryExecutionState = QueryExecutionState.Cancelled): void {
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
-    if (result.state !== QueryExecutionState.RetentionBlocked) {
+    if (result.state !== QueryExecutionState.RetentionBlocked ||
+      (state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut)) {
       throw new Error('Only a retention-blocked result can be cancelled.');
     }
-    result.state = QueryExecutionState.Cancelled;
+    result.state = state;
   }
 
   restoreBlockedResultAfterCancelFailure(runId: string,
@@ -342,6 +349,7 @@ export class WorkspaceResultStore {
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
     if (result.state !== QueryExecutionState.Cancelled &&
+      result.state !== QueryExecutionState.TimedOut &&
       !(result.state === QueryExecutionState.Discarded && result.discardPending)) {
       throw new Error('Only a pending retention stop can be restored.');
     }
@@ -356,9 +364,10 @@ export class WorkspaceResultStore {
     resultSetId: string, state: QueryExecutionState): void {
     const statement = this.requireStatement(runId, statementId);
     const result = this.requireResult(statement, resultSetId);
-    if ((state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.Discarded) ||
+    if ((state !== QueryExecutionState.Cancelled && state !== QueryExecutionState.TimedOut &&
+      state !== QueryExecutionState.Discarded) ||
       result.state !== QueryExecutionState.Running || result.rows.length !== 0) {
-      throw new Error('A new result requires a cancelled or discarded retention decision.');
+      throw new Error('A new result requires a stopped or discarded retention decision.');
     }
     result.state = state;
     result.released = state === QueryExecutionState.Discarded;

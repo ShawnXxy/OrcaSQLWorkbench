@@ -5,7 +5,7 @@ import { MetricCounterPresentation, MetricCounterRateState, ServerMetricsCategor
 import { formatLastRefresh, formatMetricCounter, formatMetricGauge, metricCounterRateStateLabel, processAccessibilityLabel,
   replicationAccessibilityLabel, serverMetricsAvailabilityLabel, serverMetricsCardDisplayLabel,
   serverMetricsFreshnessLabel, ServerMetricsLabels } from '../../main/ets/features/server-metrics/components/ServerMetricsPane';
-import { OrcaSqlErrorKind, ReplicationChannelInfo, ReplicationIoRunning, ReplicationSqlRunning,
+import { ArkDbErrorKind, ReplicationChannelInfo, ReplicationIoRunning, ReplicationSqlRunning,
   ServerProcessInfo } from '@arkdb/mysql';
 
 export default function serverMetricsPaneTest(): void {
@@ -164,7 +164,7 @@ export default function serverMetricsPaneTest(): void {
         .assertEqual('Loading');
       expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Disconnected, false, false,
         ServerMetricsCategoryAvailability.Unsupported, ServerMetricsFreshness.Fresh, false,
-        OrcaSqlErrorKind.Network, null, null))
+        ArkDbErrorKind.Network, null, null))
         .assertEqual('Disconnected · Error kind: network');
       expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Ready, false, true,
         ServerMetricsCategoryAvailability.Available, ServerMetricsFreshness.Fresh, false, null, null, null))
@@ -181,7 +181,7 @@ export default function serverMetricsPaneTest(): void {
         .assertEqual('Permission denied · Fresh');
       expect(serverMetricsCardDisplayLabel(ServerMetricsLoadState.Error, false, true,
         ServerMetricsCategoryAvailability.UnexpectedFailure, ServerMetricsFreshness.Fresh, false,
-        OrcaSqlErrorKind.Server, 1142, '42000'))
+        ArkDbErrorKind.Server, 1142, '42000'))
         .assertEqual('Unexpected failure · Fresh · Error kind: server; code: 1142; SQLSTATE: 42000');
     });
   });

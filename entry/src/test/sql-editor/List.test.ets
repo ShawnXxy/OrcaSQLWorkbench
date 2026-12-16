@@ -11,6 +11,7 @@ import resultGridModelTest from './services/ResultGridModel.test';
 import resultPaneContentPolicyTest from './services/ResultPaneContentPolicy.test';
 import resultRowDataSourceTest from './services/ResultRowDataSource.test';
 import retentionPressurePolicyTest from './services/RetentionPressurePolicy.test';
+import retentionTimeoutOrderingTest from './services/RetentionTimeoutOrdering.test';
 import serverDiagnosticsTest from './services/ServerDiagnostics.test';
 import sessionControlPolicyTest from './services/SessionControlPolicy.test';
 import sqlAccessibilityTest from './services/SqlAccessibility.test';
@@ -36,6 +37,7 @@ export default function testsuite(): void {
   resultPaneContentPolicyTest();
   resultRowDataSourceTest();
   retentionPressurePolicyTest();
+  retentionTimeoutOrderingTest();
   serverDiagnosticsTest();
   sessionControlPolicyTest();
   sqlAccessibilityTest();

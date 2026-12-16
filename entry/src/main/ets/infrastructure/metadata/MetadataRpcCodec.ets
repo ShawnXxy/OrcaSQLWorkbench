@@ -100,7 +100,7 @@ export function decodeMetadataIndexes(json: string): MetadataIndex[] {
   for (const value of parsed) {
     if (value === null || !validIdentifier(value.name) || typeof value.unique !== 'boolean' ||
       typeof value.primary !== 'boolean' || (value.primary && !value.unique) || !Array.isArray(value.columns) ||
-      value.columns.length === 0 || value.columns.length > MAX_DETAIL_COLUMNS) {
+      value.columns.length > MAX_DETAIL_COLUMNS) {
       throw new Error('Invalid index metadata value.');
     }
     const index = new MetadataIndex();
@@ -175,7 +175,7 @@ export function encodeMetadataIndexes(values: IndexInfo[]): string {
   for (const value of values) {
     if (value === null || !validIdentifier(value.name) || typeof value.unique !== 'boolean' ||
       typeof value.primary !== 'boolean' || (value.primary && !value.unique) ||
-      !Array.isArray(value.columns) || value.columns.length === 0 ||
+      !Array.isArray(value.columns) ||
       value.columns.length > MAX_DETAIL_COLUMNS) {
       throw new Error('Invalid index metadata value.');
     }

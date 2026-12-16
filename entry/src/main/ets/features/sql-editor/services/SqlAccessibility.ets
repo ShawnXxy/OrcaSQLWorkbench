@@ -1,6 +1,7 @@
+import { AppLogTag } from '../../../infrastructure/logging/AppLogTag';
 import { accessibility } from '@kit.AccessibilityKit';
 import { common } from '@kit.AbilityKit';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 
 export enum SqlAnnouncementKind {
   Started = 'started',
@@ -77,10 +78,10 @@ export function announceSqlAccessibility(context: common.Context,
     const message = sqlAccessibilityMessage(kind, count);
     const event = createSqlAccessibilityEvent(context.applicationInfo.name, message);
     accessibility.sendAccessibilityEvent(event).catch((error: Object): void => {
-      Logger.w(LogTag.App, 'accessibility announcement failed error=' + Logger.errorToken(error));
+      Logger.w(AppLogTag.App, 'accessibility announcement failed error=' + Logger.errorToken(error));
     });
   } catch (error) {
-    Logger.w(LogTag.App, 'accessibility announcement setup failed error=' +
+    Logger.w(AppLogTag.App, 'accessibility announcement setup failed error=' +
       Logger.errorToken(error as Object));
   }
 }

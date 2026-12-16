@@ -22,6 +22,7 @@ const enum LexicalState {
   SingleQuote,
   DoubleQuote,
   Backtick,
+  DollarQuote,
   LineComment,
   BlockComment
 }
@@ -285,6 +286,185 @@ function lineNumberAt(lineStarts: number[], offset: number): number {
     else high = middle - 1;
   }
   return high + 1;
+}
+
+export class PostgresStatementPlanner implements StatementPlanner {
+  statementAt(sql: string, cursor: number): PlannedStatement | null {
+    validateOffset(sql, cursor, 'cursor');
+    const scanned = scanPostgresRange(sql, 0, sql.length);
+    if (scanned.length === 0) return null;
+
+    for (const candidate of scanned) {
+      const range = candidate.statement.range;
+      if (cursor >= range.from && cursor <= range.to) return candidate.statement;
+    }
+
+    const preceding = precedingStatement(scanned, cursor);
+    if (preceding !== null && trailsOnSameLine(sql, preceding, cursor)) return preceding.statement;
+
+    for (const candidate of scanned) {
+      if (cursor >= candidate.segmentFrom && cursor < candidate.segmentTo) return candidate.statement;
+    }
+
+    const last = scanned[scanned.length - 1];
+    if (cursor >= last.segmentTo && isBlankRange(sql, last.segmentTo, sql.length)) {
+      return last.statement;
+    }
+    return null;
+  }
+
+  statementsIn(sql: string, from: number, to: number): PlannedStatement[] {
+    validateOffset(sql, from, 'from');
+    validateOffset(sql, to, 'to');
+    if (to < from) throw new Error('Statement range end must not precede its start');
+    if (from === to) return [];
+    return scanPostgresRange(sql, from, to).map(item => item.statement);
+  }
+}
+
+function scanPostgresRange(sql: string, from: number, to: number): ScannedStatement[] {
+  const lineStarts = buildLineStarts(sql);
+  const statements: ScannedStatement[] = [];
+  let state = LexicalState.Normal;
+  let escapeSingleQuote = false;
+  let dollarTag = '';
+  let blockCommentDepth = 0;
+  let segmentFrom = from;
+  let executable = false;
+  let offset = from;
+
+  while (offset < to) {
+    if (state === LexicalState.Normal) {
+      const character = sql.charAt(offset);
+      if (character === ';') {
+        appendStatement(sql, segmentFrom, offset, offset + 1, ';', executable, lineStarts, statements);
+        offset += 1;
+        segmentFrom = offset;
+        executable = false;
+        continue;
+      }
+      if (character === "'") {
+        executable = true;
+        escapeSingleQuote = isPostgresEscapeStringPrefix(sql, from, offset);
+        state = LexicalState.SingleQuote;
+        offset += 1;
+        continue;
+      }
+      if (character === '"') {
+        executable = true;
+        state = LexicalState.DoubleQuote;
+        offset += 1;
+        continue;
+      }
+      if (character === '$') {
+        const tag = readDollarQuoteTag(sql, from, offset, to);
+        if (tag !== null) {
+          executable = true;
+          dollarTag = tag;
+          state = LexicalState.DollarQuote;
+          offset += tag.length;
+          continue;
+        }
+      }
+      if (character === '-' && offset + 1 < to && sql.charAt(offset + 1) === '-') {
+        state = LexicalState.LineComment;
+        offset += 2;
+        continue;
+      }
+      if (character === '/' && offset + 1 < to && sql.charAt(offset + 1) === '*') {
+        state = LexicalState.BlockComment;
+        blockCommentDepth = 1;
+        offset += 2;
+        continue;
+      }
+      if (!isWhitespace(character)) executable = true;
+      offset += 1;
+      continue;
+    }
+
+    if (state === LexicalState.DollarQuote) {
+      if (sql.charAt(offset) === '$' && offset + dollarTag.length <= to &&
+        sql.startsWith(dollarTag, offset)) {
+        offset += dollarTag.length;
+        dollarTag = '';
+        state = LexicalState.Normal;
+      } else {
+        offset += 1;
+      }
+      continue;
+    }
+
+    if (state === LexicalState.LineComment) {
+      if (sql.charAt(offset) === '\n' || sql.charAt(offset) === '\r') state = LexicalState.Normal;
+      offset += 1;
+      continue;
+    }
+
+    if (state === LexicalState.BlockComment) {
+      if (sql.charAt(offset) === '/' && offset + 1 < to && sql.charAt(offset + 1) === '*') {
+        blockCommentDepth += 1;
+        offset += 2;
+      } else if (sql.charAt(offset) === '*' && offset + 1 < to && sql.charAt(offset + 1) === '/') {
+        blockCommentDepth -= 1;
+        offset += 2;
+        if (blockCommentDepth === 0) state = LexicalState.Normal;
+      } else {
+        offset += 1;
+      }
+      continue;
+    }
+
+    if (state === LexicalState.SingleQuote) {
+      const character = sql.charAt(offset);
+      if (escapeSingleQuote && character === '\\' && offset + 1 < to) {
+        offset += 2;
+      } else if (character === "'" && offset + 1 < to && sql.charAt(offset + 1) === "'") {
+        offset += 2;
+      } else if (character === "'") {
+        state = LexicalState.Normal;
+        escapeSingleQuote = false;
+        offset += 1;
+      } else {
+        offset += 1;
+      }
+      continue;
+    }
+
+    const character = sql.charAt(offset);
+    if (character === '"' && offset + 1 < to && sql.charAt(offset + 1) === '"') {
+      offset += 2;
+    } else if (character === '"') {
+      state = LexicalState.Normal;
+      offset += 1;
+    } else {
+      offset += 1;
+    }
+  }
+
+  appendStatement(sql, segmentFrom, to, to, ';', executable, lineStarts, statements);
+  return statements;
+}
+
+function isPostgresEscapeStringPrefix(sql: string, minOffset: number, quoteOffset: number): boolean {
+  if (quoteOffset <= minOffset) return false;
+  const previous = sql.charAt(quoteOffset - 1);
+  if (previous !== 'E' && previous !== 'e') return false;
+  if (quoteOffset - 1 === minOffset) return true;
+  return !/[A-Za-z0-9_$]/.test(sql.charAt(quoteOffset - 2));
+}
+
+function readDollarQuoteTag(sql: string, minOffset: number, offset: number, end: number): string | null {
+  if (offset + 1 >= end || sql.charAt(offset) !== '$') return null;
+  if (offset > minOffset && /[A-Za-z0-9_\u0080-\uffff$]/.test(sql.charAt(offset - 1))) return null;
+  if (sql.charAt(offset + 1) === '$') return '$$';
+  const first = sql.charAt(offset + 1);
+  if (!/[A-Za-z_\u0080-\uffff]/.test(first)) return null;
+  for (let cursor = offset + 2; cursor < end; cursor++) {
+    const ch = sql.charAt(cursor);
+    if (ch === '$') return sql.slice(offset, cursor + 1);
+    if (!/[A-Za-z0-9_\u0080-\uffff]/.test(ch)) return null;
+  }
+  return null;
 }
 
 export type ExecutionMode = 'statement' | 'script';

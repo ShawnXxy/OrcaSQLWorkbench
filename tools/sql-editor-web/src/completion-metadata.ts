@@ -91,9 +91,8 @@ export function completionRequestAt(snapshot: CompletionMetadataSnapshot | null,
   cursor: number, requested: Set<string>): CompletionMetadataRequest | null {
   if (snapshot === null || cursor < 0 || cursor > document.length) return null;
   const prefix = document.slice(Math.max(0, cursor - 512), cursor);
-  const match = /(?:`([^`]+)`|([A-Za-z_$][\w$]*))\.\s*(?:`[^`]*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
-  if (match === null) return null;
-  const typedName = match[1] ?? match[2];
+  const typedName = extractQualifierAtCursor(prefix);
+  if (typedName === null) return null;
   const object = findObject(snapshot.objects, typedName);
   if (object === null || object.columnsLoaded) return null;
   const key = snapshot.generation + '\u0000' + snapshot.schema + '\u0000' + object.name;
@@ -105,6 +104,33 @@ export function completionRequestAt(snapshot: CompletionMetadataSnapshot | null,
     generation: snapshot.generation,
     key
   };
+}
+
+function extractQualifierAtCursor(prefix: string): string | null {
+  const dotMatch = /\.\s*(?:`(?:``|[^`])*|"(?:""|[^"])*|[A-Za-z_$][\w$]*)?$/.exec(prefix);
+  if (dotMatch === null || dotMatch.index <= 0) return null;
+  const dotIndex = dotMatch.index;
+  const closing = prefix.charAt(dotIndex - 1);
+  if (closing === '"' || closing === '`') {
+    for (let i = dotIndex - 2; i >= 0; i -= 1) {
+      if (prefix.charAt(i) === closing) {
+        if (i > 0 && prefix.charAt(i - 1) === closing) {
+          i -= 1;
+          continue;
+        }
+        const raw = prefix.slice(i + 1, dotIndex - 1);
+        return raw.length === 0 ? null : raw.split(closing + closing).join(closing);
+      }
+    }
+    return null;
+  }
+  let start = dotIndex;
+  while (start > 0 && /[\w$]/.test(prefix.charAt(start - 1))) {
+    start -= 1;
+  }
+  if (start === dotIndex) return null;
+  const identifier = prefix.slice(start, dotIndex);
+  return /^[A-Za-z_$]/.test(identifier) ? identifier : null;
 }
 
 function findObject(objects: CompletionMetadataObject[], name: string): CompletionMetadataObject | null {

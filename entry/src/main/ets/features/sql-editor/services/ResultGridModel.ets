@@ -1,5 +1,5 @@
 import { DbValueKind } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ResultSetState } from '../model/QueryExecution';
 
 export const RESULT_ROW_ORDINAL_WIDTH: number = 50;
@@ -174,6 +174,7 @@ export function moveResultCell(row: number, column: number, rowCount: number,
 
 export function formatSqlValue(value: SqlValue): string {
   if (value === null) return 'NULL';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'bigint') return String(value);
   return value.length + ' bytes' + (value.length > 0 ? ' · ' + binaryHex(value, value.length) : '');
@@ -214,6 +215,7 @@ function compareSqlValues(left: SqlValue, right: SqlValue, kind: DbValueKind): n
   if (left === null && right === null) return 0;
   if (left === null) return 1;
   if (right === null) return -1;
+  if (typeof left === 'boolean' && typeof right === 'boolean') return left === right ? 0 : left ? 1 : -1;
   if (left instanceof Uint8Array && right instanceof Uint8Array) return compareBinary(left, right);
   if (typeof left === 'bigint' && typeof right === 'bigint') return left < right ? -1 : left > right ? 1 : 0;
   if (typeof left === 'number' && typeof right === 'number') return left < right ? -1 : left > right ? 1 : 0;

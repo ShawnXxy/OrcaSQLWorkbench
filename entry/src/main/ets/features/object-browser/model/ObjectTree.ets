@@ -26,7 +26,7 @@ export enum TreeKind {
 /** The five object-group folders under a database, in display order. */
 export const OBJECT_GROUPS: string[] = ['tables', 'views', 'routines', 'triggers', 'events'];
 
-const SYSTEM_SCHEMAS: string[] = ['information_schema', 'mysql', 'performance_schema', 'sys'];
+const MYSQL_SYSTEM_SCHEMAS: string[] = ['information_schema', 'mysql', 'performance_schema', 'sys'];
 
 /** Canonical tree node. Mutated in place; the page reflattens to render. */
 export class TreeNode {
@@ -150,9 +150,12 @@ function leafGlyph(kind: TreeKind, sub: string): string {
   return '•';
 }
 
-function isSystemSchema(name: string): boolean {
+function isSystemSchema(name: string, driverId: string = 'mysql'): boolean {
   const lower = name.toLowerCase();
-  for (const s of SYSTEM_SCHEMAS) {
+  if (driverId === 'postgresql') {
+    return lower === 'information_schema' || lower.startsWith('pg_');
+  }
+  for (const s of MYSQL_SYSTEM_SCHEMAS) {
     if (s === lower) {
       return true;
     }
@@ -186,12 +189,12 @@ function databaseNode(connId: string, name: string): TreeNode {
 }
 
 /** Split databases into user schemas + a collapsible "System Databases" folder. */
-export function buildDatabaseChildren(connId: string, names: string[]): TreeNode[] {
+export function buildDatabaseChildren(connId: string, names: string[], driverId: string = 'mysql'): TreeNode[] {
   const user: TreeNode[] = [];
   const system: TreeNode[] = [];
   for (const name of names) {
     const node = databaseNode(connId, name);
-    if (isSystemSchema(name)) {
+    if (isSystemSchema(name, driverId)) {
       system.push(node);
     } else {
       user.push(node);
@@ -216,10 +219,13 @@ export function buildDatabaseChildren(connId: string, names: string[]): TreeNode
   return out;
 }
 
-/** The five static object-group folders under a database (loaded lazily each). */
-export function objectGroupNodes(connId: string, schema: string): TreeNode[] {
+/** Static object-group folders under a database/schema (loaded lazily each). */
+export function objectGroupNodes(connId: string, schema: string, includeEvents: boolean = true): TreeNode[] {
   const out: TreeNode[] = [];
   for (const g of OBJECT_GROUPS) {
+    if (g === 'events' && !includeEvents) {
+      continue;
+    }
     const n = new TreeNode();
     n.key = objectGroupNodeKey(connId, schema, g);
     n.kind = TreeKind.ObjectGroup;
@@ -300,7 +306,8 @@ export function indexNodes(connId: string, schema: string, objectName: string,
     const node = new TreeNode();
     node.key = tableDetailLeafNodeKey(connId, schema, objectName, 'indexes', index.name);
     node.kind = TreeKind.Index;
-    node.label = index.name + ' (' + indexColumnNames(index) + ')' +
+    const columnsText = indexColumnNames(index);
+    node.label = index.name + (columnsText.length > 0 ? ' (' + columnsText + ')' : '') +
       (index.primary ? '' : (index.unique ? ' · UNIQUE' : ''));
     node.glyph = '⌗';
     node.connId = connId;

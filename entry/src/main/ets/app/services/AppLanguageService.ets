@@ -1,7 +1,8 @@
+import { AppLogTag } from '../../infrastructure/logging/AppLogTag';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { i18n } from '@kit.LocalizationKit';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 import { AppLanguage, AppLanguagePort, AppLanguageSettings } from '../../shared/i18n/AppLanguage';
 
 const STORE_NAME: string = 'orcasql_application';
@@ -41,7 +42,7 @@ export class AppLanguageService {
       AppLanguageService.settings.restore();
       AppLanguageService.publish(false);
     } catch (error) {
-      Logger.e(LogTag.App, 'application language recovery failed error=' +
+      Logger.e(AppLogTag.App, 'application language recovery failed error=' +
         Logger.errorToken(error as Object));
       AppLanguageService.publish(true);
     }
@@ -54,7 +55,7 @@ export class AppLanguageService {
       settings.select(language);
       AppLanguageService.publish(false);
     } catch (error) {
-      Logger.e(LogTag.App, 'application language change failed error=' +
+      Logger.e(AppLogTag.App, 'application language change failed error=' +
         Logger.errorToken(error as Object));
       AppLanguageService.publish(true);
     }

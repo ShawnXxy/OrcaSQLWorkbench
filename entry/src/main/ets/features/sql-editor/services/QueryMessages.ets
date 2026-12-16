@@ -3,6 +3,11 @@ import { QueryExecutionState, QueryMessage, QueryMessageKind, ResultSetState,
 
 export { QueryMessageKind } from '../model/QueryExecution';
 
+export class QueryMessageRow {
+  key: string = '';
+  message: QueryMessage = new QueryMessage();
+}
+
 export function buildQueryMessages(runs: RunResultState[]): QueryMessage[] {
   const messages: QueryMessage[] = [];
   for (const run of runs) {
@@ -15,6 +20,34 @@ export function buildQueryMessages(runs: RunResultState[]): QueryMessage[] {
     messages.push(runMessage(run, statements));
   }
   return messages;
+}
+
+export function buildQueryMessageRows(runs: RunResultState[]): QueryMessageRow[] {
+  const rows: QueryMessageRow[] = [];
+  for (const message of buildQueryMessages(runs)) {
+    const row = new QueryMessageRow();
+    row.key = queryMessageRenderKey(message);
+    row.message = message;
+    rows.push(row);
+  }
+  return rows;
+}
+
+export function queryMessageRenderKey(message: QueryMessage): string {
+  return message.id + ':state=' + message.state +
+    ':results=' + message.resultSetCount +
+    ':rows=' + message.rowCount +
+    ':known=' + message.rowCountKnown +
+    ':loaded=' + message.loadedRowCount +
+    ':affected=' + message.affectedRows +
+    ':insert=' + message.lastInsertId.toString() +
+    ':warnings=' + message.warningCount +
+    ':execution=' + message.executionTimeMs +
+    ':timing=' + message.timingPhase + ',' + message.queueTimeMs + ',' +
+      message.firstResponseTimeMs + ',' + message.fetchTimeMs + ',' + message.totalTimeMs +
+    ':error=' + message.errorKind + ',' + message.errorCode + ',' +
+      message.errorSqlState + ',' + message.errorMessage +
+    ':truncated=' + message.truncated + ',' + message.truncationReason;
 }
 
 export function failureMessageForAttention(messages: QueryMessage[],

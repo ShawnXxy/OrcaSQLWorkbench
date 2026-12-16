@@ -3,21 +3,19 @@
 | | |
 |---|---|
 | **Module** | `sql-editor` — SQL documents, execution, result inspection, history, and transaction controls |
-| **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + `orcasql_core/` (streaming query/result support) + `tools/sql-editor-web/` (CodeMirror bundle) |
+| **Code** | `entry/src/main/ets/features/sql-editor/` (ArkUI workspace, stores, bridge) + `entry/src/main/ets/workers/engine.worker.ets` (RPC) + external `@arkdb/mysql` HAR (streaming query/result interface) + `tools/sql-editor-web/` (CodeMirror bundle) |
 | **Companion docs** | [../architecture.md](../architecture.md) · [../connector/design.md](../connector/design.md) · [../object-browser/design.md](../object-browser/design.md) · [../ui/design.md](../ui/design.md) · [interactive mockup](../ui/mockup.html) · [../roadmap.md](../roadmap.md#44-sql-editor) (remaining work) |
-| **Last updated** | 2026-09-22 |
+| **Last updated** | 2026-10-13 |
 | **Status** | Implemented. Repository-verifiable behavior covers authoring, bounded execution/results, cancellation, transactions, persistence, and recovery paths. The device-evidence contract and registered target-test source are present, while physical tablet and 2in1 rows remain blocked under [S3](../roadmap.md#s3). Backup migration remains [S1](../roadmap.md#s1), and Worker-exit target-device evidence remains [G5](../roadmap.md#g5). |
 | **Initial engine** | MySQL; editor architecture is dialect-aware |
 
 The SQL Editor is OrcaSQL's main working surface. It lets a developer or DBA create and recover SQL documents, bind each document to a connection and schema, execute a statement, selection, or script, inspect one or more returned result sets, control a transaction, stop long-running work, export loaded rows, and revisit private local history.
 
-This document is the maintenance reference for the shipped module. Remaining work and known
-limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-editor).
+This document is the maintenance reference for the shipped module. Remaining work and known limitations are tracked in [../roadmap.md](../roadmap.md#44-sql-editor).
 
 > **Scope boundary.** v1 provides a read-only result grid. Editing result cells and writing changes back to the database are explicitly deferred. TLS is owned by the connector; the workspace carries and displays the negotiated transport per live session.
 
-> **How to read this document.** Where the document and the code disagree, the code is correct —
-> please fix the document in the same change. Line references are indicative, not pinned.
+> **How to read this document.** Where the document and the code disagree, the code is correct — please fix the document in the same change. Line references are indicative, not pinned.
 
 ---
 
@@ -136,7 +134,7 @@ The title/menu shell and navigator remain the existing app frame. The SQL worksp
 | Tablet portrait | Navigator becomes a drawer; editor and lower pane stack vertically |
 | Split-screen/narrow window | One primary pane at a time with explicit Editor/Results toggle; tabs remain scrollable |
 
-The implemented primary-pane fallback activates at measured body width ≤720 vp or height <340 vp. It persists the user's Editor/Results choice, but Results is effective only when lower-pane content exists; otherwise the editor remains visible. Settings v7 persists Below/Beside plus independent 240-vp below height and 420-vp beside width. New installs prefer Beside in wide workspaces; v1–v6 migrations preserve Below. Beside is effective only at width ≥900 vp, height ≥340 vp, normal pane mode, and with content; narrower/collapsed/maximized states fall back visually without overwriting the preference. One dynamic-axis `Flex` keeps stable editor/divider/result child order and flex-basis wrappers retain Web/ResultPane state at zero main-axis size. The existing native `SideBarContainer` switches from embedded to overlay at shell widths ≤970 vp or in portrait, closes on entry, reopens on return to wide layout, and keeps the same workspace component tree. Navigator visibility and result density remain to be persisted. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
+The implemented primary-pane fallback activates at measured body width ≤720 vp or height <340 vp. It persists the user's Editor/Results choice, but Results is effective only when lower-pane content exists; otherwise the editor remains visible. Settings v8 persists Below/Beside plus independent 240-vp below height and 420-vp beside width. New installs prefer Beside in wide workspaces; v1–v6 migrations preserve Below. Beside is effective only at width ≥900 vp, height ≥340 vp, normal pane mode, and with content; narrower/collapsed/maximized states fall back visually without overwriting the preference. One dynamic-axis `Flex` keeps stable editor/divider/result child order and flex-basis wrappers retain Web/ResultPane state at zero main-axis size. The existing native `SideBarContainer` switches from embedded to overlay at shell widths ≤970 vp or in portrait, closes on entry, reopens on return to wide layout, and keeps the same workspace component tree. Navigator visibility and result density remain to be persisted. Dynamic labels, loading states, and result counts must not resize fixed toolbar tracks.
 
 ### 3.3 Editor tabs
 
@@ -190,9 +188,7 @@ The lower pane can be hidden, restored, maximized, or moved beside the editor. A
 5. Closing a dirty document prompts **Save · Discard · Cancel**.
 6. On restart, recover tab order, active tab, title, connection/profile binding, schema, cursor/selection/scroll, and editor text. Do not recover result values or transaction state.
 7. A recovered tab that previously had an open transaction shows a neutral notice that the old database session ended and uncommitted work was not preserved.
-8. Failed or incomplete draft recovery shows a persistent warning and **Retry recovery**. Readable
-   tabs remain available, but autosave is paused and **Save As** keeps current edits outside the
-   recovery store. Retry adds recovered tabs without replacing current edits or running SQL.
+8. Failed or incomplete draft recovery shows a persistent warning and **Retry recovery**. Readable tabs remain available, but autosave is paused and **Save As** keeps current edits outside the recovery store. Retry adds recovered tabs without replacing current edits or running SQL.
 
 The implemented tab close control blocks running and pending-command tabs, resolves an open transaction with **Commit · Rollback · Cancel**, and requires **Save · Discard · Cancel** for dirty drafts. Save requests a fresh tab-addressed Web snapshot before writing. A bound URI is written directly; unavailable or expired access falls back to the system Save As picker. Picker cancellation keeps the dirty tab and close prompt intact. Session cleanup succeeds before the durable model, execution context, manifest, and retained Web state are removed.
 
@@ -232,19 +228,13 @@ The implemented toolbar exposes **Stop on error** (default) and **Continue on er
 7. If the statement completes before cancellation is dispatched, no control command is sent.
 8. If graceful cancellation is unsupported or fails, offer **Force disconnect** with a warning that the tab session and uncommitted transaction will be lost.
 
-Stop, timeout, and truncation share the statement's in-flight cancellation. A queued cancellation
-cannot target a different statement or a replacement editor session. After dispatch, the editor
-session cannot run another statement or session command, and the execution response does not
-complete, until cancellation settles. A definitive server or validation refusal leaves the
-statement's own result and transaction status intact, and a late no-op retry cannot turn that
-refusal into cancellation success. An uncertain control failure instead
-invalidates the originating editor session, waits for its cleanup, rejects blocked chunk
-acknowledgements, and reports an unknown outcome; SQL is not replayed. Other editor sessions
-remain usable, and their shared control references are retained.
+Stop, timeout, and truncation share the statement's in-flight cancellation. A queued cancellation cannot target a different statement or a replacement editor session. After dispatch, the editor session cannot run another statement or session command, and the execution response does not complete, until cancellation settles. A definitive server or validation refusal leaves the statement's own result and transaction status intact, and a late no-op retry cannot turn that refusal into cancellation success. An uncertain control failure instead invalidates the originating editor session, waits for its cleanup, rejects blocked chunk acknowledgements, and reports an unknown outcome; SQL is not replayed. Other editor sessions remain usable, and their shared control references are retained.
 
-Late timeout, truncation, cancellation-failure, and completion callbacks cannot alter a replacement
-statement. Force disconnect still closes the originating session if its statement completes first,
-but does not close a replacement session or interrupt a later command.
+If execution fails while a cancellation is still queued, the Worker retains the Stop or timeout owner while classifying a recognized interruption and marks the unsent cancellation accordingly; unrelated server errors retain their own kind. A successful execution can win before cancellation dispatch, or after a definitive refusal. Once dispatched, an accepted cancellation owns the outcome even if the driver returns success before the control acknowledgement. When history is enabled, the workspace records the completed dispatch before advancing the coordinator to a later statement or terminal state.
+
+When the workspace receives a timeout request while a chunk is blocked by retention pressure, it prepares a reversible timeout stop so that a later result summary can be reconciled after the withheld acknowledgement is released. Already retained rows stay within the workspace budget, and later chunks are acknowledged without being retained. A refused timeout cancellation restores the blocked chunk and its pressure decision; an uncertain outcome remains unknown.
+
+Late timeout, truncation, cancellation-failure, and completion callbacks cannot alter a replacement statement. Force disconnect still closes the originating session if its statement completes first, but does not close a replacement session or interrupt a later command.
 
 ### 4.5 Transactions
 
@@ -356,19 +346,11 @@ Use CodeMirror `Compartment`s to change without rebuilding the editor:
 - keymap/preferences;
 - parser diagnostics.
 
-Keyword completion uses uppercase labels by default. Persisted settings are at **version 7**
-(`SqlEditorSettings.ets`) and cover **UPPER/lower** keyword case, **Light/Dark** theme,
-**Tab indents / Tab moves focus**, pane orientation and sizing, history retention, statement
-timeout, error policy, row limit, and autocommit; versions 1–6 migrate losslessly. Theme, keymap,
-dialect/completion, and diagnostics each use a retained CodeMirror compartment; current global
-preferences are resent on every tab activation/reload because each retained `EditorState` owns its
-compartment state. Schema completion receives databases, tables/views, and lazily loaded columns
-from `MetadataCatalog`.
+Keyword completion uses uppercase labels by default. Persisted settings are at **version 8** (`SqlEditorSettings.ets`) and cover **UPPER/lower** keyword case, **Follow system/Light/Dark** theme, **Tab indents / Tab moves focus**, pane orientation and sizing, history retention, statement timeout, error policy, row limit, and autocommit; versions 1–7 migrate without resetting unrelated settings. New installs and versions 1–5, which had no theme preference, use **Follow system**. Version 6/7 Light/Dark values are preserved: those schemas do not record whether Light was defaulted or explicitly selected. Existing users can opt into **Follow system** in Preferences. Theme, keymap, dialect/completion, and diagnostics each use a retained CodeMirror compartment. Theme changes reconfigure active, retained, and future tab states; current preferences are also resent on activation/reload. Schema completion receives databases, tables/views, and lazily loaded columns from `MetadataCatalog`.
 
-> **Read-only is retired.** A user-facing read-only toggle existed through settings v6. Legacy v6
-> and v7 payloads still validate the boolean field so unrelated preferences remain readable, but
-> decoding and encoding normalize it to `false`. Bridge version 3 has no `setReadOnly` command or
-> CodeMirror read-only compartment; the editor remains writable.
+`CodeEditorHost` observes `currentColorMode`, resolves `system` to a concrete `light`/`dark`, and changes only the native Web appearance and theme bridge command. Explicit Light/Dark choices are not overwritten by system changes. Initial Web media preference selects the palette before native preferences arrive. Dark syntax highlighting uses authored high-contrast colors; the light syntax palette is unchanged. `setTheme` is application-wide, like `setLanguage`, so an in-flight tab activation or document edit cannot reject an appearance update on a stale SQL tab/version. Execution, insertion, and diagnostic commands retain their existing context checks. Theme reconfiguration preserves text, selection, document versions, scroll offsets, open search fields/focus, and undo history; it neither reloads Web nor writes preferences on system changes.
+
+> **Read-only is retired.** A user-facing read-only toggle existed through settings v6. Legacy v6 and v7/v8 payloads still validate the boolean field so unrelated preferences remain readable, but decoding and encoding normalize it to `false`. Bridge version 3 has no `setReadOnly` command or CodeMirror read-only compartment; the editor remains writable.
 
 ### 6.3 Formatting
 
@@ -410,28 +392,16 @@ Web-to-ArkTS events use one allowlisted `javaScriptProxy` method, `orcasqlHost.p
 | `revealRange` | Navigate to an error/history source range |
 | `insertText` | Replace the active selection with bounded, tab/version-addressed generated text |
 | `requestExecution` | Invoke current/selection or script planning for the exact active tab/version |
-| `setTheme` | Reconfigure editor theme |
+| `setTheme` | Set the concrete light/dark appearance shared by all editor tabs |
 | `setKeymap` | Switch Tab between indentation and focus traversal |
 | `setLanguage` | Set the language shared by all editor tabs to `zh-Hans` or `en` |
 | `focusEditor` | Restore keyboard focus |
 
-Bridge version 3 rejects commands from earlier versions and rejects the removed `setReadOnly`
-command as unsupported. Every request/reply carries a request id and document version. Stale
-replies are discarded.
+Bridge version 3 rejects commands from earlier versions and rejects the removed `setReadOnly` command as unsupported. Every request/reply carries a request id and document version. Stale replies are discarded.
 
-`setLanguage` accepts a payload with one language preference, `{ language: 'zh-Hans' }` or
-`{ language: 'en' }`. It uses the version-3 bridge envelope: `requestId` must be a string,
-`tabId` must be non-empty, and `documentVersion` must be a non-negative safe integer. Unlike
-document-specific commands, it does not require that the tab exist or be active, or that the
-document version match the editor's current revision. This independence does not bypass bridge
-version or payload validation.
+`setLanguage` accepts a payload with one language preference, `{ language: 'zh-Hans' }` or `{ language: 'en' }`. It uses the version-3 bridge envelope: `requestId` must be a string, `tabId` must be non-empty, and `documentVersion` must be a non-negative safe integer. Unlike document-specific commands, it does not require that the tab exist or be active, or that the document version match the editor's current revision. This independence does not bypass bridge version or payload validation.
 
-The command updates the active editor and retained tab configurations without changing SQL text,
-document versions, selections, undo history, or viewports. An open search panel keeps its query,
-replacement fields, options, and focus when its labels are rebuilt. An unchanged language is
-acknowledged without rebuilding; invalid language values are rejected. `commandComplete` echoes
-the request's correlation fields and the applied language.
-Pending field edits remain effective for subsequent Find/Replace actions.
+The command updates the active editor and retained tab configurations without changing SQL text, document versions, selections, undo history, or viewports. An open search panel keeps its query, replacement fields, options, and focus when its labels are rebuilt. An unchanged language is acknowledged without rebuilding; invalid language values are rejected. `commandComplete` echoes the request's correlation fields and the applied language. Pending field edits remain effective for subsequent Find/Replace actions.
 
 ### 6.5 Web security
 
@@ -447,7 +417,7 @@ Pending field edits remain effective for subsequent Find/Replace actions.
 
 ## 7. Dialect architecture
 
-The UI chooses editor behavior through an entry-layer profile keyed by `ConnectionConfig.driverId`.
+The UI chooses editor behavior through an entry-layer profile keyed by `ConnectionProfile.driverId`.
 
 ```typescript
 // entry/src/main/ets/features/sql-editor/model/SqlDialectProfile.ets
@@ -463,17 +433,11 @@ export class SqlDialectProfile {
 }
 ```
 
-The class deliberately defaults to **empty strings**, not MySQL values — a profile is meaningless
-until a driver fills it in, and a MySQL-shaped default would let a missing registration silently
-behave like MySQL. Concrete values come from `SqlDialectRegistry.ets` `createMySqlDialect()`:
-`driverId`/`codeMirrorDialect`/`formatterLanguage` = `'mysql'`, backtick identifier quoting,
-`;` delimiter, `supportsDelimiterCommand = true`.
+The class deliberately defaults to **empty strings**, not MySQL values — a profile is meaningless until a driver fills it in, and a MySQL-shaped default would let a missing registration silently behave like MySQL. Concrete values come from `SqlDialectRegistry.ets` `createMySqlDialect()`: `driverId`/`codeMirrorDialect`/`formatterLanguage` = `'mysql'`, backtick identifier quoting, `;` delimiter, `supportsDelimiterCommand = true`.
 
 `SqlDialectProfile` belongs to `entry/features/sql-editor/` and describes editor-only syntax behavior. Runtime enablement comes from the registered factory's `DriverCapabilities` (`supportsTransactions`, `supportsStreamingResults`, `supportsMultipleResults`, `supportsGracefulCancel`, `supportsExplain`, and related flags), returned to the UI when a session opens. The two sources must not duplicate capability state.
 
-`SqlDialectRegistry` registers exactly one dialect today ([roadmap L21](../roadmap.md#l21)).
-The profile boundary keeps dialect syntax choices separate from driver metadata, streaming, and
-cancellation implementations.
+`SqlDialectRegistry` registers exactly one dialect today ([roadmap L21](../roadmap.md#l21)). The profile boundary keeps dialect syntax choices separate from driver metadata, streaming, and cancellation implementations.
 
 Do not prematurely extract `@arkdb/core`. The repository's existing rule still applies: extract shared driver infrastructure when a second wire driver creates real common code.
 
@@ -549,27 +513,13 @@ A saved connection profile is not a live session.
 
 Editor sessions open lazily on first execution. Before the first cancelable editor execution for a profile, `SessionRegistry` ensures a control connection/controller exists. Each editor session holds one control reference; the reference is released when that editor session closes. The control session closes only after the last reference and in-flight control action finish. Profile disconnect resolves running-query and transaction decisions, then closes browser, editor, and control sessions. If a control session is lost, graceful Stop is unavailable until it is re-established; the UI may offer explicit force disconnect but must never route user SQL through the control connection.
 
-An opening request has one `connectTimeoutMs` budget shared by permission activation, queueing,
-control acquisition, and editor connection setup. Expired queued work cannot start a connection
-or replace an existing session. Timeout cleanup removes the originating request's records and
-releases only its control reference; other editors retain their shared control connection.
-The control reference transfers inside the serialized operation that publishes the ready editor.
-If queued close removes the editor before opening completion is committed, the opening is
-rejected. Close releases that reference even when its socket cleanup fails.
-Candidate cleanup has a 3-second bound and reports rejection or non-settlement as a cleanup
-failure. Cleanup of independent candidates runs concurrently.
+An opening request has one `connectTimeoutMs` budget shared by permission activation, queueing, control acquisition, and editor connection setup. Expired queued work cannot start a connection or replace an existing session. Timeout cleanup removes the originating request's records and releases only its control reference; other editors retain their shared control connection. The control reference transfers inside the serialized operation that publishes the ready editor. If queued close removes the editor before opening completion is committed, the opening is rejected. Close releases that reference even when its socket cleanup fails. Candidate cleanup has a 3-second bound and reports rejection or non-settlement as a cleanup failure. Cleanup of independent candidates runs concurrently.
 
 ### 8.4 Strict per-session serialization
 
-Two operations for the same `DbConnection` must never overlap — the MySQL wire protocol is a
-strict request/response sequence, so an interleaved command corrupts sequencing for every later
-statement on that connection.
+Two operations for the same `DbConnection` must never overlap — the MySQL wire protocol is a strict request/response sequence, so an interleaved command corrupts sequencing for every later statement on that connection.
 
-`SessionRegistry` enforces this with a per-session promise queue. `SessionQueue` holds a `tail`
-promise; each `run()` chains onto the previous tail and returns the new one, so commands for one
-session execute strictly in order regardless of how the Worker's message handler is scheduled.
-Different editor sessions and the control session progress concurrently because each owns its own
-queue.
+`SessionRegistry` enforces this with a per-session promise queue. `SessionQueue` holds a `tail` promise; each `run()` chains onto the previous tail and returns the new one, so commands for one session execute strictly in order regardless of how the Worker's message handler is scheduled. Different editor sessions and the control session progress concurrently because each owns its own queue.
 
 ```typescript
 // entry/src/main/ets/workers/SessionRegistry.ets — non-exported
@@ -585,12 +535,7 @@ class SessionRecord {
 }
 ```
 
-`SessionRecord` is intentionally **not exported** — it holds live `DbConnection` /
-`MetadataProvider` / `DbExecutionController` instances, which must never escape the Worker. The
-record carries no `state` / `autocommit` / `inTransaction`: session status is authoritative only as
-reported by the server on each response, and the UI-side copy lives in `WorkspaceTabRuntime`.
-`controlReferences` reference-counts the shared per-profile control session so it is closed only
-when the last user releases it.
+`SessionRecord` is intentionally **not exported** — it holds live `DbConnection` / `MetadataProvider` / `DbExecutionController` instances, which must never escape the Worker. The record carries no `state` / `autocommit` / `inTransaction`: session status is authoritative only as reported by the server on each response, and the UI-side copy lives in `WorkspaceTabRuntime`. `controlReferences` reference-counts the shared per-profile control session so it is closed only when the last user releases it.
 
 ### 8.5 Execution and cancellation sequence
 
@@ -623,10 +568,7 @@ sequenceDiagram
 
 ### 9.1 Recoverable versus fatal errors
 
-An ordinary server ERR packet — syntax error, duplicate key, missing table — is a *result*, not a
-connection fault. `MySqlConnection` therefore leaves the connection in `Ready` after a server ERR
-is fully consumed; only transport or framing failures are fatal. See
-[connector design §10](../connector/design.md#10-connection-lifecycle).
+An ordinary server ERR packet — syntax error, duplicate key, missing table — is a *result*, not a connection fault. `MySqlConnection` therefore leaves the connection in `Ready` after a server ERR is fully consumed; only transport or framing failures are fatal. See [connector design §10](../connector/design.md#10-connection-lifecycle).
 
 | Error kind | Connection after fully consumed response |
 |---|---|
@@ -651,8 +593,7 @@ Parse and retain status/warning fields from both classic EOF and `CLIENT_DEPRECA
 
 ### 9.3 Streaming API
 
-The neutral `DbConnection` contract exposes streaming while keeping its buffered method for
-metadata and compatibility callers:
+The neutral `DbConnection` contract exposes streaming while keeping its buffered method for metadata and compatibility callers:
 
 ```typescript
 query(sql: string): Promise<QueryResult>;
@@ -706,9 +647,7 @@ This is a safety limit, not server-side paging. OrcaSQL must not rewrite arbitra
 
 Truncation is a successful bounded result, not a query failure. If statement completion wins a cancellation race, the late cancel is ignored and the completed result state wins.
 
-Manual validation has been reported for row- and byte-limit truncation with same-session reuse, but
-the evidence is not stored in the repository. Repeatable editor evidence is [roadmap S3](../roadmap.md#s3);
-the TLS matrix is [C4](../roadmap.md#c4).
+Manual validation has been reported for row- and byte-limit truncation with same-session reuse, but the evidence is not stored in the repository. Repeatable editor evidence is [roadmap S3](../roadmap.md#s3); the TLS matrix is [C4](../roadmap.md#c4).
 
 | Event | Result state | Stream/session action |
 |---|---|---|
@@ -741,8 +680,7 @@ The Worker measures these phases with API-24 monotonic startup uptime, not wall-
 
 ### 10.1 Message model
 
-Flat primitive-only `@Sendable` envelopes carry a protocol version and distinguish final responses
-from stream events.
+Flat primitive-only `@Sendable` envelopes carry a protocol version and distinguish final responses from stream events.
 
 ```typescript
 // entry/src/main/ets/infrastructure/rpc/RpcMessages.ets
@@ -767,21 +705,13 @@ export class RpcEvent {
 }
 ```
 
-`sessionKind` lets the UI drop events from a session it no longer owns. `resultIndex` and
-`rowOffset` make each chunk self-describing, so a late or out-of-order chunk can be discarded
-rather than appended at the wrong position. `encodedBytes` feeds the retention budget without
-re-measuring `dataJson`.
+`sessionKind` lets the UI drop events from a session it no longer owns. `resultIndex` and `rowOffset` make each chunk self-describing, so a late or out-of-order chunk can be discarded rather than appended at the wrong position. `encodedBytes` feeds the retention budget without re-measuring `dataJson`.
 
 `EngineRpcClient.executeStatement()` returns an execution handle with event callbacks/stream ownership plus a final promise. A `rowChunk` must be acknowledged before the Worker allows the parser to outrun the configured in-flight window.
 
 Session-open responses also carry a versioned, non-sensitive capability snapshot derived from the selected factory's `DriverCapabilities`. The UI uses that snapshot to enable streaming, multiple-result, transaction, graceful-cancel, and explain controls; it never infers runtime support from `driverId` or `SqlDialectProfile`.
 
-Browser, editor, and Test Connection requests carry `openDeadlineMs`, an absolute startup-uptime
-deadline. The Worker enforces it independently of the UI watchdog. If the response has not settled
-within the opening budget plus a 5-second cleanup/delivery allowance, the UI rejects it and sends
-`cancelOpening` with the originating request id. A late cancellation cannot close a replacement
-session with a different request id. Neither an opening timeout nor this cleanup terminates the
-Worker or disconnects an unrelated profile.
+Browser, editor, and Test Connection requests carry `openDeadlineMs`, an absolute startup-uptime deadline. The Worker enforces it independently of the UI watchdog. If the response has not settled within the opening budget plus a 5-second cleanup/delivery allowance, the UI rejects it and sends `cancelOpening` with the originating request id. A late cancellation cannot close a replacement session with a different request id. Neither an opening timeout nor this cleanup terminates the Worker or disconnects an unrelated profile.
 
 ### 10.2 Event lifecycle
 
@@ -793,10 +723,7 @@ Worker or disconnects an unrelated profile.
 6. `progress: complete` — final monotonic queue/first-response/fetch/total timing snapshot.
 7. One final response — success, error, cancel, timeout, and engine execution summary where available.
 
-Listeners and pending promises are removed on completion, tab close, session close, timeout,
-Worker exit/error/message-deserialization failure, posting failure, and
-`EngineRpcClient.terminate()`. Terminal Worker signals share one cleanup path, and late events are
-ignored safely.
+Listeners and pending promises are removed on completion, tab close, session close, timeout, Worker exit/error/message-deserialization failure, posting failure, and `EngineRpcClient.terminate()`. Terminal Worker signals share one cleanup path, and late events are ignored safely.
 
 ### 10.3 Typed JSON codec
 
@@ -947,21 +874,11 @@ Default retention is the first reached of:
 
 Oldest entries are compacted first. Settings provide **Enable history**, retention limits, and **Clear history**. History can be searched, copied, opened in a new tab, or re-run after explicit user action. Result rows and parameter values are never stored.
 
-History search matches SQL, profile names, schemas, error codes, SQLSTATE, and canonical outcome
-identifiers. It also accepts outcome labels in the current application language, including
-spaced English labels. These search labels do not change the stored outcome identifiers or entries.
+History search matches SQL, profile names, schemas, error codes, SQLSTATE, and canonical outcome identifiers. It also accepts outcome labels in the current application language, including spaced English labels. These search labels do not change the stored outcome identifiers or entries.
 
 The implemented store writes `history.json` atomically under the no-backup private subtree and applies the 30-day, 500-statement, and 5-MiB defaults using UTF-8 serialized bytes. Every terminal statement outcome is recorded independently, including partial counts and unknown outcomes. The native History tab supports search, SQL copy, surfaced write failures, confirmed Clear, opening SQL from the mounted profile as a new dirty query, and explicit rerun. Rerun preserves the original profile/schema, opens an isolated tab session with that schema, and submits the exact recorded statement through the native execution coordinator without replanning it in Web. Preferences persist history capture plus age (7/30/90/365 days), count (100/500/1,000/5,000 statements), and size (1/5/10/16 MiB) limits. Pausing capture preserves existing entries; changing a limit immediately compacts oldest-first. Target-device mixed-profile validation is tracked by [roadmap S3](../roadmap.md#s3).
 
-Existence-check, read, and parse failures retain the store's cached entries and expose
-`hasLoadFailure`; the UI preserves its displayed history and shows the existing storage warning.
-Append and retention changes return failure without replacing the history file until a later
-load succeeds. Requested retention limits are kept even when that read fails, so later recovery
-uses the policy already saved and displayed by the UI. Read/list/search retries remain guarded,
-including after a failed Clear, so
-storage errors do not escape statement completion or the history actions. Explicitly confirmed
-Clear remains available: failure preserves the cache, while success empties it and resets the
-load-failure state.
+Existence-check, read, and parse failures retain the store's cached entries and expose `hasLoadFailure`; the UI preserves its displayed history and shows the existing storage warning. Append and retention changes return failure without replacing the history file until a later load succeeds. Requested retention limits are kept even when that read fails, so later recovery uses the policy already saved and displayed by the UI. Read/list/search retries remain guarded, including after a failed Clear, so storage errors do not escape statement completion or the history actions. Explicitly confirmed Clear remains available: failure preserves the cache, while success empties it and resets the load-failure state.
 
 ### 12.3 Logging privacy
 
@@ -979,9 +896,7 @@ The existing `Logger` remains for operational diagnostics, but SQL text is sensi
 
 ### 13.1 Shared catalog
 
-The editor does not scrape or depend on `ObjectTree`. `MetadataCatalog` lives under
-`entry/src/main/ets/infrastructure/metadata/` as the shared service consumed by both the navigator
-and SQL completion, avoiding a feature-to-feature dependency.
+The editor does not scrape or depend on `ObjectTree`. `MetadataCatalog` lives under `entry/src/main/ets/infrastructure/metadata/` as the shared service consumed by both the navigator and SQL completion, avoiding a feature-to-feature dependency.
 
 ```typescript
 export class CatalogColumn {
@@ -1039,72 +954,13 @@ export class CatalogObject {
 
 The implemented foundation persists tab identity/order/title, SQL text, document URI, document version, dirty/profile/schema binding, active tab, cursor/selection/scroll, lower-pane mode, narrow choice, Below/Beside orientation, and independent divider sizes. Workspace schema v2 migrates v1 manifests with zero scroll offsets; bridge v2 captures the active DOM viewport on debounced snapshots and tab switches, then restores the retained viewport after state activation. It restores the globally active mixed-profile tab before CodeMirror activation. System Open reads bounded UTF-8 documents up to 16 MiB, Save writes and flushes the exact fresh Web snapshot, and Save As updates the durable URI/title binding only after a successful write. Repeatable retained-host validation across profile changes is tracked by [roadmap S3](../roadmap.md#s3).
 
-`EditorWorkspaceStore.load()` returns an explicit `Absent`, `Loaded`, or `RecoveryRequired`
-result with a validated snapshot. A new store rejects `scheduleSave()` and `flush()` until load
-establishes absence or complete recovery. Existence/read/parse errors, unsupported manifests,
-invalid or missing draft entries, duplicate identities, and budget violations require recovery;
-they are not successful empty workspaces. A missing manifest with leftover draft or workspace
-temporary files also requires recovery. Filesystem existence-check errors propagate rather than
-being treated as missing files; only the documented file-not-found code is normalized to absence.
-The writer checks the complete manifest against the same 1-MiB UTF-8 byte limit before creating
-or writing any draft generation. Oversized metadata fails the flush without replacing the prior
-manifest or removing its drafts; the byte count reuses the deterministic history UTF-8 helper.
-Generation allocation inspects existing draft and draft-temporary filenames in the private
-directory and skips their generation identifiers. Existing names remain reserved across fresh
-store instances, restarts, and clock reuse; timestamp resolution and in-memory counters alone
-do not establish uniqueness. A directory-inspection failure rejects the write before mutation.
+`EditorWorkspaceStore.load()` returns an explicit `Absent`, `Loaded`, or `RecoveryRequired` result with a validated snapshot. A new store rejects `scheduleSave()` and `flush()` until load establishes absence or complete recovery. Existence/read/parse errors, unsupported manifests, invalid or missing draft entries, duplicate identities, and budget violations require recovery; they are not successful empty workspaces. A missing manifest with leftover draft or workspace temporary files also requires recovery. Filesystem existence-check errors propagate rather than being treated as missing files; only the documented file-not-found code is normalized to absence. The writer checks the complete manifest against the same 1-MiB UTF-8 byte limit before creating or writing any draft generation. Oversized metadata fails the flush without replacing the prior manifest or removing its drafts; the byte count reuses the deterministic history UTF-8 helper. Generation allocation inspects existing draft and draft-temporary filenames in the private directory and skips their generation identifiers. Existing names remain reserved across fresh store instances, restarts, and clock reuse; timestamp resolution and in-memory counters alone do not establish uniqueness. A directory-inspection failure rejects the write before mutation.
 
-Each manifest entry is validated independently, within the existing 100-tab, per-document, and
-serialized-workspace limits. The 100-tab allowance counts admitted valid tabs, not raw manifest
-records: scanning continues past malformed or unreadable entries within the 1-MiB manifest bound.
-A recovery attempt also has a 64-MiB cumulative draft-read budget,
-checked using file sizes before reading or allocating draft text. Attempted reads consume this
-budget even if I/O or validation fails; oversized candidates are skipped so a later small draft
-can still fit. The budget allows up to four UTF-8 bytes per character of a valid workspace
-without raising any document or tab limit. A filename is reserved only after its entry passes
-validation and fits the workspace, so an invalid earlier entry cannot hide a later valid one.
-Already accepted tab IDs are rejected before any draft stat/read or read-budget consumption.
-The shared tab validator checks all text-independent metadata before I/O. Within one load,
-already-read draft text is reused under the same cumulative byte budget so repeated aliases with
-invalid text-relative selections cannot hide a later valid reference. This reuse ends with the
-load attempt and does not cache across retries.
-Readable valid tabs are returned even when another entry fails, with a valid remaining active
-tab if necessary. The original manifest and every draft remain
-untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while
-recovery is incomplete. Loading cancels queued pre-load saves; a successful retry does not replay
-one of those stale snapshots.
+Each manifest entry is validated independently, within the existing 100-tab, per-document, and serialized-workspace limits. The 100-tab allowance counts admitted valid tabs, not raw manifest records: scanning continues past malformed or unreadable entries within the 1-MiB manifest bound. A recovery attempt also has a 64-MiB cumulative draft-read budget, checked using file sizes before reading or allocating draft text. Attempted reads consume this budget even if I/O or validation fails; oversized candidates are skipped so a later small draft can still fit. The budget allows up to four UTF-8 bytes per character of a valid workspace without raising any document or tab limit. A filename is reserved only after its entry passes validation and fits the workspace, so an invalid earlier entry cannot hide a later valid one. Already accepted tab IDs are rejected before any draft stat/read or read-budget consumption. The shared tab validator checks all text-independent metadata before I/O. Within one load, already-read draft text is reused under the same cumulative byte budget so repeated aliases with invalid text-relative selections cannot hide a later valid reference. This reuse ends with the load attempt and does not cache across retries. Readable valid tabs are returned even when another entry fails, with a valid remaining active tab if necessary. The original manifest and every draft remain untouched. No recovery read performs a write or orphan cleanup, and all saves stay blocked while recovery is incomplete. Loading cancels queued pre-load saves; a successful retry does not replay one of those stale snapshots.
 
-`SqlWorkspace` keeps the recovery warning visible independently of transient editor status.
-When nothing is readable it opens a uniquely identified, empty in-memory **Recovery scratch**
-tab, not a replacement saved workspace. Recovery scratch tabs use a fresh UUID and a separate
-identity prefix, including the fallback after closing the last tab, so they cannot reuse an
-unreadable profile-default query's identity. Initial recovery and retries use
-`WorkspaceViewModel.mergeRecovered()` to add missing tabs without replacing current documents,
-active-tab selection, or live runtimes. Confirmed closes are remembered in the live model and
-excluded from later recovery merges. Close bookkeeping is restricted to IDs still referenced by
-the observed manifest/committed generation or the pending save, rather than the app's lifetime
-history of closed tabs. Manifest references include unreadable drafts; an unreadable manifest
-retains prior known references. The source updates after manifest replacement, so fulfilled close
-intentions are pruned without clearing still-needed intentions merely because recovery is Ready.
-These intentions and the pending-recovery gate are never serialized. Added tabs start offline;
-each receives a fresh session revision for endpoint-lifecycle guards, while existing live
-revisions remain unchanged. Revisions are never persisted, and recovery never executes SQL.
-If the combined workspace exceeds its limits, the merge changes nothing and autosave remains
-paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery
-and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused;
-there is no automatic reset, discard, or deletion of the previous generation.
+`SqlWorkspace` keeps the recovery warning visible independently of transient editor status. When nothing is readable it opens a uniquely identified, empty in-memory **Recovery scratch** tab, not a replacement saved workspace. Recovery scratch tabs use a fresh UUID and a separate identity prefix, including the fallback after closing the last tab, so they cannot reuse an unreadable profile-default query's identity. Initial recovery and retries use `WorkspaceViewModel.mergeRecovered()` to add missing tabs without replacing current documents, active-tab selection, or live runtimes. Confirmed closes are remembered in the live model and excluded from later recovery merges. Close bookkeeping is restricted to IDs still referenced by the observed manifest/committed generation or the pending save, rather than the app's lifetime history of closed tabs. Manifest references include unreadable drafts; an unreadable manifest retains prior known references. The source updates after manifest replacement, so fulfilled close intentions are pruned without clearing still-needed intentions merely because recovery is Ready. These intentions and the pending-recovery gate are never serialized. Added tabs start offline; each receives a fresh session revision for endpoint-lifecycle guards, while existing live revisions remain unchanged. Revisions are never persisted, and recovery never executes SQL. If the combined workspace exceeds its limits, the merge changes nothing and autosave remains paused: save current work with **Save As**, close unused tabs, and retry. Only complete recovery and a successful merge admit a fresh autosave. Persistent corruption keeps recovery paused; there is no automatic reset, discard, or deletion of the previous generation.
 
-`WorkspaceDraftRecovery` owns the appearance, retry, resolved-close, and write-admission commands
-used by `SqlWorkspace`. Ordinary reappearance does not reload or re-merge disk state, nor cancel
-the current pending save. A remounted controller checks its new store's write admission without
-replacing the already-initialized model; an existing recovery pause stays latched until explicit
-retry. When admission is complete, the remounted controller queues the authoritative model so a
-later flush persists it even without another edit. After the last tab's close has been resolved,
-recovery is attempted before creating another
-fallback. A previously unreadable 100-tab workspace can therefore occupy all 100 slots after the
-user saves or explicitly discards and closes the scratch, without silently dropping that scratch
-or increasing the tab budget. If recovery still fails, a fresh scratch remains available and
-persistence stays paused.
+`WorkspaceDraftRecovery` owns the appearance, retry, resolved-close, and write-admission commands used by `SqlWorkspace`. Ordinary reappearance does not reload or re-merge disk state, nor cancel the current pending save. A remounted controller checks its new store's write admission without replacing the already-initialized model; an existing recovery pause stays latched until explicit retry. When admission is complete, the remounted controller queues the authoritative model so a later flush persists it even without another edit. After the last tab's close has been resolved, recovery is attempted before creating another fallback. A previously unreadable 100-tab workspace can therefore occupy all 100 slots after the user saves or explicitly discards and closes the scratch, without silently dropping that scratch or increasing the tab budget. If recovery still fails, a fresh scratch remains available and persistence stays paused.
 
 Do not persist:
 
@@ -1119,8 +975,7 @@ SQL drafts and history can contain credentials, customer data, or production sta
 
 Drafts and bounded query history are stored under `filesDir/sql-editor-private`. The backup profile keeps backup enabled for unrelated application data and explicitly excludes `file://<files>/sql-editor-private`.
 
-The Harmony resource/package validator accepts the exclusion. Target-device backup/restore
-validation remains [roadmap S1](../roadmap.md#s1).
+The Harmony resource/package validator accepts the exclusion. Target-device backup/restore validation remains [roadmap S1](../roadmap.md#s1).
 
 ### 14.3 Clearing data
 
@@ -1139,9 +994,7 @@ Deletion is immediate from the catalog/manifest and completed asynchronously on 
 
 ### 15.1 Editor tab
 
-`EditorTab` is the **durable** half of a tab: document identity and editor position only. Nothing
-that depends on a live connection is stored here, so a persisted workspace can always be restored
-without a server.
+`EditorTab` is the **durable** half of a tab: document identity and editor position only. Nothing that depends on a live connection is stored here, so a persisted workspace can always be restored without a server.
 
 ```typescript
 // entry/src/main/ets/features/sql-editor/model/EditorTab.ets
@@ -1161,12 +1014,7 @@ export class EditorTab {
 }
 ```
 
-Runtime state lives separately in `WorkspaceTabRuntime` (`WorkspaceViewModel.ets`): session id and
-state, execution state, active run/statement ids, `autocommit`, `inTransaction`,
-`supportsGracefulCancel`, TLS status, and server product/version. Splitting the two is what makes
-recovery safe — runtime state is reset on restore and *cannot* be serialised, so a stale session id
-can never be resurrected. There is no `dialectId` on the tab: the dialect is derived from the bound
-profile's `driverId` through `SqlDialectRegistry`.
+Runtime state lives separately in `WorkspaceTabRuntime` (`WorkspaceViewModel.ets`): session id and state, execution state, active run/statement ids, `autocommit`, `inTransaction`, `supportsGracefulCancel`, TLS status, and server product/version. Splitting the two is what makes recovery safe — runtime state is reset on restore and *cannot* be serialised, so a stale session id can never be resurrected. There is no `dialectId` on the tab: the dialect is derived from the bound profile's `driverId` through `SqlDialectRegistry`.
 
 Large editor text and result rows should not be copied through ArkUI `@State` on every keystroke/chunk. CodeMirror owns active document state; stores receive debounced snapshots. A result data source owns rows and emits lightweight revision/count state for rendering.
 
@@ -1223,13 +1071,9 @@ export class ResultSetState {
 
 Three deliberate placements:
 
-- **`state` is a single string, not `loading` + `complete` booleans.** Two booleans admit an
-  impossible `loading && complete` combination; one field cannot.
-- **`rowCount` is paired with `rowCountKnown`.** A streaming result has no total until the last
-  chunk arrives, and `0` must not be mistaken for "empty result".
-- **Pin, sort, filter, and column width are *not* here.** Pin state lives in `RunResultState`
-  because it scopes to the run, and sort/filter/width are `ResultPane` component state because
-  they are view concerns that must survive neither persistence nor a re-run.
+- **`state` is a single string, not `loading` + `complete` booleans.** Two booleans admit an impossible `loading && complete` combination; one field cannot.
+- **`rowCount` is paired with `rowCountKnown`.** A streaming result has no total until the last chunk arrives, and `0` must not be mistaken for "empty result".
+- **Pin, sort, filter, and column width are *not* here.** Pin state lives in `RunResultState` because it scopes to the run, and sort/filter/width are `ResultPane` component state because they are view concerns that must survive neither persistence nor a re-run.
 
 ---
 
@@ -1251,55 +1095,13 @@ Three deliberate placements:
 | Graceful cancel denied/fails | Offer force disconnect and explain transaction/session consequence |
 | App backgrounds | Flush drafts; do not promise continued background execution; reconcile/ping on foreground |
 
-After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses are
-conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is
-never replayed, and the user must explicitly run a later command to open a fresh session. Repeatable
-target-device evidence for the write-outcome scenario is tracked by [roadmap S3](../roadmap.md#s3).
-An explicit Stop or timeout remains the run outcome when a concrete server/cancel/timeout response
-arrives first; fatal transport responses still retain `unknownOutcome`.
+After command dispatch, fatal `network`, `tls`, `auth`, and `protocol` responses are conservatively projected as `unknownOutcome`: the connection is invalidated, the statement is never replayed, and the user must explicitly run a later command to open a fresh session. Repeatable target-device evidence for the write-outcome scenario is tracked by [roadmap S3](../roadmap.md#s3). An explicit Stop or timeout remains the run outcome when a concrete server/cancel/timeout response arrives first; fatal transport responses still retain `unknownOutcome`.
 
 The implemented Worker surface leaves an already-mounted workspace visible, resets every runtime, preserves durable documents and decoded results, and shows a persistent generic reconnect band until a fresh Worker operation succeeds. Failure elsewhere in the shell does not navigate into a hidden workspace. The implemented Web surface covers local resource-load, render-exit, bridge, and renderer-hang failures without implying database failure; it flushes the latest scheduled native snapshot, keeps the Web host mounted, and offers explicit API-24 `refresh(true)` recovery. Page epochs suppress stale command failures, and the overlay clears only after a uniquely addressed `activateTab` acknowledgement from the reloaded bridge (or renderer responsiveness returns without an explicit reload).
 
-`EngineRpcClient` installs the API-24 `ThreadWorker.onexit` callback through
-`EngineWorkerPort`. An exit drains and rejects every pending request, cancels its timer, terminates
-the Worker once, and invokes `Index.handleEngineFailure()` once. That handler clears live session
-identity and marks workspace runtimes disconnected while durable documents and already decoded
-results remain UI-owned. A completed response remains completed, but its handle becomes unavailable:
-late chunk acknowledgements are suppressed, state-changing UI continuations are rejected, and a
-multi-statement run does not dispatch its next statement. The failed client does not post later
-requests or replay SQL. Lifecycle guards cover secret/TLS preflight as well as posted RPCs, settle
-immediately on terminal failure, and retain the client that originated multi-step operations.
-They also observe operations that failed while entering the terminal state, so the original
-rejection is not orphaned. Post-dispatch Worker loss records an unknown statement outcome, and
-late force-disconnect failures cannot restore a cleared run. Local tab teardown skips Worker RPC
-after invalidation, and editor session, command, and metadata operations reject instead of creating
-a replacement Worker. Profile disconnect/delete remains local when the engine is unavailable, and
-metadata promises use the originating lifecycle guard. Protocol-version and envelope validation
-precede request lookup, so incompatible or malformed messages enter terminal cleanup. Valid late
-or unknown request identities are ignored, while a response for a known identity must match its
-pending operation and profile/session/run/statement context; stream events must also target an
-`executeStatement` listener. Result events require a result-set identity, and row chunks start at
-sequence 1 and remain strictly contiguous. Result sets start and end in ordinal order before the
-final response is accepted. Payload-decoding failures from a known stream event enter terminal
-Worker cleanup before an ACK can leave the execute request blocked and retain an unknown
-post-dispatch statement outcome. Metadata handlers reject
-terminated captured clients before resolving a catalog. When Worker loss suppresses statements that
-otherwise would have continued, the run is
-`Interrupted` and the UI publishes a dedicated status/accessibility outcome without overriding
-explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. A successful force disconnect
-still invalidates its originating session when statement completion wins the race, but cannot
-invalidate a replacement session generation. The tab remains execution-blocked until the pending
-force-disconnect request settles, even when the original statement settles first; schema,
-transaction, autocommit, connection-change, and tab-close actions cannot race that teardown.
-Profile disconnect/delete is also blocked when any tab for that profile has a pending force
-disconnect; endpoint edits and reconnects use the same profile-scoped gate. Recovery creates fresh
-sessions only through a later connection action. Tab close and connection rebinding also check the
-execution context directly before removing it, so a runtime reset cannot expose partially settled
-Worker cleanup.
+`EngineRpcClient` installs the API-24 `ThreadWorker.onexit` callback through `EngineWorkerPort`. An exit drains and rejects every pending request, cancels its timer, terminates the Worker once, and invokes `Index.handleEngineFailure()` once. That handler clears live session identity and marks workspace runtimes disconnected while durable documents and already decoded results remain UI-owned. A completed response remains completed, but its handle becomes unavailable: late chunk acknowledgements are suppressed, state-changing UI continuations are rejected, and a multi-statement run does not dispatch its next statement. The failed client does not post later requests or replay SQL. Lifecycle guards cover secret/TLS preflight as well as posted RPCs, settle immediately on terminal failure, and retain the client that originated multi-step operations. They also observe operations that failed while entering the terminal state, so the original rejection is not orphaned. Post-dispatch Worker loss records an unknown statement outcome, and late force-disconnect failures cannot restore a cleared run. Local tab teardown skips Worker RPC after invalidation, and editor session, command, and metadata operations reject instead of creating a replacement Worker. Profile disconnect/delete remains local when the engine is unavailable, and metadata promises use the originating lifecycle guard. Protocol-version and envelope validation precede request lookup, so incompatible or malformed messages enter terminal cleanup. Valid late or unknown request identities are ignored, while a response for a known identity must match its pending operation and profile/session/run/statement context; stream events must also target an `executeStatement` listener. Result events require a result-set identity, and row chunks start at sequence 1 and remain strictly contiguous. Result sets start and end in ordinal order before the final response is accepted. Payload-decoding failures from a known stream event enter terminal Worker cleanup before an ACK can leave the execute request blocked and retain an unknown post-dispatch statement outcome. Metadata handlers reject terminated captured clients before resolving a catalog. When Worker loss suppresses statements that otherwise would have continued, the run is `Interrupted` and the UI publishes a dedicated status/accessibility outcome without overriding explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. A successful force disconnect still invalidates its originating session when statement completion wins the race, but cannot invalidate a replacement session generation. The tab remains execution-blocked until the pending force-disconnect request settles, even when the original statement settles first; schema, transaction, autocommit, connection-change, and tab-close actions cannot race that teardown. Profile disconnect/delete is also blocked when any tab for that profile has a pending force disconnect; endpoint edits and reconnects use the same profile-scoped gate. Recovery creates fresh sessions only through a later connection action. Tab close and connection rebinding also check the execution context directly before removing it, so a runtime reset cannot expose partially settled Worker cleanup.
 
-On Worker recreation, do not assume previous sessions or transactions survived. Documents remain
-open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by
-[roadmap S3](../roadmap.md#s3).
+On Worker recreation, do not assume previous sessions or transactions survived. Documents remain open offline and reconnect explicitly. Repeated Worker/Web crash-recovery evidence is tracked by [roadmap S3](../roadmap.md#s3).
 
 ---
 
@@ -1319,13 +1121,7 @@ The implemented announcer uses API-24 `announceForAccessibility` only for semant
 
 Implemented semantics include accessible names/descriptions for context selectors, tab destination/runtime/transaction/dirty state, document commands, transaction controls, lower-pane navigation, result tabs/actions, export settings, history controls, and failure recovery. Decorative labels paired with toggles are excluded from duplicate announcements. Native `bindTips` covers icon-only controls. Target-device screen-reader ordering, system font scaling, hardware focus traversal, touch ergonomics, and live-announcement evidence is tracked by [roadmap S3](../roadmap.md#s3).
 
-Query-tab accessible names resolve runtime and last-outcome descriptions in the selected application
-language, alongside transaction and unsaved-change text. Compact status markers and their colors
-remain unchanged, and tab titles and profile names remain verbatim. Idle tabs with no reported
-outcome omit the status description.
-Narrow primary-pane buttons also localize their selected/action descriptions, and query-tab
-activation has a localized description. These descriptions do not change the selected pane,
-result availability, or tab activation behavior.
+Query-tab accessible names resolve runtime and last-outcome descriptions in the selected application language, alongside transaction and unsaved-change text. Compact status markers and their colors remain unchanged, and tab titles and profile names remain verbatim. Idle tabs with no reported outcome omit the status description. Narrow primary-pane buttons also localize their selected/action descriptions, and query-tab activation has a localized description. These descriptions do not change the selected pane, result availability, or tab activation behavior.
 
 ### 17.1 Default shortcuts
 
@@ -1377,8 +1173,7 @@ Potential destructive statements are not blocked in v1. A later safety policy ma
 | UI memory | Enforce per-result/workspace budgets from §10.4 |
 | Backgrounding | Draft snapshot queued immediately; no SQL text lost after a completed flush |
 
-These targets require the repeatable target-device evidence tracked by
-[roadmap S3](../roadmap.md#s3); desktop-browser behavior is not sufficient.
+These targets require the repeatable target-device evidence tracked by [roadmap S3](../roadmap.md#s3); desktop-browser behavior is not sufficient.
 
 ### 19.2 Operational telemetry
 
@@ -1396,22 +1191,17 @@ No raw SQL or result data is logged.
 
 ### 19.3 Target-device evidence
 
-[`device-evidence/`](device-evidence/README.md) defines the six-scenario tablet and 2in1 matrix and
-the `npm run check:editor-evidence` structural/privacy gate. The checked matrix currently contains
-blocked rows only; no physical-device observation or artifact is recorded.
+[`device-evidence/`](device-evidence/README.md) defines the six-scenario tablet and 2in1 matrix and the `npm run check:editor-evidence` structural/privacy gate. The checked matrix currently contains blocked rows only; no physical-device observation or artifact is recorded.
 
-Registered source under `entry/src/ohosTest/ets/test/sql-editor/` exercises retained tab state,
-app-sandbox workspace recovery with a fresh `EditorWorkspaceStore`, stale document snapshot
-rejection, runtime failure projection, and 50,000-row navigation through the persistent ArkUI
-`IDataSource`. These suites do not establish screen-reader ordering, font-scale layout,
-physical-device performance, Web renderer recovery, or Worker-exit behavior. Those claims require
-the approved fixtures and fault injection listed in the evidence contract.
+Registered source under `entry/src/ohosTest/ets/test/sql-editor/` exercises retained tab state, app-sandbox workspace recovery with a fresh `EditorWorkspaceStore`, stale document snapshot rejection, runtime failure projection, and 50,000-row navigation through the persistent ArkUI `IDataSource`. These suites do not establish screen-reader ordering, font-scale layout, physical-device performance, Web renderer recovery, or Worker-exit behavior. Those claims require the approved fixtures and fault injection listed in the evidence contract.
 
 ---
 
 ## 20. Module/file decomposition
 
-### 20.1 Headless engine (`orcasql_core`)
+### 20.1 External headless engine (`@arkdb/mysql`)
+
+The following paths describe ArkDB's source module, not files in Workbench. The app consumes only its public package interface; driver implementation and tests are maintained upstream.
 
 | File/module | Responsibility |
 |---|---|
@@ -1440,8 +1230,7 @@ the approved fixtures and fault injection listed in the evidence contract.
 
 ### 20.3 Application state/services (`entry`)
 
-`features/sql-editor/` is organised as `services/` (22 files), `model/` (8), `data/` (6),
-`components/` (3), `dialog/` (1). The load-bearing pieces:
+`features/sql-editor/` is organised as `services/` (22 files), `model/` (8), `data/` (6), `components/` (3), `dialog/` (1). The load-bearing pieces:
 
 | File/module | Responsibility |
 |---|---|
@@ -1454,24 +1243,20 @@ the approved fixtures and fault injection listed in the evidence contract.
 | `services/ResultEventCodec.ets` | Typed JSON row decoding (§10.3) |
 | `services/SqlDialectRegistry.ets` | Builds the MySQL `SqlDialectProfile` |
 | `services/CancellationPolicy.ets` · `SessionControlPolicy.ets` | Cancel/timeout decisions and control-session lifetime |
-| `services/RetentionPressurePolicy.ets` · `ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Pure decision functions, unit-testable without UI |
+| `services/RetentionPressurePolicy.ets` | Workspace stream result handling and reversible retention-stop decisions |
+| `services/ResultPaneContentPolicy.ets` · `WorkspaceFailurePolicy.ets` · `MetadataInvalidationPolicy.ets` | Decision functions, unit-testable without UI |
 | `services/SqlAccessibility.ets` | Screen-reader announcements |
 | `model/EditorTab.ets` · `QueryExecution.ets` · `QueryHistory.ets` · `SqlEditorSettings.ets` · `SqlEditorContext.ets` · `SqlDialectProfile.ets` · `EditorBridgeMessages.ets` | Data shapes and bridge envelopes |
 | `model/Utf8Length.ets` | Shared allocation-free UTF-8 byte counting for draft manifests and history budgets |
 | `data/EditorWorkspaceStore.ets` | Draft and layout recovery (workspace schema v2) |
 | `data/PrivateFileSystem.ets` | Injectable durable-write adapter shared by the private stores |
 | `data/QueryHistoryStore.ets` | Capped private history |
-| `data/SqlEditorSettingsStore.ets` | Limits, formatting, history, layout preferences (settings v7) |
+| `data/SqlEditorSettingsStore.ets` | Limits, formatting, history, layout preferences (settings v8) |
 | `data/SqlDocumentFileService.ets` · `ResultExportFileService.ets` | Document open/save and CSV/JSON export |
 | `infrastructure/metadata/MetadataCatalog.ets` | Cross-feature lazy metadata cache over neutral provider/RPC contracts |
 | `features/connections/model/ConnectionProfileMapper.ets` | Shared profile/config mapping, including autocommit migration/defaults |
 
-There is **no ArkTS `StatementPlanner`**. Statement planning is TypeScript inside the web bundle
-(`tools/sql-editor-web/src/statement-planner.ts`); ArkTS only ever receives pre-planned ranges. This
-is deliberate — the planner must agree byte-for-byte with the CodeMirror document that produced the
-offsets, so keeping one implementation next to the editor removes a whole class of drift bugs. The
-cost is [roadmap L22](../roadmap.md#l22): any execution path that bypasses the editor has no
-planner.
+There is **no ArkTS `StatementPlanner`**. Statement planning is TypeScript inside the web bundle (`tools/sql-editor-web/src/statement-planner.ts`); ArkTS only ever receives pre-planned ranges. This is deliberate — the planner must agree byte-for-byte with the CodeMirror document that produced the offsets, so keeping one implementation next to the editor removes a whole class of drift bugs. The cost is [roadmap L22](../roadmap.md#l22): any execution path that bypasses the editor has no planner.
 
 ### 20.4 UI (`entry`)
 
@@ -1484,13 +1269,7 @@ planner.
 | `app/pages/Index.ets` | Shell ownership; owns `WorkspaceViewModel` and `WorkspaceExecutionRegistry` |
 | `app/shell/Toolbar.ets` | Home/browser toolbar |
 
-The tab strip, SQL toolbar, result grid, and output pane are **not** separate components —
-`SqlWorkspace.ets` composes the first two and `ResultPane.ets` the last two. They were split in the
-original design and merged during implementation: the tab strip and toolbar share too much
-execution state to separate cleanly, and Results/Messages/History are lower-pane tabs of one
-surface rather than independent panes. `check:architecture` asserts specific structure inside both
-files (retention buttons in a horizontal `Scroll` of `.height(44)`, `CodeEditorHost` prop order),
-so treat their shape as load-bearing.
+The tab strip, SQL toolbar, result grid, and output pane are **not** separate components — `SqlWorkspace.ets` composes the first two and `ResultPane.ets` the last two. They were split in the original design and merged during implementation: the tab strip and toolbar share too much execution state to separate cleanly, and Results/Messages/History are lower-pane tabs of one surface rather than independent panes. `check:architecture` asserts specific structure inside both files (retention buttons in a horizontal `Scroll` of `.height(44)`, `CodeEditorHost` prop order), so treat their shape as load-bearing.
 
 ### 20.5 Web assets
 
@@ -1557,5 +1336,4 @@ These resolved questions are retained because their answers explain the current 
 | What chunk byte/row and workspace memory budgets perform best on the minimum supported device? | 200 rows / 256 KiB per chunk with a single in-flight chunk; see §10.4. |
 | Does graceful `KILL QUERY` preserve protocol synchronization across all query/result phases, including truncation after the row limit? | The implementation preserves synchronized sessions on confirmed interruption; repeatable device evidence is [roadmap S3](../roadmap.md#s3) and automated race coverage is [C9](../roadmap.md#c9). |
 
-The draft/history backup-rule question is likewise settled: `filesDir/sql-editor-private` is
-excluded by the validated backup profile, and `check:architecture` asserts that wiring.
+The draft/history backup-rule question is likewise settled: `filesDir/sql-editor-private` is excluded by the validated backup profile, and `check:architecture` asserts that wiring.

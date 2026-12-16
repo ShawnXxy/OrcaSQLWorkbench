@@ -2,6 +2,8 @@
 
 `entry` is the executable HarmonyOS module. It owns ArkUI, application state, secure persistence, the UI-to-Worker RPC bridge, and the stateful database Worker. Database wire implementations remain in driver HAR packages.
 
+The dependency is the verified `libs/arkdb-mysql-1.1.0.har`, pinned by `release/config/arkdb-driver.json` and imported only through `@arkdb/mysql`. There is no local driver build or fallback. See [connector integration](../docs/connector/design.md) for the ownership and upgrade contract.
+
 | | |
 |---|---|
 | **Kind** | HAP (executable), form factors `2in1` + `tablet` |
@@ -40,6 +42,7 @@ src/main/
 │  │     └─ services/           Page lifecycle controller and refresh state
 │  ├─ infrastructure/
 │  │  ├─ driver/                DriverRegistry composition root
+│  │  ├─ logging/               App-owned diagnostic tags
 │  │  ├─ metadata/              MetadataCatalog (cached neutral metadata)
 │  │  ├─ metrics/               Bounded metrics RPC models and codec
 │  │  ├─ clipboard/             Pasteboard adapter
@@ -51,25 +54,24 @@ src/main/
 └─ module.json5                 Ability, device, and permission declarations
 ```
 
-Target-device SQL-editor tests live under `src/ohosTest/ets/test/sql-editor/`. The root and scoped
-`List.test.ets` registries are checked by `npm run check:ohos-tests`. The current suites exercise
-app-sandbox workspace recovery, retained tab and failure-projection state, stale snapshot rejection,
-and the 50,000-row ArkUI data source. `npm run build:ohos-test` compiles the test HAP. No approved
-physical-device install/run command is recorded yet; the blocked execution matrix and prerequisites are in
-[`docs/sql-editor/device-evidence/`](../docs/sql-editor/device-evidence/README.md).
+Target-device SQL-editor tests live under `src/ohosTest/ets/test/sql-editor/`. The root and scoped `List.test.ets` registries are checked by `npm run check:ohos-tests`. The current suites exercise app-sandbox workspace recovery, retained tab and failure-projection state, stale snapshot rejection, and the 50,000-row ArkUI data source. `npm run build:ohos-test` compiles the test HAP. No approved physical-device install/run command is recorded yet; the blocked execution matrix and prerequisites are in [`docs/sql-editor/device-evidence/`](../docs/sql-editor/device-evidence/README.md).
 
 ## Production file map
 
-Paths below are relative to `entry/`. Tests, resources, and generated editor assets are
-intentionally excluded.
+Paths below are relative to `entry/`. Tests, resources, and generated editor assets are intentionally excluded.
 
 ### Application shell
 
 | File | Purpose |
 |---|---|
-| `src/main/ets/app/ability/EntryAbility.ets` | Launch ability that initializes logging and window color mode before loading the root page. |
+| `src/main/ets/app/ability/EntryAbility.ets` | Selects logging verbosity from the app build, restores language and window color mode, then loads the privacy-gated root page; file logging waits for privacy admission. |
 | `src/main/ets/app/ability/EntryBackupAbility.ets` | Backup extension entry point that records backup and restore lifecycle events. |
 | `src/main/ets/app/pages/Index.ets` | Root coordinator that composes the shell and owns connection, navigator, workspace, and Server Metrics page lifecycle state. |
+| `src/main/ets/app/privacy/PrivacyConsent.ets` | First-launch decision state with explicit policy review, revision-bound consent, fail-closed persistence recovery, and independent snapshots. |
+| `src/main/ets/app/privacy/PrivacyConsentStore.ets` | Preferences consent adapter and bounded offline policy-resource reader; retains pending compensation across gate recreation. |
+| `src/main/ets/app/privacy/PrivacyGate.ets` | Prominent startup gate with native full-policy reading, explicit agree/refuse/exit actions, and visible retryable failures. |
+| `src/main/ets/app/privacy/PrivacyPolicy.ets` | Published policy source and fingerprint, bounded text validation, and original paragraph/heading presentation model. |
+| `src/main/ets/app/privacy/PrivacyPolicyView.ets` | Shared native policy content and the read-only Preferences policy dialog. |
 | `src/main/ets/app/services/ProfileContextCoordinator.ets` | Shared execution/command/transaction authorization for endpoint saves, disconnect, and delete; retains requests through explicit transaction choices and rejects stale session replies. |
 | `src/main/ets/app/services/RootShutdownCoordinator.ets` | Sequences metrics disposal and the final Worker shutdown attempt without hiding either failure. |
 | `src/main/ets/app/services/SavedConnectionOpener.ets` | Opens current saved connections only after a successful credential read and projects failures only onto the originating active load. |
@@ -90,7 +92,8 @@ intentionally excluded.
 | `src/main/ets/features/connections/data/SecretStore.ets` | Asset Store Kit adapter that stores passwords by connection id. |
 | `src/main/ets/features/connections/dialog/ConnectionDialog.ets` | Create/edit/test dialog for engine, endpoint, TLS, and advanced settings. |
 | `src/main/ets/features/connections/model/ConnectionProfile.ets` | Persisted profile model, codec, endpoint-change detection, and SSL display ordering. |
-| `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Converts a saved profile into the connector's `ConnectionConfig` and `SslConfig`. |
+| `src/main/ets/features/connections/model/ConnectionProfileMapper.ets` | Maps profiles to driver options and maps dialog options back to app-owned profiles without adding metadata to the HAR model. |
+| `src/main/ets/features/connections/services/ConnectionFormValidation.ets` | Combines app-owned profile-name validation with the driver's typed endpoint/TLS issues. |
 | `src/main/ets/features/connections/model/DbDriver.ets` | UI-facing driver metadata used by the picker and connection cards. |
 | `src/main/ets/features/connections/model/ServerIdentity.ets` | Formats consistent live and offline server identity text across shell surfaces. |
 | `src/main/ets/features/connections/services/ConnectionSearch.ets` | Pure allow-listed matching for the Home connection-card search. |
@@ -111,7 +114,7 @@ intentionally excluded.
 | `src/main/ets/features/sql-editor/components/CodeEditorHost.ets` | Hosts the local CodeMirror `Web` view and the versioned native bridge. |
 | `src/main/ets/features/sql-editor/components/ResultPane.ets` | Renders results, messages, history, copy/export, and retention-pressure actions. |
 | `src/main/ets/features/sql-editor/components/SqlWorkspace.ets` | Composes tabs, toolbar, editor, results, sessions, transactions, persistence, and adaptive layout. |
-| `src/main/ets/features/sql-editor/dialog/PreferencesDialog.ets` | Presents SQL editor settings through the shell-owned editor context. |
+| `src/main/ets/features/sql-editor/dialog/PreferencesDialog.ets` | Presents application language, read-only privacy-policy access, and SQL editor settings through the shell-owned editor context. |
 
 ### SQL editor data
 
@@ -177,6 +180,7 @@ intentionally excluded.
 |---|---|
 | `src/main/ets/infrastructure/clipboard/ClipboardService.ets` | Pasteboard adapter for copying SQL and qualified object names. |
 | `src/main/ets/infrastructure/driver/DriverRegistry.ets` | Sole application composition root that selects concrete driver factories. |
+| `src/main/ets/infrastructure/logging/AppLogTag.ets` | App-owned ability, UI, store, RPC and Worker tags, separate from ArkDB's driver tags. |
 | `src/main/ets/infrastructure/metadata/MetadataCatalog.ets` | Caches schema, object, column, index, and foreign-key metadata with per-key de-duplication and generation-guarded invalidation. |
 | `src/main/ets/infrastructure/metadata/MetadataModels.ets` | Primitive application DTOs for object and table metadata plus the catalog-source contract. |
 | `src/main/ets/infrastructure/metadata/MetadataRpcCodec.ets` | Encodes and strictly decodes bounded Worker metadata JSON. |
@@ -220,35 +224,14 @@ workers  ───→ infrastructure + neutral @arkdb contracts
 
 1. `EntryAbility` initializes logging and loads `app/pages/Index`.
 2. `Index` loads saved connection profiles and renders app shell, workspace, and capability-gated Server Metrics features.
-3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error,
-   message-deserialization failure, posting failure, and explicit termination drain pending work
-   through one idempotent cleanup path.
+3. `EngineRpcClient` posts flat `@Sendable` requests to `engine.worker.ets`; Worker exit, error, message-deserialization failure, posting failure, and explicit termination drain pending work through one idempotent cleanup path.
 4. The Worker obtains a `DbDriverFactory` from `DriverRegistry` and owns live `DbConnection` instances.
 5. Browser, editor, control, and dedicated metrics sessions run through independent promise queues in `SessionRegistry`; one profile has at most one `metrics:<profileId>` connection.
-6. Metadata requests use the driver's `MetadataProvider`; tables expand lazily into Columns,
-   Indexes, and Foreign Keys, and MySQL SQL does not live in the app module.
-7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily
-	opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
+6. Metadata requests use the driver's `MetadataProvider`; tables expand lazily into Columns, Indexes, and Foreign Keys, and MySQL SQL does not live in the app module.
+7. Connected workspaces mount the local CodeMirror bundle through `CodeEditorHost`; first execution lazily opens an isolated editor session and streams exact bounded rows through acknowledged RPC events.
 8. The active tab combines in-memory retained results with authoritative transaction state, capability-gated Stop/timeout selection, deterministic user/timeout/force intent, confirmed force fallback, and timeout progress states. Ordinary non-mutating RPCs have finite deadlines; stream listeners and timers clean up on every terminal channel path. Results are virtualized and exportable; only documents and private history persist across restarts.
-9. A completed response remains available after a later Worker exit, but stale UI state changes,
-   chunk acknowledgements, and remaining script statements are suppressed until explicit reconnect.
-   Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client
-   and reject when that client terminates. Tab teardown does not spawn a replacement Worker, and
-   run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an
-   unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or
-   malformed protocol messages terminate the Worker. Valid late/unknown request identities are
-   ignored, while known responses and stream events must match their pending operation and full
-   execution context. Result events validate result-set identity and contiguous chunk sequences;
-   payload-decoding failures terminate and settle the stream instead of waiting for an ACK.
-   Worker-suppressed continuation records an interrupted run and publishes a dedicated status and
-   accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error
-   outcomes. Force-disconnect completion is scoped to its originating session generation, and the
-   tab rejects new runs and session commands until that request settles. Profile teardown also waits
-   for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
-10. Server Metrics opens its dedicated session on demand. Its versioned bounded RPC responses preserve
-   exact unsigned counters as decimal strings; the page retains only current and preceding successful
-   samples in memory, stops polling and drops stale responses during teardown, and never persists or
-   logs metrics values.
+9. A completed response remains available after a later Worker exit, but stale UI state changes, chunk acknowledgements, and remaining script statements are suppressed until explicit reconnect. Secret/TLS preflight and profile-wide transaction actions retain their originating Worker client and reject when that client terminates. Tab teardown does not spawn a replacement Worker, and run, metadata, and session commands reject until reconnect. Post-dispatch Worker loss records an unknown statement outcome. Profile teardown remains local after invalidation, and incompatible or malformed protocol messages terminate the Worker. Valid late/unknown request identities are ignored, while known responses and stream events must match their pending operation and full execution context. Result events validate result-set identity and contiguous chunk sequences; payload-decoding failures terminate and settle the stream instead of waiting for an ACK. Worker-suppressed continuation records an interrupted run and publishes a dedicated status and accessibility outcome without replacing explicit stop, timeout, force-disconnect, or Stop-on-error outcomes. Force-disconnect completion is scoped to its originating session generation, and the tab rejects new runs and session commands until that request settles. Profile teardown also waits for pending force disconnects on inactive tabs, including endpoint edit/reconnect paths.
+10. Server Metrics opens its dedicated session on demand. Its versioned bounded RPC responses preserve exact unsigned counters as decimal strings; the page retains only current and preceding successful samples in memory, stops polling and drops stale responses during teardown, and never persists or logs metrics values.
 
 Known gaps in this module are listed in [../docs/roadmap.md § 4](../docs/roadmap.md#4-pending-backlog) and [§ 5](../docs/roadmap.md#5-current-limitations).
 
@@ -272,6 +255,5 @@ Avoid returning feature coordination to `Index.ets`; new features should own the
 - [`build-profile.json5`](build-profile.json5) registers `workers/engine.worker.ets`.
 - [`src/main/module.json5`](src/main/module.json5) registers abilities and `ohos.permission.INTERNET`.
 - [`src/main/resources/base/profile/main_pages.json`](src/main/resources/base/profile/main_pages.json) registers `app/pages/Index`.
-- [`oh-package.json5`](oh-package.json5) maps `@arkdb/mysql` to the local `orcasql_core` HAR.
-- [`../tools/sql-editor-web/`](../tools/sql-editor-web/README.md) owns the pinned Web source and
-	deterministic generator. Files under `src/main/resources/rawfile/editor/` are generated.
+- [`oh-package.json5`](oh-package.json5) maps `@arkdb/mysql` to the checksum-pinned external HAR under `libs/`.
+- [`../tools/sql-editor-web/`](../tools/sql-editor-web/README.md) owns the pinned Web source and deterministic generator. Files under `src/main/resources/rawfile/editor/` are generated.

@@ -4,7 +4,7 @@ import { MetadataColumn, MetadataForeignKey, MetadataForeignKeyColumn, MetadataI
 import { beginConnectionLoad, beginNodeLoad, cancelConnectionLoad, cancelStaleLoads,
   buildDatabaseChildren, columnNodes, flatten, foreignKeyNodes, indexNodes, isAttachedNode, isCurrentConnectionLoad,
   isCurrentConnectionVersion, isCurrentNodeLoad, leafNodes, markProfileStale, markSchemaStale, markTableStale,
-  tableDetailGroupNodeKey, tableDetailGroupNodes, TreeKind, TreeNode } from
+  objectGroupNodes, tableDetailGroupNodeKey, tableDetailGroupNodes, TreeKind, TreeNode } from
   '../../main/ets/features/object-browser/model/ObjectTree';
 
 export default function objectTreeTest() {
@@ -229,6 +229,41 @@ export default function objectTreeTest() {
       expect(ordersGroup.loadVersion).assertEqual(loadVersion);
       expect(isCurrentNodeLoad([orders, customers], ordersGroup, loadVersion)).assertFalse();
       expect(customerGroup.stale).assertFalse();
+    });
+
+    it('groupsPostgresSystemSchemasOmitsUnsupportedEventsAndFormatsZeroColumnIndexes', 0, () => {
+      const pgChildren = buildDatabaseChildren(
+        'pg', ['public', 'sales', 'sys', 'pg_catalog', 'pg_toast', 'information_schema'], 'postgresql');
+      expect(pgChildren.length).assertEqual(4);
+      expect(pgChildren[0].label).assertEqual('public');
+      expect(pgChildren[1].label).assertEqual('sales');
+      expect(pgChildren[2].label).assertEqual('sys');
+      expect(pgChildren[3].kind).assertEqual(TreeKind.SystemGroup);
+      expect(pgChildren[3].children.length).assertEqual(3);
+
+      const mysqlChildren = buildDatabaseChildren(
+        'my', ['pg_sales', 'pg_catalog', 'app', 'mysql', 'information_schema', 'performance_schema', 'sys'], 'mysql');
+      expect(mysqlChildren.length).assertEqual(4);
+      expect(mysqlChildren[0].label).assertEqual('pg_sales');
+      expect(mysqlChildren[1].label).assertEqual('pg_catalog');
+      expect(mysqlChildren[2].label).assertEqual('app');
+      expect(mysqlChildren[3].kind).assertEqual(TreeKind.SystemGroup);
+      expect(mysqlChildren[3].children.length).assertEqual(4);
+
+      const groups = objectGroupNodes('pg', 'public', false);
+      expect(groups.length).assertEqual(4);
+      expect(groups[0].group).assertEqual('tables');
+      expect(groups[1].group).assertEqual('views');
+      expect(groups[2].group).assertEqual('routines');
+      expect(groups[3].group).assertEqual('triggers');
+
+      const zeroKey = new MetadataIndex();
+      zeroKey.name = 'idx_include_only';
+      zeroKey.unique = true;
+      zeroKey.primary = false;
+      zeroKey.columns = [];
+      const rendered = indexNodes('pg', 'public', 'orders', [zeroKey]);
+      expect(rendered[0].label).assertEqual('idx_include_only · UNIQUE');
     });
   });
 }

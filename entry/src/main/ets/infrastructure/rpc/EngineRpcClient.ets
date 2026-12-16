@@ -1,9 +1,10 @@
+import { AppLogTag } from '../logging/AppLogTag';
 import { MessageEvents, ErrorEvent } from '@kit.ArkTS';
 import { fileShare } from '@kit.CoreFileKit';
 import { ConnectionConfig, ConnectionDeadline, ConnectionTimerPort, SystemConnectionTimerPort,
   DatabaseSessionStatus, InnoDbSnapshot, QueryActivitySnapshot, QueryOptions,
   ReplicationSnapshot, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot, SslMode,
-  OrcaSqlError, OrcaSqlErrorKind, Logger, LogTag } from '@arkdb/mysql';
+  ArkDbError, ArkDbErrorKind, Logger } from '@arkdb/mysql';
 import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
   '../metadata/MetadataModels';
 import { decodeMetadataColumns, decodeMetadataForeignKeys, decodeMetadataIndexes, decodeMetadataObjects,
@@ -140,13 +141,13 @@ export class EngineRpcClient implements MetadataCatalogSource {
         try {
           validateMetricsResponseEnvelope(resp);
         } catch (error) {
-          this.failWorker(OrcaSqlError.protocol('Malformed server metrics response.'), 'metrics-response');
+          this.failWorker(ArkDbError.protocol('Malformed server metrics response.'), 'metrics-response');
           return;
         }
       }
       const pending = this.pending.get(resp.id);
       if (pending === null) {
-        Logger.w(LogTag.Rpc, 'no pending for id=' + resp.id);
+        Logger.w(AppLogTag.Rpc, 'no pending for id=' + resp.id);
         return;
       }
       if (!pending.matchesResponse(resp)) {
@@ -162,7 +163,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
       }
       if (p.timerId !== 0) this.timers.cancel(p.timerId);
       const dur = Date.now() - p.started;
-      Logger.d(LogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
+      Logger.d(AppLogTag.Rpc, '<- ' + resp.op + ' id=' + resp.id + ' ok=' + resp.ok + ' dur=' + dur +
         'ms dataLen=' + resp.dataJson.length +
         (resp.ok ? '' : ' kind=' + resp.errorKind + ' code=' + resp.errorCode));
       p.resolve(resp);
@@ -226,27 +227,28 @@ export class EngineRpcClient implements MetadataCatalogSource {
     });
   }
 
-  testConnection(cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  testConnection(cfg: ConnectionConfig, password: string, driverId: string = 'mysql'): Promise<TestResult> {
     const req = new RpcRequest();
     req.op = 'test';
-    this.fillConn(req, cfg, password);
+    this.fillConn(req, cfg, password, driverId);
     return this.sendOpening(req, cfg).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openSession(connId: string, cfg: ConnectionConfig, password: string,
-    canPost?: () => boolean): Promise<TestResult> {
+    canPost?: () => boolean, driverId: string = 'mysql'): Promise<TestResult> {
     const req = new RpcRequest();
     req.op = 'connect';
     req.connId = connId;
     req.profileId = connId;
     req.sessionId = connId;
     req.sessionKind = 'browser';
-    this.fillConn(req, cfg, password);
+    this.fillConn(req, cfg, password, driverId);
     return this.sendOpening(req, cfg, canPost).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
   openEditorSession(profileId: string, sessionId: string, tabId: string,
-    cfg: ConnectionConfig, password: string, canPost?: () => boolean): Promise<TestResult> {
+    cfg: ConnectionConfig, password: string, canPost?: () => boolean,
+    driverId: string = 'mysql', initialSchema: string = ''): Promise<TestResult> {
     const req = new RpcRequest();
     req.op = 'openEditorSession';
     req.connId = sessionId;
@@ -254,13 +256,17 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sessionId = sessionId;
     req.sessionKind = 'editor';
     req.tabId = tabId;
-    this.fillConn(req, cfg, password);
+    this.fillConn(req, cfg, password, driverId);
+    if (initialSchema.length > 0) {
+      req.schema = initialSchema;
+    }
     return this.sendOpening(req, cfg, canPost).then((r: RpcResponse): TestResult => toTestResult(r));
   }
 
-  openMetricsSession(profileId: string, cfg: ConnectionConfig, password: string): Promise<TestResult> {
+  openMetricsSession(profileId: string, cfg: ConnectionConfig, password: string,
+    driverId: string = 'mysql'): Promise<TestResult> {
     const req = this.metricsRequest('openMetricsSession', profileId);
-    this.fillConn(req, cfg, password);
+    this.fillConn(req, cfg, password, driverId);
     return activateTlsPermissions(cfg).then(
       (): Promise<RpcResponse> => this.send(req, undefined, METRICS_RPC_DEADLINE_MS)
     ).then((response: RpcResponse): TestResult => {
@@ -297,7 +303,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
 
   listServerProcesses(profileId: string, limit: number): Promise<ServerMetricsCategory<ServerProcessSnapshot>> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-      return Promise.reject(OrcaSqlError.validation('Process metrics limit must be between 1 and 100.'));
+      return Promise.reject(ArkDbError.validation('Process metrics limit must be between 1 and 100.'));
     }
     const req = this.metricsRequest('listServerProcesses', profileId);
     req.metricsLimit = limit;
@@ -541,7 +547,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     return this.shutdownPromise;
   }
 
-  private fillConn(req: RpcRequest, cfg: ConnectionConfig, password: string): void {
+  private fillConn(req: RpcRequest, cfg: ConnectionConfig, password: string, driverId: string): void {
     req.host = cfg.host;
     req.port = cfg.port;
     req.user = cfg.user;
@@ -554,9 +560,8 @@ export class EngineRpcClient implements MetadataCatalogSource {
     req.sslTlsVersions = cfg.ssl.tlsVersions !== undefined ? cfg.ssl.tlsVersions.join(',') : '';
     req.sslCipherSuites = cfg.ssl.cipherSuites !== undefined ? cfg.ssl.cipherSuites : '';
     req.connectTimeoutMs = cfg.connectTimeoutMs;
-    req.charset = cfg.charset;
     req.autocommit = cfg.autocommit;
-    req.driverId = cfg.driverId;
+    req.driverId = driverId;
   }
 
   private editorSessionRequest(op: string, profileId: string, sessionId: string): RpcRequest {
@@ -616,7 +621,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
         return Promise.reject(error as Error);
       }
     }
-    Logger.d(LogTag.Rpc, '-> ' + req.op + ' id=' + id + ' connId=' + req.connId);
+    Logger.d(AppLogTag.Rpc, '-> ' + req.op + ' id=' + id + ' connId=' + req.connId);
     const started = Date.now();
     return new Promise<RpcResponse>(
       (resolve: (r: RpcResponse) => void, reject: (e: Object) => void): void => {
@@ -650,7 +655,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
       try {
         return await responseDeadline.wait((): Promise<RpcResponse> => this.send(req));
       } catch (error) {
-        if (error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Timeout) {
+        if (error instanceof ArkDbError && error.kind === ArkDbErrorKind.Timeout) {
           const pending = this.pending.take(req.id);
           if (pending !== null) pending.reject(error);
           this.cancelOpening(req.id);
@@ -679,7 +684,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   private timeoutRequest(id: number): void {
     const pending = this.pending.take(id);
     if (pending === null) return;
-    const timeout = OrcaSqlError.timeout('RPC request timed out: ' + pending.op);
+    const timeout = ArkDbError.timeout('RPC request timed out: ' + pending.op);
     if (isMetricsDataOperation(pending.op) || pending.op === 'openMetricsSession') {
       pending.reject(timeout);
       this.observeMetricsTimeoutCleanup(pending.profileId);
@@ -691,7 +696,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
   private observeMetricsTimeoutCleanup(profileId: string): void {
     this.closeMetricsSession(profileId).then(
       (): void => {},
-      (error: Object): void => { Logger.w(LogTag.Rpc, 'Server metrics timeout cleanup failed'); }
+      (error: Object): void => { Logger.w(AppLogTag.Rpc, 'Server metrics timeout cleanup failed'); }
     );
   }
 
@@ -727,7 +732,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     }
     const pending = this.pending.get(event.requestId);
     if (pending === null) {
-      Logger.d(LogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
+      Logger.d(AppLogTag.Rpc, 'ignore late event requestId=' + event.requestId + ' event=' + event.event);
       return;
     }
     if (!pending.matchesEvent(event) || pending.onEvent === undefined) {
@@ -771,7 +776,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
     try {
       this.w.terminate();
     } catch (error) {
-      Logger.e(LogTag.Rpc, 'worker termination failed error=' + Logger.errorToken(error as Object));
+      Logger.e(AppLogTag.Rpc, 'worker termination failed error=' + Logger.errorToken(error as Object));
     }
     this.rejectAll(closed);
     this.rejectLifecycleGuards(closed);
@@ -784,11 +789,11 @@ export class EngineRpcClient implements MetadataCatalogSource {
     let diagnostic = 'terminal worker failure signal=' + signal;
     if (exitCode >= 0) diagnostic = diagnostic + ' exitCode=' + exitCode;
     if (cause !== undefined) diagnostic = diagnostic + ' cause=' + Logger.errorToken(cause);
-    Logger.e(LogTag.Rpc, diagnostic + ' error=' + Logger.errorToken(error));
+    Logger.e(AppLogTag.Rpc, diagnostic + ' error=' + Logger.errorToken(error));
     try {
       this.w.terminate();
     } catch (terminateError) {
-      Logger.e(LogTag.Rpc, 'worker termination failed error=' +
+      Logger.e(AppLogTag.Rpc, 'worker termination failed error=' +
         Logger.errorToken(terminateError as Object));
     }
     this.rejectAll(error);
@@ -807,7 +812,7 @@ export class EngineRpcClient implements MetadataCatalogSource {
       const message = error instanceof Error ? error.message : 'Engine Worker failure.';
       this.failureListener(message);
     } catch (listenerError) {
-      Logger.e(LogTag.Rpc, 'worker failure listener failed error=' +
+      Logger.e(AppLogTag.Rpc, 'worker failure listener failed error=' +
         Logger.errorToken(listenerError as Object));
     }
   }
@@ -872,6 +877,7 @@ function validRpcResponse(response: RpcResponse): boolean {
     typeof response.sessionKind === 'string' &&
     typeof response.runId === 'string' &&
     typeof response.statementId === 'string' &&
+    typeof response.driverSucceeded === 'boolean' &&
     typeof response.autocommit === 'boolean' &&
     typeof response.inTransaction === 'boolean' &&
     typeof response.supportsTransactions === 'boolean' &&
@@ -925,32 +931,34 @@ function validRpcEventSequence(event: RpcEvent): boolean {
     (event.event === 'rowChunk' ? event.sequence > 0 : event.sequence >= 0);
 }
 
-function kindFromString(s: string): OrcaSqlErrorKind {
+function kindFromString(s: string): ArkDbErrorKind {
   switch (s) {
     case 'network':
-      return OrcaSqlErrorKind.Network;
+      return ArkDbErrorKind.Network;
     case 'tls':
-      return OrcaSqlErrorKind.Tls;
+      return ArkDbErrorKind.Tls;
     case 'auth':
-      return OrcaSqlErrorKind.Auth;
+      return ArkDbErrorKind.Auth;
     case 'server':
-      return OrcaSqlErrorKind.Server;
+      return ArkDbErrorKind.Server;
     case 'timeout':
-      return OrcaSqlErrorKind.Timeout;
+      return ArkDbErrorKind.Timeout;
     case 'cancelled':
-      return OrcaSqlErrorKind.Cancelled;
+      return ArkDbErrorKind.Cancelled;
     case 'validation':
-      return OrcaSqlErrorKind.Validation;
+      return ArkDbErrorKind.Validation;
+    case 'unsupported':
+      return ArkDbErrorKind.Unsupported;
     default:
-      return OrcaSqlErrorKind.Protocol;
+      return ArkDbErrorKind.Protocol;
   }
 }
 
-/** Rebuild a typed OrcaSqlError from an RpcResponse so kind/code/sqlState survive the bridge. */
-function rpcError(r: RpcResponse, fallback: string): OrcaSqlError {
+/** Rebuild a typed ArkDbError from an RpcResponse so kind/code/sqlState survive the bridge. */
+function rpcError(r: RpcResponse, fallback: string): ArkDbError {
   if (isMetricsOperation(r.op)) validateMetricsResponseEnvelope(r);
   const msg = r.errorMessage.length > 0 ? r.errorMessage : fallback;
   const code = r.errorCode !== 0 ? r.errorCode : undefined;
   const sqlState = r.errorSqlState.length > 0 ? r.errorSqlState : undefined;
-  return new OrcaSqlError(kindFromString(r.errorKind), msg, code, sqlState);
+  return new ArkDbError(kindFromString(r.errorKind), msg, code, sqlState);
 }

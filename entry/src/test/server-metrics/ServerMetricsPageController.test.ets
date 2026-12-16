@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@ohos/hypium';
 import { DbKind, ConnectionProfile } from '../../main/ets/features/connections/model/ConnectionProfile';
 import { TestResult } from '../../main/ets/infrastructure/rpc/EngineRpcClient';
-import { OrcaSqlError, OrcaSqlErrorKind, SslMode, InnoDbSnapshot, QueryActivitySnapshot,
+import { ArkDbError, ArkDbErrorKind, SslMode, InnoDbSnapshot, QueryActivitySnapshot,
   ReplicationSnapshot, ServerMetricsCategory, ServerOverviewSnapshot, ServerProcessSnapshot } from
   '@arkdb/mysql';
 import { ServerMetricsLoadState } from
@@ -66,7 +66,7 @@ class FakePagePort implements ServerMetricsPagePort {
     this.operations.push('overview');
     return this.next(this.overviewResults,
       (): Promise<ServerMetricsCategory<ServerOverviewSnapshot>> =>
-        Promise.reject(OrcaSqlError.protocol('unplanned overview')));
+        Promise.reject(ArkDbError.protocol('unplanned overview')));
   }
 
   listServerProcesses(profileId: string,
@@ -74,28 +74,28 @@ class FakePagePort implements ServerMetricsPagePort {
     this.operations.push('processes');
     return this.next(this.processResults,
       (): Promise<ServerMetricsCategory<ServerProcessSnapshot>> =>
-        Promise.reject(OrcaSqlError.protocol('unplanned processes')));
+        Promise.reject(ArkDbError.protocol('unplanned processes')));
   }
 
   readInnoDbMetrics(profileId: string): Promise<ServerMetricsCategory<InnoDbSnapshot>> {
     this.operations.push('innodb');
     return this.next(this.innoDbResults,
       (): Promise<ServerMetricsCategory<InnoDbSnapshot>> =>
-        Promise.reject(OrcaSqlError.protocol('unplanned innodb')));
+        Promise.reject(ArkDbError.protocol('unplanned innodb')));
   }
 
   readQueryActivity(profileId: string): Promise<ServerMetricsCategory<QueryActivitySnapshot>> {
     this.operations.push('query-activity');
     return this.next(this.queryActivityResults,
       (): Promise<ServerMetricsCategory<QueryActivitySnapshot>> =>
-        Promise.reject(OrcaSqlError.protocol('unplanned query activity')));
+        Promise.reject(ArkDbError.protocol('unplanned query activity')));
   }
 
   readReplicationStatus(profileId: string): Promise<ServerMetricsCategory<ReplicationSnapshot>> {
     this.operations.push('replication');
     return this.next(this.replicationResults,
       (): Promise<ServerMetricsCategory<ReplicationSnapshot>> =>
-        Promise.reject(OrcaSqlError.protocol('unplanned replication')));
+        Promise.reject(ArkDbError.protocol('unplanned replication')));
   }
 
   private next<T>(values: Promise<T>[], fallback: () => Promise<T>): Promise<T> {
@@ -203,7 +203,7 @@ export default function serverMetricsPageControllerTest(): void {
 
     it('stopsTheReplacementOpenWhenThePreviousMetricsCloseFails', 0, async () => {
       const port = new FakePagePort();
-      port.closeMetricsResults.push(Promise.reject(OrcaSqlError.network('raw metrics close failure')));
+      port.closeMetricsResults.push(Promise.reject(ArkDbError.network('raw metrics close failure')));
       const controller = new ServerMetricsPageController(port);
       let rejected = false;
 
@@ -215,13 +215,13 @@ export default function serverMetricsPageControllerTest(): void {
       expect(rejected).assertTrue();
       expect(controller.renderModel.opening).assertFalse();
       expect(controller.renderModel.profileId).assertEqual('next');
-      expect(controller.renderModel.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Network);
+      expect(controller.renderModel.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Network);
       expect(port.operations.join(',')).assertEqual('password,open-metrics,close-metrics');
     });
 
     it('returnsAFinalCloseFailureToProfileTeardownCallers', 0, async () => {
       const port = new FakePagePort();
-      port.closeProfileResults.push(Promise.reject(OrcaSqlError.protocol('raw profile close failure')));
+      port.closeProfileResults.push(Promise.reject(ArkDbError.protocol('raw profile close failure')));
       const controller = new ServerMetricsPageController(port);
       let rejected = false;
 
@@ -265,7 +265,7 @@ export default function serverMetricsPageControllerTest(): void {
         const port = new FakePagePort();
         const diagnostics: string[] = [];
         let capability = true;
-        port.openResults.push(Promise.reject(OrcaSqlError.network('raw open failure')));
+        port.openResults.push(Promise.reject(ArkDbError.network('raw open failure')));
         const controller = new ServerMetricsPageController(port,
           (): void => {}, (diagnostic: string): void => { diagnostics.push(diagnostic); });
 
@@ -273,7 +273,7 @@ export default function serverMetricsPageControllerTest(): void {
 
         expect(capability).assertTrue();
         expect(controller.renderModel.viewModel).assertNull();
-        expect(controller.renderModel.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Network);
+        expect(controller.renderModel.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Network);
         expect(JSON.stringify(controller.renderModel).indexOf('raw open failure')).assertEqual(-1);
         expect(diagnostics.length).assertEqual(0);
       });
@@ -281,7 +281,7 @@ export default function serverMetricsPageControllerTest(): void {
     it('waitsForCurrentOpenFailureCleanupBeforeAllowingARetry', 0, async () => {
       const port = new FakePagePort();
       const close = new Deferred<void>();
-      port.openResults.push(Promise.reject(OrcaSqlError.timeout('open timed out')));
+      port.openResults.push(Promise.reject(ArkDbError.timeout('open timed out')));
       port.closeMetricsResults.push(close.promise);
       const controller = new ServerMetricsPageController(port);
 
@@ -291,7 +291,7 @@ export default function serverMetricsPageControllerTest(): void {
 
       expect(opening === repeated).assertTrue();
       expect(controller.renderModel.opening).assertFalse();
-      expect(controller.renderModel.lifecycleErrorKind).assertEqual(OrcaSqlErrorKind.Timeout);
+      expect(controller.renderModel.lifecycleErrorKind).assertEqual(ArkDbErrorKind.Timeout);
       expect(port.operations.join(',')).assertEqual('password,open-metrics,close-metrics');
 
       close.resolve();
@@ -305,7 +305,7 @@ export default function serverMetricsPageControllerTest(): void {
 
     it('publishesRefreshAndPollingErrorsWithoutLeakingRawErrorText', 0, async () => {
       const refreshPort = new FakePagePort();
-      refreshPort.overviewResults.push(Promise.reject(OrcaSqlError.network('raw refresh failure')));
+      refreshPort.overviewResults.push(Promise.reject(ArkDbError.network('raw refresh failure')));
       const refreshController = new ServerMetricsPageController(refreshPort);
       await refreshController.open(profile('refresh'));
 
@@ -314,7 +314,7 @@ export default function serverMetricsPageControllerTest(): void {
       expect(refreshController.renderModel.viewModel!.state.status)
         .assertEqual(ServerMetricsLoadState.Disconnected);
       expect(refreshController.renderModel.viewModel!.state.lifecycleErrorKind)
-        .assertEqual(OrcaSqlErrorKind.Network);
+        .assertEqual(ArkDbErrorKind.Network);
       expect(JSON.stringify(refreshController.renderModel).indexOf('raw refresh failure')).assertEqual(-1);
 
       const pollPort = new FakePagePort();
@@ -326,7 +326,7 @@ export default function serverMetricsPageControllerTest(): void {
 
       expect(pollController.renderModel.viewModel!.state.status).assertEqual(ServerMetricsLoadState.Error);
       expect(pollController.renderModel.viewModel!.state.overview.errorKind)
-        .assertEqual(OrcaSqlErrorKind.Server);
+        .assertEqual(ArkDbErrorKind.Server);
       await pollController.disposeForTransition('');
     });
 
@@ -359,11 +359,11 @@ function openResult(): TestResult {
 }
 
 function enqueueNonFatalFailures(port: FakePagePort): void {
-  port.overviewResults.push(Promise.reject(OrcaSqlError.server('raw overview failure', 1000, '42000')));
-  port.processResults.push(Promise.reject(OrcaSqlError.server('raw process failure', 1001, '42000')));
-  port.innoDbResults.push(Promise.reject(OrcaSqlError.server('raw innodb failure', 1002, '42000')));
-  port.queryActivityResults.push(Promise.reject(OrcaSqlError.server('raw query failure', 1003, '42000')));
-  port.replicationResults.push(Promise.reject(OrcaSqlError.server('raw replication failure', 1004, '42000')));
+  port.overviewResults.push(Promise.reject(ArkDbError.server('raw overview failure', 1000, '42000')));
+  port.processResults.push(Promise.reject(ArkDbError.server('raw process failure', 1001, '42000')));
+  port.innoDbResults.push(Promise.reject(ArkDbError.server('raw innodb failure', 1002, '42000')));
+  port.queryActivityResults.push(Promise.reject(ArkDbError.server('raw query failure', 1003, '42000')));
+  port.replicationResults.push(Promise.reject(ArkDbError.server('raw replication failure', 1004, '42000')));
 }
 
 async function flush(): Promise<void> {

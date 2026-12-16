@@ -7,7 +7,7 @@
       {
         "name": "Validate and install the approved archive",
         "shell": "bash",
-        "run": "node tools/release-cli.mjs setup-harmonyos --input docs/release/hosted-setup-input.json"
+        "run": "node tools/release/release-cli.mjs setup-harmonyos --input release/config/hosted-setup-input.json"
       }
     ]
   }
