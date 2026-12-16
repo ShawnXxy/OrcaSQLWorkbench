@@ -241,7 +241,7 @@ test('active strict rules, no force/delete, no bypass, and Actions/job permissio
     (s) => { s.ruleset.enforcement = 'evaluate'; },
     (s) => { s.ruleset.bypass_actors = [{ actor_type: 'RepositoryRole', actor_id: 5 }]; },
     (s) => { s.actionsPr = false; },
-    (s) => { s.writerPush = false; },
+    (s) => { s.writerRepository.permissions = { push: false }; },
     (s) => { s.run.head_sha = base; },
     (s) => { s.run.event = 'pull_request'; },
     (s) => { s.job.conclusion = 'skipped'; },
@@ -261,6 +261,21 @@ test('active strict rules, no force/delete, no bypass, and Actions/job permissio
   };
   await assert.rejects(denied.run('--create'), /HTTP 403/);
   assert.equal(denied.writes.length, 0);
+});
+
+test('installation tokens without repository permissions succeed in --create while explicit push denial fails closed', async () => {
+  const installation = fixture();
+  delete installation.state.writerRepository.permissions;
+  const created = await installation.run('--create');
+  assert.equal(created.status, 'created-pr');
+  assert.equal(installation.writes.length, 3);
+  for (const permissions of [{ push: false }, null]) {
+    const denied = fixture();
+    denied.state.writerRepository.permissions = permissions;
+    await assert.rejects(denied.run('--create'),
+      /Actions PR creation and the job write permissions must be ready before any branch\/PR write\./);
+    assert.equal(denied.writes.length, 0);
+  }
 });
 
 test('foreign, ambiguous and closed heads/PRs are preserved; failed reads are not treated as absence', async () => {
@@ -388,7 +403,8 @@ function fixture(channel = 'stage', identities = {}) {
   const writes = [];
   const state = {
     sourceHead: source, baseSha: base, protected: true, checkout: source, dirty: '', ancestry: 'identical',
-    writerPush: true, actionsPr: true, head: null, headReadStatus: 404, headBranch, pulls: [], receipt,
+    writerRepository: { full_name: BRANCH_REPOSITORY, permissions: { push: true } }, actionsPr: true,
+    head: null, headReadStatus: 404, headBranch, pulls: [], receipt,
     repository: { full_name: BRANCH_REPOSITORY, private: false, default_branch: 'master' },
     rules: [
       ...['pull_request', 'non_fast_forward', 'deletion'].map((type) => ({ type, ruleset_id: 7 })),
@@ -432,7 +448,7 @@ function fixture(channel = 'stage', identities = {}) {
   };
   const writer = async (method, path, body) => {
     if (method === 'GET' && path === prefix) {
-      return { full_name: BRANCH_REPOSITORY, permissions: { push: state.writerPush } };
+      return state.writerRepository;
     }
     writes.push({ method, path, body });
     assert.equal(method, 'POST');

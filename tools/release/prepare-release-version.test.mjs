@@ -604,6 +604,26 @@ test('unapproved policy, visibility drift, stale candidates, untrusted checks, a
   }
 });
 
+test('installation tokens without repository permissions succeed in --create while explicit push denial fails closed', async (t) => {
+  const installation = await fixture(t);
+  const checked = await installation.run('--check');
+  installation.bind(checked);
+  delete installation.state.writerRepository.permissions;
+  const created = await installation.run('--create');
+  assert.equal(created.status, 'created-pr');
+  assert.equal(installation.state.pulls.length, 1);
+  assert(installation.writes.length > 0);
+  for (const permissions of [{ push: false }, null]) {
+    const denied = await fixture(t);
+    const plan = await denied.run('--check');
+    denied.bind(plan);
+    denied.state.writerRepository.permissions = permissions;
+    await assert.rejects(denied.run('--create'),
+      /Actions PR creation and the job write permissions must be ready before any branch\/PR write\./);
+    assert.equal(denied.writes.length, 0);
+  }
+});
+
 test('read-only planning needs no rule-writer details but creation rechecks the full controls', async (t) => {
   const { verifyVersionPreparation } = await load();
   const f = await fixture(t);
@@ -985,7 +1005,8 @@ async function fixture(t, {
     repository, head_repository: { full_name: BRANCH_REPOSITORY } };
   const event = { repository, workflow_run: structuredClone(trigger) };
   const state = {
-    repository: { ...repository },
+    repository: structuredClone(repository),
+    writerRepository: structuredClone(repository),
     sourceHead: sourceSha, sourceBranch: branch, protected: true, bypass: [], actionsPr: true,
     trigger, producer: { id: 91, run_attempt: 1, event: 'workflow_run', path: VERSION_WORKFLOW,
       head_sha: policySha, head_branch: 'master', status: 'in_progress', conclusion: null,
@@ -1051,6 +1072,7 @@ async function fixture(t, {
     throw new Error(`unexpected fixture read ${path}`);
   };
   const writer = async (method, path, body) => {
+    if (method === 'GET' && path === prefix) return state.writerRepository;
     if (method === 'GET') return api(method, path);
     writes.push({ method, path, body: structuredClone(body) });
     if (method === 'POST' && path === `${prefix}/git/blobs`) {
