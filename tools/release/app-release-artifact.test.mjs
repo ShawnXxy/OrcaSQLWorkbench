@@ -48,7 +48,7 @@ test('APP metadata rejects renamed HAPs and inconsistent nested identities', () 
   for (const [field, value] of [
     ['bundleName', 'dev.example.foreign'], ['vendor', 'Foreign'], ['versionName', '0.2.0'],
     ['versionCode', 1000002], ['debug', true], ['buildMode', 'debug'],
-    ['compileSdkVersion', 'other'], ['minAPIVersion', 60101023]
+    ['compileSdkVersion', '6.1.1.125'], ['compileSdkVersion', 'other'], ['minAPIVersion', 60101023]
   ]) {
     assert.throws(() => api.inspectAppArchive(appFixture({ moduleApp: { [field]: value } }), application),
       /APP|module|release/);
@@ -91,9 +91,12 @@ test('APP manifests project runtime paths out and preserve the unsigned and sign
   assert.equal(unsigned.artifact.path, undefined);
   assert.deepEqual(api.validateAppManifest(JSON.parse(JSON.stringify(unsigned)), { signed: false }), unsigned);
   const signature = { state: 'signed', signerSha256: 'd'.repeat(64), profileSha256: 'e'.repeat(64),
-    verifier: 'harmonyos-hap-sign-tool-6.1.1.125' };
+    verifier: 'harmonyos-hap-sign-tool-26.0.0.105' };
   const signed = api.createAppManifest({ identity, application, artifact, signature });
   assert.deepEqual(api.validateAppManifest(signed, { signed: true }).signature, signature);
+  assert.throws(() => api.validateAppManifest({
+    ...signed, signature: { ...signature, verifier: 'harmonyos-hap-sign-tool-6.1.1.125' }
+  }, { signed: true }));
   assert.throws(() => api.validateAppManifest(signed, { signed: false }));
   assert.throws(() => api.validateAppManifest(unsigned, { signed: true }));
 });

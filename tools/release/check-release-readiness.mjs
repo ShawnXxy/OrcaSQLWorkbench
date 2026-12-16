@@ -394,10 +394,10 @@ export async function releaseConfigurationReadiness(root = DEFAULT_ROOT) {
     ['references', 'non-empty string array']
   ], 'local APP build', violations);
   if (localAppBuildReady && (localAppBuild.source !== 'installed-deveco' ||
-      localAppBuild.platform !== 'win32' || localAppBuild.sdkVersion !== '6.1.1.125' ||
-      localAppBuild.apiLevel !== 24 || localAppBuild.product !== 'default' ||
+      localAppBuild.platform !== 'win32' || localAppBuild.sdkVersion !== '26.0.0.105' ||
+      localAppBuild.apiLevel !== 26 || localAppBuild.product !== 'default' ||
       localAppBuild.buildMode !== 'release')) {
-    violations.push('local APP build: the inspected Windows API-24 default release contract is required');
+    violations.push('local APP build: the inspected Windows API-26 default release contract is required');
     localAppBuildReady = false;
   }
   const unsignedProfileReady = Array.isArray(buildProfileValues?.signingConfigs) &&

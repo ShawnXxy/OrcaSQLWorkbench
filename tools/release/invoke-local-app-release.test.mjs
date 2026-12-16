@@ -124,6 +124,7 @@ test('local PowerShell handoff gives secrets only to the signing child and prese
   assert.deepEqual(observed[0].secrets, []);
   assert.equal(observed[0].enabled, undefined);
   assert.equal(observed[1].receivedExpected, true);
+  assert.deepEqual(observed[1].sdk, { toolchainVersion: '26.0.0.105', apiLevel: 26, compatibleVersion: 24 });
   assert.equal(observed[1].secrets.length, 5);
   assert.equal(observed[1].enabled, 'true');
   assert.equal((await readFile(fixture.prompts, 'utf8')).trim().split('\n').length, 2);
@@ -448,6 +449,8 @@ const record = path.join(directory,'observed.json');
 const observed = fs.existsSync(record) ? JSON.parse(fs.readFileSync(record)) : [];
 const secrets = Object.keys(process.env).filter(key=>key.startsWith('HARMONYOS_'));
 observed.push({stage,secrets,enabled:process.env.RELEASE_SIGNING_ENABLED,temporaryDirectory:input.temporaryDirectory,
+  sdk: input.sdk ? { toolchainVersion: input.sdk.toolchainVersion, apiLevel: input.sdk.apiLevel,
+    compatibleVersion: input.sdk.compatibleVersion } : undefined,
   secretLengths:Object.fromEntries(secrets.map(name=>[name,process.env[name].length])),
   environmentCharacters:1+Object.entries(process.env).reduce((total,[name,value])=>total+name.length+value.length+2,0),
   receivedExpected: stage === 'materialize-signing' &&

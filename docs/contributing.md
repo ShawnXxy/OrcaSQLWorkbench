@@ -4,7 +4,7 @@
 |---|---|
 | **Audience** | Anyone changing code or documentation in this repository |
 | **Companion docs** | [`architecture.md`](architecture.md) · [`roadmap.md`](roadmap.md) · [`README.md`](README.md) |
-| **Last updated** | 2026-10-24 |
+| **Last updated** | 2026-12-17 |
 
 ---
 
@@ -16,7 +16,7 @@
 | **Node.js** | **≥ 22.19.0** | Runs repository tooling, including the native incremental CRC32 used for streamed toolchain extraction. |
 | **Chromium** | Installed by the locked Playwright development dependency | Runs the SQL editor browser regressions in the standard local and CI gate. |
 
-The repository tooling runs on Node; the SQL editor browser tests also launch Chromium. Everything that compiles ArkTS needs DevEco Studio or an equivalent Command Line Tools installation. The verified local set is DevEco Studio `6.1.1.300`, SDK `6.1.1(24)`, Hvigor `6.24.4`, ohpm `6.1.2.285`, and bundled Node.js `18.20.1`; see [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
+The repository tooling runs on Node; the SQL editor browser tests also launch Chromium. Everything that compiles ArkTS needs DevEco Studio or an equivalent Command Line Tools installation. The historical verified local set in `localVerification` is DevEco Studio `6.1.1.300`, SDK `6.1.1(24)`, Hvigor `6.24.4`, ohpm `6.1.2.285`, and bundled Node.js `18.20.1`; the current local APP release and signing pin uses installed DevEco Studio `26.0.0.851` (SDK `26.0.0.105` / API 26, JBR `25.0.2`) while keeping `build-profile.json5` compatible/target SDK at `6.1.1(24)`. See [`release/toolchain-evidence.md`](release/toolchain-evidence.md).
 
 `tools/harmonyos/run-hvigor.mjs` resolves the executable from an explicit `--hvigorw` argument, then `HARMONYOS_HVIGORW`, then `DEVECO_HOME`. On Windows, `DEVECO_HOME` defaults to `C:\Program Files\Huawei\DevEco Studio`. Set `DEVECO_SDK_HOME` when the SDK is outside that installation.
 
@@ -161,7 +161,7 @@ Release signing uses the existing guarded SDK provider with secrets supplied onl
 
 ### Local APP release with manual AGC upload
 
-This route uses the installed Windows DevEco Studio SDK `6.1.1.125` / API 24 and JBR `21.0.8`. It does not download the hosted CLI, use the unsigned CI workflow, or upload to AGC. Node `>=22.19.0` and PowerShell `>=7.2` (`pwsh`) must be available.
+This route uses the installed Windows DevEco Studio `26.0.0.851` with SDK `26.0.0.105` / API 26 and JBR `25.0.2`, while keeping `build-profile.json5` compatible/target SDK at `6.1.1(24)` (API 24). It does not download the hosted CLI, use the unsigned CI workflow, or upload to AGC. Node `>=22.19.0` and PowerShell `>=7.2` (`pwsh`) must be available.
 
 The shared policy now records `dev.orcas.orcasql`, vendor `Orcas`, and the first preview `0.1.0` / versionCode `1000001`. The `vendor` field does not change the AGC account's developer display name. `@arkdb/mysql` is independently versioned upstream and currently pinned at `1.1.0`; application version preparation does not upgrade the driver. Each new release needs an explicit increasing versionCode mapping; stable versions do not reset the counter. Hosted acquisition, GitHub Release and AGC publication remain unapproved.
 

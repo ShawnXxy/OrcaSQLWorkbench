@@ -1444,7 +1444,7 @@ async function appSigningFixture(t) {
   adapter.provider.inspectSignature = ({ artifact }) => ({
     state: artifact.sha256 === digest(bytes) ? 'unsigned' : 'signed',
     sha256: artifact.sha256, signerSha256: signer, profileSha256: 'f'.repeat(64),
-    verifier: 'harmonyos-hap-sign-tool-6.1.1.125'
+    verifier: 'harmonyos-hap-sign-tool-26.0.0.105'
   });
   return { ...fixture, signedApp };
 }
