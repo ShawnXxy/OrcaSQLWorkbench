@@ -11,7 +11,7 @@
     "approved": true,
     "tagPattern": "^v(?<versionName>(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))(?:-rc\\.[1-9][0-9]*)?$",
     "versionNameMapping": "{\"capture\":\"versionName\"}",
-    "versionCodeMapping": "{\"values\":{\"v0.1.0\":1000001}}",
+    "versionCodeMapping": "{\"values\":{\"v0.1.0\":1000001,\"v0.2.0-rc.1\":1000002}}",
     "maximumVersionCode": 2147483647,
     "preReleasePolicy": "reject",
     "updateCorePackageVersion": false,
@@ -47,8 +47,20 @@
   },
   "signing": {
     "approved": true,
-    "configurationFields": ["storeFile", "storePassword", "keyPassword", "keyAlias", "certpath", "profile", "signAlg"],
-    "fileTypes": [".p12", ".cer", ".p7b"],
+    "configurationFields": [
+      "storeFile",
+      "storePassword",
+      "keyPassword",
+      "keyAlias",
+      "certpath",
+      "profile",
+      "signAlg"
+    ],
+    "fileTypes": [
+      ".p12",
+      ".cer",
+      ".p7b"
+    ],
     "secretNames": [
       "HARMONYOS_KEYSTORE_BASE64",
       "HARMONYOS_STORE_PASSWORD",
