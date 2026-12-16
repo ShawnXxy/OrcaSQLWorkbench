@@ -21,6 +21,16 @@
       "versionName": "0.2.0",
       "versionCode": 1000003,
       "headSha": "53a76c6adbecfc8f8e8b4151445f12d93f055e74"
+    },
+    {
+      "branch": "stage",
+      "sourceSha": "ad379a249418461b44d1bc805e705b97fdd9b4ba",
+      "baselineTag": "v0.1.0",
+      "baselineSha": "c683fedfd98792fd26f2c5a1cb4e43326d398424",
+      "tag": "v0.2.1-rc.1",
+      "versionName": "0.2.1",
+      "versionCode": 1000004,
+      "headSha": "23bbc05e484a5e5506056ddafef54a87710c03de"
     }
   ]
 }
