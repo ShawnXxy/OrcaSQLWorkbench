@@ -1,5 +1,16 @@
 {
   "schemaVersion": 1,
   "floor": 1000001,
-  "reservations": []
+  "reservations": [
+    {
+      "branch": "stage",
+      "sourceSha": "84b48d01f5d52178b0843ce943b098e9ed8e1b1a",
+      "baselineTag": "v0.1.0",
+      "baselineSha": "c683fedfd98792fd26f2c5a1cb4e43326d398424",
+      "tag": "v0.2.0-rc.1",
+      "versionName": "0.2.0",
+      "versionCode": 1000002,
+      "headSha": "457735915c02a468b65eb6d17b3caff67277a624"
+    }
+  ]
 }
