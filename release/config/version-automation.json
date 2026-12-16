@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "approved": false,
+  "approved": true,
   "ledgerBranch": "release-version-ledger",
   "breakingChange": "major",
   "nonConventionalCommits": "patch-with-warning"

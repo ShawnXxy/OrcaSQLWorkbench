@@ -10,8 +10,8 @@ This guide explains the main paths. The [implementation reference](implementatio
 |---|---|---|
 | Pull-request checks | Node regressions, signing-material checks, and trusted branch-policy checks | These checks do not compile ArkTS or prove device behavior. |
 | Local APP release | Build, package inspection, shared signing, and signature verification | The owner supplies approved inputs and completes the manual AGC handoff. |
-| Branch promotion | Fixed-source promotion PRs | Disabled in the documented private-Free/manual mode. |
-| Version preparation | Version planning, shared code allocation, and version-only PRs | The policy is unapproved; activation is separate. |
+| Branch promotion | Fixed-source promotion PRs | Guarded by `BRANCH_PROMOTION_ENABLED`, public-repository identity, and active rulesets; disabled until activated. |
+| Version preparation | Version planning, shared code allocation, and version-only PRs | `release/config/version-automation.json` and the RC-compatible `tagPattern` are approved; activation via `RELEASE_VERSIONING_ENABLED` and live verification are separate. |
 | Hosted builds | A guarded manual unsigned HAP build that verifies and copies the pinned ArkDB HAR | Approved acquisition and hosted execution remain unestablished. |
 | Publication | Retired Workbench HAR publication and guarded AppGallery orchestration | Driver publication belongs to ArkDB; there is no active APP publishing workflow or complete default AppGallery provider. |
 

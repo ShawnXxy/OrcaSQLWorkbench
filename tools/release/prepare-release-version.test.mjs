@@ -570,10 +570,19 @@ test('manifest-only promotions retain functional source configuration', async (t
   }
 });
 
-test('unapproved policy, stale candidates, untrusted checks, and missing protection stop all remote writes', async (t) => {
+test('unapproved policy, visibility drift, stale candidates, untrusted checks, and missing protection stop all remote writes', async (t) => {
   const unapproved = await fixture(t, { approved: false });
   await assert.rejects(unapproved.run('--check'), /explicitly approved/);
   assert.equal(unapproved.writes.length, 0);
+  for (const change of [{ private: true }, { default_branch: 'test' }, { full_name: 'fixture/other' }]) {
+    const f = await fixture(t);
+    const checked = await f.run('--check');
+    f.bind(checked);
+    Object.assign(f.state.repository, change);
+    await assert.rejects(f.run('--check'), /unchanged public repository/);
+    await assert.rejects(f.run('--create'), /unchanged public repository/);
+    assert.equal(f.writes.length, 0);
+  }
   const mutations = [
     f => { f.state.sourceHead = 'f'.repeat(40); },
     f => { f.event.workflow_run.event = 'pull_request'; },
@@ -969,13 +978,14 @@ async function fixture(t, {
     GITHUB_WORKFLOW_REF: `${BRANCH_REPOSITORY}/${VERSION_WORKFLOW}@refs/heads/master`,
     GITHUB_RUN_ID: '91', GITHUB_RUN_ATTEMPT: '1'
   };
-  const repository = { full_name: BRANCH_REPOSITORY, private: true, default_branch: 'master',
+  const repository = { full_name: BRANCH_REPOSITORY, private: false, default_branch: 'master',
     permissions: { push: true } };
   const trigger = { id: 77, run_attempt: 1, event: 'push', path: '.github/workflows/sql-editor-checks.yml',
     name: 'SQL editor checks', status: 'completed', conclusion: 'success', head_sha: sourceSha, head_branch: branch,
     repository, head_repository: { full_name: BRANCH_REPOSITORY } };
   const event = { repository, workflow_run: structuredClone(trigger) };
   const state = {
+    repository: { ...repository },
     sourceHead: sourceSha, sourceBranch: branch, protected: true, bypass: [], actionsPr: true,
     trigger, producer: { id: 91, run_attempt: 1, event: 'workflow_run', path: VERSION_WORKFLOW,
       head_sha: policySha, head_branch: 'master', status: 'in_progress', conclusion: null,
@@ -995,7 +1005,7 @@ async function fixture(t, {
   const reference = (ref, sha) => ({ ref: `refs/heads/${ref}`, object: { type: 'commit', sha } });
   const api = async (method, path) => {
     assert.equal(method, 'GET', 'the preflight adapter must remain read-only');
-    if (path === prefix) return repository;
+    if (path === prefix) return state.repository;
     if (path === `${prefix}/actions/permissions/workflow`) return { can_approve_pull_request_reviews: state.actionsPr };
     if (path === `${prefix}/actions/runs/77`) return state.trigger;
     if (path === `${prefix}/actions/runs/${state.producer.id}`) return state.producer;
