@@ -1,3 +1,4 @@
+import { SslMode } from '@arkdb/mysql';
 import { DbKind } from './ConnectionProfile';
 
 /** Grouping for the engine picker gallery (DBeaver-style categories). */
@@ -15,9 +16,12 @@ export enum DbCategory {
  * rewriting the dialog.
  *
  * Capability flags drive what the settings form renders:
- *  - supportsSsl    → show the SSL / TLS tab
- *  - supportsSchema → offer a default-schema field
- *  - usesFile       → file-based engine (e.g. SQLite): path instead of host/port
+ *  - supportsSsl             → show the SSL / TLS tab
+ *  - supportsSchema          → offer a default-schema / default-database field
+ *  - usesFile                → file-based engine (e.g. SQLite): path instead of host/port
+ *  - supportsAutocommitToggle → engine supports session-level SET autocommit toggling
+ *  - supportsEvents          → metadata browser includes scheduled events
+ *  - catalogIsDatabase       → connection profile targets a database; reconnect to switch it
  * `available: false` engines are reserved — shown in the picker but disabled.
  */
 export interface DbDriver {
@@ -31,5 +35,10 @@ export interface DbDriver {
   supportsSsl: boolean;
   supportsSchema: boolean;
   usesFile: boolean;
+  supportsAutocommitToggle: boolean;
+  supportsEvents: boolean;
+  catalogIsDatabase: boolean;
+  sslModes: SslMode[];
+  defaultSslMode: SslMode;
   tagline: ResourceStr;
 }

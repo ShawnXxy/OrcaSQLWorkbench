@@ -1,9 +1,0 @@
-{
-  "name": "@arkdb/mysql",
-  "version": "1.0.0",
-  "description": "Pure-ArkTS MySQL/MariaDB driver for HarmonyOS — headless, UI-free HAR. Part of the @arkdb driver family.",
-  "main": "Index.ets",
-  "author": "",
-  "license": "Apache-2.0",
-  "dependencies": {}
-}

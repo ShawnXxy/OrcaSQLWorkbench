@@ -1,4 +1,4 @@
-import { OrcaSqlError, OrcaSqlErrorKind } from '@arkdb/mysql';
+import { ArkDbError, ArkDbErrorKind } from '@arkdb/mysql';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { ServerMetricsViewModel, ServerMetricsSource } from './ServerMetricsViewModel';
@@ -10,7 +10,7 @@ export class ServerMetricsPaneRenderModel {
   serverProduct: string = '';
   serverVersion: string = '';
   opening: boolean = false;
-  lifecycleErrorKind: OrcaSqlErrorKind | null = null;
+  lifecycleErrorKind: ArkDbErrorKind | null = null;
   lifecycleErrorCode: number | null = null;
   lifecycleErrorSqlState: string | null = null;
 }
@@ -31,7 +31,7 @@ export class ServerMetricsPageController {
   private serverProduct: string = '';
   private serverVersion: string = '';
   private opening: boolean = false;
-  private lifecycleErrorKind: OrcaSqlErrorKind | null = null;
+  private lifecycleErrorKind: ArkDbErrorKind | null = null;
   private lifecycleErrorCode: number | null = null;
   private lifecycleErrorSqlState: string | null = null;
   private openGeneration: number = 0;
@@ -214,13 +214,13 @@ export class ServerMetricsPageController {
   }
 
   private setLifecycleError(error: Object): void {
-    if (error instanceof OrcaSqlError) {
+    if (error instanceof ArkDbError) {
       this.lifecycleErrorKind = error.kind;
       this.lifecycleErrorCode = error.code === undefined ? null : error.code;
       this.lifecycleErrorSqlState = error.sqlState === undefined ? null : error.sqlState;
       return;
     }
-    this.lifecycleErrorKind = OrcaSqlErrorKind.Protocol;
+    this.lifecycleErrorKind = ArkDbErrorKind.Protocol;
     this.lifecycleErrorCode = null;
     this.lifecycleErrorSqlState = null;
   }

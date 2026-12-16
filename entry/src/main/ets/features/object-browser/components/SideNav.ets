@@ -21,7 +21,7 @@ export struct SideNav {
   onAction: (row: TreeRow, action: ObjectBrowserAction) => void =
     (row: TreeRow, action: ObjectBrowserAction): void => {};
 
-  private labelColor(row: TreeRow): string {
+  private labelColor(row: TreeRow): ResourceColor {
     if (row.kind === TreeKind.Connection && row.connState !== 'connected' && row.connState !== 'connecting') {
       return AppColors.muted;
     }

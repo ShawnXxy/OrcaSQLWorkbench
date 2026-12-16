@@ -3,16 +3,14 @@ applyTo: "**"
 ---
 # Mermaid AI Skills
 
-When the user asks to create, edit, or visualize any diagram, use the Mermaid
-VS Code extension tools and commands described below.
+When the user asks to create, edit, or visualize any diagram, use the Mermaid VS Code extension tools and commands described below.
 
 ## Workflow
 
 1. Determine the diagram type and generate Mermaid syntax.
 2. Write the diagram to a `.mmd` file in the project.
 3. Validate syntax: correct first-line keyword, arrow types, balanced brackets.
-4. Preview via the Mermaid extension — open the `.mmd` file (auto-preview) or run
-   **MermaidChart: Preview Diagram** (`mermaidChart.preview`).
+4. Preview via the Mermaid extension — open the `.mmd` file (auto-preview) or run **MermaidChart: Preview Diagram** (`mermaidChart.preview`).
 
 ## LM Tools — call these for every diagram interaction
 
@@ -22,8 +20,7 @@ VS Code extension tools and commands described below.
 
 ## VS Code Commands
 
-Invoke via Command Palette or the VS Code command API (GitHub Copilot in VS Code only).
-Do not invent command IDs. Prefer writing/editing `.mmd` files when a command is not needed.
+Invoke via Command Palette or the VS Code command API (GitHub Copilot in VS Code only). Do not invent command IDs. Prefer writing/editing `.mmd` files when a command is not needed.
 
 ### Diagram editing & preview
 - **Preview** (`mermaidChart.preview`) — preview the active Mermaid editor (`.mmd` / `.mermaid` must be open).
@@ -51,8 +48,7 @@ Do not invent command IDs. Prefer writing/editing `.mmd` files when a command is
 ### Review Mermaid Sync
 For diagrams updated by the Mermaid Chart GitHub Sync app (or pre-commit regenerate):
 - **Review Mermaid Sync** (`mermaidChart.reviewAppCommits`) — start / open the review flow.
-- **Regenerate with Mermaid AI** (`mermaidChart.regenerateDiagramWithMermaidAI`) — regenerate from source references.
-Do not manually rewrite diagrams managed by this workflow. Accept/reject/diff UI actions stay in the extension UI.
+- **Regenerate with Mermaid AI** (`mermaidChart.regenerateDiagramWithMermaidAI`) — regenerate from source references. Do not manually rewrite diagrams managed by this workflow. Accept/reject/diff UI actions stay in the extension UI.
 
 ### Install / update this pack
 - **MermaidChart: Install AI Skills…** (`mermaidChart.installAiSkills`)

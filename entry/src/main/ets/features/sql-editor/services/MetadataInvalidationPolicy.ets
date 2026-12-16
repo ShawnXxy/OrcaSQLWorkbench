@@ -1,7 +1,14 @@
+import { RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
+
 export function mayChangeMetadata(sql: string): boolean {
   const keyword = leadingKeyword(sql);
   return keyword === 'CREATE' || keyword === 'ALTER' || keyword === 'DROP' ||
     keyword === 'RENAME' || keyword === 'TRUNCATE';
+}
+
+export function shouldInvalidateMetadataAfterExecution(response: RpcResponse,
+  workerAvailable: boolean, sql: string): boolean {
+  return workerAvailable && response.driverSucceeded && mayChangeMetadata(sql);
 }
 
 function leadingKeyword(sql: string): string {

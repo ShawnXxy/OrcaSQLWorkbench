@@ -1,7 +1,7 @@
 import { autocompletion, closeBrackets } from '@codemirror/autocomplete';
 import { history } from '@codemirror/commands';
-import { bracketMatching, defaultHighlightStyle, foldGutter, syntaxHighlighting } from '@codemirror/language';
-import { MySQL, sql } from '@codemirror/lang-sql';
+import { bracketMatching, foldGutter } from '@codemirror/language';
+import { MySQL, PostgreSQL, sql } from '@codemirror/lang-sql';
 import { closeSearchPanel, getSearchQuery, highlightSelectionMatches, openSearchPanel,
   searchPanelOpen, setSearchQuery } from '@codemirror/search';
 import { diagnosticCount, lintGutter, linter } from '@codemirror/lint';
@@ -11,8 +11,8 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { EditorBridge } from './bridge';
 import { completionNamespace, completionRequestAt, CompletionMetadataSnapshot,
   mergeCompletionMetadata, parseCompletionMetadata } from './completion-metadata';
-import { FormatEdit, formatMySqlRange, formatSelectionOrCurrentStatement,
-  SqlKeywordCase } from './formatting';
+import { FormatEdit, formatSelectionOrCurrentStatement, formatSqlRange,
+  SqlFormatterLanguage, SqlKeywordCase } from './formatting';
 import { editorKeymap, editorLabel, editorLanguage, EditorLanguage, editorStatusText, editorTheme } from './editor-preferences';
 import { parserHintDiagnosticsFromView } from './parser-hints';
 import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, EditorCommand,
@@ -21,7 +21,7 @@ import { activationViewportPayload, BRIDGE_VERSION, commandErrorEvent, EditorCom
   revealRangePayload, serverDiagnosticsPayload,
   themePreferencePayload } from './protocol';
 import type { ServerDiagnostic } from './protocol';
-import { MySqlStatementPlanner, planExecution } from './statement-planner';
+import { MySqlStatementPlanner, planExecution, PostgresStatementPlanner, StatementPlanner } from './statement-planner';
 import { TabStateStore } from './tab-store';
 
 declare global {
@@ -42,7 +42,17 @@ let bridge: EditorBridge;
 let view: EditorView;
 let snapshotTimer = 0;
 let completionRequestTimer = 0;
-const statementPlanner = new MySqlStatementPlanner();
+interface TabDialectContext {
+  dialect: SqlFormatterLanguage;
+  keywordCase: SqlKeywordCase;
+  completionMetadata: CompletionMetadataSnapshot | null;
+}
+
+const mysqlStatementPlanner = new MySqlStatementPlanner();
+const postgresStatementPlanner = new PostgresStatementPlanner();
+const tabDialects = new Map<string, TabDialectContext>();
+let activeDialect: SqlFormatterLanguage = 'mysql';
+let statementPlanner: StatementPlanner = mysqlStatementPlanner;
 const dialectCompartment = new Compartment();
 const diagnosticsCompartment = new Compartment();
 const themeCompartment = new Compartment();
@@ -52,7 +62,18 @@ let appLanguage: EditorLanguage = 'zh-Hans';
 let completionMetadata: CompletionMetadataSnapshot | null = null;
 let formatterKeywordCase: SqlKeywordCase = 'upper';
 const requestedCompletionColumns = new Set<string>();
+
+function applyTabDialectContext(tabId: string): void {
+  const saved = tabDialects.get(tabId);
+  activeDialect = saved?.dialect ?? 'mysql';
+  statementPlanner = activeDialect === 'postgresql' ? postgresStatementPlanner : mysqlStatementPlanner;
+  formatterKeywordCase = saved?.keywordCase ?? 'upper';
+  completionMetadata = saved?.completionMetadata ?? null;
+  requestedCompletionColumns.clear();
+}
 let lastDiagnosticCount = 0;
+const initialTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+document.documentElement.dataset.theme = initialTheme;
 
 const executeKeymap = Prec.highest(keymap.of([
   { key: 'Mod-Enter', run: () => requestExecution('statement') },
@@ -64,9 +85,9 @@ const extensions: Extension[] = [
   lineNumbers(), highlightActiveLineGutter(), history(), foldGutter(), drawSelection(),
   EditorState.allowMultipleSelections.of(true), bracketMatching(), closeBrackets(), autocompletion(),
   languageCompartment.of(editorLanguage(appLanguage)),
-  highlightActiveLine(), highlightSelectionMatches(), syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+  highlightActiveLine(), highlightSelectionMatches(),
   dialectCompartment.of(sql({ dialect: MySQL, upperCaseKeywords: true })), executeKeymap,
-  themeCompartment.of(editorTheme('light')),
+  themeCompartment.of(editorTheme(initialTheme)),
   keymapCompartment.of(editorKeymap('indent')),
   diagnosticsCompartment.of(diagnosticsExtension('', 0, [])),
   EditorView.updateListener.of(update => {
@@ -169,19 +190,30 @@ function handle(command: EditorCommand): void {
       scrollTop: viewport.scrollTop
     }, view.state, view.scrollDOM.scrollLeft, view.scrollDOM.scrollTop);
     view.setState(state);
+    applyTabDialectContext(command.tabId);
     restoreTabViewport(command.tabId);
     status.textContent = editorStatusText(appLanguage, 'active', command.tabId);
     bridge.emit(eventFor(command, 'commandComplete', { active: true }));
   } else if (command.command === 'closeTab') {
     if (store.activeTabId === command.tabId) captureActiveViewport();
+    tabDialects.delete(command.tabId);
     const nextId = store.close(command.tabId);
     if (nextId.length > 0) {
       view.setState(store.state(nextId));
+      applyTabDialectContext(nextId);
       restoreTabViewport(nextId);
+    } else {
+      applyTabDialectContext('');
     }
     bridge.emit(eventFor(command, 'commandComplete', { nextTabId: nextId }));
   } else if (command.command === 'replaceDocument') {
-    const state = store.replace(command.tabId, stringPayload(command, 'text', ''), command.documentVersion);
+    const previousState = store.activeTabId === command.tabId ? view.state : store.state(command.tabId);
+    const previousDialect = dialectCompartment.get(previousState);
+    let state = store.replace(command.tabId, stringPayload(command, 'text', ''), command.documentVersion);
+    if (previousDialect !== undefined) {
+      state = state.update({ effects: dialectCompartment.reconfigure(previousDialect) }).state;
+      store.save(command.tabId, state);
+    }
     if (store.activeTabId === command.tabId) {
       view.setState(state);
       restoreTabViewport(command.tabId);
@@ -303,9 +335,9 @@ function formatCommand(command: EditorCommand): void {
   const requestedFrom = optionalNumberPayload(command, 'from');
   const requestedTo = optionalNumberPayload(command, 'to');
   const edit = requestedFrom !== null && requestedTo !== null ?
-    formatMySqlRange(text, requestedFrom, requestedTo, statementPlanner, undefined, formatterKeywordCase) :
+    formatSqlRange(text, requestedFrom, requestedTo, statementPlanner, undefined, formatterKeywordCase, activeDialect) :
     formatSelectionOrCurrentStatement(text, selection.from, selection.to, selection.head,
-      statementPlanner, formatterKeywordCase);
+      statementPlanner, formatterKeywordCase, activeDialect);
   applyFormat(edit);
   bridge.emit(eventFor(command, 'commandComplete', { from: edit.from, to: edit.from + edit.text.length }));
 }
@@ -314,7 +346,7 @@ function requestFormatting(): boolean {
   try {
     const selection = view.state.selection.main;
     const edit = formatSelectionOrCurrentStatement(view.state.doc.toString(),
-      selection.from, selection.to, selection.head, statementPlanner, formatterKeywordCase);
+      selection.from, selection.to, selection.head, statementPlanner, formatterKeywordCase, activeDialect);
     applyFormat(edit);
     status.textContent = editorStatusText(appLanguage, 'formatted');
   } catch (error) {
@@ -405,17 +437,27 @@ function configureDialect(command: EditorCommand): void {
   const defaultDelimiter = stringPayload(command, 'defaultDelimiter', ';');
   const supportsDelimiterCommand = booleanPayload(command, 'supportsDelimiterCommand', false);
   const metadataJson = stringPayload(command, 'metadataJson', '');
-  if (dialect !== 'mysql' || formatterLanguage !== 'mysql') {
+  const isMySql = dialect === 'mysql' && formatterLanguage === 'mysql';
+  const isPostgreSql = dialect === 'postgresql' && formatterLanguage === 'postgresql';
+  if (!isMySql && !isPostgreSql) {
     throw new Error('Unsupported SQL editor dialect: ' + dialect);
   }
   if (keywordCase !== 'upper' && keywordCase !== 'lower') throw new Error('Unsupported keyword case');
+  activeDialect = isPostgreSql ? 'postgresql' : 'mysql';
+  statementPlanner = isPostgreSql ? postgresStatementPlanner : mysqlStatementPlanner;
   formatterKeywordCase = keywordCase;
   if (defaultDelimiter.length === 0 || defaultDelimiter.length > 128) throw new Error('Invalid default delimiter');
+  const previousMetadata = tabDialects.get(command.tabId)?.completionMetadata ?? null;
   completionMetadata = metadataJson.length === 0 ? null :
-    mergeCompletionMetadata(completionMetadata, parseCompletionMetadata(metadataJson));
+    mergeCompletionMetadata(previousMetadata, parseCompletionMetadata(metadataJson));
+  tabDialects.set(command.tabId, {
+    dialect: activeDialect,
+    keywordCase: formatterKeywordCase,
+    completionMetadata
+  });
   requestedCompletionColumns.clear();
   view.dispatch({ effects: dialectCompartment.reconfigure(sql({
-    dialect: MySQL,
+    dialect: isPostgreSql ? PostgreSQL : MySQL,
     schema: completionNamespace(completionMetadata),
     defaultSchema: defaultSchema.length > 0 ? defaultSchema : undefined,
     upperCaseKeywords: keywordCase === 'upper'
@@ -457,8 +499,10 @@ function optionalNumberPayload(command: EditorCommand, key: string): number | nu
 }
 
 function configureTheme(command: EditorCommand): void {
-  const theme = themePreferencePayload(command, store.activeTabId, store.version(command.tabId));
-  view.dispatch({ effects: themeCompartment.reconfigure(editorTheme(theme)) });
+  const theme = themePreferencePayload(command);
+  const extension = editorTheme(theme);
+  store.reconfigure(themeCompartment, extension);
+  view.dispatch({ effects: themeCompartment.reconfigure(extension) });
   document.documentElement.dataset.theme = theme;
   bridge.emit(eventFor(command, 'commandComplete', { theme }));
 }

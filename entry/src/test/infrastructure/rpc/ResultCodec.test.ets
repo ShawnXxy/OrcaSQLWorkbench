@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@ohos/hypium';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ResultCodec } from '../../../main/ets/infrastructure/rpc/ResultCodec';
 
 export default function resultCodecTest() {
@@ -15,7 +15,9 @@ export default function resultCodecTest() {
         18446744073709551615n,
         binary,
         42,
-        -1.25
+        -1.25,
+        true,
+        false
       ]];
 
       const encoded = ResultCodec.encodeRows(rows);
@@ -37,6 +39,8 @@ export default function resultCodecTest() {
       }
       expect(decoded[0][7] as number).assertEqual(42);
       expect(decoded[0][8] as number).assertEqual(-1.25);
+      expect(decoded[0][9] as boolean).assertTrue();
+      expect(decoded[0][10] as boolean).assertFalse();
     });
 
     it('rejectsUnknownVersionsAndTags', 0, () => {
@@ -55,6 +59,14 @@ export default function resultCodecTest() {
         rejectedTag = true;
       }
       expect(rejectedTag).assertTrue();
+
+      let rejectedBool = false;
+      try {
+        ResultCodec.decodeRows('{"v":1,"rows":[[{"t":"bool","v":"true"}]]}');
+      } catch (error) {
+        rejectedBool = true;
+      }
+      expect(rejectedBool).assertTrue();
 
       let rejectedWidth = false;
       try {

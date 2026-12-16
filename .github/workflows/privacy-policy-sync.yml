@@ -1,0 +1,69 @@
+{
+  "name": "Synchronize privacy policy",
+  "on": {
+    "schedule": [
+      { "cron": "41 2 * * *" }
+    ],
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "concurrency": {
+    "group": "privacy-policy-sync",
+    "cancel-in-progress": false
+  },
+  "jobs": {
+    "sync": {
+      "if": "github.repository == 'ShawnXxy/OrcaSQLWorkbench' && github.ref == 'refs/heads/master'",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 10,
+      "steps": [
+        {
+          "uses": "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          "with": {
+            "ref": "master",
+            "fetch-depth": 0,
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+          "with": { "node-version": 22 }
+        },
+        {
+          "name": "Import the exact published website revision",
+          "id": "sync",
+          "run": "npm run sync:privacy-policy -- --github-output"
+        },
+        {
+          "name": "Check generated policy and consent behavior",
+          "run": "npm run check:privacy-policy -- --require-published && npm run test:localization"
+        },
+        {
+          "name": "Require the explicitly configured PR writer",
+          "env": {
+            "POLICY_SYNC_TOKEN": "${{ secrets.PRIVACY_POLICY_SYNC_TOKEN }}"
+          },
+          "run": "if [ -z \"$POLICY_SYNC_TOKEN\" ]; then\n  echo '::error::Configure PRIVACY_POLICY_SYNC_TOKEN with contents/pull-requests write access to this repository. No credential is created automatically.'\n  exit 1\nfi"
+        },
+        {
+          "name": "Open or update the policy sync PR",
+          "uses": "peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676",
+          "with": {
+            "token": "${{ secrets.PRIVACY_POLICY_SYNC_TOKEN }}",
+            "branch": "automation/privacy-policy-sync",
+            "base": "master",
+            "delete-branch": false,
+            "draft": false,
+            "maintainer-can-modify": false,
+            "add-paths": "release/config/privacy-policy-source.json\nentry/src/main/resources/rawfile/privacy/policy-zh-Hans.txt\nentry/src/main/ets/app/privacy/PrivacyPolicy.ets\nentry/src/test/app/PrivacyPolicyFixture.ets",
+            "commit-message": "chore: synchronize the bundled privacy policy\n\nCo-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+            "title": "Synchronize the bundled privacy policy",
+            "body": "Generated from website commit [${{ steps.sync.outputs.source_commit }}](https://github.com/OrcaSQL-Workbench/orcasql-workbench.github.io/commit/${{ steps.sync.outputs.source_commit }}).\n\nPolicy revision: `${{ steps.sync.outputs.policy_revision }}`.\n\n[Read the matching immutable policy](${{ steps.sync.outputs.policy_url }}).\n\nReview the policy wording before merging. A changed text fingerprint requires a new explicit decision in the app. This PR does not approve legal compliance, release a package, or change AGC settings."
+          }
+        }
+      ]
+    }
+  }
+}

@@ -10,7 +10,7 @@ export struct StatusBar {
   @Prop tlsActive: boolean;
   @Prop hasActive: boolean;
 
-  private dotColor(): string {
+  private dotColor(): ResourceColor {
     if (this.connState === 'connected') {
       return AppColors.ok;
     }
@@ -41,7 +41,7 @@ export struct StatusBar {
     return this.tlsActive ? '🔒 ' : '⚠ ';
   }
 
-  private sslColor(): string {
+  private sslColor(): ResourceColor {
     if (this.connState !== 'connected') return AppColors.muted;
     return this.tlsActive ? AppColors.ok : AppColors.warn;
   }

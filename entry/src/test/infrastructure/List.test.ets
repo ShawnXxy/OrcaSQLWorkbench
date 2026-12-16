@@ -6,6 +6,7 @@ import metadataRpcCodecTest from './metadata/MetadataRpcCodec.test';
 import serverMetricsRpcCodecTest from './metrics/ServerMetricsRpcCodec.test';
 import pendingRpcRegistryTest from './rpc/PendingRpcRegistry.test';
 import resultCodecTest from './rpc/ResultCodec.test';
+import driverRegistryTest from './driver/DriverRegistry.test';
 
 export default function testsuite(): void {
   engineRpcMappingTest();
@@ -16,4 +17,5 @@ export default function testsuite(): void {
   serverMetricsRpcCodecTest();
   pendingRpcRegistryTest();
   resultCodecTest();
+  driverRegistryTest();
 }

@@ -1,4 +1,4 @@
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 
 const RESULT_CODEC_VERSION: number = 1;
 const BASE64_ALPHABET: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -7,7 +7,7 @@ const MAX_CHUNK_ROWS: number = 200;
 
 interface TaggedSqlValue {
   t: string;
-  v?: string | number;
+  v?: string | number | boolean;
 }
 
 interface TaggedRowsPayload {
@@ -81,6 +81,9 @@ export class ResultCodec {
     if (value === null) {
       return { t: 'null' };
     }
+    if (typeof value === 'boolean') {
+      return { t: 'bool', v: value };
+    }
     if (typeof value === 'string') {
       return { t: 'str', v: value };
     }
@@ -105,6 +108,12 @@ export class ResultCodec {
     }
     if (encoded.t === 'null') {
       return null;
+    }
+    if (encoded.t === 'bool') {
+      if (typeof encoded.v !== 'boolean') {
+        throw new Error('Invalid boolean value in result codec.');
+      }
+      return encoded.v;
     }
     if (encoded.t === 'str') {
       if (typeof encoded.v !== 'string') {

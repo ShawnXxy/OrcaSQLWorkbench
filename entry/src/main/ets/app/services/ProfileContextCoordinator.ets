@@ -1,4 +1,4 @@
-import { DatabaseSessionStatus } from '@arkdb/mysql';
+import { ArkDbError, DatabaseSessionStatus } from '@arkdb/mysql';
 import { ProfileLifecycleError } from
   '../../features/connections/services/ConnectionProfileLifecycleCoordinator';
 import { resolveProfileTransactions } from '../../features/sql-editor/services/ProfileTransactionResolver';
@@ -131,7 +131,8 @@ export class ProfileContextCoordinator {
       if (this.current !== request) return;
       this.state.pending = false;
       this.state.error = error instanceof ProfileLifecycleError ? error.message :
-        'The transaction could not be resolved. Retry or cancel the connection change.';
+        (error instanceof ArkDbError && error.sqlState === '25P02' ? error.message :
+          'The transaction could not be resolved. Retry or cancel the connection change.');
       this.publish();
     }
   }
@@ -153,12 +154,26 @@ export class ProfileContextCoordinator {
     this.requireCurrentSession(request, context);
     this.workspace.setCommandPending(context.tabId, true);
     this.publish();
+    let clearedPending = false;
     try {
       const status = await request.port.resolveTransaction(request.profileId, context.sessionId, commit);
       this.requireCurrentSession(request, context);
       return status;
+    } catch (error) {
+      if (commit && error instanceof ArkDbError && error.sqlState === '25P02' &&
+        this.current === request && this.sessionCurrent(request, context)) {
+        // Clear pending before setSessionState increments sessionRevision.
+        this.workspace.setCommandPending(context.tabId, false);
+        clearedPending = true;
+        const runtime = this.workspace.runtime(context.tabId);
+        this.workspace.setSessionState(context.tabId, runtime.sessionState, runtime.sessionId,
+          runtime.supportsTransactions, true, false,
+          runtime.supportsGracefulCancel, runtime.tlsActive, runtime.serverProduct, runtime.serverVersion);
+        this.publish();
+      }
+      throw error as Error;
     } finally {
-      if (this.current === request && this.sessionCurrent(request, context)) {
+      if (!clearedPending && this.current === request && this.sessionCurrent(request, context)) {
         this.workspace.setCommandPending(context.tabId, false);
         this.publish();
       }

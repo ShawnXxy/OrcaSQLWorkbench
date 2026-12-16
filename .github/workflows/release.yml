@@ -17,15 +17,15 @@
         },
         {
           "name": "Apply the approved explicit tag mapping",
-          "run": "node tools/release-cli.mjs set-app-version --input docs/release/version-input.json"
+          "run": "node tools/release/release-cli.mjs set-app-version --input release/config/version-input.json"
         },
         {
           "name": "Approved archive setup and bounded HAR build",
-          "run": "node tools/release-cli.mjs setup-harmonyos --input docs/release/hosted-build-input.json"
+          "run": "node tools/release/release-cli.mjs setup-harmonyos --input release/config/hosted-build-input.json"
         },
         {
           "name": "Reconcile an identical draft HAR release",
-          "run": "node tools/release-cli.mjs release-har --input docs/release/har-release-input.json"
+          "run": "node tools/release/release-cli.mjs release-har --input release/config/har-release-input.json"
         }
       ]
     }

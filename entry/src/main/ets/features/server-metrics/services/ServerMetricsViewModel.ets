@@ -1,4 +1,4 @@
-import { InnoDbSnapshot, MetricCounter, MetricGauge, OrcaSqlError, OrcaSqlErrorKind,
+import { InnoDbSnapshot, MetricCounter, MetricGauge, ArkDbError, ArkDbErrorKind,
   QueryActivitySnapshot, ReplicationChannelInfo, ReplicationSnapshot, ServerMetricsAvailability,
   ServerMetricsCategory, ServerMetricsErrorKind, ServerOverviewSnapshot, ServerProcessInfo,
   ServerProcessSnapshot } from '@arkdb/mysql';
@@ -146,7 +146,7 @@ export class ServerMetricsViewModel {
     timers: ServerMetricsTimerPort = new SystemServerMetricsTimerPort(),
     changeListener: (() => void) | null = null) {
     if (sessionId !== 'metrics:' + profileId) {
-      throw OrcaSqlError.validation('Server metrics session identity must match its profile.');
+      throw ArkDbError.validation('Server metrics session identity must match its profile.');
     }
     this.profileId = profileId;
     this.sessionId = sessionId;
@@ -182,7 +182,7 @@ export class ServerMetricsViewModel {
 
   async startPolling(intervalMs: number = METRICS_POLL_INTERVAL_MS): Promise<void> {
     if (intervalMs !== METRICS_POLL_INTERVAL_MS) {
-      throw OrcaSqlError.validation('Server metrics polling uses a fixed five-second interval.');
+      throw ArkDbError.validation('Server metrics polling uses a fixed five-second interval.');
     }
     if (this.disposed || this.state.status === ServerMetricsLoadState.Disconnected) return;
     if (this.state.isPolling && this.pollTimerId !== 0) return;
@@ -675,13 +675,13 @@ export class ServerMetricsViewModel {
 
 function fatalError(error: Object): boolean {
   const kind = errorKind(error);
-  return kind === OrcaSqlErrorKind.Network || kind === OrcaSqlErrorKind.Tls ||
-    kind === OrcaSqlErrorKind.Auth || kind === OrcaSqlErrorKind.Protocol ||
-    kind === OrcaSqlErrorKind.Timeout || kind === OrcaSqlErrorKind.Cancelled;
+  return kind === ArkDbErrorKind.Network || kind === ArkDbErrorKind.Tls ||
+    kind === ArkDbErrorKind.Auth || kind === ArkDbErrorKind.Protocol ||
+    kind === ArkDbErrorKind.Timeout || kind === ArkDbErrorKind.Cancelled;
 }
 
 function timeoutOwnsMetricsClose(error: Object): boolean {
-  return error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Timeout;
+  return error instanceof ArkDbError && error.kind === ArkDbErrorKind.Timeout;
 }
 
 function failedCategory<T>(error: Object): ServerMetricsCategoryPresentation<T> {
@@ -712,12 +712,12 @@ function markCapturedCategoryResultStale<T>(category: ServerMetricsCategoryPrese
   }
 }
 
-function errorKind(error: Object): OrcaSqlErrorKind {
-  return error instanceof OrcaSqlError ? error.kind : OrcaSqlErrorKind.Protocol;
+function errorKind(error: Object): ArkDbErrorKind {
+  return error instanceof ArkDbError ? error.kind : ArkDbErrorKind.Protocol;
 }
 
 function errorCode(error: Object): number | null {
-  if (!(error instanceof OrcaSqlError) || error.code === undefined ||
+  if (!(error instanceof ArkDbError) || error.code === undefined ||
     !Number.isSafeInteger(error.code) || error.code < 0) {
     return null;
   }
@@ -725,7 +725,7 @@ function errorCode(error: Object): number | null {
 }
 
 function errorSqlState(error: Object): string | null {
-  if (!(error instanceof OrcaSqlError) || error.sqlState === undefined || error.sqlState.length !== 5) {
+  if (!(error instanceof ArkDbError) || error.sqlState === undefined || error.sqlState.length !== 5) {
     return null;
   }
   return error.sqlState;

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "packageName": "@arkdb/mysql",
+  "version": "1.1.0",
+  "artifactPath": "libs/arkdb-mysql-1.1.0.har",
+  "sha256": "b1244f2363128a3ce4b08eb35f840d7665b7b9379d2e161eda5ee368cac0081b",
+  "byteLength": 293116,
+  "sourceCommit": "126f786f93416f7d6894d842bf85aa26c7accbe4",
+  "downloadUrl": "https://github.com/OrcaSQL-Workbench/ArkDB/releases/download/mysql-v1.1.0/arkdb-mysql-1.1.0.har"
+}

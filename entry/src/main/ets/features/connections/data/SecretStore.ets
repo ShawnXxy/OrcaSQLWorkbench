@@ -1,7 +1,8 @@
+import { AppLogTag } from '../../../infrastructure/logging/AppLogTag';
 import { asset } from '@kit.AssetStoreKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { Logger, LogTag } from '@arkdb/mysql';
+import { Logger } from '@arkdb/mysql';
 import { PasswordPersistence, PasswordStorage } from './CredentialPersistence';
 
 class AssetPasswordStorage implements PasswordStorage {
@@ -48,7 +49,7 @@ class AssetPasswordStorage implements PasswordStorage {
       if (err.code === asset.ErrorCode.NOT_FOUND) {
         return null;
       }
-      Logger.e(LogTag.Store, 'getPassword keystore error code=' + err.code + ' conn=' + id);
+      Logger.e(AppLogTag.Store, 'getPassword keystore error code=' + err.code + ' conn=' + id);
       throw new Error('Stored credential could not be read.');
     }
   }
@@ -63,7 +64,7 @@ class AssetPasswordStorage implements PasswordStorage {
       if (err.code === asset.ErrorCode.NOT_FOUND) {
         return;
       }
-      Logger.e(LogTag.Store, 'deletePassword keystore error code=' + err.code + ' conn=' + id);
+      Logger.e(AppLogTag.Store, 'deletePassword keystore error code=' + err.code + ' conn=' + id);
       throw new Error('Stored credential could not be removed.');
     }
   }
