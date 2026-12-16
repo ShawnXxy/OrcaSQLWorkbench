@@ -1,8 +1,11 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { QueryExecutionState, ResultSetState, RunResultState, StatementResultState } from
   '../../../main/ets/features/sql-editor/model/QueryExecution';
-import { buildQueryMessages, failureMessageForAttention, QueryMessageKind } from
+import { buildQueryMessageRows, buildQueryMessages, failureMessageForAttention,
+  QueryMessageKind } from
   '../../../main/ets/features/sql-editor/services/QueryMessages';
+import { WorkspaceResultStore } from
+  '../../../main/ets/features/sql-editor/services/WorkspaceResultStore';
 
 export default function queryMessagesTest() {
   describe('QueryMessages', () => {
@@ -102,6 +105,22 @@ export default function queryMessagesTest() {
       expect(attention!.kind).assertEqual(QueryMessageKind.Run);
       expect(attention!.runId).assertEqual('interrupted-run');
       expect(failureMessageForAttention(messages, 'interrupted-run') === null).assertTrue();
+    });
+
+    it('changesAnAlreadyVisibleMessageSnapshotKeyWhenCancellationBecomesTerminal', 0, () => {
+      const store = new WorkspaceResultStore(1024);
+      store.beginRun('run', 10);
+      store.beginStatement('run', 'statement', 0, 1, 1, 1, 0, 8, 10);
+      const running = buildQueryMessageRows(store.runs);
+
+      store.failStatement('run', 'statement', 'cancelled', 0, '',
+        'Statement cancelled.', 37);
+      const terminal = buildQueryMessageRows(store.runs);
+
+      expect(running[0].message.state).assertEqual(QueryExecutionState.Running);
+      expect(terminal[0].message.state).assertEqual(QueryExecutionState.Cancelled);
+      expect(terminal[1].message.state).assertEqual(QueryExecutionState.Cancelled);
+      expect(running[0].key === terminal[0].key).assertFalse();
     });
   });
 }

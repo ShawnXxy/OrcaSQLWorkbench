@@ -1,15 +1,17 @@
-import { common } from '@kit.AbilityKit';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { picker } from '@kit.CoreFileKit';
-import { DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
+import { ArkDbError, DatabaseSessionStatus, QueryOptions } from '@arkdb/mysql';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
+import { resolvedEditorTheme } from '../../../shared/theme/SystemTheme';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { localizedText } from '../../../shared/i18n/LocalizedText';
+import { driverById, driverCatalogIsDatabase, driverSupportsAutocommitToggle } from
+  '../../connections/data/DbDrivers';
 import { ConnectionProfile } from '../../connections/model/ConnectionProfile';
 import { ObjectBrowserAction, objectBrowserQueryStatus } from
   '../../object-browser/model/ObjectBrowserActions';
 import { StatementExecutionHandle, TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
-import { ResultCodec } from '../../../infrastructure/rpc/ResultCodec';
 import { RpcEvent, RpcResponse } from '../../../infrastructure/rpc/RpcMessages';
 import { metadataRefreshTokenMatchesProfile } from '../../../infrastructure/metadata/MetadataCatalog';
 import { EditorWorkspaceStore } from '../data/EditorWorkspaceStore';
@@ -22,19 +24,20 @@ import { EditorBridgeEvent, EditorExecutionRequest, EditorExecutionStatement, Ed
 import { createRecoveryScratchTab, EditorTab, isValidEditorScrollOffset } from '../model/EditorTab';
 import { QueryExecutionState, QueryMessage } from '../model/QueryExecution';
 import { QueryHistoryEntry, QueryHistoryOutcome } from '../model/QueryHistory';
-import { ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, ROW_LIMIT_LABELS, SqlEditorContext,
+import { EDITOR_THEME_LABELS, ERROR_POLICY_LABELS, KEYWORD_CASE_LABELS, ROW_LIMIT_LABELS, SqlEditorContext,
   SqlEditorContextHandlers, sqlEditorContextLabel, TAB_KEY_LABELS,
   TIMEOUT_LABELS } from '../model/SqlEditorContext';
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
-import { historyLimitsFromSettings, keywordCaseOptionIndex, lowerPaneIsMaximized,
+import { EDITOR_THEME_VALUES, editorThemeOptionIndex, historyLimitsFromSettings,
+  keywordCaseOptionIndex, lowerPaneIsMaximized,
   besidePaneLayout, narrowPrimaryLayout, narrowResultsVisible, resizedBesidePaneWidth,
   resizedLowerPaneHeight, SqlEditorSettings, sqlToolbarLayout, SqlToolbarLayout } from
   '../model/SqlEditorSettings';
-import { decodeExecutionSummary, decodeResultEnd, decodeResultStart,
-  decodeStatementProgress } from '../services/ResultEventCodec';
+import { decodeExecutionSummary, decodeStatementProgress } from '../services/ResultEventCodec';
 import { ResultCsvOptions, resultRowsToCsv, resultRowsToJson } from
   '../services/ResultExportModel';
-import { requestRetentionStop } from '../services/RetentionPressurePolicy';
+import { acknowledgeRetentionStoppedChunk, finishWorkspaceResult, requestRetentionStop,
+  retainWorkspaceChunk, startWorkspaceResult } from '../services/RetentionPressurePolicy';
 import { serverDiagnosticsJson } from '../services/ServerDiagnostics';
 import { announceSqlAccessibility, SqlAnnouncementKind } from '../services/SqlAccessibility';
 import { queryTabStatusDescription, queryTabStatusMarker, queryTabStatusTone,
@@ -42,14 +45,18 @@ import { queryTabStatusDescription, queryTabStatusMarker, queryTabStatusTone,
 import { requireSqlDialectProfile } from '../services/SqlDialectRegistry';
 import { autocommitChangeAction, AutocommitChangeAction,
   closeBlockedByPendingExecutionCleanup, connectionChangeAction,
-  ConnectionChangeAction, connectionOptionIndex, executionOutcomeErrorKind, schemaChangeAction,
+  ConnectionChangeAction, connectionOptionIndex, schemaChangeAction,
   executionTerminalFailureKind, schemaOptionIndex, SchemaChangeAction,
-  sessionInvalidatedByExecutionError, stopAction, StopAction,
+  queryHistoryOutcomeForExecutionError, sessionInvalidatedByExecutionError, stopAction, StopAction,
+  stoppedRunStateForExecution,
   stoppedResponsePreservesStopIntent, transactionCommandEnabled,
   workerDisconnectSuppressedContinuation } from
   '../services/SessionControlPolicy';
-import { mayChangeMetadata } from '../services/MetadataInvalidationPolicy';
-import { beginStatementCancellation, recoverFailedStatementCancellation,
+import { mayChangeMetadata, shouldInvalidateMetadataAfterExecution } from
+  '../services/MetadataInvalidationPolicy';
+import { applyCoordinatedRunResultState, beginStatementCancellation,
+  ExecutionHistoryTarget, finishExecutionFailure, recordExecutionHistory,
+  recoverFailedStatementCancellation,
   requestStatementCancellation } from '../services/CancellationPolicy';
 import { ExecutionAdvance, ExecutionAdvanceKind, ExecutionCoordinatorState, ExecutionDispatch,
   ScriptErrorPolicy, SqlExecutionCoordinator } from '../services/SqlExecutionCoordinator';
@@ -82,6 +89,9 @@ class PendingDocumentSave {
 @Component
 export struct SqlWorkspace {
   @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
+  @StorageProp('currentColorMode') @Watch('onSystemColorModeChanged')
+  private currentColorMode: ConfigurationConstant.ColorMode =
+    ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
   /**
    * Publishes connection/schema/keyword display state to the shell toolbar. The handlers
    * resolve their index against this component's current option values, so the toolbar
@@ -97,11 +107,12 @@ export struct SqlWorkspace {
   @Prop @Watch('onWorkspaceMetadataRefresh') metadataRefreshToken: string;
   @Prop @Watch('onWorkspaceRuntimeRefresh') workspaceRuntimeRevision: number;
   @Prop @Watch('onEditorGuardStateChanged') profileOperationActive: boolean;
-  @Prop @Watch('onObjectBrowserActionRequest') objectActionRevision: number;
   @Prop objectActionKind: string;
   @Prop objectActionProfileId: string;
   @Prop objectActionSchema: string;
   @Prop objectActionText: string;
+  // The complete payload must be present when the watched revision changes.
+  @Prop @Watch('onObjectBrowserActionRequest') objectActionRevision: number;
   @State private editorStatus: string = 'Loading local editor...';
   @State private draftRecoveryRequired: boolean = false;
   @State private draftRecoveryMessage: string = DRAFT_RECOVERY_WARNING;
@@ -137,7 +148,7 @@ export struct SqlWorkspace {
   @State private historyMaxEntries: number = 500;
   @State private historyMaxBytesMiB: number = 5;
   @State private keywordCase: string = 'upper';
-  @State private editorTheme: string = 'light';
+  @State private editorTheme: string = 'system';
   @State private tabKeyBehavior: string = 'indent';
   @State private lowerPaneMode: string = 'normal';
   @State private lowerPaneHeight: number = 240;
@@ -296,8 +307,19 @@ export struct SqlWorkspace {
 
   private defaultSchemaFor(profileId: string): string {
     const connection = this.connectionById(profileId);
-    if (connection !== null) return connection.schema;
-    return profileId === this.profileId ? this.schema : '';
+    if (connection !== null) {
+      return driverCatalogIsDatabase(connection.driverId) ? '' : connection.schema;
+    }
+    return profileId === this.profileId && !driverCatalogIsDatabase(this.driverId) ? this.schema : '';
+  }
+
+  private reconcileAbortedCommit(context: WorkspaceExecutionContext, commit: boolean,
+    error: Object): boolean {
+    if (commit && error instanceof ArkDbError && error.sqlState === '25P02') {
+      this.applyContextSessionStatus(context, true, false);
+      return true;
+    }
+    return false;
   }
 
   private syncConnectionOptions(): void {
@@ -357,13 +379,17 @@ export struct SqlWorkspace {
     context.keywordIndex = keywordCaseOptionIndex(this.keywordCase);
     context.tabKeyLabels = TAB_KEY_LABELS;
     context.tabKeyIndex = this.tabKeyBehavior === 'focus' ? 1 : 0;
+    context.themeLabels = EDITOR_THEME_LABELS;
+    context.themeIndex = editorThemeOptionIndex(this.editorTheme);
     context.timeoutLabels = TIMEOUT_LABELS;
     context.timeoutIndex = this.timeoutIndex;
     context.errorPolicyLabels = ERROR_POLICY_LABELS;
     context.errorPolicyIndex = this.scriptErrorPolicyIndex;
-    context.autocommitEnabled = this.autocommitPreference;
-    context.autocommitEditable = !contextBusy && !anyForceDisconnectPending && !this.running &&
-      !this.sessionCommandPending && !this.profileOperationActive;
+    const activeDriver = this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId;
+    const supportsAutocommitToggle = driverSupportsAutocommitToggle(activeDriver);
+    context.autocommitEnabled = supportsAutocommitToggle ? this.autocommitPreference : true;
+    context.autocommitEditable = supportsAutocommitToggle && !contextBusy && !anyForceDisconnectPending &&
+      !this.running && !this.sessionCommandPending && !this.profileOperationActive;
     context.rowLimitLabels = ROW_LIMIT_LABELS;
     context.rowLimitIndex = this.resultLimitIndex;
     const executionIdle = this.editorExecutionRequestId.length === 0 &&
@@ -375,7 +401,7 @@ export struct SqlWorkspace {
     context.canStop = this.running && this.coordinator().isActive && !this.cancelling;
     context.cancelling = this.cancelling;
     context.documentActionsEnabled = !this.documentOperationPending && !this.closePending;
-    context.editorThemeDark = this.editorTheme === 'dark';
+    context.editorThemeDark = resolvedEditorTheme(this.editorTheme, this.currentColorMode) === 'dark';
     context.resultsBeside = this.paneOrientation === 'beside';
     this.publishSessionIdentity(context);
     const handlers = new SqlEditorContextHandlers();
@@ -404,6 +430,13 @@ export struct SqlWorkspace {
         'Editor setting could not be saved';
       this.publishEditorContext();
     };
+    handlers.selectTheme = (index: number): void => {
+      if (index < 0 || index >= EDITOR_THEME_VALUES.length) return;
+      const theme = EDITOR_THEME_VALUES[index];
+      this.editorStatus = this.setEditorTheme(theme) ?
+        'Editor theme set to ' + theme : 'Editor setting could not be saved';
+      this.publishEditorContext();
+    };
     handlers.selectTimeout = (index: number): void => {
       if (index < 0 || index >= this.timeoutValues.length) return;
       this.timeoutIndex = index;
@@ -428,7 +461,8 @@ export struct SqlWorkspace {
     handlers.saveDocument = (): void => { this.requestDocumentSave(false); };
     handlers.saveDocumentAs = (): void => { this.requestDocumentSave(true); };
     handlers.toggleTheme = (): void => {
-      const theme = this.editorTheme === 'dark' ? 'light' : 'dark';
+      const theme = resolvedEditorTheme(this.editorTheme, this.currentColorMode) === 'dark' ?
+        'light' : 'dark';
       this.editorStatus = this.setEditorTheme(theme) ?
         'Editor theme set to ' + theme : 'Editor setting could not be saved';
       this.publishEditorContext();
@@ -448,6 +482,10 @@ export struct SqlWorkspace {
 
   private onEditorGuardStateChanged(): void {
     if (this.workspaceVisible) this.publishEditorContext();
+  }
+
+  private onSystemColorModeChanged(): void {
+    if (this.workspaceVisible && this.editorTheme === 'system') this.publishEditorContext();
   }
 
   private connectionSelectionIndex(): number {
@@ -685,7 +723,9 @@ export struct SqlWorkspace {
   }
 
   private activeServerDiagnosticsJson(): string {
-    return serverDiagnosticsJson(this.resultStore.activeRun(), this.initialDocumentVersion);
+    const activeDriver = this.activeDriverId.length > 0 ? this.activeDriverId : this.driverId;
+    return serverDiagnosticsJson(this.resultStore.activeRun(), this.initialDocumentVersion,
+      driverById(activeDriver).name);
   }
 
   private executionContext(tabId: string = this.tabId()): WorkspaceExecutionContext {
@@ -1261,6 +1301,10 @@ export struct SqlWorkspace {
         }
       },
       (error: Object): void => {
+        if (this.reconcileAbortedCommit(context, commit, error)) {
+          this.closeResolution = TabCloseResolution.None;
+          this.closingTabId = '';
+        }
         this.setWorkspaceCommandPending(false, context);
         this.closePending = false;
         this.editorStatus = (error as Error).message;
@@ -1379,8 +1423,8 @@ export struct SqlWorkspace {
       run !== null ? run.state : QueryExecutionState.Pending);
   }
 
-  private tabStatusColor(tab: EditorTab, marker: string): string {
-    if (tab.id === this.tabId()) return AppColors.panel;
+  private tabStatusColor(tab: EditorTab, marker: string): ResourceColor {
+    if (tab.id === this.tabId()) return AppColors.onAccent;
     const tone = queryTabStatusTone(marker);
     if (tone === QueryTabStatusTone.Success) return AppColors.ok;
     if (tone === QueryTabStatusTone.Error) return AppColors.err;
@@ -1566,7 +1610,9 @@ export struct SqlWorkspace {
     for (const tab of this.workspaceModel.tabs()) {
       const runtime = this.workspaceModel.runtime(tab.id);
       if (runtime.sessionState !== WorkspaceSessionState.Ready ||
-        !runtime.supportsTransactions || runtime.autocommit === enabled) continue;
+        !runtime.supportsTransactions ||
+        !driverSupportsAutocommitToggle(this.driverIdFor(tab.profileId)) ||
+        runtime.autocommit === enabled) continue;
       if (runtime.inTransaction) blocked.push(this.tabLabel(tab));
       else targets.push(tab);
     }
@@ -1628,6 +1674,7 @@ export struct SqlWorkspace {
         this.editorStatus = commit ? 'Transaction committed' : 'Transaction rolled back';
       },
       (error: Object): void => {
+        this.reconcileAbortedCommit(context, commit, error);
         this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
@@ -1728,6 +1775,7 @@ export struct SqlWorkspace {
           (commit ? 'Committed; ' : 'Rolled back; ') + 'schema changed to ' + schema);
       },
       (error: Object): void => {
+        this.reconcileAbortedCommit(context, commit, error);
         this.setWorkspaceCommandPending(false);
         this.editorStatus = (error as Error).message;
       }
@@ -1814,6 +1862,7 @@ export struct SqlWorkspace {
           'connection changed; previous results cleared');
       },
       (error: Object): void => {
+        this.reconcileAbortedCommit(context, commit, error);
         this.setWorkspaceCommandPending(false, context);
         this.editorStatus = (error as Error).message;
       }
@@ -1846,7 +1895,8 @@ export struct SqlWorkspace {
         return;
       }
       if (oldContext !== null) this.executionRegistry.remove(tabId);
-      const tab = this.workspaceModel.updateBinding(tabId, profileId, connection.schema);
+      const nextSchema = driverCatalogIsDatabase(connection.driverId) ? '' : connection.schema;
+      const tab = this.workspaceModel.updateBinding(tabId, profileId, nextSchema);
       this.applyActiveTab(tab);
       this.refreshVisibleTabs();
       this.resultRevision++;
@@ -2025,7 +2075,9 @@ export struct SqlWorkspace {
         }
         // A session opened with the profile default must adopt the shared preference
         // before any statement runs, otherwise the first run uses the wrong mode.
-        if (!result.supportsTransactions || result.autocommit === this.autocommitPreference) {
+        if (!result.supportsTransactions ||
+          !driverSupportsAutocommitToggle(this.driverIdFor(context.profileId)) ||
+          result.autocommit === this.autocommitPreference) {
           return Promise.resolve(true);
         }
         return this.setSessionAutocommit(context.profileId, this.sessionId(context.tabId),
@@ -2107,14 +2159,13 @@ export struct SqlWorkspace {
     );
   }
 
-  private finishCoordinatedRun(context: WorkspaceExecutionContext, advance: ExecutionAdvance): void {
+  private finishCoordinatedRun(context: WorkspaceExecutionContext, advance: ExecutionAdvance,
+    stoppedState: QueryExecutionState): void {
     const statementCount = context.coordinator.statementCount;
     const failureCount = context.coordinator.failureCount;
     const runId = context.coordinator.runId;
-    const timedOut = context.timeoutStopRequested;
-    if (advance.kind === ExecutionAdvanceKind.Stopped) {
-      context.results.stopRun(runId, context.timeoutStopRequested ?
-        QueryExecutionState.TimedOut : QueryExecutionState.Cancelled);
+    const timedOut = stoppedState === QueryExecutionState.TimedOut;
+    if (applyCoordinatedRunResultState(context, runId, advance, stoppedState)) {
       this.bumpResultRevision(context);
     }
     this.clearRun(context);
@@ -2140,25 +2191,19 @@ export struct SqlWorkspace {
       return;
     }
     if (context.retentionStopRequested && event.event === 'rowChunk') {
-      if (execution !== null) execution.acknowledge(event.sequence);
+      acknowledgeRetentionStoppedChunk(context, event, execution);
       return;
     }
     try {
       if (event.event === 'resultStart') {
-        context.results.startResult(event.runId, event.statementId, event.resultSetId,
-          event.resultIndex, decodeResultStart(event.dataJson));
-        if (context.retentionStopRequested) {
-          context.results.markResultForRetentionStop(event.runId, event.statementId,
-            event.resultSetId, context.retentionStopState);
-        }
+        startWorkspaceResult(context, event);
         this.bumpResultRevision(context);
         this.setContextStatus(context,
           this.statementProgress(context, 'Receiving result ' + (event.resultIndex + 1)));
       } else if (event.event === 'rowChunk') {
         this.processRowChunk(context, event, execution);
       } else if (event.event === 'resultEnd') {
-        const resultEnd = decodeResultEnd(event.dataJson);
-        context.results.finishResult(event.runId, event.statementId, event.resultSetId, resultEnd);
+        const resultEnd = finishWorkspaceResult(context, event);
         if (resultEnd.statusKnown) {
           this.applyResultStatus(context, resultEnd.autocommit, resultEnd.inTransaction);
         }
@@ -2184,11 +2229,13 @@ export struct SqlWorkspace {
         } else if (progress.kind === 'timeoutRequested') {
           const statementId = context.coordinator.activeStatementId;
           if (!beginStatementCancellation(context, statementId, true)) return;
+          this.bumpResultRevision(context);
           this.setWorkspaceExecutionState(WorkspaceExecutionState.CancelRequested, context);
           this.setContextStatus(context, 'Statement timeout reached · cancelling…');
         } else {
           const statementId = context.coordinator.activeStatementId;
           if (!recoverFailedStatementCancellation(context, statementId, true)) return;
+          this.bumpResultRevision(context);
           this.setWorkspaceExecutionState(WorkspaceExecutionState.Running, context);
           context.forceDisconnectAvailable = true;
           if (this.isActiveContext(context)) this.showForceDisconnectConfirm = true;
@@ -2208,23 +2255,13 @@ export struct SqlWorkspace {
 
   private processRowChunk(context: WorkspaceExecutionContext,
     event: RpcEvent, execution: StatementExecutionHandle | null): void {
-    const rows = ResultCodec.decodeRows(event.dataJson,
-      context.results.columnCount(event.runId, event.statementId, event.resultSetId));
-    const decision = context.results.appendChunk(event.runId, event.statementId,
-      event.resultSetId, event.rowOffset, rows);
+    const retained = retainWorkspaceChunk(context, event, execution);
     this.bumpResultRevision(context);
-    if (!decision.accepted) {
-      context.pendingChunkEvent = event;
-      context.pendingChunkExecution = execution;
-      context.retentionBlocked = true;
+    if (!retained) {
       this.setContextStatus(context, 'Result memory limit reached · release older results to continue');
       this.syncActiveContextUi(context);
       return;
     }
-    context.pendingChunkEvent = null;
-    context.pendingChunkExecution = null;
-    context.retentionBlocked = false;
-    context.loadedRows = context.loadedRows + rows.length;
     this.setContextStatus(context,
       this.statementProgress(context, 'Streaming ' + context.loadedRows + ' rows'));
     this.syncActiveContextUi(context);
@@ -2235,7 +2272,7 @@ export struct SqlWorkspace {
     const context = this.executionContext();
     const event = context.pendingChunkEvent;
     const execution = context.pendingChunkExecution;
-    if (event === null || execution === null) return;
+    if (!context.retentionBlocked || event === null || execution === null) return;
     context.results.releaseOtherResults(event.runId, event.statementId, event.resultSetId);
     this.bumpResultRevision(context);
     try {
@@ -2433,15 +2470,17 @@ export struct SqlWorkspace {
     if (this.isActiveContext(context)) this.showForceDisconnectConfirm = false;
     const invalidatesSession = !response.ok && sessionInvalidatedByExecutionError(response.errorKind);
     if (!invalidatesSession && execution.workerAvailable) this.applyResponseStatus(context, response);
+    const completedStatement = context.coordinator.activeStatement;
+    if (completedStatement !== null &&
+      shouldInvalidateMetadataAfterExecution(response, execution.workerAvailable,
+        completedStatement.sql)) {
+      this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
+    }
     if (response.ok) {
       try {
         const summary = decodeExecutionSummary(response.dataJson);
         context.results.finishStatement(response.runId, response.statementId, summary);
         this.bumpResultRevision(context);
-        const completedStatement = context.coordinator.activeStatement;
-        if (completedStatement !== null && execution.workerAvailable) {
-          this.invalidateMetadataAfterSuccess(context.profileId, completedStatement.sql);
-        }
         this.recordHistory(context, QueryHistoryOutcome.Succeeded, 0, '', summary.executionTimeMs);
         const stopWasRequested =
           context.coordinator.state === ExecutionCoordinatorState.CancelRequested;
@@ -2456,7 +2495,8 @@ export struct SqlWorkspace {
           execution.workerAvailable, stopWasRequested, hadRemainingStatements)) {
           this.stopRunForWorkerDisconnect(context, response.runId);
         } else {
-          this.finishCoordinatedRun(context, advance);
+          this.finishCoordinatedRun(context, advance,
+            stoppedRunStateForExecution('', context.timeoutStopRequested));
         }
       } catch (error) {
         this.failActiveStatement(context, 'protocol', (error as Error).message);
@@ -2468,25 +2508,12 @@ export struct SqlWorkspace {
       }
     } else {
       const executionTimeMs = this.activeStatementElapsed(context);
-      const outcomeErrorKind = executionOutcomeErrorKind(response.errorKind);
-      const outcomeMessage = outcomeErrorKind === 'unknownOutcome' ?
-        'Statement outcome is unknown. ' + (response.errorMessage.length > 0 ?
-          response.errorMessage : 'The editor connection failed after execution started.') :
-        response.errorMessage;
-      context.results.failStatement(response.runId, response.statementId, outcomeErrorKind,
-        response.errorCode, response.errorSqlState, outcomeMessage, executionTimeMs);
-      this.bumpResultRevision(context);
-      this.recordHistory(context, this.historyOutcome(outcomeErrorKind), response.errorCode,
-        response.errorSqlState, executionTimeMs);
-      const stopWasRequested =
-        context.coordinator.state === ExecutionCoordinatorState.CancelRequested;
-      const hadRemainingStatements = context.coordinator.hasRemainingStatements;
-      const wouldContinue = context.scriptErrorPolicy === ScriptErrorPolicy.ContinueAfterError &&
-        response.errorKind === 'server' && hadRemainingStatements;
-      const advance = context.coordinator.completeFailure(response.statementId,
-        response.errorKind === 'server', execution.workerAvailable);
+      const settlement = finishExecutionFailure(context, response, execution.workerAvailable,
+        executionTimeMs, this.executionHistoryTarget(context),
+        (): void => { this.bumpResultRevision(context); });
+      const advance = settlement.advance;
       if (workerDisconnectSuppressedContinuation(
-        execution.workerAvailable, stopWasRequested, wouldContinue)) {
+        execution.workerAvailable, settlement.stopWasRequested, settlement.wouldContinue)) {
         this.stopRunForWorkerDisconnect(context, response.runId);
       } else if (advance.kind === ExecutionAdvanceKind.Statement && execution.workerAvailable) {
         this.setContextStatus(context, 'Statement failed · continuing script');
@@ -2494,15 +2521,18 @@ export struct SqlWorkspace {
       } else if (advance.kind === ExecutionAdvanceKind.Statement) {
         this.failRun(context, 'Engine Worker disconnected · remaining statements were not executed');
       } else if (advance.kind === ExecutionAdvanceKind.Stopped &&
-        stoppedResponsePreservesStopIntent(outcomeErrorKind)) {
-        this.finishCoordinatedRun(context, advance);
+        stoppedResponsePreservesStopIntent(settlement.outcomeErrorKind)) {
+        this.finishCoordinatedRun(context, advance, settlement.stoppedState);
       } else {
         let announcement = SqlAnnouncementKind.Failed;
         if (response.errorKind === 'cancelled') announcement = SqlAnnouncementKind.Cancelled;
         if (response.errorKind === 'timeout') announcement = SqlAnnouncementKind.TimedOut;
-        if (outcomeErrorKind === 'unknownOutcome') announcement = SqlAnnouncementKind.UnknownOutcome;
+        if (settlement.outcomeErrorKind === 'unknownOutcome') {
+          announcement = SqlAnnouncementKind.UnknownOutcome;
+        }
         this.failRun(context,
-          outcomeMessage.length > 0 ? outcomeMessage : 'Statement failed', announcement);
+          settlement.outcomeMessage.length > 0 ?
+            settlement.outcomeMessage : 'Statement failed', announcement);
       }
       if (invalidatesSession) {
         this.workspaceModel.setSessionState(context.tabId, WorkspaceSessionState.Disconnected, '',
@@ -2577,7 +2607,8 @@ export struct SqlWorkspace {
       this.bumpResultRevision(context);
     } catch (error) {
     }
-    this.recordHistory(context, this.historyOutcome(errorKind), 0, '', executionTimeMs);
+    this.recordHistory(context, queryHistoryOutcomeForExecutionError(errorKind),
+      0, '', executionTimeMs);
     try {
       context.coordinator.completeFailure(statementId, false);
     } catch (error) {
@@ -2587,55 +2618,31 @@ export struct SqlWorkspace {
   private recordHistory(context: WorkspaceExecutionContext,
     outcome: QueryHistoryOutcome, errorCode: number,
     errorSqlState: string, executionTimeMs: number): void {
-    const runId = context.coordinator.runId;
-    const statementId = context.coordinator.activeStatementId;
-    const statement = context.coordinator.activeStatement;
-    if (!this.historyEnabled || this.historyStore === null || runId.length === 0 || statementId.length === 0 ||
-      statement === null) return;
-    const now = Date.now();
-    const entry = new QueryHistoryEntry();
-    entry.id = statementId;
-    entry.runId = runId;
-    entry.statementOrdinal = statement.ordinal;
-    entry.timestampMs = now;
-    entry.profileId = context.profileId;
-    entry.profileName = this.profileNameFor(context.profileId);
-    entry.schema = this.workspaceModel.tabById(context.tabId)!.schema;
-    entry.sql = statement.sql;
-    entry.outcome = outcome;
-    entry.errorCode = errorCode;
-    entry.errorSqlState = errorSqlState;
-    entry.executionTimeMs = executionTimeMs > 0 ? executionTimeMs :
-      Math.max(0, now - context.coordinator.activeStartedAtMs);
-    const run = context.results.runById(runId);
-    if (run !== null) {
-      for (const resultStatement of run.statements) {
-        if (resultStatement.statementId !== statementId) continue;
-        for (const result of resultStatement.results) {
-          entry.affectedRows = this.safeHistoryCount(entry.affectedRows, result.affectedRows);
-          entry.loadedRowCount = this.safeHistoryCount(entry.loadedRowCount, result.loadedRowCount);
+    recordExecutionHistory(context, this.executionHistoryTarget(context),
+      outcome, errorCode, errorSqlState, executionTimeMs);
+  }
+
+  private executionHistoryTarget(context: WorkspaceExecutionContext): ExecutionHistoryTarget | null {
+    const store = this.historyStore;
+    if (!this.historyEnabled || store === null || context.coordinator.runId.length === 0 ||
+      context.coordinator.activeStatementId.length === 0 ||
+      context.coordinator.activeStatement === null) return null;
+    return new ExecutionHistoryTarget(this.profileNameFor(context.profileId),
+      this.workspaceModel.tabById(context.tabId)!.schema, (): number => Date.now(),
+      (entry: QueryHistoryEntry, now: number): void => {
+        try {
+          const saved = store.append(entry, now);
+          const refreshed = this.refreshHistoryEntries(now);
+          this.historyStorageFailed = !saved || !refreshed;
+        } catch (error) {
+          this.historyStorageFailed = true;
         }
-      }
-    }
-    try {
-      const saved = this.historyStore.append(entry, now);
-      const refreshed = this.refreshHistoryEntries(now);
-      this.historyStorageFailed = !saved || !refreshed;
-    } catch (error) {
-      this.historyStorageFailed = true;
-    }
+      });
   }
 
   private activeStatementElapsed(context: WorkspaceExecutionContext): number {
     const startedAt = context.coordinator.activeStartedAtMs;
     return startedAt > 0 ? Math.max(0, Date.now() - startedAt) : 0;
-  }
-
-  private historyOutcome(errorKind: string): QueryHistoryOutcome {
-    if (errorKind === 'cancelled') return QueryHistoryOutcome.Cancelled;
-    if (errorKind === 'timeout') return QueryHistoryOutcome.TimedOut;
-    if (errorKind === 'unknownOutcome') return QueryHistoryOutcome.UnknownOutcome;
-    return QueryHistoryOutcome.Failed;
   }
 
   private safeHistoryCount(current: number, next: number): number {
@@ -2999,20 +3006,20 @@ export struct SqlWorkspace {
                     Text(this.tabLabel(tab))
                       .layoutWeight(1)
                       .fontSize(AppFonts.xs)
-                      .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.text)
+                      .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.text)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     if (this.tabInTransaction(tab.id)) {
                       Text('TX')
                         .fontSize(9)
                         .fontWeight(FontWeight.Bold)
-                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                        .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.warn)
                     }
                     if (tab.dirty) {
                       Text('*')
                         .fontSize(AppFonts.sm)
                         .fontWeight(FontWeight.Bold)
-                        .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.warn)
+                        .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.warn)
                     }
                   }
                   .width('100%')
@@ -3029,7 +3036,7 @@ export struct SqlWorkspace {
                   .height(44)
                   .padding(0)
                   .fontSize(AppFonts.md)
-                  .fontColor(tab.id === this.tabId() ? AppColors.panel : AppColors.muted)
+                  .fontColor(tab.id === this.tabId() ? AppColors.onAccent : AppColors.muted)
                   .backgroundColor(Color.Transparent)
                   .enabled(!this.closePending)
                   .accessibilityText($r('app.string.close_named', tab.title))
@@ -3102,7 +3109,7 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveCloseTransaction(true))
         }
         .width('100%')
@@ -3131,7 +3138,7 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.err)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.discardAndCloseTab())
           Button($r('app.string.save'))
             .width(64)
@@ -3139,7 +3146,7 @@ export struct SqlWorkspace {
             .fontSize(AppFonts.xs)
             .enabled(!this.closePending && !this.documentOperationPending)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.saveAndCloseTab())
         }
         .width('100%')
@@ -3171,7 +3178,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.err)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.forceDisconnect())
         }
         .width('100%')
@@ -3207,7 +3214,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveTransactionAndEnableAutocommit(true))
         }
         .width('100%')
@@ -3243,7 +3250,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveTransactionAndChangeSchema(true))
         }
         .width('100%')
@@ -3279,7 +3286,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.xs)
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .onClick((): void => this.resolveTransactionAndChangeConnection(true))
         }
         .width('100%')
@@ -3294,7 +3301,7 @@ export struct SqlWorkspace {
             .layoutWeight(1)
             .height(44)
             .fontSize(AppFonts.sm)
-            .fontColor(!this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+            .fontColor(!this.narrowResultsActive() ? AppColors.onAccent : AppColors.text)
             .backgroundColor(!this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
             .accessibilityText($r('app.string.show_sql_editor'))
             .accessibilityDescription(!this.narrowResultsActive() ?
@@ -3305,7 +3312,7 @@ export struct SqlWorkspace {
             .height(44)
             .fontSize(AppFonts.sm)
             .enabled(this.hasLowerPaneContent())
-            .fontColor(this.narrowResultsActive() ? AppColors.panel : AppColors.text)
+            .fontColor(this.narrowResultsActive() ? AppColors.onAccent : AppColors.text)
             .backgroundColor(this.narrowResultsActive() ? AppColors.accent : AppColors.panel)
             .accessibilityText($r('app.string.show_query_results'))
             .accessibilityDescription(this.narrowResultsActive() ?

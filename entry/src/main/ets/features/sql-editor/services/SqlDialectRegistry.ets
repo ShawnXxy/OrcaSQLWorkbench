@@ -1,9 +1,12 @@
 import { SqlDialectProfile } from '../model/SqlDialectProfile';
 
 const MYSQL_DIALECT: SqlDialectProfile = createMySqlDialect();
+const POSTGRESQL_DIALECT: SqlDialectProfile = createPostgreSqlDialect();
 
 export function sqlDialectProfileById(driverId: string): SqlDialectProfile | null {
-  return driverId === MYSQL_DIALECT.driverId ? MYSQL_DIALECT : null;
+  if (driverId === MYSQL_DIALECT.driverId) return MYSQL_DIALECT;
+  if (driverId === POSTGRESQL_DIALECT.driverId) return POSTGRESQL_DIALECT;
+  return null;
 }
 
 export function requireSqlDialectProfile(driverId: string): SqlDialectProfile {
@@ -23,6 +26,19 @@ function createMySqlDialect(): SqlDialectProfile {
   profile.identifierClose = '`';
   profile.defaultDelimiter = ';';
   profile.supportsDelimiterCommand = true;
+  profile.keywordCase = 'upper';
+  return profile;
+}
+
+function createPostgreSqlDialect(): SqlDialectProfile {
+  const profile = new SqlDialectProfile();
+  profile.driverId = 'postgresql';
+  profile.codeMirrorDialect = 'postgresql';
+  profile.formatterLanguage = 'postgresql';
+  profile.identifierOpen = '"';
+  profile.identifierClose = '"';
+  profile.defaultDelimiter = ';';
+  profile.supportsDelimiterCommand = false;
   profile.keywordCase = 'upper';
   return profile;
 }

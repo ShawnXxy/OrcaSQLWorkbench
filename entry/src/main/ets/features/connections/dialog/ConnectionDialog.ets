@@ -1,20 +1,25 @@
 import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { DbDriver, DbCategory } from '../model/DbDriver';
-import { visibleCategories, availableDriversByCategory, driverById } from '../data/DbDrivers';
-import { SSL_MODE_ORDER, ConnectionProfile } from '../model/ConnectionProfile';
+import { visibleCategories, availableDriversByCategory, driverById, driverDefaultSslMode,
+  driverSslModes } from '../data/DbDrivers';
+import { ConnectionProfile, sslModeLabel } from '../model/ConnectionProfile';
+import { profileFromConfig } from '../model/ConnectionProfileMapper';
 import { TestResult } from '../../../infrastructure/rpc/EngineRpcClient';
 import { CredentialSaveError, editedPassword } from '../data/CredentialPersistence';
 import {
   ConnectionConfig,
   ConnectionConfigField,
-  ConnectionValidationIssue,
-  OrcaSqlErrorKind,
-  SslConfig
+  ArkDbErrorKind,
+  SslConfig,
+  SslMode
 } from '@arkdb/mysql';
 import { common } from '@kit.AbilityKit';
 import { fileShare, picker } from '@kit.CoreFileKit';
 import {
   ConnectionFormFeedbackState,
+  ConnectionFormIssue,
+  ConnectionProfileField,
+  connectionFormIssues,
   clearEditedConnectionFieldFeedback,
   dispatchConnectionActionIfValid,
   firstInvalidConnectionTab,
@@ -28,7 +33,9 @@ import { localizedText } from '../../../shared/i18n/LocalizedText';
   .height(36)
   .fontSize(AppFonts.md)
   .borderRadius(AppDimens.radiusSm)
-  .backgroundColor('#FFFFFF')
+  .backgroundColor(AppColors.panel)
+  .fontColor(AppColors.text)
+  .placeholderColor(AppColors.muted)
   .border({ width: 1, color: AppColors.border })
   .padding({ left: 10, right: 10 })
   .width('100%')
@@ -50,8 +57,8 @@ export function connectionSaveErrorMessage(error: Object,
 }
 
 export function connectionValidationMessageForField(
-  issues: ConnectionValidationIssue[],
-  field: ConnectionConfigField,
+  issues: ConnectionFormIssue[],
+  field: ConnectionConfigField | ConnectionProfileField,
   resolve: ((message: ResourceStr) => string) | null = null
 ): string {
   for (const issue of issues) {
@@ -62,10 +69,10 @@ export function connectionValidationMessageForField(
   return '';
 }
 
-export function connectionValidationResource(issue: ConnectionValidationIssue): ResourceStr {
-  if (issue.error.kind !== OrcaSqlErrorKind.Validation) return issue.error.message;
+export function connectionValidationResource(issue: ConnectionFormIssue): ResourceStr {
+  if (issue.error.kind !== ArkDbErrorKind.Validation) return issue.error.message;
   switch (issue.field) {
-    case ConnectionConfigField.Name: return $r('app.string.validation_name_required');
+    case ConnectionProfileField.Name: return $r('app.string.validation_name_required');
     case ConnectionConfigField.Host: return $r('app.string.validation_host_required');
     case ConnectionConfigField.Port: return $r('app.string.validation_port_range');
     case ConnectionConfigField.User: return $r('app.string.validation_username_required');
@@ -101,10 +108,11 @@ export struct ConnectionDialog {
   @StorageProp('appLanguage') private appLanguage: AppLanguage = AppLanguage.Chinese;
   controller: CustomDialogController;
   onCancel: () => void = () => {};
-  onSaved: (cfg: ConnectionConfig, password: string | undefined, connect: boolean) => Promise<void> =
-    (cfg: ConnectionConfig, password: string | undefined, connect: boolean): Promise<void> => Promise.resolve();
-  onTest: (cfg: ConnectionConfig, password: string) => Promise<TestResult> =
-    (cfg: ConnectionConfig, password: string): Promise<TestResult> => Promise.resolve(new TestResult());
+  onSaved: (profile: ConnectionProfile, password: string | undefined, connect: boolean) => Promise<void> =
+    (profile: ConnectionProfile, password: string | undefined, connect: boolean): Promise<void> => Promise.resolve();
+  onTest: (cfg: ConnectionConfig, password: string, driverId: string) => Promise<TestResult> =
+    (cfg: ConnectionConfig, password: string, driverId: string): Promise<TestResult> =>
+      Promise.resolve(new TestResult());
   initialDriverId: string = 'mysql';
   startAtForm: boolean = false;
   editTarget: ConnectionProfile | null = null;
@@ -145,22 +153,42 @@ export struct ConnectionDialog {
   @State private clientCredentialsError: string = '';
   @State private tlsVersionsError: string = '';
 
-  private sslOptions: SelectOption[] = [
-    { value: $r('app.string.disabled') },
-    { value: $r('app.string.preferred') },
-    { value: $r('app.string.required') },
-    { value: $r('app.string.verify_ca') },
-    { value: $r('app.string.verify_identity') }
-  ];
-  private sslLabels: ResourceStr[] = [
-    $r('app.string.disabled'), $r('app.string.preferred'), $r('app.string.required'),
-    $r('app.string.verify_ca'), $r('app.string.verify_identity')
-  ];
   private tlsVersionOptions: SelectOption[] = [
     { value: 'TLSv1.2' },
     { value: 'TLSv1.3' }
   ];
   private tlsVersionLabels: string[] = ['TLSv1.2', 'TLSv1.3'];
+  private appliedDriverId: string = '';
+
+  private activeSslModes(): SslMode[] {
+    return driverSslModes(this.driverId);
+  }
+
+  private defaultSslIndexFor(driverId: string): number {
+    const modes = driverSslModes(driverId);
+    const defaultIndex = modes.indexOf(driverDefaultSslMode(driverId));
+    return defaultIndex >= 0 ? defaultIndex : 0;
+  }
+
+  private sslIndexFor(driverId: string, mode: SslMode): number {
+    const modes = driverSslModes(driverId);
+    const index = modes.indexOf(mode);
+    return index >= 0 ? index : this.defaultSslIndexFor(driverId);
+  }
+
+  private currentSslMode(): SslMode {
+    const modes = this.activeSslModes();
+    return this.sslIndex >= 0 && this.sslIndex < modes.length ?
+      modes[this.sslIndex] : driverDefaultSslMode(this.driverId);
+  }
+
+  private activeSslOptions(): SelectOption[] {
+    const options: SelectOption[] = [];
+    for (const mode of this.activeSslModes()) {
+      options.push({ value: sslModeLabel(mode) });
+    }
+    return options;
+  }
 
   aboutToAppear(): void {
     this.step = this.startAtForm ? 1 : 0;
@@ -181,8 +209,7 @@ export struct ConnectionDialog {
       this.autocommit = target.autocommit !== undefined ? target.autocommit : true;
       this.connectTimeout = target.connectTimeoutMs !== undefined ?
         target.connectTimeoutMs.toString() : '10000';
-      const savedSslIndex = SSL_MODE_ORDER.indexOf(target.ssl);
-      this.sslIndex = savedSslIndex >= 0 ? savedSslIndex : 1;
+      this.sslIndex = this.sslIndexFor(target.driverId, target.ssl);
       this.caCertPath = target.caCertPath !== undefined ? target.caCertPath : '';
       this.clientCertPath = target.clientCertPath !== undefined ? target.clientCertPath : '';
       this.clientKeyPath = target.clientKeyPath !== undefined ? target.clientKeyPath : '';
@@ -200,13 +227,14 @@ export struct ConnectionDialog {
       this.schema = '';
       this.autocommit = true;
       this.connectTimeout = '10000';
-      this.sslIndex = 1;
+      this.sslIndex = this.defaultSslIndexFor(this.initialDriverId);
       this.caCertPath = '';
       this.clientCertPath = '';
       this.clientKeyPath = '';
       this.tlsVersionIndex = 0;
       this.cipherSuites = '';
     }
+    this.appliedDriverId = this.driverId;
   }
 
   currentDriver(): DbDriver {
@@ -214,7 +242,12 @@ export struct ConnectionDialog {
   }
 
   goToForm(): void {
-    this.port = this.currentDriver().defaultPort.toString();
+    if (this.driverId !== this.appliedDriverId) {
+      this.port = this.currentDriver().defaultPort.toString();
+      this.sslIndex = this.defaultSslIndexFor(this.driverId);
+      this.autocommit = true;
+      this.appliedDriverId = this.driverId;
+    }
     this.testState = 0;
     this.testMessage = '';
     this.clearFieldErrors();
@@ -223,21 +256,18 @@ export struct ConnectionDialog {
 
   buildConfig(): ConnectionConfig {
     const cfg = new ConnectionConfig();
-    cfg.id = this.editingId;
-    cfg.driverId = this.currentDriver().id;
-    cfg.name = this.connName;
     cfg.host = this.host.trim();
     const parsedPort = parseConnectionInteger(this.port, 1, 65535);
     cfg.port = parsedPort === null ? Number.NaN : parsedPort;
     cfg.user = this.user;
-    cfg.autocommit = this.autocommit;
+    cfg.autocommit = this.currentDriver().supportsAutocommitToggle ? this.autocommit : true;
     const parsedTimeout = parseConnectionInteger(this.connectTimeout, 1, Number.MAX_SAFE_INTEGER);
     cfg.connectTimeoutMs = parsedTimeout === null ? Number.NaN : parsedTimeout;
     if (this.schema.length > 0) {
       cfg.defaultSchema = this.schema;
     }
     const ssl = new SslConfig();
-    ssl.mode = SSL_MODE_ORDER[this.sslIndex];
+    ssl.mode = this.currentSslMode();
     ssl.caCertPath = optionalText(this.caCertPath);
     ssl.clientCertPath = optionalText(this.clientCertPath);
     ssl.clientKeyPath = optionalText(this.clientKeyPath);
@@ -258,7 +288,7 @@ export struct ConnectionDialog {
 
   private startConnectionTest(config: ConnectionConfig): void {
     this.testState = 1;
-    this.onTest(config, this.password)
+    this.onTest(config, this.password, this.driverId)
       .then((r: TestResult): void => {
         if (r.ok) {
           this.testState = 2;
@@ -292,7 +322,8 @@ export struct ConnectionDialog {
   private startConnectionSave(config: ConnectionConfig, connect: boolean): void {
     this.savePending = true;
     invokeConnectionSave(
-      (): Promise<void> => this.onSaved(config,
+      (): Promise<void> => this.onSaved(
+        profileFromConfig(config, this.editingId, this.connName, this.driverId),
         editedPassword(this.editTarget !== null, this.initialPassword, this.password), connect)
     ).then(
       (): void => {
@@ -308,10 +339,10 @@ export struct ConnectionDialog {
     );
   }
 
-  private validateConfig(config: ConnectionConfig): ConnectionValidationIssue[] {
-    const issues: ConnectionValidationIssue[] = config.validateIssues();
+  private validateConfig(config: ConnectionConfig): ConnectionFormIssue[] {
+    const issues = connectionFormIssues(this.connName, config);
     const resolve = (message: ResourceStr): string => localizedText(this.appLanguage, message);
-    this.nameError = connectionValidationMessageForField(issues, ConnectionConfigField.Name, resolve);
+    this.nameError = connectionValidationMessageForField(issues, ConnectionProfileField.Name, resolve);
     this.hostError = connectionValidationMessageForField(issues, ConnectionConfigField.Host, resolve);
     this.portError = connectionValidationMessageForField(issues, ConnectionConfigField.Port, resolve);
     this.userError = connectionValidationMessageForField(issues, ConnectionConfigField.User, resolve);
@@ -366,7 +397,7 @@ export struct ConnectionDialog {
     this.testMessage = state.testMessage;
   }
 
-  private clearEditedField(field: ConnectionConfigField): void {
+  private clearEditedField(field: ConnectionConfigField | ConnectionProfileField): void {
     this.applyFeedbackState(clearEditedConnectionFieldFeedback(this.currentFeedbackState(), field));
   }
 
@@ -438,7 +469,7 @@ export struct ConnectionDialog {
         .border({ width: 1, color: this.nameError.length > 0 ? AppColors.warn : AppColors.border })
         .onChange((value: string): void => {
           this.connName = value;
-          this.clearEditedField(ConnectionConfigField.Name);
+          this.clearEditedField(ConnectionProfileField.Name);
         })
         .margin({ bottom: this.nameError.length > 0 ? 0 : 14 })
       if (this.nameError.length > 0) {
@@ -496,8 +527,13 @@ export struct ConnectionDialog {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').margin({ bottom: 14 })
 
-      Text($r('app.string.default_schema_optional')).fieldLabel()
-      TextInput({ placeholder: $r('app.string.schema_example'), text: this.schema }).inputBox().onChange((v: string): void => { this.schema = v; })
+      Text(this.currentDriver().catalogIsDatabase ?
+        $r('app.string.default_database_optional') : $r('app.string.default_schema_optional')).fieldLabel()
+      TextInput({
+        placeholder: this.currentDriver().catalogIsDatabase ?
+          $r('app.string.database_example') : $r('app.string.schema_example'),
+        text: this.schema
+      }).inputBox().onChange((v: string): void => { this.schema = v; })
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -507,9 +543,9 @@ export struct ConnectionDialog {
   sslPane() {
     Column() {
       Text($r('app.string.ssl_mode')).fieldLabel()
-      Select(this.sslOptions)
+      Select(this.activeSslOptions())
         .selected(this.sslIndex)
-        .value(this.sslLabels[this.sslIndex])
+        .value(sslModeLabel(this.currentSslMode()))
         .font({ size: AppFonts.md })
         .width('100%')
         .onSelect((index: number, value: string): void => {
@@ -517,12 +553,13 @@ export struct ConnectionDialog {
           this.clearEditedField(ConnectionConfigField.ClientCredentials);
           this.clearEditedField(ConnectionConfigField.TlsVersions);
         })
-      Text($r('app.string.ssl_description'))
+      Text(this.driverId === 'postgresql' ?
+        $r('app.string.ssl_description_postgres') : $r('app.string.ssl_description'))
         .fontSize(AppFonts.xs)
         .fontColor(AppColors.muted)
         .margin({ top: 6, bottom: 14 })
 
-      if (this.sslIndex > 0) {
+      if (this.currentSslMode() !== SslMode.DISABLED) {
         Text($r('app.string.ca_certificate')).fieldLabel()
         Row({ space: 8 }) {
           TextInput({ placeholder: $r('app.string.system_ca_placeholder'), text: this.caCertPath })
@@ -639,12 +676,19 @@ export struct ConnectionDialog {
       }
 
       Text($r('app.string.autocommit')).fieldLabel()
-      Row({ space: 10 }) {
-        Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
-          .selectedColor(AppColors.accent)
-          .onChange((enabled: boolean): void => { this.autocommit = enabled; })
-        Text(this.autocommit ? $r('app.string.enabled') : $r('app.string.disabled')).fontSize(AppFonts.md).fontColor(AppColors.text)
-      }.width('100%')
+      if (this.currentDriver().supportsAutocommitToggle) {
+        Row({ space: 10 }) {
+          Toggle({ type: ToggleType.Switch, isOn: this.autocommit })
+            .selectedColor(AppColors.accent)
+            .onChange((enabled: boolean): void => { this.autocommit = enabled; })
+          Text(this.autocommit ? $r('app.string.enabled') : $r('app.string.disabled')).fontSize(AppFonts.md).fontColor(AppColors.text)
+        }.width('100%')
+      } else {
+        Text($r('app.string.autocommit_postgres_note'))
+          .fontSize(AppFonts.xs)
+          .fontColor(AppColors.muted)
+          .width('100%')
+      }
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -689,7 +733,7 @@ export struct ConnectionDialog {
   pickerStep() {
     Column() {
       Column() {
-        Text($r('app.string.new_database_connection')).fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+        Text($r('app.string.new_database_connection')).fontSize(16).fontColor(AppColors.heading).fontWeight(FontWeight.Bold)
         Text($r('app.string.choose_database_engine')).fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
       }
       .alignItems(HorizontalAlign.Start)
@@ -738,7 +782,7 @@ export struct ConnectionDialog {
           .enabled(!this.savePending)
           .onClick((): void => { this.controller.close(); this.onCancel(); })
         Button($r('app.string.continue'))
-          .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
+          .dlgBtn().backgroundColor(AppColors.accent).fontColor(AppColors.onAccent)
           .enabled(this.currentDriver().available)
           .opacity(this.currentDriver().available ? 1 : 0.5)
           .onClick((): void => { this.goToForm(); })
@@ -773,7 +817,7 @@ export struct ConnectionDialog {
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onResolveEndpoint(false))
         Button($r('app.string.commit_all'))
-          .dlgBtn().backgroundColor(AppColors.accent).fontColor(Color.White)
+          .dlgBtn().backgroundColor(AppColors.accent).fontColor(AppColors.onAccent)
           .enabled(!this.endpointResolutionPending)
           .onClick((): void => this.onResolveEndpoint(true))
       }
@@ -792,7 +836,7 @@ export struct ConnectionDialog {
         Column() {
           Text(this.editingId.length > 0 ? $r('app.string.edit_engine_connection', this.currentDriver().name) :
             $r('app.string.new_engine_connection', this.currentDriver().name))
-            .fontSize(16).fontColor(AppColors.ocean).fontWeight(FontWeight.Bold)
+            .fontSize(16).fontColor(AppColors.heading).fontWeight(FontWeight.Bold)
           Text($r('app.string.configure_connection',
             this.getUIContext().getHostContext()!.resourceManager.getStringSync($r('app.string.app_name').id)))
           .fontSize(AppFonts.sm).fontColor(AppColors.muted).margin({ top: 2 })
@@ -845,12 +889,12 @@ export struct ConnectionDialog {
             Text(this.savePending ? '⏳' : (this.testState === 1 ? '⏳' :
               (this.testState === 2 ? '✓' : '✕')))
               .fontSize(14)
-              .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
+              .fontColor(this.savePending || this.testState === 1 ? AppColors.info :
                 (this.testState === 2 ? AppColors.ok : AppColors.warn))
             Text(this.savePending ? $r('app.string.saving_connection') :
               (this.testState === 1 ? $r('app.string.testing_connection') : this.testMessage))
               .fontSize(AppFonts.md)
-              .fontColor(this.savePending || this.testState === 1 ? '#3B6079' :
+              .fontColor(this.savePending || this.testState === 1 ? AppColors.info :
                 (this.testState === 2 ? AppColors.ok : AppColors.warn))
               .layoutWeight(1)
               .maxLines(3)
@@ -858,7 +902,7 @@ export struct ConnectionDialog {
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-          .backgroundColor(this.savePending || this.testState === 1 ? '#EEF4F8' :
+          .backgroundColor(this.savePending || this.testState === 1 ? AppColors.infoBg :
             (this.testState === 2 ? AppColors.okBg : AppColors.warnBg))
           .borderRadius(8)
         }
@@ -899,7 +943,7 @@ export struct ConnectionDialog {
         Button($r('app.string.save_connect'))
           .dlgBtn()
           .backgroundColor(AppColors.accent)
-          .fontColor(Color.White)
+          .fontColor(AppColors.onAccent)
           .enabled(!this.savePending)
           .onClick((): void => { this.saveConnection(true); })
       }

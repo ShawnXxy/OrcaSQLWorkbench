@@ -1,2 +1,3 @@
 docs/release/development-release.html text eol=lf -whitespace
 docs/release/development-release.workflow.json text eol=lf
+entry/src/main/resources/rawfile/privacy/policy-zh-Hans.txt text eol=lf

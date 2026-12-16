@@ -2,7 +2,7 @@ import { MetricCounterPresentation, MetricCounterRateState, ServerMetricsCategor
   ServerMetricsLoadState } from '../model/ServerMetricsState';
 import { ServerMetricsViewModel } from '../services/ServerMetricsViewModel';
 import { ServerMetricsPaneRenderModel } from '../services/ServerMetricsPageController';
-import { OrcaSqlErrorKind, ReplicationChannelInfo, ServerMetricsErrorKind, ServerProcessInfo } from
+import { ArkDbErrorKind, ReplicationChannelInfo, ServerMetricsErrorKind, ServerProcessInfo } from
   '@arkdb/mysql';
 import { AppColors, AppDimens, AppFonts } from '../../../shared/theme/Tokens';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
@@ -71,7 +71,7 @@ export function serverMetricsFreshnessLabel(freshness: ServerMetricsFreshness,
 export function serverMetricsCardDisplayLabel(status: ServerMetricsLoadState, opening: boolean,
   hasCategoryResult: boolean, availability: ServerMetricsCategoryAvailability,
   freshness: ServerMetricsFreshness, retained: boolean,
-  errorKind: ServerMetricsErrorKind | OrcaSqlErrorKind | null, errorCode: number | null,
+  errorKind: ServerMetricsErrorKind | ArkDbErrorKind | null, errorCode: number | null,
   errorSqlState: string | null,
   labels: ServerMetricsLabels = new ServerMetricsLabels()): string {
   if (opening) return labels.opening;
@@ -87,7 +87,7 @@ export function serverMetricsCardDisplayLabel(status: ServerMetricsLoadState, op
       typedErrorLabel(errorKind, errorCode, errorSqlState, labels) : '');
 }
 
-function typedErrorLabel(errorKind: ServerMetricsErrorKind | OrcaSqlErrorKind | null,
+function typedErrorLabel(errorKind: ServerMetricsErrorKind | ArkDbErrorKind | null,
   errorCode: number | null, errorSqlState: string | null,
   labels: ServerMetricsLabels = new ServerMetricsLabels()): string {
   if (errorKind === null) return '';
@@ -272,7 +272,7 @@ export struct ServerMetricsPane {
 
   private cardStatus(availability: ServerMetricsCategoryAvailability,
     freshness: ServerMetricsFreshness, retained: boolean, hasCategoryResult: boolean,
-    errorKind: ServerMetricsErrorKind | OrcaSqlErrorKind | null, errorCode: number | null,
+    errorKind: ServerMetricsErrorKind | ArkDbErrorKind | null, errorCode: number | null,
     errorSqlState: string | null): string {
     const viewModel = this.metricsViewModel();
     return serverMetricsCardDisplayLabel(viewModel === null ? ServerMetricsLoadState.Disconnected :
@@ -304,7 +304,7 @@ export struct ServerMetricsPane {
   @Builder
   cardHeading(title: ResourceStr, availability: ServerMetricsCategoryAvailability,
     freshness: ServerMetricsFreshness, retained: boolean, hasCategoryResult: boolean,
-    errorKind: ServerMetricsErrorKind | OrcaSqlErrorKind | null, errorCode: number | null,
+    errorKind: ServerMetricsErrorKind | ArkDbErrorKind | null, errorCode: number | null,
     errorSqlState: string | null) {
     Column({ space: 4 }) {
       Text(title).fontSize(AppFonts.lg).fontColor(AppColors.text).fontWeight(FontWeight.Bold)
@@ -573,7 +573,7 @@ export struct ServerMetricsPane {
         Column({ space: 6 }) {
           Text($r('app.string.server_metrics'))
             .fontSize(AppFonts.xl)
-            .fontColor(AppColors.ocean)
+            .fontColor(AppColors.heading)
             .fontWeight(FontWeight.Bold)
             .accessibilityText($r('app.string.server_metrics'))
           Text(this.renderModel.profileName).fontSize(AppFonts.lg).fontColor(AppColors.text)
@@ -595,7 +595,7 @@ export struct ServerMetricsPane {
             .height(44)
             .padding({ left: 14, right: 14 })
             .backgroundColor(AppColors.accent)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .enabled(this.controlsEnabled())
             .accessibilityText($r('app.string.refresh_server_metrics'))
             .onClick((): void => this.onRefresh())

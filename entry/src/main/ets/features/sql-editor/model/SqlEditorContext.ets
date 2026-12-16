@@ -20,6 +20,8 @@ export class SqlEditorContext {
   keywordIndex: number = 0;
   tabKeyLabels: ResourceStr[] = [];
   tabKeyIndex: number = 0;
+  themeLabels: ResourceStr[] = [];
+  themeIndex: number = 0;
   /**
    * Profile owning the active tab's READY editor session, or '' when it is not live.
    * Publishing this makes the shell's server-identity band reactive: the workspace model
@@ -63,6 +65,7 @@ export class SqlEditorContextHandlers {
   selectSchema: (index: number) => void = (): void => {};
   selectKeywordCase: (index: number) => void = (): void => {};
   selectTabKey: (index: number) => void = (): void => {};
+  selectTheme: (index: number) => void = (): void => {};
   selectTimeout: (index: number) => void = (): void => {};
   selectErrorPolicy: (index: number) => void = (): void => {};
   setAutocommit: (enabled: boolean) => void = (): void => {};
@@ -87,6 +90,8 @@ export function sqlEditorContextLabel(labels: ResourceStr[], index: number, fall
  */
 export const KEYWORD_CASE_LABELS: ResourceStr[] = [$r('app.string.keyword_upper'), $r('app.string.keyword_lower')];
 export const TAB_KEY_LABELS: ResourceStr[] = [$r('app.string.tab_indent'), $r('app.string.tab_focus')];
+export const EDITOR_THEME_LABELS: ResourceStr[] = [$r('app.string.theme_system'),
+  $r('app.string.theme_light'), $r('app.string.theme_dark')];
 export const TIMEOUT_LABELS: ResourceStr[] = [$r('app.string.timeout_off'), $r('app.string.timeout_5'), $r('app.string.timeout_15'),
   $r('app.string.timeout_30'), $r('app.string.timeout_60')];
 export const ERROR_POLICY_LABELS: ResourceStr[] = [$r('app.string.stop_on_error'), $r('app.string.continue_on_error')];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { ConnectionConfig, ConnectionConfigField, ConnectionValidationIssue,
-  OrcaSqlError, OrcaSqlErrorKind, SslMode } from '@arkdb/mysql';
+import { ConnectionConfig, ConnectionConfigField,
+  ArkDbError, ArkDbErrorKind, SslMode } from '@arkdb/mysql';
 import { ConnectionProfile, DbKind, isCurrentConnectionEditTarget } from
   '../../main/ets/features/connections/model/ConnectionProfile';
 import {
@@ -14,6 +14,9 @@ import { ProfileLifecycleError } from
 import { CredentialSaveError } from '../../main/ets/features/connections/data/CredentialPersistence';
 import {
   ConnectionFormFeedbackState,
+  ConnectionFormIssue,
+  ConnectionProfileField,
+  connectionFormIssues,
   clearEditedConnectionFieldFeedback,
   dispatchConnectionActionIfValid,
   firstInvalidConnectionTab
@@ -99,9 +102,9 @@ export default function connectionDialogTest(): void {
       config.ssl.clientCertPath = '/data/client.pem';
       config.ssl.tlsVersions = ['TLSv1.1'];
 
-      const issues = config.validateIssues();
+      const issues = connectionFormIssues('', config);
 
-      expect(connectionValidationMessageForField(issues, ConnectionConfigField.Name))
+      expect(connectionValidationMessageForField(issues, ConnectionProfileField.Name))
         .assertEqual('Connection name is required');
       expect(connectionValidationMessageForField(issues, ConnectionConfigField.Host))
         .assertEqual('Host is required');
@@ -123,7 +126,7 @@ export default function connectionDialogTest(): void {
       config.connectTimeoutMs = 0;
       config.ssl.clientCertPath = '/data/client.pem';
       config.ssl.tlsVersions = [' TLSv1.1 '];
-      const issues = config.validateIssues();
+      const issues = connectionFormIssues('', config);
       const before = JSON.stringify(issues);
       const resources: Resource[] = [
         $r('app.string.validation_name_required'),
@@ -139,7 +142,7 @@ export default function connectionDialogTest(): void {
         expect(JSON.stringify(connectionValidationResource(issues[index])))
           .assertEqual(JSON.stringify(resources[index]));
       }
-      expect(connectionValidationMessageForField(issues, ConnectionConfigField.Name,
+      expect(connectionValidationMessageForField(issues, ConnectionProfileField.Name,
         (message: ResourceStr): string => {
           expect(JSON.stringify(message)).assertEqual(JSON.stringify(resources[0]));
           return '连接名称不能为空';
@@ -148,16 +151,16 @@ export default function connectionDialogTest(): void {
     });
 
     it('preservesNonValidationAndUnstructuredDiagnosticsVerbatim', 0, () => {
-      const server = new ConnectionValidationIssue(ConnectionConfigField.Name,
-        new OrcaSqlError(OrcaSqlErrorKind.Server, 'Original server diagnostic'));
+      const server = new ConnectionFormIssue(ConnectionProfileField.Name,
+        new ArkDbError(ArkDbErrorKind.Server, 'Original server diagnostic'));
       expect(connectionValidationResource(server)).assertEqual('Original server diagnostic');
-      const legacy = new ConnectionValidationIssue(ConnectionConfigField.TlsVersions,
-        new OrcaSqlError(OrcaSqlErrorKind.Validation, 'Unsupported TLS version: TLSv1.1'));
+      const legacy = new ConnectionFormIssue(ConnectionConfigField.TlsVersions,
+        new ArkDbError(ArkDbErrorKind.Validation, 'Unsupported TLS version: TLSv1.1'));
       expect(connectionValidationResource(legacy)).assertEqual('Unsupported TLS version: TLSv1.1');
     });
 
     it('preventsInvalidValidationFromDispatchingConnectionActions', 0, () => {
-      const invalidIssues = new ConnectionConfig().validateIssues();
+      const invalidIssues = connectionFormIssues('', new ConnectionConfig());
       let testCalls = 0;
       let saveCalls = 0;
 
@@ -174,7 +177,8 @@ export default function connectionDialogTest(): void {
       expect(saveCalls).assertEqual(0);
 
       let validCalls = 0;
-      const validDispatched = dispatchConnectionActionIfValid(validConfig().validateIssues(), (): void => {
+      const validDispatched = dispatchConnectionActionIfValid(
+        connectionFormIssues('Local MySQL', validConfig()), (): void => {
         validCalls += 1;
       });
       expect(validDispatched).assertTrue();
@@ -188,7 +192,7 @@ export default function connectionDialogTest(): void {
       current.portError = 'Port must be between 1 and 65535';
       current.testMessage = 'TLS handshake failed';
 
-      const next = clearEditedConnectionFieldFeedback(current, ConnectionConfigField.Name);
+      const next = clearEditedConnectionFieldFeedback(current, ConnectionProfileField.Name);
 
       expect(next.nameError).assertEqual('');
       expect(next.hostError).assertEqual('Host is required');
@@ -207,10 +211,19 @@ export default function connectionDialogTest(): void {
       advanced.connectTimeoutMs = 0;
       advanced.ssl.clientCertPath = '/data/client.pem';
 
-      expect(firstInvalidConnectionTab(general.validateIssues())).assertEqual('general');
-      expect(firstInvalidConnectionTab(ssl.validateIssues())).assertEqual('ssl');
-      expect(firstInvalidConnectionTab(advanced.validateIssues())).assertEqual('advanced');
-      expect(firstInvalidConnectionTab(validConfig().validateIssues())).assertEqual('');
+      expect(firstInvalidConnectionTab(connectionFormIssues('', general))).assertEqual('general');
+      expect(firstInvalidConnectionTab(connectionFormIssues('TLS', ssl))).assertEqual('ssl');
+      expect(firstInvalidConnectionTab(connectionFormIssues('Timeout', advanced))).assertEqual('advanced');
+      expect(firstInvalidConnectionTab(connectionFormIssues('Valid', validConfig()))).assertEqual('');
+    });
+
+    it('requiresAProfileNameWithoutAddingItToDriverOptions', 0, () => {
+      const config = validConfig();
+      expect(config.validateIssues().length).assertEqual(0);
+      const issues = connectionFormIssues('   ', config);
+      expect(issues.length).assertEqual(1);
+      expect(issues[0].field).assertEqual(ConnectionProfileField.Name);
+      expect(firstInvalidConnectionTab(issues)).assertEqual('general');
     });
   });
 }
@@ -234,7 +247,6 @@ function savedProfile(): ConnectionProfile {
 
 function validConfig(): ConnectionConfig {
   const config = new ConnectionConfig();
-  config.name = 'Local MySQL';
   config.host = '127.0.0.1';
   config.user = 'root';
   return config;

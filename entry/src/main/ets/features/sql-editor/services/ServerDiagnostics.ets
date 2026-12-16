@@ -9,8 +9,9 @@ class EditorServerDiagnostic {
 }
 
 export function serverDiagnosticsJson(run: RunResultState | null,
-  documentVersion: number): string {
+  documentVersion: number, source: string = 'MySQL'): string {
   if (run === null || !Number.isSafeInteger(documentVersion) || documentVersion < 0) return '[]';
+  const diagnosticSource = source.trim().length > 0 ? source.trim() : 'MySQL';
   for (let index = run.statements.length - 1; index >= 0; index--) {
     const statement = run.statements[index];
     if (statement.state !== QueryExecutionState.Failed ||
@@ -20,6 +21,7 @@ export function serverDiagnosticsJson(run: RunResultState | null,
     const diagnostic = new EditorServerDiagnostic();
     diagnostic.from = statement.sourceFrom;
     diagnostic.to = statement.sourceTo;
+    diagnostic.source = diagnosticSource;
     diagnostic.message = statement.errorMessage.substring(0, 4096);
     return JSON.stringify([diagnostic]);
   }

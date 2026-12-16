@@ -1,4 +1,4 @@
-import { InnoDbSnapshot, MetricCounter, MetricGauge, OrcaSqlError, QueryActivitySnapshot, ReplicationChannelInfo,
+import { InnoDbSnapshot, MetricCounter, MetricGauge, ArkDbError, QueryActivitySnapshot, ReplicationChannelInfo,
   ReplicationIoRunning, ReplicationSnapshot, ReplicationSqlRunning, ServerMetricsAvailability,
   ServerMetricsCategory, ServerMetricsErrorKind, ServerOverviewSnapshot, ServerProcessInfo,
   ServerProcessSnapshot, MAX_METRICS_PROCESS_ROWS, MAX_METRICS_REPLICATION_CHANNELS } from '@arkdb/mysql';
@@ -568,7 +568,7 @@ function validServerFamily(value: string): boolean {
 }
 
 function hasDefaultMetricsResponseFields(response: RpcResponse): boolean {
-  return response.autocommit && !response.inTransaction &&
+  return !response.driverSucceeded && response.autocommit && !response.inTransaction &&
     !response.supportsTransactions && !response.supportsStreamingResults &&
     !response.supportsMultipleResults && !response.supportsGracefulCancel &&
     !response.supportsExplain && !response.supportsServerMetrics &&
@@ -587,7 +587,7 @@ function hasDefaultMetricsRequestFields(request: RpcRequest): boolean {
     request.sslMode === 'preferred' && request.sslCaCertPath.length === 0 &&
     request.sslClientCertPath.length === 0 && request.sslClientKeyPath.length === 0 &&
     request.sslTlsVersions.length === 0 && request.sslCipherSuites.length === 0 &&
-    request.connectTimeoutMs === 10000 && request.charset === 'utf8mb4' &&
+    request.connectTimeoutMs === 10000 &&
     request.autocommit && request.driverId === 'mysql';
   const unrelatedDefaults = request.openDeadlineMs === 0 &&
     request.tabId.length === 0 && request.runId.length === 0 &&
@@ -618,7 +618,6 @@ function validRequestFieldTypes(request: RpcRequest): boolean {
     typeof request.sslClientCertPath === 'string' && typeof request.sslClientKeyPath === 'string' &&
     typeof request.sslTlsVersions === 'string' && typeof request.sslCipherSuites === 'string' &&
     Number.isSafeInteger(request.connectTimeoutMs) && Number.isSafeInteger(request.openDeadlineMs) &&
-    typeof request.charset === 'string' &&
     typeof request.autocommit === 'boolean' && typeof request.driverId === 'string' &&
     typeof request.schema === 'string' && typeof request.objectType === 'string' &&
     typeof request.objectName === 'string' && typeof request.logDir === 'string' &&
@@ -629,7 +628,8 @@ function validResponseFieldTypes(response: RpcResponse): boolean {
   return typeof response.op === 'string' && typeof response.ok === 'boolean' &&
     typeof response.profileId === 'string' && typeof response.sessionId === 'string' &&
     typeof response.sessionKind === 'string' && typeof response.runId === 'string' &&
-    typeof response.statementId === 'string' && typeof response.autocommit === 'boolean' &&
+    typeof response.statementId === 'string' && typeof response.driverSucceeded === 'boolean' &&
+    typeof response.autocommit === 'boolean' &&
     typeof response.inTransaction === 'boolean' && typeof response.supportsTransactions === 'boolean' &&
     typeof response.supportsStreamingResults === 'boolean' &&
     typeof response.supportsMultipleResults === 'boolean' &&
@@ -647,14 +647,15 @@ function hasExpectedRequestFields(request: RpcRequest): boolean {
     'sql', 'statementTimeoutMs', 'maxRows', 'maxChunkRows', 'maxChunkBytes', 'maxResultBytes',
     'maxResultSets', 'maxDrainBytes', 'maxDrainTimeMs', 'metricsLimit', 'host', 'port', 'user',
     'password', 'database', 'sslMode', 'sslCaCertPath', 'sslClientCertPath', 'sslClientKeyPath',
-    'sslTlsVersions', 'sslCipherSuites', 'connectTimeoutMs', 'openDeadlineMs', 'charset', 'autocommit', 'driverId',
+    'sslTlsVersions', 'sslCipherSuites', 'connectTimeoutMs', 'openDeadlineMs', 'autocommit', 'driverId',
     'schema', 'objectType', 'objectName', 'logDir', 'logLevel'];
   return hasExactlyFields(request, expected);
 }
 
 function hasExpectedResponseFields(response: RpcResponse): boolean {
   const expected = ['version', 'messageType', 'id', 'op', 'ok', 'profileId', 'sessionId',
-    'sessionKind', 'runId', 'statementId', 'autocommit', 'inTransaction', 'supportsTransactions',
+    'sessionKind', 'runId', 'statementId', 'driverSucceeded', 'autocommit', 'inTransaction',
+    'supportsTransactions',
     'supportsStreamingResults', 'supportsMultipleResults', 'supportsGracefulCancel', 'supportsExplain',
     'supportsServerMetrics', 'serverProduct', 'serverVersion', 'serverFamily', 'tlsActive', 'dataJson',
     'errorKind', 'errorCode', 'errorSqlState', 'errorMessage'];
@@ -719,9 +720,9 @@ function utf8ByteLength(value: string): number {
 }
 
 function protocolError(): Error {
-  return OrcaSqlError.protocol('Invalid server metrics RPC payload.');
+  return ArkDbError.protocol('Invalid server metrics RPC payload.');
 }
 
 function validationError(): Error {
-  return OrcaSqlError.validation('Invalid server metrics RPC request.');
+  return ArkDbError.validation('Invalid server metrics RPC request.');
 }

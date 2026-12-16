@@ -18,6 +18,8 @@ export default function serverDiagnosticsTest() {
       latest.state = QueryExecutionState.Succeeded;
       expect(serverDiagnosticsJson(run, 5))
         .assertEqual('[{"from":0,"to":8,"severity":"error","source":"MySQL","message":"First error"}]');
+      expect(serverDiagnosticsJson(run, 5, 'PostgreSQL'))
+        .assertEqual('[{"from":0,"to":8,"severity":"error","source":"PostgreSQL","message":"First error"}]');
     });
   });
 }

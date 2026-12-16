@@ -1,9 +1,10 @@
 import { describe, it, expect } from '@ohos/hypium';
+import { RpcResponse } from '../../../main/ets/infrastructure/rpc/RpcMessages';
 import { MetadataCatalog, MetadataClock, metadataRefreshToken,
   metadataRefreshTokenMatchesProfile } from '../../../main/ets/infrastructure/metadata/MetadataCatalog';
 import { MetadataCatalogSource, MetadataColumn, MetadataForeignKey, MetadataIndex, MetadataObject } from
   '../../../main/ets/infrastructure/metadata/MetadataModels';
-import { mayChangeMetadata } from
+import { mayChangeMetadata, shouldInvalidateMetadataAfterExecution } from
   '../../../main/ets/features/sql-editor/services/MetadataInvalidationPolicy';
 
 class FakeClock implements MetadataClock {
@@ -283,6 +284,22 @@ export default function metadataCatalogTest() {
       expect(mayChangeMetadata('/* CREATE TABLE hidden (id INT) */ SELECT 1')).assertFalse();
       expect(mayChangeMetadata('')).assertFalse();
       expect(mayChangeMetadata(' \n\t')).assertFalse();
+    });
+
+    it('invalidatesDriverSuccessfulDdlEvenWhenDisplayedAsCancelled', 0, () => {
+      const response = new RpcResponse();
+      response.ok = false;
+      response.errorKind = 'cancelled';
+      response.driverSucceeded = true;
+
+      expect(shouldInvalidateMetadataAfterExecution(response, true,
+        'CREATE TABLE sales.orders (id INT)')).assertTrue();
+      expect(shouldInvalidateMetadataAfterExecution(response, true, 'SELECT 1')).assertFalse();
+      expect(shouldInvalidateMetadataAfterExecution(response, false,
+        'CREATE TABLE sales.orders (id INT)')).assertFalse();
+      response.driverSucceeded = false;
+      expect(shouldInvalidateMetadataAfterExecution(response, true,
+        'CREATE TABLE sales.orders (id INT)')).assertFalse();
     });
   });
 }

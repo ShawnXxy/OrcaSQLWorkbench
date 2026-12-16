@@ -1,5 +1,5 @@
 import { DbValueKind } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ResultSetState } from '../model/QueryExecution';
 
 export const MAX_RESULT_EXPORT_BYTES: number = 64 * 1024 * 1024;
@@ -198,6 +198,7 @@ function jsonByteLength(result: ResultSetState, names: string[]): number {
 
 function jsonValueByteLength(value: SqlValue): number {
   if (value === null) return 4;
+  if (typeof value === 'boolean') return value ? 4 : 5;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error('Cannot export a non-finite SQL number.');
     return String(value).length;

@@ -1,14 +1,31 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { SslMode } from '@arkdb/mysql';
+import { driverById, driverCatalogIsDatabase, driverDefaultSslMode, driverSslModes,
+  driverSupportsAutocommitToggle, driverSupportsEvents } from
+  '../../main/ets/features/connections/data/DbDrivers';
 import { ConnectionProfile, DbKind, decodeConnectionProfiles, endpointIdentityChanged } from
   '../../main/ets/features/connections/model/ConnectionProfile';
-import { configFromProfile } from
+import { configFromProfile, profileFromConfig } from
   '../../main/ets/features/connections/model/ConnectionProfileMapper';
 import { QueryHistoryEntry } from '../../main/ets/features/sql-editor/model/QueryHistory';
 import { WorkspaceViewModel } from '../../main/ets/features/sql-editor/services/WorkspaceViewModel';
 
 export default function connectionProfileMapperTest() {
   describe('ConnectionProfileMapper', () => {
+    it('keepsProfileMetadataOutsideDriverOptionsAcrossEdits', 0, () => {
+      const profile = profileWithSchema('saved_schema');
+      const config = configFromProfile(profile);
+      const edited = profileFromConfig(config, profile.id, 'Renamed', profile.driverId);
+      expect(edited.id).assertEqual(profile.id);
+      expect(edited.name).assertEqual('Renamed');
+      expect(edited.driverId).assertEqual(profile.driverId);
+      expect(edited.schema).assertEqual('saved_schema');
+      expect(JSON.stringify(config).includes('"id":')).assertFalse();
+      expect(JSON.stringify(config).includes('"name":')).assertFalse();
+      expect(JSON.stringify(config).includes('"driverId":')).assertFalse();
+      expect(JSON.stringify(config).includes('"password":')).assertFalse();
+    });
+
     it('mapsAHistoryTabsSchemaIntoItsEditorSessionConfig', 0, () => {
       const profile = profileWithSchema('saved_schema');
       const history = new QueryHistoryEntry();
@@ -88,6 +105,31 @@ export default function connectionProfileMapperTest() {
       const autocommit = profileWithSchema('app');
       autocommit.autocommit = false;
       expect(endpointIdentityChanged(before, autocommit)).assertFalse();
+    });
+
+    it('treatsPostgresDatabaseChangeAsEndpointChangeAndExposesPostgresCapabilities', 0, () => {
+      const pgBefore = profileWithSchema('postgres');
+      pgBefore.driverId = 'postgresql';
+      pgBefore.kind = DbKind.PostgreSQL;
+      pgBefore.port = 5432;
+      pgBefore.ssl = SslMode.VERIFY_IDENTITY;
+
+      const pgAfter = profileWithSchema('analytics');
+      pgAfter.driverId = 'postgresql';
+      pgAfter.kind = DbKind.PostgreSQL;
+      pgAfter.port = 5432;
+      pgAfter.ssl = SslMode.VERIFY_IDENTITY;
+
+      expect(endpointIdentityChanged(pgBefore, pgAfter)).assertTrue();
+
+      const driver = driverById('postgresql');
+      expect(driver.available).assertTrue();
+      expect(driver.defaultPort).assertEqual(5432);
+      expect(driverCatalogIsDatabase('postgresql')).assertTrue();
+      expect(driverSupportsAutocommitToggle('postgresql')).assertFalse();
+      expect(driverSupportsEvents('postgresql')).assertFalse();
+      expect(driverDefaultSslMode('postgresql')).assertEqual(SslMode.VERIFY_IDENTITY);
+      expect(driverSslModes('postgresql').indexOf(SslMode.PREFERRED)).assertEqual(-1);
     });
   });
 }

@@ -15,12 +15,12 @@ interface RawColumn {
   nativeTypeName: string;
   valueKind: string;
   nullable: boolean;
-  table: string;
-  type: number;
-  charset: number;
-  columnLength: number;
-  flags: number;
-  decimals: number;
+  table?: string;
+  type?: number;
+  charset?: number;
+  columnLength?: number;
+  flags?: number;
+  decimals?: number;
 }
 
 interface RawResultStart {
@@ -139,10 +139,14 @@ export function decodeExecutionSummary(json: string): ExecutionSummaryPayload {
 function decodeColumn(raw: RawColumn): ColumnDef {
   if (raw === null || !validText(raw.name) || !validText(raw.sourceSchema, true) ||
     !validText(raw.sourceTable, true) || !validText(raw.nativeTypeId, true) ||
-    !validText(raw.nativeTypeName, true) || !validText(raw.valueKind) || !validText(raw.table, true) ||
-    typeof raw.nullable !== 'boolean' || !nonNegativeInteger(raw.type) ||
-    !nonNegativeInteger(raw.charset) || !nonNegativeInteger(raw.columnLength) ||
-    !nonNegativeInteger(raw.flags) || !nonNegativeInteger(raw.decimals)) {
+    !validText(raw.nativeTypeName, true) || !validText(raw.valueKind) ||
+    (raw.table !== undefined && !validText(raw.table, true)) ||
+    typeof raw.nullable !== 'boolean' ||
+    (raw.type !== undefined && !nonNegativeInteger(raw.type)) ||
+    (raw.charset !== undefined && !nonNegativeInteger(raw.charset)) ||
+    (raw.columnLength !== undefined && !nonNegativeInteger(raw.columnLength)) ||
+    (raw.flags !== undefined && !nonNegativeInteger(raw.flags)) ||
+    (raw.decimals !== undefined && !nonNegativeInteger(raw.decimals))) {
     throw new Error('Invalid result column.');
   }
   const column = new ColumnDef();
@@ -153,12 +157,12 @@ function decodeColumn(raw: RawColumn): ColumnDef {
   column.nativeTypeName = raw.nativeTypeName;
   column.valueKind = valueKindFromString(raw.valueKind);
   column.nullable = raw.nullable;
-  column.table = raw.table;
-  column.type = raw.type;
-  column.charset = raw.charset;
-  column.columnLength = raw.columnLength;
-  column.flags = raw.flags;
-  column.decimals = raw.decimals;
+  column.table = raw.table !== undefined ? raw.table : raw.sourceTable;
+  column.type = raw.type !== undefined ? raw.type : 0;
+  column.charset = raw.charset !== undefined ? raw.charset : 0;
+  column.columnLength = raw.columnLength !== undefined ? raw.columnLength : 0;
+  column.flags = raw.flags !== undefined ? raw.flags : 0;
+  column.decimals = raw.decimals !== undefined ? raw.decimals : 0;
   return column;
 }
 

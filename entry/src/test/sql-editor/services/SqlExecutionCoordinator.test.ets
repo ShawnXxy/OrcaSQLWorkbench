@@ -57,6 +57,18 @@ export default function sqlExecutionCoordinatorTest() {
       expectRejected((): void => { coordinator.completeSuccess('stale'); });
     });
 
+    it('keepsAnIndependentlyCompletedFinalStatementSuccessfulAfterStopIntent', 0, () => {
+      const ids = new TestIds(['run', 'statement-1']);
+      const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);
+      const dispatch = coordinator.start([statement(0, 'SELECT 1')]);
+      expect(coordinator.requestStop(dispatch.statementId)).assertTrue();
+
+      const advance = coordinator.completeSuccess(dispatch.statementId);
+
+      expect(advance.kind).assertEqual(ExecutionAdvanceKind.Completed);
+      expect(coordinator.isActive).assertFalse();
+    });
+
     it('preservesStopIntentWhenTheStatementReturnsAServerError', 0, () => {
       const ids = new TestIds(['run', 'statement-1']);
       const coordinator = new SqlExecutionCoordinator((): string => ids.next(), (): number => 10);

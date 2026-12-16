@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { ConnectionConfig, DriverCapabilities, OrcaSqlError, OrcaSqlErrorKind, SslMode } from '@arkdb/mysql';
+import { ConnectionConfig, DriverCapabilities, ArkDbError, ArkDbErrorKind, SslMode } from '@arkdb/mysql';
 import { MetadataForeignKey, MetadataIndex } from '../../../main/ets/infrastructure/metadata/MetadataModels';
 import { EngineRpcClient, EngineRpcTimerPort, tlsPermissionUris, toTestResult } from
   '../../../main/ets/infrastructure/rpc/EngineRpcClient';
@@ -224,8 +224,8 @@ export default function engineRpcMappingTest() {
       const close = client.closeSession('profile').then(
         (): boolean => false,
         (error: Object): boolean => {
-          return error instanceof OrcaSqlError &&
-            error.kind === OrcaSqlErrorKind.Server &&
+          return error instanceof ArkDbError &&
+            error.kind === ArkDbErrorKind.Server &&
             error.code === 1234 &&
             error.sqlState === 'HY000';
         }
@@ -248,7 +248,7 @@ export default function engineRpcMappingTest() {
       const client = new EngineRpcClient('', 0, (message: string): void => {}, worker, timers);
       const config = new ConnectionConfig();
 
-      const open = client.openMetricsSession('profile', config, 'secret');
+      const open = client.openMetricsSession('profile', config, 'secret', 'selected-driver');
       await Promise.resolve();
       const openRequest = worker.postedRequest(1);
       expect(openRequest.op).assertEqual('openMetricsSession');
@@ -257,6 +257,8 @@ export default function engineRpcMappingTest() {
       expect(openRequest.connId).assertEqual('metrics:profile');
       expect(openRequest.sessionKind).assertEqual('metrics');
       expect(openRequest.password).assertEqual('secret');
+      expect(openRequest.driverId).assertEqual('selected-driver');
+      expect(JSON.stringify(config).includes('"driverId":')).assertFalse();
       expect(openRequest.metricsLimit).assertEqual(0);
       expect(timers.scheduledTimeouts[0]).assertEqual(10000);
       worker.emitMessage(metricsResponse(openRequest));
@@ -305,7 +307,7 @@ export default function engineRpcMappingTest() {
       try {
         await client.listServerProcesses('profile', 0);
       } catch (error) {
-        rejected = error instanceof OrcaSqlError && error.kind === OrcaSqlErrorKind.Validation;
+        rejected = error instanceof ArkDbError && error.kind === ArkDbErrorKind.Validation;
       }
 
       expect(rejected).assertTrue();
@@ -321,7 +323,7 @@ export default function engineRpcMappingTest() {
       const read = client.readServerOverview('profile').then(
         (value): void => {},
         (error: Object): void => {
-          if (error instanceof OrcaSqlError) timeoutKind = String(error.kind);
+          if (error instanceof ArkDbError) timeoutKind = String(error.kind);
           settled = true;
         }
       );
@@ -333,12 +335,12 @@ export default function engineRpcMappingTest() {
       await flush();
 
       expect(settled).assertTrue();
-      expect(timeoutKind).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(timeoutKind).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(client.pendingRequestCount).assertEqual(1);
       worker.emitMessage(metricsResponse(closeRequest));
       await read;
 
-      expect(timeoutKind).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(timeoutKind).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.postedCount()).assertEqual(3);
     });
@@ -358,7 +360,7 @@ export default function engineRpcMappingTest() {
       const closeRequest = worker.postedRequest(2);
       const explicitClose = client.closeMetricsSession('profile');
 
-      expect(await opening).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(await opening).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(closeRequest.op).assertEqual('closeMetricsSession');
       expect(worker.postedCount()).assertEqual(3);
 
@@ -383,7 +385,7 @@ export default function engineRpcMappingTest() {
       timers.fireFirst();
       timers.fireFirst();
 
-      expect(await opening).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(await opening).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(client.pendingRequestCount).assertEqual(0);
       expect(worker.postedCount()).assertEqual(3);
     });
@@ -402,7 +404,7 @@ export default function engineRpcMappingTest() {
 
       worker.emitMessage(response);
 
-      expect(await open).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await open).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(worker.terminationCount()).assertEqual(1);
     });
 
@@ -416,7 +418,7 @@ export default function engineRpcMappingTest() {
       const malformedClose = metricsResponse(closeWorker.postedRequest(1));
       malformedClose.autocommit = false;
       closeWorker.emitMessage(malformedClose);
-      expect(await close).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await close).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(closeWorker.terminationCount()).assertEqual(1);
 
       const errorWorker = new FakeEngineWorkerPort();
@@ -428,7 +430,7 @@ export default function engineRpcMappingTest() {
       const malformedError = metricsErrorResponse(errorWorker.postedRequest(1));
       malformedError.errorMessage = 'private server detail';
       errorWorker.emitMessage(malformedError);
-      expect(await read).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await read).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(errorWorker.terminationCount()).assertEqual(1);
 
       const unrelatedWorker = new FakeEngineWorkerPort();
@@ -440,7 +442,7 @@ export default function engineRpcMappingTest() {
       const unrelatedError = metricsErrorResponse(unrelatedWorker.postedRequest(1));
       unrelatedError.serverProduct = 'unrelated';
       unrelatedWorker.emitMessage(unrelatedError);
-      expect(await unrelatedRead).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await unrelatedRead).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(unrelatedWorker.terminationCount()).assertEqual(1);
     });
 
@@ -454,7 +456,7 @@ export default function engineRpcMappingTest() {
       const malformedIdentity = metricsResponse(identityWorker.postedRequest(1), overviewPayload());
       malformedIdentity.sessionId = 'metrics:other';
       identityWorker.emitMessage(malformedIdentity);
-      expect(await identityRead).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await identityRead).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(identityWorker.terminationCount()).assertEqual(1);
 
       const oversizedWorker = new FakeEngineWorkerPort();
@@ -466,7 +468,7 @@ export default function engineRpcMappingTest() {
       const oversizedResponse = metricsErrorResponse(oversizedWorker.postedRequest(1));
       oversizedResponse.dataJson = 'x'.repeat(136 * 1024);
       oversizedWorker.emitMessage(oversizedResponse);
-      expect(await oversizedRead).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await oversizedRead).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(oversizedWorker.terminationCount()).assertEqual(1);
     });
 
@@ -485,7 +487,7 @@ export default function engineRpcMappingTest() {
       worker.emitMessage(metricsResponse(readRequest, overviewPayload()));
       worker.emitMessage(metricsResponse(closeRequest));
 
-      expect(await read).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(await read).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(worker.terminationCount()).assertEqual(0);
     });
 
@@ -500,7 +502,7 @@ export default function engineRpcMappingTest() {
       );
       failedCloseTimers.fireFirst();
       await flush();
-      expect(await failedCloseRead).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(await failedCloseRead).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(failedCloseClient.pendingRequestCount).assertEqual(1);
       failedCloseWorker.emitMessage(metricsErrorResponse(failedCloseWorker.postedRequest(2)));
       await flush();
@@ -516,7 +518,7 @@ export default function engineRpcMappingTest() {
       );
       timeoutCloseTimers.fireFirst();
       await flush();
-      expect(await timeoutCloseRead).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(await timeoutCloseRead).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(timeoutCloseClient.pendingRequestCount).assertEqual(1);
       timeoutCloseTimers.fireFirst();
       await flush();
@@ -551,7 +553,7 @@ export default function engineRpcMappingTest() {
       expect(errorWorker.terminationCount()).assertEqual(0);
       errorWorker.emitMessage(metricsErrorResponse(errorWorker.postedRequest(1)));
       expect(errorWorker.terminationCount()).assertEqual(0);
-      expect(await failedShutdown).assertEqual(String(OrcaSqlErrorKind.Protocol));
+      expect(await failedShutdown).assertEqual(String(ArkDbErrorKind.Protocol));
       expect(errorWorker.terminationCount()).assertEqual(1);
 
       const timeoutWorker = new FakeEngineWorkerPort();
@@ -564,7 +566,7 @@ export default function engineRpcMappingTest() {
       expect(timeoutWorker.terminationCount()).assertEqual(0);
       timeoutTimers.fireFirst();
       expect(timeoutWorker.terminationCount()).assertEqual(0);
-      expect(await timeoutShutdown).assertEqual(String(OrcaSqlErrorKind.Timeout));
+      expect(await timeoutShutdown).assertEqual(String(ArkDbErrorKind.Timeout));
       expect(timeoutWorker.terminationCount()).assertEqual(1);
     });
   });
@@ -611,7 +613,7 @@ function metricsErrorResponse(request: RpcRequest): RpcResponse {
 }
 
 function protocolKind(error: Object): string {
-  if (error instanceof OrcaSqlError) return String(error.kind);
+  if (error instanceof ArkDbError) return String(error.kind);
   return '';
 }
 
@@ -626,7 +628,7 @@ function expectProtocolRejection(operation: () => void): void {
   } catch (error) {
     kind = protocolKind(error as Object);
   }
-  expect(kind).assertEqual(String(OrcaSqlErrorKind.Protocol));
+  expect(kind).assertEqual(String(ArkDbErrorKind.Protocol));
 }
 
 function responseFor(request: RpcRequest): RpcResponse {

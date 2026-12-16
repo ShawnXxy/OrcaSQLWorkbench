@@ -40,5 +40,16 @@ export default function streamAckRegistryTest() {
       expect(registry.acknowledge(12, 4)).assertFalse();
       expect(registry.releaseRequest(12)).assertFalse();
     });
+
+    it('releasesChunksRegisteredAfterCancellationSettles', 0, async () => {
+      const registry = new StreamAckRegistry();
+
+      expect(registry.releaseRequest(13)).assertTrue();
+      await registry.wait(13, 'editor-d', 5);
+      await registry.wait(13, 'editor-d', 6);
+
+      expect(registry.size).assertEqual(0);
+      expect(registry.rejectRequest(13, 'Statement completed.')).assertTrue();
+    });
   });
 }
