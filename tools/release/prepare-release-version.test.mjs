@@ -604,22 +604,40 @@ test('unapproved policy, visibility drift, stale candidates, untrusted checks, a
   }
 });
 
-test('installation tokens without repository permissions succeed in --create while explicit push denial fails closed', async (t) => {
-  const installation = await fixture(t);
-  const checked = await installation.run('--check');
-  installation.bind(checked);
-  delete installation.state.writerRepository.permissions;
-  const created = await installation.run('--create');
-  assert.equal(created.status, 'created-pr');
-  assert.equal(installation.state.pulls.length, 1);
-  assert(installation.writes.length > 0);
-  for (const permissions of [{ push: false }, null]) {
+test('Actions GITHUB_TOKEN repository permissions do not block --create while missing PR approval, mismatched repo, or writer auth errors fail closed', async (t) => {
+  for (const permissions of [{ push: false }, undefined, { push: true }]) {
+    const f = await fixture(t);
+    const checked = await f.run('--check');
+    f.bind(checked);
+    if (permissions === undefined) delete f.state.writerRepository.permissions;
+    else f.state.writerRepository.permissions = permissions;
+    const created = await f.run('--create');
+    assert.equal(created.status, 'created-pr');
+    assert.equal(f.state.pulls.length, 1);
+    assert(f.writes.length > 0);
+  }
+  for (const mutate of [
+    f => { f.state.actionsPr = false; },
+    f => { f.state.writerRepository.full_name = 'fixture/other'; }
+  ]) {
     const denied = await fixture(t);
     const plan = await denied.run('--check');
     denied.bind(plan);
-    denied.state.writerRepository.permissions = permissions;
+    mutate(denied);
     await assert.rejects(denied.run('--create'),
       /Actions PR creation and the job write permissions must be ready before any branch\/PR write\./);
+    assert.equal(denied.writes.length, 0);
+  }
+  for (const status of [401, 403]) {
+    const denied = await fixture(t);
+    const plan = await denied.run('--check');
+    denied.bind(plan);
+    const original = denied.adapters.writer;
+    denied.adapters.writer = async (method, path, body) => {
+      if (method === 'GET' && path === prefix) throw Object.assign(new Error(`HTTP ${status}`), { status });
+      return original(method, path, body);
+    };
+    await assert.rejects(denied.run('--create'), new RegExp(`HTTP ${status}`));
     assert.equal(denied.writes.length, 0);
   }
 });

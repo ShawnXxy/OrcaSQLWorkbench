@@ -42,10 +42,10 @@ export async function protectedBranches(api, names, requireBypassCheck) {
 
 export async function writePermissions(api, writer) {
   const permissions = await api('GET', `${PREFIX}/actions/permissions/workflow`);
+  // Ignore GET /repos permissions.push (false for job-scoped GITHUB_TOKEN); workflow policy and GitHub enforce write scopes.
   const writerRepository = await writer('GET', PREFIX);
   if (permissions.can_approve_pull_request_reviews !== true ||
-      writerRepository.full_name !== BRANCH_REPOSITORY ||
-      (writerRepository.permissions !== undefined && writerRepository.permissions?.push !== true)) {
+      writerRepository.full_name !== BRANCH_REPOSITORY) {
     throw new Error('Actions PR creation and the job write permissions must be ready before any branch/PR write.');
   }
 }
