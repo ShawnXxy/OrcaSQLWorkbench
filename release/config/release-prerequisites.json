@@ -11,7 +11,7 @@
     "approved": true,
     "tagPattern": "^v(?<versionName>(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))(?:-rc\\.[1-9][0-9]*)?$",
     "versionNameMapping": "{\"capture\":\"versionName\"}",
-    "versionCodeMapping": "{\"values\":{\"v0.1.0\":1000001,\"v0.2.0-rc.1\":1000002}}",
+    "versionCodeMapping": "{\"values\":{\"v0.1.0\":1000001,\"v0.2.0-rc.1\":1000002,\"v0.2.0\":1000003}}",
     "maximumVersionCode": 2147483647,
     "preReleasePolicy": "reject",
     "updateCorePackageVersion": false,
