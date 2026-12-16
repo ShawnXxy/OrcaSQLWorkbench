@@ -44,7 +44,8 @@ export async function writePermissions(api, writer) {
   const permissions = await api('GET', `${PREFIX}/actions/permissions/workflow`);
   const writerRepository = await writer('GET', PREFIX);
   if (permissions.can_approve_pull_request_reviews !== true ||
-      writerRepository.full_name !== BRANCH_REPOSITORY || writerRepository.permissions?.push !== true) {
+      writerRepository.full_name !== BRANCH_REPOSITORY ||
+      (writerRepository.permissions !== undefined && writerRepository.permissions?.push !== true)) {
     throw new Error('Actions PR creation and the job write permissions must be ready before any branch/PR write.');
   }
 }
