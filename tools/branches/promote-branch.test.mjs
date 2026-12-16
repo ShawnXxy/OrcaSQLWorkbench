@@ -209,13 +209,14 @@ test('prepared plan outputs preserve runner content and reject unbounded or alia
   assert.equal((await readFile(output)).length, 64 * 1024);
 });
 
-test('private/default-branch, checkout, ancestry and protected target identity are mandatory', async () => {
+test('public/default-branch, checkout, ancestry and protected target identity are mandatory', async () => {
   for (const change of [
-    { private: false }, { default_branch: 'test' }, { full_name: 'fixture/other' }
+    { private: true }, { default_branch: 'test' }, { full_name: 'fixture/other' }
   ]) {
     const f = fixture();
     Object.assign(f.state.repository, change);
-    await assert.rejects(f.run('--create'), /unchanged private repository/);
+    await assert.rejects(f.run('--check'), /unchanged public repository/);
+    await assert.rejects(f.run('--create'), /unchanged public repository/);
     assert.equal(f.writes.length, 0);
   }
   for (const change of [
@@ -388,7 +389,7 @@ function fixture(channel = 'stage', identities = {}) {
   const state = {
     sourceHead: source, baseSha: base, protected: true, checkout: source, dirty: '', ancestry: 'identical',
     writerPush: true, actionsPr: true, head: null, headReadStatus: 404, headBranch, pulls: [], receipt,
-    repository: { full_name: BRANCH_REPOSITORY, private: true, default_branch: 'master' },
+    repository: { full_name: BRANCH_REPOSITORY, private: false, default_branch: 'master' },
     rules: [
       ...['pull_request', 'non_fast_forward', 'deletion'].map((type) => ({ type, ruleset_id: 7 })),
       { type: 'required_status_checks', ruleset_id: 7, parameters: {

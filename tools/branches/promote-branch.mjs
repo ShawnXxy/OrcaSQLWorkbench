@@ -51,9 +51,9 @@ export async function promoteBranch(event, environment, mode, adapters) {
     throw new Error('Promotion requires the clean checked-out candidate.');
   }
   const repository = await api('GET', PREFIX);
-  if (repository.full_name !== BRANCH_REPOSITORY || repository.private !== true ||
+  if (repository.full_name !== BRANCH_REPOSITORY || repository.private !== false ||
       repository.default_branch !== 'master') {
-    throw new Error('Promotion requires the unchanged private repository and master development branch.');
+    throw new Error('Promotion requires the unchanged public repository and master development branch.');
   }
   const names = [...new Set(['master', plan.sourceBranch, plan.targetBranch])];
   const branches = await protectedBranches(api, names, mode === '--create');

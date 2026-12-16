@@ -440,8 +440,8 @@ export async function prepareReleaseVersion(event, environment, mode, adapters) 
   cleanPolicyCheckout(git, policySha);
   policyDocument(git, policySha);
   const repository = await api('GET', PREFIX);
-  if (repository.full_name !== BRANCH_REPOSITORY || repository.private !== true || repository.default_branch !== 'master') {
-    throw new Error('version preparation requires the unchanged private repository and master integration branch');
+  if (repository.full_name !== BRANCH_REPOSITORY || repository.private !== false || repository.default_branch !== 'master') {
+    throw new Error('version preparation requires the unchanged public repository and master integration branch');
   }
   const observed = await api('GET', `${PREFIX}/actions/runs/${trigger.id}`);
   if (['id', 'run_attempt', 'event', 'path', 'name', 'status', 'conclusion', 'head_branch', 'head_sha']
