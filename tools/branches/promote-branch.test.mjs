@@ -241,7 +241,7 @@ test('active strict rules, no force/delete, no bypass, and Actions/job permissio
     (s) => { s.ruleset.enforcement = 'evaluate'; },
     (s) => { s.ruleset.bypass_actors = [{ actor_type: 'RepositoryRole', actor_id: 5 }]; },
     (s) => { s.actionsPr = false; },
-    (s) => { s.writerRepository.permissions = { push: false }; },
+    (s) => { s.writerRepository.full_name = 'fixture/other'; },
     (s) => { s.run.head_sha = base; },
     (s) => { s.run.event = 'pull_request'; },
     (s) => { s.job.conclusion = 'skipped'; },
@@ -263,17 +263,33 @@ test('active strict rules, no force/delete, no bypass, and Actions/job permissio
   assert.equal(denied.writes.length, 0);
 });
 
-test('installation tokens without repository permissions succeed in --create while explicit push denial fails closed', async () => {
-  const installation = fixture();
-  delete installation.state.writerRepository.permissions;
-  const created = await installation.run('--create');
-  assert.equal(created.status, 'created-pr');
-  assert.equal(installation.writes.length, 3);
-  for (const permissions of [{ push: false }, null]) {
+test('Actions GITHUB_TOKEN repository permissions do not block --create while missing PR approval, mismatched repo, or writer auth errors fail closed', async () => {
+  for (const permissions of [{ push: false }, undefined, { push: true }]) {
+    const f = fixture();
+    if (permissions === undefined) delete f.state.writerRepository.permissions;
+    else f.state.writerRepository.permissions = permissions;
+    const created = await f.run('--create');
+    assert.equal(created.status, 'created-pr');
+    assert.equal(f.writes.length, 3);
+  }
+  for (const mutate of [
+    (s) => { s.actionsPr = false; },
+    (s) => { s.writerRepository.full_name = 'fixture/other'; }
+  ]) {
     const denied = fixture();
-    denied.state.writerRepository.permissions = permissions;
+    mutate(denied.state);
     await assert.rejects(denied.run('--create'),
       /Actions PR creation and the job write permissions must be ready before any branch\/PR write\./);
+    assert.equal(denied.writes.length, 0);
+  }
+  for (const status of [401, 403]) {
+    const denied = fixture();
+    const original = denied.adapters.writer;
+    denied.adapters.writer = async (method, path, body) => {
+      if (method === 'GET' && path === prefix) throw apiError(status);
+      return original(method, path, body);
+    };
+    await assert.rejects(denied.run('--create'), new RegExp(`HTTP ${status}`));
     assert.equal(denied.writes.length, 0);
   }
 });
