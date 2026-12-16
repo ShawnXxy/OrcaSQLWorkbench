@@ -17,12 +17,18 @@ class PendingChunkAck {
 
 export class StreamAckRegistry {
   private waiters: Map<number, PendingChunkAck> = new Map();
+  private releasedRequests: Map<number, string> = new Map();
 
   get size(): number {
     return this.waiters.size;
   }
 
   wait(requestId: number, sessionId: string, sequence: number): Promise<void> {
+    const releasedSession = this.releasedRequests.get(requestId);
+    if (releasedSession !== undefined) {
+      if (releasedSession.length === 0 || releasedSession === sessionId) return Promise.resolve();
+      return Promise.reject(new Error('Released result chunk session does not match.'));
+    }
     if (this.waiters.has(requestId)) {
       return Promise.reject(new Error('A result chunk is already awaiting acknowledgement.'));
     }
@@ -41,20 +47,25 @@ export class StreamAckRegistry {
     return true;
   }
 
-  releaseRequest(requestId: number): boolean {
+  releaseRequest(requestId: number, sessionId: string = ''): boolean {
     const waiter = this.waiters.get(requestId);
-    if (waiter === undefined) {
-      return false;
+    const alreadyReleased = this.releasedRequests.has(requestId);
+    if (!alreadyReleased) {
+      this.releasedRequests.set(requestId,
+        waiter !== undefined ? waiter.sessionId : sessionId);
     }
-    this.waiters.delete(requestId);
-    waiter.resolve();
-    return true;
+    if (waiter !== undefined) {
+      this.waiters.delete(requestId);
+      waiter.resolve();
+    }
+    return !alreadyReleased || waiter !== undefined;
   }
 
   rejectRequest(requestId: number, reason: string): boolean {
+    const released = this.releasedRequests.delete(requestId);
     const waiter = this.waiters.get(requestId);
     if (waiter === undefined) {
-      return false;
+      return released;
     }
     this.waiters.delete(requestId);
     waiter.reject(new Error(reason));
@@ -71,5 +82,10 @@ export class StreamAckRegistry {
     for (const requestId of requestIds) {
       this.rejectRequest(requestId, reason);
     }
+    const releasedRequestIds: number[] = [];
+    this.releasedRequests.forEach((releasedSession: string, requestId: number): void => {
+      if (releasedSession === sessionId) releasedRequestIds.push(requestId);
+    });
+    for (const requestId of releasedRequestIds) this.releasedRequests.delete(requestId);
   }
 }

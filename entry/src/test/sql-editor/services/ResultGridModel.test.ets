@@ -76,6 +76,26 @@ export default function resultGridModelTest() {
       const binary = new Uint8Array([0, 1, 2, 3, 4, 5]);
       expect(formatSqlValuePreview(binary, 4)).assertEqual('6 bytes · 00 01 02 03 …');
       expect(formatSqlValue(binary)).assertEqual('6 bytes · 00 01 02 03 04 05');
+      expect(formatSqlValue(true)).assertEqual('true');
+      expect(formatSqlValue(false)).assertEqual('false');
+      expect(formatSqlValuePreview(true, 8)).assertEqual('true');
+    });
+
+    it('sortsBooleanColumnValuesDeterministically', 0, () => {
+      const result = new ResultSetState();
+      result.resultSetId = 'pg-bool';
+      const active = new ColumnDef();
+      active.name = 'active';
+      active.valueKind = DbValueKind.Boolean;
+      result.columns = [active];
+      result.rows = [[true], [null], [false]];
+      const options = new ResultViewOptions();
+      options.sortColumn = 0;
+      options.sortDirection = ResultSortDirection.Ascending;
+      const asc = buildResultView(result, options);
+      expect(asc[0].values[0] === null).assertTrue();
+      expect(asc[1].values[0] as boolean).assertFalse();
+      expect(asc[2].values[0] as boolean).assertTrue();
     });
 
     it('normalizesRectanglesAndCopiesOnlySelectedCells', 0, () => {

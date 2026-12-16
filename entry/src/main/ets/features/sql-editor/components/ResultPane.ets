@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { ColumnDef } from '@arkdb/mysql';
-import type { SqlValue } from '@arkdb/mysql';
+import type { CoreSqlValue as SqlValue } from '@arkdb/mysql';
 import { ClipboardService } from '../../../infrastructure/clipboard/ClipboardService';
 import { AppColors, AppFonts } from '../../../shared/theme/Tokens';
 import { QueryHistoryEntry, QueryHistoryOutcome, searchQueryHistory } from '../model/QueryHistory';
@@ -18,7 +18,8 @@ import { buildResultView, cellRangeContains, createCellRange, DEFAULT_RESULT_COL
   ResultCellPosition, ResultCellRange, ResultSortDirection, ResultViewOptions,
   ResultViewRow, resultRowsToTsv } from '../services/ResultGridModel';
 import { ResultRowDataSource } from '../services/ResultRowDataSource';
-import { buildQueryMessages, failureMessageForAttention } from '../services/QueryMessages';
+import { buildQueryMessageRows, buildQueryMessages, failureMessageForAttention,
+  QueryMessageRow } from '../services/QueryMessages';
 import { WorkspaceResultStore } from '../services/WorkspaceResultStore';
 import { AppLanguage } from '../../../shared/i18n/AppLanguage';
 import { localizedText } from '../../../shared/i18n/LocalizedText';
@@ -225,6 +226,10 @@ export struct ResultPane {
     return buildQueryMessages(this.currentStore().runs);
   }
 
+  private messageRows(): QueryMessageRow[] {
+    return buildQueryMessageRows(this.currentStore().runs);
+  }
+
   private revealNewFailureMessage(): void {
     const message = failureMessageForAttention(this.messages(), this.autoRevealedRunId);
     if (message === null) return;
@@ -257,7 +262,7 @@ export struct ResultPane {
     return this.text($r('app.string.pending'));
   }
 
-  private messageStateColor(message: QueryMessage): string {
+  private messageStateColor(message: QueryMessage): ResourceColor {
     if (message.state === QueryExecutionState.Succeeded) return AppColors.ok;
     if (message.state === QueryExecutionState.Failed ||
       message.state === QueryExecutionState.UnknownOutcome) return AppColors.err;
@@ -925,7 +930,7 @@ export struct ResultPane {
     return this.text($r('app.string.failed'));
   }
 
-  private historyOutcomeColor(entry: QueryHistoryEntry): string {
+  private historyOutcomeColor(entry: QueryHistoryEntry): ResourceColor {
     if (entry.outcome === QueryHistoryOutcome.Succeeded) return AppColors.ok;
     if (entry.outcome === QueryHistoryOutcome.Cancelled) return AppColors.muted;
     if (entry.outcome === QueryHistoryOutcome.TimedOut) return AppColors.warn;
@@ -945,7 +950,7 @@ export struct ResultPane {
             .width(108)
             .height(44)
             .fontSize(AppFonts.xs)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .backgroundColor(AppColors.warn)
             .accessibilityText($r('app.string.release_older_accessibility'))
             .onClick((): void => this.onReleaseOlder())
@@ -962,7 +967,7 @@ export struct ResultPane {
             .width(104)
             .height(44)
             .fontSize(AppFonts.xs)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .backgroundColor(AppColors.err)
             .accessibilityText($r('app.string.cancel_query_accessibility'))
             .onClick((): void => this.onCancelRetention())
@@ -1136,7 +1141,7 @@ export struct ResultPane {
           .fontSize(AppFonts.xs)
           .fontColor(this.noticeMatches(this.messageActionStatus, $r('app.string.source_range_stale')) ? AppColors.warn : AppColors.muted)
       }
-      if (this.messages().length === 0) {
+      if (this.messageRows().length === 0) {
         Column() {
           Text($r('app.string.no_messages'))
             .fontSize(AppFonts.sm)
@@ -1146,42 +1151,42 @@ export struct ResultPane {
         .justifyContent(FlexAlign.Center)
       } else {
         List({ space: 0 }) {
-          ForEach(this.messages(), (message: QueryMessage) => {
+          ForEach(this.messageRows(), (row: QueryMessageRow) => {
             ListItem() {
               Column({ space: 4 }) {
                 Row({ space: 8 }) {
-                  Text(this.messageTitle(message))
+                  Text(this.messageTitle(row.message))
                     .fontSize(AppFonts.sm)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(AppColors.text)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  if (this.messageTimestamp(message.timestampMs).length > 0) {
-                    Text(this.messageTimestamp(message.timestampMs))
+                  if (this.messageTimestamp(row.message.timestampMs).length > 0) {
+                    Text(this.messageTimestamp(row.message.timestampMs))
                       .fontSize(AppFonts.xs)
                       .fontColor(AppColors.muted)
                   }
-                  Text(this.messageStateLabel(message))
+                  Text(this.messageStateLabel(row.message))
                     .fontSize(AppFonts.xs)
-                    .fontColor(this.messageStateColor(message))
+                    .fontColor(this.messageStateColor(row.message))
                   Button($r('app.string.reveal'))
                     .height(44)
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.accent)
                     .backgroundColor(Color.Transparent)
-                    .enabled(message.sourceTo > message.sourceFrom)
+                    .enabled(row.message.sourceTo > row.message.sourceFrom)
                     .accessibilityText($r('app.string.reveal_statement_source'))
-                    .onClick((): void => this.revealMessage(message))
+                    .onClick((): void => this.revealMessage(row.message))
                 }
-                Text(this.messageSummary(message))
+                Text(this.messageSummary(row.message))
                   .width('100%')
                   .fontSize(AppFonts.xs)
                   .fontColor(AppColors.muted)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                if (this.messageError(message).length > 0) {
-                  Text(this.messageError(message))
+                if (this.messageError(row.message).length > 0) {
+                  Text(this.messageError(row.message))
                     .width('100%')
                     .fontSize(AppFonts.xs)
                     .fontColor(AppColors.err)
@@ -1193,7 +1198,7 @@ export struct ResultPane {
               .padding({ left: 10, right: 8, top: 7, bottom: 7 })
               .border({ width: { bottom: 1 }, color: AppColors.border })
             }
-          }, (message: QueryMessage): string => message.id)
+          }, (row: QueryMessageRow): string => row.key)
         }
         .layoutWeight(1)
         .width('100%')
@@ -1635,7 +1640,7 @@ export struct ResultPane {
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.crop'))
               .fontSize(ACTION_SYMBOL_SIZE)
-              .fontColor([this.rangeMode ? AppColors.panel : AppColors.text])
+              .fontColor([this.rangeMode ? AppColors.onAccent : AppColors.text])
           }
           .width(44)
           .height(44)
@@ -1648,7 +1653,7 @@ export struct ResultPane {
           Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.text_arrow_up_and_down'))
               .fontSize(ACTION_SYMBOL_SIZE)
-              .fontColor([this.compactDensity ? AppColors.text : AppColors.panel])
+              .fontColor([this.compactDensity ? AppColors.text : AppColors.onAccent])
           }
           .width(44)
           .height(44)
@@ -1726,7 +1731,7 @@ export struct ResultPane {
           Button($r('app.string.save_loaded'))
             .height(44)
             .fontSize(AppFonts.xs)
-            .fontColor(AppColors.panel)
+            .fontColor(AppColors.onAccent)
             .backgroundColor(AppColors.accent)
             .accessibilityText($r('app.string.save_loaded_rows'))
             .margin({ bottom: 4 })

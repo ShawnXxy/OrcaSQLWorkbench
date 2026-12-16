@@ -3,6 +3,35 @@
     {
       "name": "start_window_background",
       "value": "#FFFFFF"
+    },
+    { "name": "ocean", "value": "#103A5C" },
+    { "name": "ocean2", "value": "#0C2C47" },
+    { "name": "heading", "value": "#103A5C" },
+    { "name": "accent", "value": "#0A7EA4" },
+    { "name": "accent_hover", "value": "#0B8DB8" },
+    { "name": "on_accent", "value": "#FFFFFF" },
+    { "name": "bg", "value": "#EEF2F6" },
+    { "name": "bg_top", "value": "#DCE6EF" },
+    { "name": "panel", "value": "#FFFFFF" },
+    { "name": "panel2", "value": "#F7F9FB" },
+    { "name": "border", "value": "#D8DEE6" },
+    { "name": "text", "value": "#1F2D3D" },
+    { "name": "muted", "value": "#6B7A8D" },
+    { "name": "muted_bg", "value": "#EEF1F4" },
+    { "name": "ok", "value": "#247A46" },
+    { "name": "ok_bg", "value": "#E7F6EC" },
+    { "name": "warn", "value": "#995B1F" },
+    { "name": "warn_bg", "value": "#FDEEE0" },
+    { "name": "err", "value": "#BE3A3A" },
+    { "name": "err_bg", "value": "#FBE9E9" },
+    { "name": "info", "value": "#3B6079" },
+    { "name": "info_bg", "value": "#EEF4F8" },
+    { "name": "select", "value": "#E6EEF5" },
+    { "name": "title_text", "value": "#EAF2F9" },
+    { "name": "title_muted", "value": "#9DB8CD" },
+    {
+      "name": "menu_text",
+      "value": "#CFE0EE"
     }
   ]
 }

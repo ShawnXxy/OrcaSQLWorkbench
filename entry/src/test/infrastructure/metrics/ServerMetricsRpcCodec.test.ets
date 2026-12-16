@@ -16,6 +16,12 @@ const SESSION_ID: string = 'metrics:profile';
 
 export default function serverMetricsRpcCodecTest(): void {
   describe('ServerMetricsRpcCodec', () => {
+    it('acceptsTheCurrentRpcShapeWithoutIgnoredDriverOptions', 0, () => {
+      const read = metricsRequest('readServerOverview');
+      expect(Object.keys(read).indexOf('charset')).assertEqual(-1);
+      validateMetricsRequestEnvelope(read);
+    });
+
     it('preservesTheMetricsContractWhenOpeningDeadlineFieldsArePresent', 0, () => {
       const read = metricsRequest('readServerOverview');
       validateMetricsRequestEnvelope(read);

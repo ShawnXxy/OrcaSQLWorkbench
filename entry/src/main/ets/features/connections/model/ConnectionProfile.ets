@@ -78,8 +78,11 @@ export function isCurrentConnectionEditTarget(requested: ConnectionProfile,
  */
 export function endpointIdentityChanged(before: ConnectionProfile,
   after: ConnectionProfile): boolean {
+  const databaseChanged = (before.driverId === 'postgresql' || after.driverId === 'postgresql') &&
+    before.schema !== after.schema;
   return before.driverId !== after.driverId || before.host !== after.host ||
     before.port !== after.port || before.user !== after.user || before.ssl !== after.ssl ||
+    databaseChanged ||
     before.caCertPath !== after.caCertPath ||
     before.clientCertPath !== after.clientCertPath ||
     before.clientKeyPath !== after.clientKeyPath ||
@@ -206,6 +209,7 @@ function decodeSslMode(value: SslMode | number | null | undefined): SslMode {
       return SslMode.VERIFY_CA;
     case '4':
     case 'verify_identity':
+    case 'verify_full':
       return SslMode.VERIFY_IDENTITY;
     default:
       throw new Error('Saved connections contain an invalid SSL mode.');

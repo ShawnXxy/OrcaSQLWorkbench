@@ -1,4 +1,4 @@
-import { OrcaSqlError } from '@arkdb/mysql';
+import { ArkDbError } from '@arkdb/mysql';
 import { StatementCancellationFlight } from './StatementCancellationFlight';
 
 export enum StatementInterruptKind {
@@ -9,6 +9,17 @@ export enum StatementInterruptKind {
   Force = 'force'
 }
 
+export enum StatementInterruptSettlement {
+  None = 'none',
+  Pending = 'pending',
+  Dispatched = 'dispatched',
+  Accepted = 'accepted',
+  Refused = 'refused',
+  NotDispatched = 'notDispatched',
+  CompletionWon = 'completionWon',
+  Unknown = 'unknown'
+}
+
 export class ActiveStatementRecord {
   requestId: number;
   profileId: string;
@@ -17,8 +28,10 @@ export class ActiveStatementRecord {
   statementId: string;
   executionFinished: boolean = false;
   interruptKind: StatementInterruptKind = StatementInterruptKind.None;
+  interruptSettlement: StatementInterruptSettlement = StatementInterruptSettlement.None;
+  dispatchedInterruptKind: StatementInterruptKind = StatementInterruptKind.None;
   cancellation: StatementCancellationFlight = new StatementCancellationFlight();
-  cancellationFailure: OrcaSqlError | null = null;
+  cancellationFailure: ArkDbError | null = null;
 
   constructor(requestId: number, profileId: string, sessionId: string, runId: string, statementId: string) {
     this.requestId = requestId;
@@ -61,14 +74,14 @@ export class ActiveStatementRegistry {
     if (this.get(record.statementId) !== record || record.executionFinished ||
       (record.interruptKind !== StatementInterruptKind.None &&
       record.interruptKind !== StatementInterruptKind.Truncation)) return null;
-    record.interruptKind = StatementInterruptKind.Timeout;
-    return record;
+    return this.beginInterrupt(record, StatementInterruptKind.Timeout);
   }
 
   requestTruncation(record: ActiveStatementRecord): ActiveStatementRecord | null {
     if (this.get(record.statementId) !== record || record.executionFinished ||
       record.interruptKind !== StatementInterruptKind.None) return null;
     record.interruptKind = StatementInterruptKind.Truncation;
+    record.interruptSettlement = StatementInterruptSettlement.Pending;
     return record;
   }
 
@@ -78,6 +91,7 @@ export class ActiveStatementRegistry {
       if (record.profileId === profileId && record.sessionId === sessionId &&
         (statementId.length === 0 || record.statementId === statementId)) {
         record.interruptKind = StatementInterruptKind.Force;
+        record.interruptSettlement = StatementInterruptSettlement.Unknown;
         marked.push(record);
         this.records.delete(record.statementId);
       }
@@ -107,7 +121,16 @@ export class ActiveStatementRegistry {
         record.interruptKind !== StatementInterruptKind.Truncation)) {
       return null;
     }
+    return this.beginInterrupt(record, kind);
+  }
+
+  private beginInterrupt(record: ActiveStatementRecord,
+    kind: StatementInterruptKind): ActiveStatementRecord {
+    const sharedTruncation = record.interruptKind === StatementInterruptKind.Truncation &&
+      (record.interruptSettlement === StatementInterruptSettlement.Dispatched ||
+        record.interruptSettlement === StatementInterruptSettlement.Accepted);
     record.interruptKind = kind;
+    if (!sharedTruncation) record.interruptSettlement = StatementInterruptSettlement.Pending;
     return record;
   }
 }

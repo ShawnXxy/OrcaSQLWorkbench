@@ -91,6 +91,8 @@ export default function connectionProfileCodecTest() {
         expect(legacy[0].ssl).assertEqual(modes[index]);
         expect(current[0].ssl).assertEqual(modes[index]);
       }
+      const verifyFull = decodeConnectionProfiles('[{"id":"pg","ssl":"verify_full"}]');
+      expect(verifyFull[0].ssl).assertEqual(SslMode.VERIFY_IDENTITY);
     });
 
     it('upsertsAgainstTheCurrentListWithoutDroppingAnEarlierSavedProfile', 0, () => {

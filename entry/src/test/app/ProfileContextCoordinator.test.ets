@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@ohos/hypium';
-import { DatabaseSessionStatus, SslMode } from '@arkdb/mysql';
+import { ArkDbError, DatabaseSessionStatus, SslMode } from '@arkdb/mysql';
 import { ProfileContextAction, ProfileContextCoordinator, ProfileContextPort, ProfileContextState } from
   '../../main/ets/app/services/ProfileContextCoordinator';
 import { ConnectionProfile, DbKind } from '../../main/ets/features/connections/model/ConnectionProfile';
@@ -356,6 +356,28 @@ export default function profileContextCoordinatorTest(): void {
       expect(harness.reconnectCount).assertEqual(0);
       expect(harness.lifecycle.isProfileSavePending('profile')).assertFalse();
       expect(harness.state.action).assertEqual(ProfileContextAction.None);
+    });
+
+    it('clearsAbortedPostgresTransactionStateWhenCommitRejectsWith25P02', 0, async () => {
+      const harness = new ProfileContextHarness();
+      harness.addTransaction('query');
+      const saving = saveResult(harness);
+      await flush();
+      harness.transactionResults.push(Promise.reject(
+        ArkDbError.server('PostgreSQL cannot commit a failed transaction; transaction was rolled back.',
+          '25P02', '25P02')));
+      await harness.context.resolve(true);
+
+      expect(harness.workspace.runtime('query').inTransaction).assertFalse();
+      expect(harness.workspace.runtime('query').commandPending).assertFalse();
+      expect(harness.state.transactionCount).assertEqual(0);
+      expect(harness.state.error).assertContain('rolled back');
+      expect(harness.saved).assertNull();
+      harness.context.cancel();
+      expect((await saving).includes('cancelled')).assertTrue();
+
+      expect(await saveResult(harness)).assertEqual('');
+      expect(harness.saved !== null).assertTrue();
     });
 
     it('checksAllTabsForExecutionBeforePendingCommandsAndTransactions', 0, async () => {

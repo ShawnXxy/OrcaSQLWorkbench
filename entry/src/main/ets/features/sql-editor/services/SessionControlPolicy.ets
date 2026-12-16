@@ -1,3 +1,6 @@
+import { QueryHistoryOutcome } from '../model/QueryHistory';
+import { QueryExecutionState } from '../model/QueryExecution';
+
 export enum AutocommitChangeAction {
   Ignore = 'ignore',
   Apply = 'apply',
@@ -67,6 +70,20 @@ export function stoppedResponsePreservesStopIntent(outcomeErrorKind: string): bo
 export function workerDisconnectSuppressedContinuation(workerAvailable: boolean,
   stopWasRequested: boolean, wouldContinue: boolean): boolean {
   return !workerAvailable && !stopWasRequested && wouldContinue;
+}
+
+export function queryHistoryOutcomeForExecutionError(errorKind: string): QueryHistoryOutcome {
+  if (errorKind === 'cancelled') return QueryHistoryOutcome.Cancelled;
+  if (errorKind === 'timeout') return QueryHistoryOutcome.TimedOut;
+  if (errorKind === 'unknownOutcome') return QueryHistoryOutcome.UnknownOutcome;
+  return QueryHistoryOutcome.Failed;
+}
+
+export function stoppedRunStateForExecution(errorKind: string,
+  timeoutStopRequested: boolean): QueryExecutionState {
+  if (errorKind === 'timeout') return QueryExecutionState.TimedOut;
+  if (errorKind === 'cancelled') return QueryExecutionState.Cancelled;
+  return timeoutStopRequested ? QueryExecutionState.TimedOut : QueryExecutionState.Cancelled;
 }
 
 export enum SchemaChangeAction {

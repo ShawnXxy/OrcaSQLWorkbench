@@ -1,8 +1,8 @@
 # MySQL Protocol Test Provenance
 
-The protocol regression fixtures are derived from immutable revisions of the two MIT-licensed
-drivers ported by OrcaSQL. The tests exercise internal connector interfaces only and do not establish
-live-server interoperability.
+The protocol regression fixtures are derived from immutable revisions of the two MIT-licensed drivers ported by OrcaSQL. The tests exercise internal connector interfaces only and do not establish live-server interoperability.
+
+This is extraction-origin provenance. Current driver sources and regression suites are maintained in [ArkDB](https://github.com/OrcaSQL-Workbench/ArkDB); Workbench consumes a pinned HAR and does not run a local protocol suite. The destination paths below describe that extracted implementation.
 
 ## Upstream sources
 
@@ -16,24 +16,15 @@ live-server interoperability.
 | [`sidorares/node-mysql2`](https://github.com/sidorares/node-mysql2) | [`928c3c511a0316713966ade2cf27e47285feb878`](https://github.com/sidorares/node-mysql2/tree/928c3c511a0316713966ade2cf27e47285feb878) | [`lib/auth_41.js`](https://github.com/sidorares/node-mysql2/blob/928c3c511a0316713966ade2cf27e47285feb878/lib/auth_41.js) | `calculateToken`, byte XOR, and `xorRotating` | `mysql/auth/NativePassword.ets`, `mysql/auth/CachingSha2.ets`, `mysql/auth/Crypto.ets` |
 | [`sidorares/node-mysql2`](https://github.com/sidorares/node-mysql2) | [`928c3c511a0316713966ade2cf27e47285feb878`](https://github.com/sidorares/node-mysql2/tree/928c3c511a0316713966ade2cf27e47285feb878) | [`lib/auth_plugins/caching_sha2_password.js`](https://github.com/sidorares/node-mysql2/blob/928c3c511a0316713966ade2cf27e47285feb878/lib/auth_plugins/caching_sha2_password.js) | `calculateToken` SHA-256 scramble and RSA-OAEP encryption of a cyclically obfuscated NUL-terminated password | `mysql/auth/CachingSha2.ets`, `mysql/auth/Crypto.ets` |
 
-The applicable license texts are
-[`mysqljs/mysql/License`](https://github.com/mysqljs/mysql/blob/dc9c152a87ec51a1f647447268917243d2eab1fd/License)
-and
-[`sidorares/node-mysql2/License`](https://github.com/sidorares/node-mysql2/blob/928c3c511a0316713966ade2cf27e47285feb878/License).
+The applicable license texts are [`mysqljs/mysql/License`](https://github.com/mysqljs/mysql/blob/dc9c152a87ec51a1f647447268917243d2eab1fd/License) and [`sidorares/node-mysql2/License`](https://github.com/sidorares/node-mysql2/blob/928c3c511a0316713966ade2cf27e47285feb878/License).
 
 ## Fixed authentication vectors
 
-Expected bytes were calculated outside the ArkTS implementation with Node.js `node:crypto`
-SHA-1/SHA-256 digests and byte-wise XOR. Password columns contain UTF-8 bytes, not credentials.
-An empty expected value is a zero-length response.
+Expected bytes were calculated outside the ArkTS implementation with Node.js `node:crypto` SHA-1/SHA-256 digests and byte-wise XOR. Password columns contain UTF-8 bytes, not credentials. An empty expected value is a zero-length response.
 
-Local Hypium does not execute the platform CryptoKit implementation. The module's test replacement
-returns the independently calculated digest stages for these inputs, so the tests exercise the
-production UTF-8 conversion, concatenation order, and XOR composition without deriving expected
-scrambles from the ArkTS implementation.
+Local Hypium does not execute the platform CryptoKit implementation. The module's test replacement returns the independently calculated digest stages for these inputs, so the tests exercise the production UTF-8 conversion, concatenation order, and XOR composition without deriving expected scrambles from the ArkTS implementation.
 
-Salt for all scramble rows:
-`00112233445566778899aabbccddeeff10213243`.
+Salt for all scramble rows: `00112233445566778899aabbccddeeff10213243`.
 
 | Password UTF-8 hex | Expected native scramble hex | Expected caching-SHA2 scramble hex | Expected obfuscated password hex |
 |---|---|---|---|
@@ -54,7 +45,4 @@ The non-ASCII password bytes decode to `密码🔒`.
 
 ## RSA-OAEP test boundary
 
-The local CryptoKit replacement returns distinct 256-byte values for repeated encryption requests
-and rejects malformed public-key text. This prevents a fixed OAEP ciphertext assertion but does not
-execute or decrypt real CryptoKit RSA output. Target-device evidence is still required for actual
-`caching_sha2_password` RSA interoperability.
+The local CryptoKit replacement returns distinct 256-byte values for repeated encryption requests and rejects malformed public-key text. This prevents a fixed OAEP ciphertext assertion but does not execute or decrypt real CryptoKit RSA output. Target-device evidence is still required for actual `caching_sha2_password` RSA interoperability.

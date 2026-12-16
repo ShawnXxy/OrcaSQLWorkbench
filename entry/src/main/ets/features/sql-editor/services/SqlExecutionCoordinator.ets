@@ -139,7 +139,8 @@ export class SqlExecutionCoordinator {
   completeSuccess(statementId: string, allowNextStatement: boolean = true): ExecutionAdvance {
     this.requireActive(statementId);
     this.currentDispatch = null;
-    if (this.coordinatorState === ExecutionCoordinatorState.CancelRequested) {
+    if (this.coordinatorState === ExecutionCoordinatorState.CancelRequested &&
+      this.nextStatementIndex < this.statements.length) {
       this.coordinatorState = ExecutionCoordinatorState.Stopped;
       return advance(ExecutionAdvanceKind.Stopped);
     }

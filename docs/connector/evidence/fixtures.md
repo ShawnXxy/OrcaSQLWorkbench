@@ -46,7 +46,7 @@ If any input is absent, retain the affected cases as `blocked`.
 
 Use the operator's private `.git/info/exclude` for that file; do not use `.gitignore`.
 
-The file may carry endpoint data, credential data, CA/client certificate data, and the approved full-auth forcing method. It must not be copied into `docs/connector/evidence/`.
+The file may carry endpoint data, credential data, CA/client certificate data, and the approved full-auth forcing method. It must not be copied into `release/evidence/` or `docs/`.
 
 Operator handoff:
 
