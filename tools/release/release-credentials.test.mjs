@@ -839,7 +839,8 @@ test('private argument preparation rejects control-character passwords and clean
 
 test('SDK command preparation rejects wrong tool identity, mapping, password encoding and unsafe output', async (t) => {
   for (const change of [
-    (f) => { f.sdk.apiLevel = 23; },
+    (f) => { f.sdk.apiLevel = 24; },
+    (f) => { f.sdk.toolchainVersion = '6.1.1.125'; },
     (f) => { f.sdk.signToolSha256 = '9'.repeat(64); },
     (f) => { f.sdk.keyAlias = 'key\noption'; },
     (f) => { f.sdk.credentialNames.profile = 'UNKNOWN'; },
@@ -952,7 +953,7 @@ async function sdkFixture(t) {
   return {
     directory, credentialFiles, inputPath: join(directory, 'input.hap'), outputPath: join(directory, 'output.hap'),
     sdk: {
-      toolchainVersion: '6.1.1.125', apiLevel: 24, compatibleVersion: 24, keyAlias: 'fixture-key',
+      toolchainVersion: '26.0.0.105', apiLevel: 26, compatibleVersion: 24, keyAlias: 'fixture-key',
       javaPath: join(directory, process.platform === 'win32' ? 'java.exe' : 'java'),
       signToolPath, signToolByteLength: jar.length, signToolSha256: digest(jar), credentialNames
     }

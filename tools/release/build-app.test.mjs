@@ -167,7 +167,7 @@ test('one release hashes its immutable Git commit once while retaining live sour
 });
 
 test('local APP build rejects dirty source, lightweight tags and manifest-only version changes before commands', async (t) => {
-  for (const kind of ['dirty', 'version', 'vendor', 'lightweight', 'tag-mismatch', 'unknown-input']) {
+  for (const kind of ['dirty', 'version', 'vendor', 'lightweight', 'tag-mismatch', 'old-sdk', 'unknown-input']) {
     await t.test(kind, async (subtest) => {
       const fixture = await buildFixture(subtest);
       if (kind === 'dirty') await writeFile(join(fixture.root, 'entry', 'src', 'main', 'ets', 'App.ets'), 'changed');
@@ -182,6 +182,10 @@ test('local APP build rejects dirty source, lightweight tags and manifest-only v
         fixture.git(['tag', 'v0.1.0']);
       }
       if (kind === 'tag-mismatch') fixture.input.tag = 'v0.2.0';
+      if (kind === 'old-sdk') {
+        await writeFile(join(fixture.root, '.fixture-tools', 'sdk', 'default', 'openharmony', 'toolchains',
+          'oh-uni-package.json'), '{"apiVersion":"24","version":"6.1.1.125","releaseType":"Release"}');
+      }
       if (kind === 'unknown-input') fixture.input.skipValidation = true;
       await assert.rejects(fixture.run());
       assert.equal(fixture.commands.length, 0);
@@ -256,7 +260,7 @@ async function buildFixture(t) {
   await save('release/config/release-prerequisites.json', JSON.stringify(manualAppPrerequisites()));
   await save('release/config/toolchain-evidence.json', '{"schemaVersion":1,"hostedConfigurationReady":false}');
   await save('.fixture-tools/sdk/default/openharmony/toolchains/oh-uni-package.json',
-    '{"apiVersion":"24","version":"6.1.1.125","releaseType":"Release"}');
+    '{"apiVersion":"26","version":"26.0.0.105","releaseType":"Release"}');
   const toolchain = {};
   for (const [key, path] of Object.entries({
     hvigorw: 'hvigorw.bat', node: 'node.exe', ohpm: 'ohpm.bat', java: 'jbr/bin/java.exe',

@@ -950,8 +950,8 @@ test('manual APP approval fails closed before adapter access', async (t) => {
     ['missing build references', (value) => { value.localAppBuild.references = []; }],
     ['wrong source', (value) => { value.localAppBuild.source = 'unapproved-download'; }],
     ['wrong platform', (value) => { value.localAppBuild.platform = 'linux'; }],
-    ['wrong SDK', (value) => { value.localAppBuild.sdkVersion = 'unknown'; }],
-    ['wrong API', (value) => { value.localAppBuild.apiLevel = 25; }],
+    ['wrong SDK', (value) => { value.localAppBuild.sdkVersion = '6.1.1.125'; }],
+    ['wrong API', (value) => { value.localAppBuild.apiLevel = 24; }],
     ['wrong product', (value) => { value.localAppBuild.product = 'unknown'; }],
     ['debug build', (value) => { value.localAppBuild.buildMode = 'debug'; }],
     ['unapproved version', (value) => { value.tagVersionPolicy.approved = false; }]
@@ -2005,7 +2005,7 @@ async function approveManualApp(root) {
   };
   prerequisites.localAppBuild = {
     approved: true, source: 'installed-deveco', platform: 'win32',
-    sdkVersion: '6.1.1.125', apiLevel: 24, product: 'default', buildMode: 'release',
+    sdkVersion: '26.0.0.105', apiLevel: 26, product: 'default', buildMode: 'release',
     references: ['synthetic local build approval']
   };
   prerequisites.tagVersionPolicy = {
