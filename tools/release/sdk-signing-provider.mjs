@@ -12,7 +12,7 @@ import {
 
 export { SDK_SIGNING_PROVIDER_ID } from './release-credentials.mjs';
 export const SDK_MISSING_TRIGGER = 'sdk-tool-missing-before-signing';
-const VERIFIED_SIGNER_SHA256 = '2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7';
+const VERIFIED_SIGNER_SHA256 = 'a434b6747e6c5d0b14e73837a46b39f4816ab25b42d1833d6f767bf867cf616d';
 const DIGEST = /^(?!0{64}$)[a-f0-9]{64}$/;
 const FINGERPRINT_MODULE = new URL('../shared/source-fingerprint.mjs', import.meta.url).href;
 const FINGERPRINT_SCRIPT =
@@ -45,7 +45,7 @@ export function validateSdkFallbackContract(contract, input) {
 export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffects = {}, verifyRoot }) {
   const sdk = input.sdk;
   requireRelease(input.binding?.providerId === SDK_SIGNING_PROVIDER_ID &&
-    sdk?.toolchainVersion === '6.1.1.125' && sdk.apiLevel === 24 &&
+    sdk?.toolchainVersion === '26.0.0.105' && sdk.apiLevel === 26 &&
     sdk.signToolSha256 === VERIFIED_SIGNER_SHA256 &&
     DIGEST.test(sdk.javaSha256) && Number.isSafeInteger(sdk.javaByteLength) && sdk.javaByteLength > 0 &&
     DIGEST.test(input.binding.expectedSignerSha256) && DIGEST.test(input.binding.expectedProfileSha256) &&
@@ -53,7 +53,7 @@ export function createSdkSigningAdapter({ root, input, environment = {}, sdkEffe
       (path) => typeof path === 'string' && isAbsolute(path)) &&
     /^(?:java|java\.exe)$/i.test(basename(sdk.javaPath)) &&
     /^(?:git|git\.exe)$/i.test(basename(input.gitPath)),
-  'RELEASE_SDK_UNSUPPORTED', 'Default signing requires the pinned, inspected API-24 SDK and explicit tool identities');
+  'RELEASE_SDK_UNSUPPORTED', 'Default signing requires the pinned, inspected API-26 SDK and explicit tool identities');
   const fs = sdkEffects.fs ?? filesystem;
   const invoke = sdkEffects.spawnSync;
   let fingerprint;
@@ -166,9 +166,9 @@ async function verifySdkRuntime(sdk, limits, effects, cwd) {
   const supported = inspectBoundedProcess({
     file: sdk.javaPath, args: ['--version'], cwd, environment: []
   }, limits, ({ stdout, stderr }) =>
-    /^openjdk 21\.0\.8(?:\s|$)/m.test(stdout.toString('utf8') + stderr.toString('utf8')), effects.spawnSync);
+    /^openjdk 25\.0\.2(?:\s|$)/m.test(stdout.toString('utf8') + stderr.toString('utf8')), effects.spawnSync);
   requireRelease(supported, 'RELEASE_SDK_UNSUPPORTED',
-    'Java argument-file binding requires the inspected JBR 21.0.8');
+    'Java argument-file binding requires the inspected JBR 25.0.2');
 }
 
 function parseHex(bytes, length) {
@@ -257,7 +257,7 @@ export async function inspectSdkSignature({
       await hashRegularArtifact(artifact.path, artifact, fs);
       const result = {
         state, sha256: artifact.sha256, signerSha256: binding.expectedSignerSha256,
-        verifier: 'harmonyos-hap-sign-tool-6.1.1.125'
+        verifier: 'harmonyos-hap-sign-tool-26.0.0.105'
       };
       if (artifact.role === 'app') result.profileSha256 = binding.expectedProfileSha256;
       return result;
