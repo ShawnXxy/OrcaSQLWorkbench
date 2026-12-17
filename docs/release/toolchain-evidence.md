@@ -58,6 +58,22 @@ These local facts inform the engineering command builders and private staging/cl
 
 The [implementation inventory](release-prerequisites.md#engineering-is-not-an-owner-attestation) keeps the remaining AGC binding work separate. The signing owner still approves the material/access policy and supplies genuine signature/device evidence through the existing [release prerequisite fields](release-prerequisites.md#release-and-provider-ownership). Neither an implementation inventory nor this read-only reference replaces that certification.
 
+### Read-only installed signing reference (2026-12-17)
+
+Local installed-toolchain observation on this Windows machine after upgrading DevEco Studio to `26.0.0.851` (build `261.23567.138.36.2600851`) at `C:\Program Files\Huawei\DevEco Studio`, while keeping `build-profile.json5` at `targetSdkVersion: "6.1.1(24)"` and `compatibleSdkVersion: "6.1.1(24)"`:
+
+| Local primary source | Observed fact and limit |
+|---|---|
+| `sdk\default\openharmony\toolchains\oh-uni-package.json` | `apiVersion: "26"`, `platformVersion: "26.0.0"`, `releaseType: "Release"`, package `version: "26.0.0.105"`. This identifies the local package only. |
+| `sdk\default\openharmony\toolchains\lib\hap-sign-tool.jar` | 12,660,750 bytes; SHA-256 `a434b6747e6c5d0b14e73837a46b39f4816ab25b42d1833d6f767bf867cf616d`. CLI flags (`sign-app`, `verify-app`, `verify-profile`) remain unchanged and still accept `-compatibleVersion 24`. These local file pins are **not** `archiveSha256` for a CLT distribution. |
+| `jbr\bin\java.exe --version` | OpenJDK `25.0.2` (`2026-01-20`, `JBR-25.0.2+1-329.117-nomod`); 34,144 bytes; SHA-256 `6eb3d4bbd1cc7d292aafb8067889dd87195f19c9ab46da07c4bc83756177041b`. |
+| Unsigned release APP (`npm run build:app:release`) | Embedded `module.json` reports `app.compileSdkVersion: "26.0.0.105"`, `app.minAPIVersion: 60101024`, `app.targetAPIVersion: 60101024`; `pack.info` reports `summary.modules[0].apiVersion: { compatible: 24, target: 24, releaseType: "Release" }`. |
+| JBR `25.0.2` `@argfile` + `--disable-@files` probe | Executed `java.exe @<args>` with `--disable-@files -jar <hap-sign-tool.jar> -h` (exit 0). |
+| Unsigned/corrupt classification via real `inspectSdkSignature()` | Verified against both synthetic unsigned APP and a `%TEMP%` copy of the real Hvigor-compiled unsigned Release APP (`build\outputs\default\OrcaSQL-default-unsigned.app`): `verify-app` exits 1 with `INFO` lines on `stdout` and `WARN`/`ERROR` lines on `stderr` matching the expected unsigned diagnostics (`state: "unsigned"`). Corrupt non-ZIP input failed with `RELEASE_SIGNATURE_INVALID`; tampered ZIP with a 32-byte gap before Central Directory failed with `RELEASE_UNSIGNED_LAYOUT_INVALID`. |
+| Synthetic APP sign/verify round trip (`%TEMP%`, throwaway keys) | Signed a `%TEMP%` copy of the real Hvigor-compiled unsigned Release APP via `withCredentialFiles()` (verified Windows ACL) + `buildSdkSigningCommand()` (`-compatibleVersion 24`) using throwaway ephemeral ECDSA keystore/CA/leaf certificate and signed `release` / `app_gallery` `.p7b` Profile (`ohos.permission.FILE_ACCESS_PERSIST`): `sign-app` exited 0; `inspectAppArchive()` confirmed `compileSdkVersion: "26.0.0.105"`, `minAPIVersion`/`targetAPIVersion: 60101024`, and `apiVersion: { compatible: 24, target: 24 }`; `inspectSdkSignature()` returned `state: "signed"`, `verifier: "harmonyos-hap-sign-tool-26.0.0.105"`. This synthetic probe validates the pinned binaries and provider integration only; real release-key signing, AGC acceptance, and physical device installation remain separate. |
+
+The active local APP build and signing pin (`release-prerequisites.json`, `build-app.mjs`, `app-release-artifact.mjs`, `check-release-readiness.mjs`, `invoke-local-app-release.ps1`, `release-credentials.mjs`, `sdk-signing-provider.mjs`) now targets this SDK `26.0.0.105` / API 26 and JBR `25.0.2` set while preserving API-24 target/compatible metadata (`60101024` / `24`). The historical `localVerification` record in `toolchain-evidence.json` and the 2026-09-20 / 2026-10-05 sections above are preserved without overwriting.
+
 ## Inspected Windows CLI candidate (2026-10-05)
 
 The local `commandline-tools-windows-x64-6.1.1.418.zip` matches the SHA-256 copied from its row on the [official download page](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos). Reading the archive is not a hosted build or an approval to mirror the toolchain.
@@ -69,7 +85,7 @@ The local `commandline-tools-windows-x64-6.1.1.418.zip` matches the SHA-256 copi
 | ZIP entries | `102224`; ZIP64 end record and locator are present |
 | CLI / Hvigor / ohpm | `6.1.1.418` / `6.24.5` / `6.1.2.285` |
 | SDK | `6.1.1.125`, API 24 |
-| HAP signing JAR | Matches the existing `2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7` pin |
+| HAP signing JAR | Matches the historical API-24 (`2026-09-20`) `2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7` pin |
 | Java runtime | No `java.exe` or `java` executable was found in the archive |
 
 The recorded browser download origin is Huawei's content CDN with a signed query string. Two local cookie-free GET probes returned HTTP 403, including a request with a browser-style User-Agent and the official site's Referer. This does not establish what a GitHub-hosted runner will observe. The signed query is not committed, and no browser cookies or account credentials are reused. An approved noninteractive acquisition route remains unresolved.

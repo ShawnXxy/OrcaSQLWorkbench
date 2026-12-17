@@ -29,8 +29,8 @@ export function manualAppPrerequisites() {
       references: ['synthetic manual application approval']
     },
     localAppBuild: {
-      approved: true, source: 'installed-deveco', platform: 'win32', sdkVersion: '6.1.1.125',
-      apiLevel: 24, product: 'default', buildMode: 'release', references: ['synthetic local build approval']
+      approved: true, source: 'installed-deveco', platform: 'win32', sdkVersion: '26.0.0.105',
+      apiLevel: 26, product: 'default', buildMode: 'release', references: ['synthetic local build approval']
     },
     tagVersionPolicy: {
       approved: true, tagPattern: '^v(?<versionName>0\\.1\\.0)$',
@@ -125,7 +125,7 @@ export function makeApp(options = {}) {
   const app = {
     bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0', versionCode: 1000001,
     buildMode: 'release', debug: false, minAPIVersion: 60101024, targetAPIVersion: 60101024,
-    compileSdkVersion: '6.1.1.125', apiReleaseType: 'Release', bundleType: 'app',
+    compileSdkVersion: '26.0.0.105', apiReleaseType: 'Release', bundleType: 'app',
     ...options.moduleApp
   };
   const devices = options.devices ?? ['tablet', '2in1'];
