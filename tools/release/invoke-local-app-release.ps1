@@ -346,7 +346,7 @@ try {
             expectedProfileSha256 = Get-Digest $profile
         }
         sdk = @{
-            toolchainVersion = '6.1.1.125'; apiLevel = 24; compatibleVersion = 24; keyAlias = $KeyAlias
+            toolchainVersion = '26.0.0.105'; apiLevel = 26; compatibleVersion = 24; keyAlias = $KeyAlias
             javaPath = $toolchain.java; javaByteLength = (Get-Item -LiteralPath $toolchain.java).Length
             javaSha256 = (Get-FileHash -LiteralPath $toolchain.java -Algorithm SHA256).Hash.ToLowerInvariant()
             signToolPath = $toolchain.signTool; signToolByteLength = (Get-Item -LiteralPath $toolchain.signTool).Length

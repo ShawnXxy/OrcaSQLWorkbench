@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "status": "blocked",
-  "reviewedAt": "2026-10-05",
+  "reviewedAt": "2026-12-17",
   "enablement": {
     "signingVariable": "RELEASE_SIGNING_ENABLED",
     "appGalleryVariable": "RELEASE_AGC_ENABLED",
@@ -11,7 +11,7 @@
     "approved": true,
     "tagPattern": "^v(?<versionName>(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*))(?:-rc\\.[1-9][0-9]*)?$",
     "versionNameMapping": "{\"capture\":\"versionName\"}",
-    "versionCodeMapping": "{\"values\":{\"v0.1.0\":1000001}}",
+    "versionCodeMapping": "{\"values\":{\"v0.1.0\":1000001,\"v0.2.1-rc.1\":1000004}}",
     "maximumVersionCode": 2147483647,
     "preReleasePolicy": "reject",
     "updateCorePackageVersion": false,
@@ -32,12 +32,12 @@
     "approved": true,
     "source": "installed-deveco",
     "platform": "win32",
-    "sdkVersion": "6.1.1.125",
-    "apiLevel": 24,
+    "sdkVersion": "26.0.0.105",
+    "apiLevel": 26,
     "product": "default",
     "buildMode": "release",
     "references": [
-      "Owner-approved local command-line build and signing with manual AGC upload, 2026-10-05; no hosted acquisition or upload authorization."
+      "Owner-approved local command-line build and signing with manual AGC upload, 2026-10-05; upgraded to installed DevEco Studio 26.0.0.851 (SDK 26.0.0.105 / API 26, JBR 25.0.2) retaining API-24 target compatibility on 2026-12-17; no hosted acquisition or upload authorization."
     ]
   },
   "githubRelease": {
@@ -47,8 +47,20 @@
   },
   "signing": {
     "approved": true,
-    "configurationFields": ["storeFile", "storePassword", "keyPassword", "keyAlias", "certpath", "profile", "signAlg"],
-    "fileTypes": [".p12", ".cer", ".p7b"],
+    "configurationFields": [
+      "storeFile",
+      "storePassword",
+      "keyPassword",
+      "keyAlias",
+      "certpath",
+      "profile",
+      "signAlg"
+    ],
+    "fileTypes": [
+      ".p12",
+      ".cer",
+      ".p7b"
+    ],
     "secretNames": [
       "HARMONYOS_KEYSTORE_BASE64",
       "HARMONYOS_STORE_PASSWORD",
@@ -59,14 +71,14 @@
     "encoding": "Base64 for keystore/certificate/Profile files; UTF-8 printable-ASCII original passwords through per-file credential descriptors.",
     "materializationProcedure": "Use the existing SDK provider's exclusive private workspace, verified Windows ACL and Java argument file. Build processes receive no signing secrets; tracked signingConfigs remains empty.",
     "cleanupProcedure": "Use withCredentialFiles cleanup on completion and handled failures. Cleanup failure rejects the operation and requires operator inspection; forced OS termination is not guaranteed clean.",
-    "verificationCommand": "Pinned API-24 hap-sign-tool.jar verify-app under JBR 21.0.8; require matching certificate and Profile identities, valid certificate dates and verified artifact bytes. APP also requires the source-bound build manifest and package metadata checks.",
+    "verificationCommand": "Pinned API-26 hap-sign-tool.jar verify-app under JBR 25.0.2; require matching certificate and Profile identities, valid certificate dates and verified artifact bytes. APP also requires the source-bound build manifest and package metadata checks.",
     "primaryMechanism": "harmonyos-sdk-hap-sign-tool-v1",
     "fallbackMechanism": null,
     "fallbackTrigger": null,
     "references": [
       "owner-approved-manual-app-signing-2026-10-05",
       "https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/ide-command-line-building-app",
-      "Owner approved shared local/CI signing design on 2026-10-05; this is configuration authorization, not evidence of actual signing, device acceptance or AGC publication."
+      "Owner approved shared local/CI signing design on 2026-10-05; local toolchain pin upgraded to SDK 26.0.0.105 / API 26 and JBR 25.0.2 on 2026-12-17; this is configuration authorization, not evidence of actual signing, device acceptance or AGC publication."
     ]
   },
   "appGallery": {
