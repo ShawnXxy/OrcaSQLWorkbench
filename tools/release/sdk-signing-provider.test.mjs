@@ -24,14 +24,25 @@ const appApplication = {
   bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0',
   versionCode: 1000001, product: 'default', buildMode: 'release'
 };
-const unsignedLog = [
-  '09-20 22:00:00.000  INFO - Start verify-app',
-  '09-20 22:00:00.001  WARN - Missing parameter: outproof',
-  '09-20 22:00:00.002  ERROR - Verify Hap failed, signature not found.',
-  '09-20 22:00:00.003  ERROR - verify: No Hap Signing Block before ZIP Central Directory',
-  '09-20 22:00:00.004  ERROR - Write certificate chain error',
-  '09-20 22:00:00.005  INFO - verify-app failed'
-].join('\n') + '\n';
+const unsignedStdout = [
+  '12-17 09:45:26.684  INFO - Start verify-app',
+  '12-17 09:45:26.719  INFO - verify-app failed'
+].join('\r\n') + '\r\n';
+const unsignedStderr = [
+  '12-17 09:45:26.711  WARN - Missing parameter: outproof',
+  '12-17 09:45:26.717  ERROR - Verify Hap failed, signature not found.',
+  '12-17 09:45:26.718  ERROR - verify: No Hap Signing Block before ZIP Central Directory',
+  '12-17 09:45:26.718  ERROR - Write certificate chain error'
+].join('\r\n') + '\r\n';
+const corruptStderr = [
+  '12-17 09:45:27.199  WARN - Missing parameter: outproof',
+  '12-17 09:45:27.203  ERROR - Verify Hap failed, unsupported format hap.',
+  '12-17 09:45:27.203  ERROR - verify: {errorcode:20001,message:',
+  'ERROR: 11017004 Zip format failed',
+  'Error Message: ZIP End of Central Directory not found',
+  '}',
+  '12-17 09:45:27.204  ERROR - Write certificate chain error'
+].join('\r\n') + '\r\n';
 
 test('pinned SDK inspection verifies APP metadata as well as its signature state', async (t) => {
   const fixture = await sdkFixture(t);
@@ -680,7 +691,8 @@ async function sdkFixture(t) {
       spawnSync(file, args, options) {
         assert.equal(options.shell, false);
         assert.ok(!JSON.stringify(args).includes('fixture @ #'));
-        const output = (text, status = 0) => ({ status, signal: null, stdout: Buffer.from(text), stderr: Buffer.alloc(0) });
+        const output = (text, status = 0, stderr = '') =>
+          ({ status, signal: null, stdout: Buffer.from(text), stderr: Buffer.from(stderr) });
         if (file === adapter.input.gitPath) {
           fixture.events.push('git');
           return output(args[args.length - 1].endsWith('^{tag}') ? fixture.tagObject : identity.sourceCommit);
@@ -725,9 +737,11 @@ async function sdkFixture(t) {
         const certificatePath = args[args.indexOf('-outCertChain') + 1];
         const profilePath = args[args.indexOf('-outProfile') + 1];
         if (fixture.falseSuccess) return output('');
-        if (fixture.verifierFailure) return output('09-20 00:00:00.000 ERROR - damaged signature\n', 1);
+        if (fixture.verifierFailure) return output(unsignedStdout, 1, corruptStderr);
         if (fixture.partialOutput) writeFileSync(certificatePath, 'partial');
-        if (!fixture.forceSigned && !readFileSync(path).equals(signedBytes)) return output(unsignedLog, 1);
+        if (!fixture.forceSigned && !readFileSync(path).equals(signedBytes)) {
+          return output(unsignedStdout, 1, unsignedStderr);
+        }
         writeFileSync(certificatePath, 'CN=Offline fixture\n-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n');
         writeFileSync(profilePath, profile);
         return output('fixture successful verification');
