@@ -63,7 +63,7 @@ export function inspectAppArchive(bytes, expectedApplication) {
         names.has(module.name) || declared.length !== 1 ||
         APP_FIELDS.filter((field) => field !== 'product').some((field) => app[field] !== application[field]) ||
         app.debug !== false || app.bundleType !== 'app' || app.apiReleaseType !== 'Release' ||
-        app.compileSdkVersion !== '6.1.1.125' || app.minAPIVersion !== 60101024 ||
+        app.compileSdkVersion !== '26.0.0.105' || app.minAPIVersion !== 60101024 ||
         app.targetAPIVersion !== 60101024 || module.type !== pkg.moduleType ||
         module.installationFree !== false || module.deliveryWithInstall !== true ||
         !sameDevices(module.deviceTypes)) {
@@ -133,7 +133,7 @@ export function validateAppManifest(value, { signed }) {
     fields(value.signature, ['state', 'signerSha256', 'profileSha256', 'verifier'], 'APP signature');
     if (value.signature.state !== 'signed' || !DIGEST.test(value.signature.signerSha256) ||
         !DIGEST.test(value.signature.profileSha256) ||
-        value.signature.verifier !== 'harmonyos-hap-sign-tool-6.1.1.125') {
+        value.signature.verifier !== 'harmonyos-hap-sign-tool-26.0.0.105') {
       throw new Error('APP manifest requires the supported verified signature identity.');
     }
     signature = { ...value.signature };

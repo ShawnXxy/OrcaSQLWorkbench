@@ -43,8 +43,8 @@ export const run = defineReleaseOperation('appBuildReady', async (adapter) => {
   }
   const sdk = await readFileForReplacement(toolchain.sdk, 'default/openharmony/toolchains/oh-uni-package.json');
   const sdkInfo = parseJsonDocument(new TextDecoder('utf-8', { fatal: true }).decode(sdk.bytes), 'SDK metadata');
-  if (sdkInfo.version !== '6.1.1.125' || sdkInfo.apiVersion !== '24' || sdkInfo.releaseType !== 'Release') {
-    throw new Error('Local APP requires the inspected release SDK 6.1.1.125 / API 24.');
+  if (sdkInfo.version !== '26.0.0.105' || sdkInfo.apiVersion !== '26' || sdkInfo.releaseType !== 'Release') {
+    throw new Error('Local APP requires the inspected release SDK 26.0.0.105 / API 26.');
   }
   const app = await readFileForReplacement(root, 'AppScope/app.json5');
   const profile = await readFileForReplacement(root, 'build-profile.json5');

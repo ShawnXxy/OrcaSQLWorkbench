@@ -19,19 +19,30 @@ import {
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const enabled = { RELEASE_SIGNING_ENABLED: 'true' };
-const signerToolSha256 = '2b35f5ae7c64ec24ef7a3deb129c22fe7c3acc265a3a9e0003bfecf9429776d7';
+const signerToolSha256 = 'a434b6747e6c5d0b14e73837a46b39f4816ab25b42d1833d6f767bf867cf616d';
 const appApplication = {
   bundleName: 'dev.orcas.orcasql', vendor: 'Orcas', versionName: '0.1.0',
   versionCode: 1000001, product: 'default', buildMode: 'release'
 };
-const unsignedLog = [
-  '09-20 22:00:00.000  INFO - Start verify-app',
-  '09-20 22:00:00.001  WARN - Missing parameter: outproof',
-  '09-20 22:00:00.002  ERROR - Verify Hap failed, signature not found.',
-  '09-20 22:00:00.003  ERROR - verify: No Hap Signing Block before ZIP Central Directory',
-  '09-20 22:00:00.004  ERROR - Write certificate chain error',
-  '09-20 22:00:00.005  INFO - verify-app failed'
-].join('\n') + '\n';
+const unsignedStdout = [
+  '12-17 09:45:26.684  INFO - Start verify-app',
+  '12-17 09:45:26.719  INFO - verify-app failed'
+].join('\r\n') + '\r\n';
+const unsignedStderr = [
+  '12-17 09:45:26.711  WARN - Missing parameter: outproof',
+  '12-17 09:45:26.717  ERROR - Verify Hap failed, signature not found.',
+  '12-17 09:45:26.718  ERROR - verify: No Hap Signing Block before ZIP Central Directory',
+  '12-17 09:45:26.718  ERROR - Write certificate chain error'
+].join('\r\n') + '\r\n';
+const corruptStderr = [
+  '12-17 09:45:27.199  WARN - Missing parameter: outproof',
+  '12-17 09:45:27.203  ERROR - Verify Hap failed, unsupported format hap.',
+  '12-17 09:45:27.203  ERROR - verify: {errorcode:20001,message:',
+  'ERROR: 11017004 Zip format failed',
+  'Error Message: ZIP End of Central Directory not found',
+  '}',
+  '12-17 09:45:27.204  ERROR - Write certificate chain error'
+].join('\r\n') + '\r\n';
 
 test('pinned SDK inspection verifies APP metadata as well as its signature state', async (t) => {
   const fixture = await sdkFixture(t);
@@ -225,7 +236,7 @@ test('default SDK binding drives actual command builders, identity resolution, r
   assert.equal(result.status, 'signed');
   assert.equal(result.artifact.sha256, digest(fixture.signedBytes));
   assert.equal(result.signature.signerSha256, fixture.adapter.input.binding.expectedSignerSha256);
-  assert.equal(result.signature.verifier, 'harmonyos-hap-sign-tool-6.1.1.125');
+  assert.equal(result.signature.verifier, 'harmonyos-hap-sign-tool-26.0.0.105');
   assert.equal(fixture.events.filter((event) => event === 'sign').length, 1);
   assert.equal(fixture.events.filter((event) => event === 'verify').length, 2);
   assert.equal(fixture.events.filter((event) => event === 'fingerprint').length, 1);
@@ -428,7 +439,7 @@ test('default SDK rejects unsupported identities, access errors, Java versions a
     ['tool hash changed', (f) => {
       f.adapter.sdkEffects.hashTool = async (_path, expected) => ({ ...expected, sha256: '9'.repeat(64) });
     }, 'RELEASE_SDK_UNSUPPORTED'],
-    ['wrong Java', (f) => { f.javaVersion = 'openjdk 24.0.1'; }, 'RELEASE_SDK_UNSUPPORTED'],
+    ['wrong Java', (f) => { f.javaVersion = 'openjdk 21.0.8 2025-07-15'; }, 'RELEASE_SDK_UNSUPPORTED'],
     ['access error', (f) => {
       f.adapter.sdkEffects.fs = { ...fs, lstat: async (path, options) => {
         if (path === f.adapter.input.sdk.javaPath) throw Object.assign(new Error('private-path'), { code: 'EACCES' });
@@ -644,7 +655,7 @@ async function sdkFixture(t) {
       Buffer.from(name === 'FIXTURE_PROFILE' ? profile : 'synthetic-credential').toString('base64');
   const fixture = {
     root, temporaryDirectory, credentialNames, secretReads, signedBytes, events: [],
-    javaVersion: 'openjdk 21.0.8 2025-07-15', tagObject: identity.tagObject
+    javaVersion: 'openjdk 25.0.2 2026-01-20', tagObject: identity.tagObject
   };
   const adapter = {
     root,
@@ -661,7 +672,7 @@ async function sdkFixture(t) {
         byteLength: unsigned.length, sha256: digest(unsigned) },
       binding: { providerId: SDK_SIGNING_PROVIDER_ID, reference: 'offline-fixture-owner-contract',
         mechanism: 'fixture-primary', expectedSignerSha256: digest(fakeCertificate), expectedProfileSha256: digest(profile) },
-      sdk: { toolchainVersion: '6.1.1.125', apiLevel: 24, compatibleVersion: 24, keyAlias: 'fixture-key',
+      sdk: { toolchainVersion: '26.0.0.105', apiLevel: 26, compatibleVersion: 24, keyAlias: 'fixture-key',
         javaPath, javaByteLength: java.length, javaSha256: digest(java),
         signToolPath, signToolByteLength: signer.length, signToolSha256: signerToolSha256, credentialNames },
       temporaryDirectory, outputPath: join(root, 'output.hap'),
@@ -680,7 +691,8 @@ async function sdkFixture(t) {
       spawnSync(file, args, options) {
         assert.equal(options.shell, false);
         assert.ok(!JSON.stringify(args).includes('fixture @ #'));
-        const output = (text, status = 0) => ({ status, signal: null, stdout: Buffer.from(text), stderr: Buffer.alloc(0) });
+        const output = (text, status = 0, stderr = '') =>
+          ({ status, signal: null, stdout: Buffer.from(text), stderr: Buffer.from(stderr) });
         if (file === adapter.input.gitPath) {
           fixture.events.push('git');
           return output(args[args.length - 1].endsWith('^{tag}') ? fixture.tagObject : identity.sourceCommit);
@@ -725,9 +737,11 @@ async function sdkFixture(t) {
         const certificatePath = args[args.indexOf('-outCertChain') + 1];
         const profilePath = args[args.indexOf('-outProfile') + 1];
         if (fixture.falseSuccess) return output('');
-        if (fixture.verifierFailure) return output('09-20 00:00:00.000 ERROR - damaged signature\n', 1);
+        if (fixture.verifierFailure) return output(unsignedStdout, 1, corruptStderr);
         if (fixture.partialOutput) writeFileSync(certificatePath, 'partial');
-        if (!fixture.forceSigned && !readFileSync(path).equals(signedBytes)) return output(unsignedLog, 1);
+        if (!fixture.forceSigned && !readFileSync(path).equals(signedBytes)) {
+          return output(unsignedStdout, 1, unsignedStderr);
+        }
         writeFileSync(certificatePath, 'CN=Offline fixture\n-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n');
         writeFileSync(profilePath, profile);
         return output('fixture successful verification');

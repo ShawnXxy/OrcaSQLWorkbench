@@ -860,14 +860,14 @@ export function buildSdkVerificationCommand({ sdk, directory, inputPath, certifi
 }
 
 function validateSdkCommand(sdk, directory, inputPath, outputPath) {
-  requireRelease(sdk?.toolchainVersion === '6.1.1.125' && sdk?.apiLevel === 24 &&
+  requireRelease(sdk?.toolchainVersion === '26.0.0.105' && sdk?.apiLevel === 26 &&
     [sdk.javaPath, sdk.signToolPath, directory, inputPath, outputPath].every(
       (path) => typeof path === 'string' && isAbsolute(path)) &&
     basename(sdk.javaPath).toLowerCase() === (process.platform === 'win32' ? 'java.exe' : 'java') &&
     basename(sdk.signToolPath) === 'hap-sign-tool.jar' &&
     DIGEST.test(sdk.signToolSha256) && Number.isSafeInteger(sdk.signToolByteLength) &&
     sdk.signToolByteLength > 0,
-  'RELEASE_COMMAND_INVALID', 'SDK command builders require the verified API-24 toolchain and pinned tool identity');
+  'RELEASE_COMMAND_INVALID', 'SDK command builders require the verified API-26 toolchain and pinned tool identity');
 }
 
 export function encodeJavaArguments(values) {
